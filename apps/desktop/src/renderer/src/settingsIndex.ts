@@ -1,0 +1,235 @@
+/**
+ * Where every setting is (D81): Customize's pages in the side menu's order, the sections on each, and the settings
+ * search. Pure (no React, no store), so a unit test can hold it to the pages: each section here is on its page, and
+ * every section can be found.
+ */
+import type { CustomizePage, UiState } from "@aria/protocol";
+
+export interface SettingsSectionInfo {
+  /** The section's id: its element is `setting-<id>` (`settingDomId`). */
+  id: string;
+  title: string;
+}
+
+export interface SettingsPageInfo {
+  page: CustomizePage;
+  label: string;
+  /** One line under the page's title. */
+  description: string;
+  sections: readonly SettingsSectionInfo[];
+}
+
+export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
+  {
+    page: "general",
+    label: "General",
+    description: "How ARIA starts, its shortcuts, voice and updates.",
+    sections: [
+      { id: "desktop", title: "Desktop & shortcuts" },
+      { id: "voice", title: "Voice & push-to-talk" },
+      { id: "updates", title: "Updates" },
+    ],
+  },
+  {
+    page: "models",
+    label: "Models & budget",
+    description: "The models ARIA and its tasks use, and what they may spend.",
+    sections: [
+      { id: "chat-model", title: "ARIA (the chat)" },
+      { id: "worker-profiles", title: "Background tasks (worker profiles)" },
+      { id: "daily-budget", title: "Daily budget & alerts" },
+      { id: "timekeeper-model", title: "Timekeeper (daily timesheet)" },
+      { id: "utility-model", title: "Utility model" },
+    ],
+  },
+  {
+    page: "permissions",
+    label: "Permissions",
+    description: "Where ARIA finds your projects, and what tasks may do on their own.",
+    sections: [
+      { id: "project-folders", title: "Project folders" },
+      { id: "sandbox", title: "Sandbox for background tasks" },
+      { id: "commands", title: "Commands" },
+    ],
+  },
+  {
+    page: "notifications",
+    label: "Notifications",
+    description: "When ARIA interrupts you, and how it reaches you away from your desk.",
+    sections: [
+      { id: "focus-mode", title: "Focus mode" },
+      { id: "away-summary", title: "“While you were away” summary" },
+      { id: "outlook", title: "Outlook email alerts" },
+      { id: "phone-push", title: "Phone push notifications" },
+      { id: "telegram", title: "Telegram two-way relay" },
+      { id: "toasts", title: "Toasts" },
+    ],
+  },
+  {
+    page: "integrations",
+    label: "Integrations",
+    description: "GitHub, your task tracker, and the MCP servers and tools ARIA uses.",
+    sections: [
+      { id: "github", title: "GitHub" },
+      { id: "tracker", title: "Task tracker" },
+      { id: "servers", title: "MCP servers" },
+      { id: "tools", title: "Tools" },
+    ],
+  },
+  {
+    page: "plugins",
+    label: "Plugins & skills",
+    description: "Plugin marketplaces, and the plugins, agents and skills sessions can use.",
+    sections: [
+      { id: "marketplaces", title: "Plugin marketplaces" },
+      { id: "installed-plugins", title: "Installed agent plugins" },
+      { id: "agents", title: "Installed agents" },
+      { id: "skills", title: "Installed skills" },
+    ],
+  },
+  {
+    page: "prompts",
+    label: "Prompts",
+    description: "The briefs and system prompts ARIA writes from, with their versions.",
+    sections: [],
+  },
+  {
+    page: "memory",
+    label: "Memory",
+    description: "Notes that go into task briefs and ARIA's own prompt.",
+    sections: [
+      { id: "notes", title: "Notes" },
+      { id: "add-note", title: "Add a note" },
+    ],
+  },
+  {
+    page: "data",
+    label: "Data",
+    description: "ARIA's database, and how long finished tasks keep everything they did.",
+    sections: [
+      { id: "database", title: "Database" },
+      { id: "transcripts", title: "Task transcripts" },
+    ],
+  },
+];
+
+/** The page Customize opens on the first time. */
+export const FIRST_CUSTOMIZE_PAGE: CustomizePage = "general";
+
+export const settingDomId = (section: string) => `setting-${section}`;
+
+export const pageInfo = (page: CustomizePage): SettingsPageInfo => CUSTOMIZE_PAGES.find((p) => p.page === page) ?? CUSTOMIZE_PAGES[0]!;
+
+/** Where a search result goes: a page of Customize (and a section on it), or another view that holds settings. */
+export type SettingTarget =
+  | { view: "customize"; page: CustomizePage; section?: string }
+  | { view: Exclude<UiState["view"], "customize" | "chat" | "search">; label: string };
+
+export interface SettingEntry {
+  title: string;
+  /** Other words people look for it by. */
+  keywords?: readonly string[];
+  target: SettingTarget;
+}
+
+const at = (page: CustomizePage, section?: string): SettingTarget => ({ view: "customize", page, ...(section ? { section } : {}) });
+
+/** What the search finds: each setting (or group of them) once, with the words people use for it. */
+export const SETTINGS: readonly SettingEntry[] = [
+  // General
+  { title: "Start ARIA when I sign in to Windows", keywords: ["start at login", "startup", "start up", "boot", "autostart", "launch", "sign in", "logon"], target: at("general", "desktop") },
+  { title: "Start minimized in the system tray", keywords: ["tray", "hidden", "minimised", "startup", "quietly"], target: at("general", "desktop") },
+  { title: "Global quick prompt hotkey", keywords: ["ctrl alt space", "shortcut", "hotkey", "keyboard", "quick prompt", "spotlight"], target: at("general", "desktop") },
+  { title: "Spoken announcements", keywords: ["voice", "speak", "read aloud", "say", "tts", "text to speech", "system voice"], target: at("general", "voice") },
+  { title: "Push-to-talk", keywords: ["voice", "microphone", "mic", "dictation", "speech to text", "stt", "whisper", "transcribe"], target: at("general", "voice") },
+  { title: "Cloud voice endpoint and API key", keywords: ["voice", "openai", "tts", "stt", "key", "cloud"], target: at("general", "voice") },
+  { title: "Check for ARIA updates automatically", keywords: ["update", "upgrade", "new version", "release", "check now", "install"], target: at("general", "updates") },
+  // Models & budget
+  { title: "ARIA's model and reasoning effort", keywords: ["chat", "conductor", "model", "effort", "reasoning", "llm", "gpt", "claude"], target: at("models", "chat-model") },
+  { title: "Worker profiles", keywords: ["background tasks", "profile", "model", "mode", "autopilot", "plan", "task budget", "who picks"], target: at("models", "worker-profiles") },
+  { title: "Fix it uses", keywords: ["ci fix", "red ci", "failing check", "profile"], target: at("models", "worker-profiles") },
+  { title: "Daily AI-credit budget", keywords: ["budget", "credits", "cost", "spend", "cap", "limit", "money", "price"], target: at("models", "daily-budget") },
+  { title: "Budget warning threshold", keywords: ["budget", "alert", "percent", "warning", "80%"], target: at("models", "daily-budget") },
+  { title: "Timekeeper model and daily schedule", keywords: ["timesheet", "time", "hours", "schedule", "draft time"], target: at("models", "timekeeper-model") },
+  { title: "Utility model", keywords: ["cheap model", "summaries", "morning brief", "digest", "overview"], target: at("models", "utility-model") },
+  // Permissions
+  { title: "Project folders", keywords: ["projects", "repositories", "repos", "root folder", "clone", "scan", "documents github"], target: at("permissions", "project-folders") },
+  { title: "Sandbox for background tasks", keywords: ["isolation", "network", "allowed hosts", "allowed paths", "security", "worktree"], target: at("permissions", "sandbox") },
+  { title: "Command rules", keywords: ["commands", "allow", "deny", "never", "ask", "approve", "policy", "shell", "runs on its own"], target: at("permissions", "commands") },
+  // Notifications
+  { title: "Focus mode", keywords: ["do not disturb", "quiet", "interruptions", "pop ups"], target: at("notifications", "focus-mode") },
+  { title: "“While you were away” summary", keywords: ["away", "summary", "card", "minutes away", "came back"], target: at("notifications", "away-summary") },
+  { title: "Outlook email alerts", keywords: ["email", "mail", "outlook", "inbox", "work iq", "triage"], target: at("notifications", "outlook") },
+  { title: "Phone push notifications", keywords: ["phone", "mobile", "push", "ntfy", "pushover"], target: at("notifications", "phone-push") },
+  { title: "Telegram two-way relay", keywords: ["telegram", "bot", "phone", "relay", "chat id"], target: at("notifications", "telegram") },
+  { title: "Toasts", keywords: ["notifications", "pop up", "popup", "windows notifications", "banner"], target: at("notifications", "toasts") },
+  // Integrations
+  { title: "GitHub access", keywords: ["github", "gh", "github cli", "sign in", "login", "token", "account", "auth"], target: at("integrations", "github") },
+  { title: "Watch my GitHub notifications", keywords: ["github", "inbox", "review requests", "notifications"], target: at("integrations", "github") },
+  { title: "Task tracker", keywords: ["tracker", "jira", "azure devops", "work items", "tickets", "config", "import config"], target: at("integrations", "tracker") },
+  { title: "MCP servers", keywords: ["mcp", "servers", "import from copilot cli", "keep in sync", "sign in", "work iq", "connect"], target: at("integrations", "servers") },
+  { title: "Tool rules", keywords: ["tools", "mcp tools", "auto", "ask", "never", "read", "write", "destructive"], target: at("integrations", "tools") },
+  // Plugins & skills
+  { title: "Plugin marketplaces", keywords: ["marketplace", "catalog", "browse", "install plugin"], target: at("plugins", "marketplaces") },
+  { title: "Installed agent plugins", keywords: ["plugins", "install", "update", "uninstall", "plugin folder"], target: at("plugins", "installed-plugins") },
+  { title: "Installed agents", keywords: ["agents", "custom agents", "subagents"], target: at("plugins", "agents") },
+  { title: "Installed skills", keywords: ["skills", "skill.md"], target: at("plugins", "skills") },
+  // Prompts, memory and data
+  { title: "Prompts", keywords: ["brief template", "system prompt", "instructions", "template", "versions"], target: at("prompts") },
+  { title: "Memory notes", keywords: ["memory", "remember", "forget", "notes", "context"], target: at("memory", "notes") },
+  { title: "Add a memory note", keywords: ["memory", "remember", "note"], target: at("memory", "add-note") },
+  { title: "Database size", keywords: ["database", "storage", "disk", "sqlite", "space", "size"], target: at("data", "database") },
+  { title: "Keep task transcripts", keywords: ["transcripts", "retention", "clean up", "delete old", "history", "days"], target: at("data", "transcripts") },
+  // Settings that live in other views
+  { title: "Time mapping rules", keywords: ["timesheet", "time", "mapping", "rules", "project", "customer"], target: { view: "time", label: "Time view" } },
+  { title: "Routines and reminders", keywords: ["routines", "reminders", "schedule", "recurring", "morning brief", "automations"], target: { view: "automations", label: "Automations" } },
+];
+
+export interface SettingMatch {
+  entry: SettingEntry;
+  /** Where it is: `General › Desktop & shortcuts`, or the view's name. */
+  where: string;
+}
+
+/** Lower case, no accents, and only letters, digits and `%` between single spaces: "Push-to-talk" reads as "push to talk". */
+export function normalizeSearch(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}%]+/gu, " ")
+    .trim();
+}
+
+export function whereText(target: SettingTarget): string {
+  if (target.view !== "customize") return target.label;
+  const page = pageInfo(target.page);
+  const section = target.section ? page.sections.find((s) => s.id === target.section) : undefined;
+  return section ? `${page.label} › ${section.title}` : page.label;
+}
+
+/**
+ * The settings where every word of the query starts a word of the title, its keywords, its page or its section ("tray"
+ * finds "tray", "phone" doesn't find "microphone"), best first: the title's first word, then another word of the
+ * title, then only the other words.
+ */
+export function searchSettings(query: string, limit = 10): SettingMatch[] {
+  const words = normalizeSearch(query).split(" ").filter(Boolean);
+  if (words.length === 0) return [];
+  const scored: Array<{ match: SettingMatch; score: number; order: number }> = [];
+  SETTINGS.forEach((entry, order) => {
+    const where = whereText(entry.target);
+    const title = normalizeSearch(entry.title);
+    const hay = ` ${[title, ...(entry.keywords ?? []).map(normalizeSearch), normalizeSearch(where)].join(" ")}`;
+    if (!words.every((w) => hay.includes(` ${w}`))) return;
+    let score = 0;
+    for (const w of words) {
+      if (title.startsWith(w)) score += 3;
+      else if (` ${title}`.includes(` ${w}`)) score += 2;
+      else score += 1;
+    }
+    scored.push({ match: { entry, where }, score, order });
+  });
+  scored.sort((a, b) => b.score - a.score || a.order - b.order);
+  return scored.slice(0, limit).map((s) => s.match);
+}

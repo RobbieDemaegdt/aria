@@ -25,7 +25,7 @@ export const RELEASES: readonly ReleaseNoteEntry[] = [
         title: "GitHub Awareness",
         description:
           "Watches on pull requests and CI, a My work view, and flows for opening a pull request and fixing a red CI. They use the GitHub CLI, signed in with gh auth login.",
-        action: { kind: "view", view: "customize", customizePage: "notifications", label: "GitHub settings" },
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "github", label: "GitHub settings" },
       },
       {
         title: "MCP Servers, Plugins and Skills",
@@ -66,7 +66,7 @@ export const RELEASES: readonly ReleaseNoteEntry[] = [
       },
       {
         title: "Notifications",
-        description: "Choose how ARIA reaches you: GitHub notifications, toasts and push to your phone.",
+        description: "Choose how ARIA reaches you: Focus mode, toasts and push to your phone.",
         customizePage: "notifications",
       },
     ],

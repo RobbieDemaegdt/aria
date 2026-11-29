@@ -184,11 +184,11 @@ test("with the automatic check off, nothing is found at start; Check now finds t
   let page = await launch("manual");
   await expect(page.getByTestId("update-bar")).toBeVisible();
   await page.getByTestId("nav-customize").click();
-  await page.getByTestId("customize-notifications").click();
+  await page.getByTestId("customize-general").click();
   const auto = page.getByTestId("update-auto-check");
   await expect(auto).toBeChecked();
   await auto.uncheck();
-  await expect(page.getByTestId("notifications-saved")).toHaveText("ARIA checks for updates only when you press Check now.");
+  await expect(page.getByTestId("general-saved")).toHaveText("ARIA checks for updates only when you press Check now.");
   // The view is kept across a restart, and the launch waits for the chat's status.
   await page.getByTestId("nav-aria").click();
 
@@ -197,7 +197,7 @@ test("with the automatic check off, nothing is found at start; Check now finds t
   await expect(page.getByTestId("sidebar-update-dot")).toBeHidden();
   await expect(page.getByTestId("update-bar")).toBeHidden();
   await page.getByTestId("nav-customize").click();
-  await page.getByTestId("customize-notifications").click();
+  await page.getByTestId("customize-general").click();
   await expect(page.getByTestId("update-auto-check")).not.toBeChecked();
   await page.getByTestId("update-check-now").click();
   const result = page.getByTestId("update-check-result");

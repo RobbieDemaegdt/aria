@@ -192,7 +192,8 @@ test("Customize › Integrations: servers, Sign in, and rules that hold for ARIA
   await toolRow(page, "Acme-list_my_issues").getByTestId("rule-aria-reset").click();
   await expect(toolRow(page, "Acme-list_my_issues").getByTestId("rule-aria")).toHaveValue("auto");
 
-  // Marketplaces, Plugins, Agents & Skills: add a marketplace, browse it, install a plugin, toggle a skill, and launch a session with the installed agent.
+  // Customize › Plugins & skills (D81): add a marketplace, browse it, install a plugin, toggle a skill, and launch a session with the installed agent.
+  await page.getByTestId("customize-plugins").click();
   await expect(page.getByTestId("integrations-marketplaces")).toBeVisible();
   await page.getByTestId("marketplace-add-input").fill("acme/example-marketplace");
   await page.getByTestId("marketplace-add-btn").click();

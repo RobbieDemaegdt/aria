@@ -96,6 +96,7 @@ test("chat about my repos, restart, same conversation, change the model", async 
   await page.screenshot({ path: path.join(shots, "3-after-restart.png") });
 
   await page.getByTestId("nav-customize").click();
+  await page.getByTestId("customize-models").click();
   await expect(page.getByTestId("model-select")).toBeVisible();
   await expect(page.locator('[data-testid="model-select"] option:not([value=""])').first()).toBeAttached();
   await page.getByTestId("model-select").selectOption("gpt-6-luna");

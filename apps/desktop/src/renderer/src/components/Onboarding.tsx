@@ -237,6 +237,7 @@ export function WelcomeSetupBanner() {
   const openWhatsNewModal = useAria((s) => s.openWhatsNewModal);
   const setOnboardingState = useAria((s) => s.setOnboardingState);
   const setCustomizePage = useAria((s) => s.setCustomizePage);
+  const openSetting = useAria((s) => s.openSetting);
 
   if (onboarding.setupCompleted) return null;
 
@@ -327,7 +328,7 @@ export function WelcomeSetupBanner() {
         <button
           type="button"
           data-testid="welcome-item-github"
-          onClick={() => setCustomizePage("notifications")}
+          onClick={() => openSetting({ view: "customize", page: "integrations", section: "github" })}
           className="flex items-start gap-2 rounded-lg border border-line bg-canvas/60 p-2.5 text-left hover:border-accent"
         >
           <StatusIcon status={githubReady ? "ok" : "warning"} />
@@ -997,7 +998,7 @@ function ReleaseBody({
   onDone?: () => void;
 }) {
   const setView = useAria((s) => s.setView);
-  const setCustomizePage = useAria((s) => s.setCustomizePage);
+  const openSetting = useAria((s) => s.openSetting);
   const setPrefill = useAria((s) => s.setPrefill);
   const startTour = useAria((s) => s.startTour);
 
@@ -1009,7 +1010,7 @@ function ReleaseBody({
       setPrefill(action.text);
     } else if (action.kind === "view") {
       if (action.view === "customize" && action.customizePage) {
-        setCustomizePage(action.customizePage);
+        openSetting({ view: "customize", page: action.customizePage, ...(action.customizeSection ? { section: action.customizeSection } : {}) });
       } else {
         setView(action.view);
       }
@@ -1076,7 +1077,7 @@ function ReleaseBody({
                 type="button"
                 onClick={() => {
                   onDone?.();
-                  setCustomizePage(s.customizePage);
+                  openSetting({ view: "customize", page: s.customizePage, ...(s.customizeSection ? { section: s.customizeSection } : {}) });
                 }}
                 className="rounded-md border border-line bg-canvas/60 p-2 text-left hover:border-accent"
               >

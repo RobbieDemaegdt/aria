@@ -3,7 +3,7 @@
  * (`ARIA_FAKE_RUNTIME=ui-cards` and `ARIA_E2E_HOOKS=1`):
  * - Global hotkey (`__ariaE2E.openQuickPrompt()` and `Ctrl+Space`) opening the Spotlight-style Quick prompt bar
  *   (`quick-prompt`) from anywhere, completing and running `/focus on`, and sending a prompt to ARIA.
- * - Optional **Start at login** (`start-at-login`) in Customize › Notifications updating `__ariaE2E.startAtLogin`.
+ * - Optional **Start at login** (`start-at-login`) in Customize › General updating `__ariaE2E.startAtLogin`.
  * - Slash command autocomplete (`slash-list`) and deterministic execution of `/status`, `/tasks`, `/budget`, and
  *   `/pause-all` in the chat.
  * - **"Rerun with…"** (`session-rerun`) in the session view: rerunning a finished task's brief in a fresh worktree
@@ -68,16 +68,16 @@ test("Quick prompt bar (Ctrl+Space), Start at login, slash commands and Rerun wi
   test.setTimeout(5 * 60_000);
   const page = await launch();
 
-  // 1. Navigate to Customize › Notifications and toggle Start at login & Start minimized
+  // 1. Navigate to Customize › General and toggle Start at login & Start minimized
   await page.getByTestId("nav-customize").click();
-  await page.getByTestId("customize-notifications").click();
+  await page.getByTestId("customize-general").click();
   const startAtLoginCheckbox = page.getByTestId("start-at-login");
   const startMinimizedCheckbox = page.getByTestId("start-minimized");
   await expect(startAtLoginCheckbox).not.toBeChecked();
   await expect(startMinimizedCheckbox).toBeChecked();
   await expect(startMinimizedCheckbox).toBeDisabled();
   await startAtLoginCheckbox.check();
-  await expect(page.getByTestId("notifications-saved")).toContainText("ARIA will start when you sign in to Windows.");
+  await expect(page.getByTestId("general-saved")).toContainText("ARIA will start when you sign in to Windows.");
   await expect(startMinimizedCheckbox).toBeEnabled();
   const hookStartup1 = await app!.evaluate(() => {
     const hooks = (globalThis as { __ariaE2E?: { startAtLogin?: boolean; startMinimized?: boolean; loginItemArgs?: string[] } }).__ariaE2E;
@@ -90,7 +90,7 @@ test("Quick prompt bar (Ctrl+Space), Start at login, slash commands and Rerun wi
   });
 
   await startMinimizedCheckbox.uncheck();
-  await expect(page.getByTestId("notifications-saved")).toContainText("ARIA will open its main window on sign-in.");
+  await expect(page.getByTestId("general-saved")).toContainText("ARIA will open its main window on sign-in.");
   const hookStartup2 = await app!.evaluate(() => {
     const hooks = (globalThis as { __ariaE2E?: { startAtLogin?: boolean; startMinimized?: boolean; loginItemArgs?: string[] } }).__ariaE2E;
     return { startAtLogin: hooks?.startAtLogin, startMinimized: hooks?.startMinimized, loginItemArgs: hooks?.loginItemArgs };

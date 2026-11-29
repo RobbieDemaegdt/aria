@@ -215,6 +215,7 @@ test.describe("the README's pictures", () => {
 
     // The Time view with a timesheet draft: the Timekeeper's model, the draft for a day, its gap filled by a message.
     await page.getByTestId("nav-customize").click();
+    await page.getByTestId("customize-models").click();
     const slot = page.getByTestId("timekeeper-model");
     await expect(slot).toBeVisible();
     await slot.getByTestId("timekeeper-model-select").selectOption("fake-strong");

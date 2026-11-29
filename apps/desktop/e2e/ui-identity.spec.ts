@@ -120,7 +120,7 @@ test("the window says the product's name and never the old one, in every view", 
   await check("New session");
   await page.keyboard.press("Escape");
   await page.getByTestId("nav-customize").click();
-  for (const customizePage of ["models", "permissions", "prompts", "notifications", "memory", "integrations", "data"]) {
+  for (const customizePage of ["general", "models", "permissions", "notifications", "integrations", "plugins", "prompts", "memory", "data"]) {
     await page.getByTestId(`customize-${customizePage}`).click();
     const text = await check(`Customize › ${customizePage}`);
     if (customizePage === "prompts") expect(text).toContain(`${productName} (system prompt)`);

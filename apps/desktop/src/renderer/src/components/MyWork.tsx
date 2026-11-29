@@ -308,7 +308,7 @@ export function MyWork() {
 
         <section data-testid="my-work-inbox">
           <h3 className="mb-1 font-semibold text-muted">Inbox</h3>
-          {!inbox && <div className="px-2 text-muted/80">Your GitHub inbox isn't watched (Customize › Notifications).</div>}
+          {!inbox && <div className="px-2 text-muted/80">Your GitHub inbox isn't watched (Customize › Integrations › GitHub).</div>}
           {inbox && inboxItems.length === 0 && <div className="px-2 text-muted/80">Nothing unread on your projects.</div>}
           <ul>
             {inboxItems.map((item) => (
@@ -471,7 +471,7 @@ export function MyWork() {
           </div>
           {(!outlook || (outlook.status === "off" && outlookMessages.length === 0)) && (
             <div className="px-2 text-muted/80" data-testid="my-work-outlook-status-msg">
-              Work IQ Mail isn't connected or Outlook watching is off (Customize › Integrations / Notifications).
+              Work IQ Mail isn't connected or Outlook watching is off (Customize › Integrations, or Notifications › Outlook email alerts).
             </div>
           )}
           {outlook?.status === "needs_auth" && (

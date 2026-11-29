@@ -1,49 +1,231 @@
 import type { CustomizePage } from "@aria/protocol";
+import { Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { CUSTOMIZE_PAGES, FIRST_CUSTOMIZE_PAGE, pageInfo, searchSettings, settingDomId, type SettingMatch } from "../settingsIndex";
 import { SidebarToggle } from "../sidebar";
 import { useAria } from "../store";
 import { CustomizeData } from "./CustomizeData";
+import { CustomizeGeneral } from "./CustomizeGeneral";
 import { CustomizeIntegrations } from "./CustomizeIntegrations";
 import { CustomizeMemory } from "./CustomizeMemory";
 import { CustomizeModels } from "./CustomizeModels";
 import { CustomizeNotifications } from "./CustomizeNotifications";
 import { CustomizePermissions } from "./CustomizePermissions";
+import { CustomizePlugins } from "./CustomizePlugins";
 import { CustomizePrompts } from "./CustomizePrompts";
+import { HighlightedSection } from "./Settings";
 
-const PAGES: Array<{ page: CustomizePage; label: string }> = [
-  { page: "models", label: "Models" },
-  { page: "permissions", label: "Permissions" },
-  { page: "prompts", label: "Prompts" },
-  { page: "notifications", label: "Notifications" },
-  { page: "memory", label: "Memory" },
-  { page: "integrations", label: "Integrations" },
-  { page: "data", label: "Data" },
-];
+const PAGE_VIEWS: Record<CustomizePage, ComponentType> = {
+  general: CustomizeGeneral,
+  models: CustomizeModels,
+  permissions: CustomizePermissions,
+  notifications: CustomizeNotifications,
+  integrations: CustomizeIntegrations,
+  plugins: CustomizePlugins,
+  prompts: CustomizePrompts,
+  memory: CustomizeMemory,
+  data: CustomizeData,
+};
 
-/** Customize (PLAN.md §4.5, §4.8, §4.12, §5.3): models and profiles, what tasks may do on their own, the prompts, notifications, memory, integrations, and the database (D1). */
-export function Customize() {
-  const page = useAria((s) => s.ui.customizePage ?? "models");
-  const setPage = useAria((s) => s.setCustomizePage);
+/** How long a section stays highlighted after Customize scrolled to it. */
+const HIGHLIGHT_MS = 1_600;
+/** How long Customize waits for a section to appear (a page that reads its state first, like Data). */
+const FIND_SECTION_MS = 1_500;
+
+/**
+ * Scrolls to the section the store asks for (a menu click, a search result or a link) once its page shows it, and
+ * highlights it for a moment.
+ */
+function useScrollToSection(): string | null {
+  const focus = useAria((s) => s.customizeFocus);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focus) return undefined;
+    const started = performance.now();
+    let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const find = () => {
+      const el = document.getElementById(settingDomId(focus.section));
+      if (el) {
+        el.scrollIntoView({ block: "start", behavior: "smooth" });
+        setHighlighted(focus.section);
+        timer = setTimeout(() => setHighlighted(null), HIGHLIGHT_MS);
+        return;
+      }
+      if (performance.now() - started < FIND_SECTION_MS) frame = requestAnimationFrame(find);
+    };
+    frame = requestAnimationFrame(find);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer) clearTimeout(timer);
+    };
+  }, [focus]);
+  return highlighted;
+}
+
+/** The settings search at the top of the side menu (D81): every word must match, Enter opens the first result. */
+function SettingsSearch({ query, setQuery, results }: { query: string; setQuery: (q: string) => void; results: SettingMatch[] }) {
+  const openSetting = useAria((s) => s.openSetting);
+  const input = useRef<HTMLInputElement>(null);
+  const [selected, setSelected] = useState(0);
+  // Ctrl+F while Customize is open goes to the search, not the page's find bar (there isn't one).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        input.current?.focus();
+        input.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const open = (match: SettingMatch | undefined) => {
+    if (!match) return;
+    openSetting(match.entry.target);
+  };
   return (
-    <div className="flex h-full flex-col">
-      {/* The tabs wrap onto a second line when the window is narrow, instead of running off its edge. */}
-      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-2">
-        <SidebarToggle />
-        <h1 className="font-semibold">Customize</h1>
-        <nav className="flex flex-wrap gap-1" aria-label="Customize pages">
-          {PAGES.map((p) => (
+    <div className="space-y-1.5">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" aria-hidden />
+        <input
+          ref={input}
+          data-testid="settings-search"
+          type="search"
+          aria-label="Search settings"
+          placeholder="Search settings (Ctrl+F)"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setSelected(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setSelected((i) => Math.min(i + 1, Math.max(results.length - 1, 0)));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setSelected((i) => Math.max(i - 1, 0));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              open(results[selected] ?? results[0]);
+            } else if (e.key === "Escape" && query) {
+              // Only the search: Escape with nothing typed is the app's own (it closes what's open).
+              e.preventDefault();
+              e.stopPropagation();
+              setQuery("");
+            }
+          }}
+          className="w-full rounded-md border border-line bg-canvas py-1 pl-7 pr-7 text-sm outline-none focus:border-accent [&::-webkit-search-cancel-button]:hidden"
+        />
+        {query && (
+          <button type="button" aria-label="Clear the search" data-testid="settings-search-clear" onClick={() => setQuery("")} className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted hover:text-fg">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      {query.trim() && (
+        <div className="space-y-0.5" role="listbox" aria-label="Settings found" data-testid="settings-results">
+          {results.length === 0 && <div className="px-2 py-1 text-xs text-muted" data-testid="settings-no-result">No setting matches “{query.trim()}”.</div>}
+          {results.map((match, i) => (
             <button
-              key={p.page}
-              data-testid={`customize-${p.page}`}
-              aria-current={page === p.page ? "page" : undefined}
-              onClick={() => setPage(p.page)}
-              className={`rounded-md px-2.5 py-1 text-sm ${page === p.page ? "bg-raised text-fg" : "text-muted hover:text-fg"}`}
+              key={`${match.entry.title}|${match.where}`}
+              type="button"
+              role="option"
+              aria-selected={i === selected}
+              data-testid="settings-result"
+              onMouseEnter={() => setSelected(i)}
+              onClick={() => open(match)}
+              className={`block w-full rounded-md px-2 py-1.5 text-left ${i === selected ? "bg-raised" : "hover:bg-raised/60"}`}
             >
-              {p.label}
+              <span className="block text-sm text-fg">{match.entry.title}</span>
+              <span className="block text-[11px] text-muted">{match.where}</span>
             </button>
           ))}
-        </nav>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Customize (PLAN.md §4.5, §4.8, §4.12, §5.3, D81): a side menu of pages, with the sections of the page you're on under
+ * it, and a search across every setting. When the window is narrow, the menu goes above the page.
+ */
+export function Customize() {
+  const page = useAria((s) => s.ui.customizePage ?? FIRST_CUSTOMIZE_PAGE);
+  const setPage = useAria((s) => s.setCustomizePage);
+  const openSetting = useAria((s) => s.openSetting);
+  const [query, setQuery] = useState("");
+  const results = useMemo(() => searchSettings(query), [query]);
+  const highlighted = useScrollToSection();
+  const info = pageInfo(page);
+  const Page = PAGE_VIEWS[info.page];
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
+        <SidebarToggle />
+        <h1 className="font-semibold">Customize</h1>
       </header>
-      <div className="min-h-0 flex-1">{page === "permissions" ? <CustomizePermissions /> : page === "prompts" ? <CustomizePrompts /> : page === "notifications" ? <CustomizeNotifications /> : page === "memory" ? <CustomizeMemory /> : page === "integrations" ? <CustomizeIntegrations /> : page === "data" ? <CustomizeData /> : <CustomizeModels />}</div>
+      <div className="@container/customize flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col @4xl/customize:flex-row">
+          <nav
+            aria-label="Customize pages"
+            className="shrink-0 space-y-3 overflow-y-auto border-b border-line p-3 max-h-[45%] @4xl/customize:max-h-none @4xl/customize:w-60 @4xl/customize:border-b-0 @4xl/customize:border-r"
+          >
+            <SettingsSearch query={query} setQuery={setQuery} results={results} />
+            {!query.trim() && (
+              <ul className="flex flex-wrap gap-1 @4xl/customize:block @4xl/customize:space-y-0.5">
+                {CUSTOMIZE_PAGES.map((p) => {
+                  const current = p.page === info.page;
+                  return (
+                    <li key={p.page}>
+                      <button
+                        type="button"
+                        data-testid={`customize-${p.page}`}
+                        aria-current={current ? "page" : undefined}
+                        onClick={() => setPage(p.page)}
+                        className={`w-full rounded-md px-2.5 py-1 text-left text-sm ${current ? "bg-raised font-medium text-fg" : "text-muted hover:text-fg"}`}
+                      >
+                        {p.label}
+                      </button>
+                      {current && p.sections.length > 1 && (
+                        <ul className="mb-1 mt-0.5 hidden space-y-px border-l border-line pl-2 @4xl/customize:ml-3 @4xl/customize:block" aria-label={`${p.label} sections`}>
+                          {p.sections.map((s) => (
+                            <li key={s.id}>
+                              <button
+                                type="button"
+                                data-testid={`customize-section-${s.id}`}
+                                onClick={() => openSetting({ view: "customize", page: p.page, section: s.id })}
+                                className="block w-full truncate rounded px-2 py-0.5 text-left text-xs text-muted hover:text-fg"
+                              >
+                                {s.title}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </nav>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="shrink-0 border-b border-line px-6 py-2.5">
+              <h2 className="text-sm font-semibold" data-testid="customize-page-title">
+                {info.label}
+              </h2>
+              <p className="text-xs text-muted">{info.description}</p>
+            </div>
+            <div className="min-h-0 flex-1">
+              <HighlightedSection.Provider value={highlighted}>
+                <Page />
+              </HighlightedSection.Provider>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

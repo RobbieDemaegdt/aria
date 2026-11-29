@@ -5,7 +5,7 @@
  * nothing can reach a real host (a canary checks it). Covers: the inbox on from the start, ARIA watching a run (a
  * card and a toast when it finishes, also a red one with its job), a PR (its checks, a review, a renamed repository's
  * redirect, the merge), Chromium's cache never answering a poll, a restart, Open on GitHub recorded (never opened),
- * Customize › Notifications' GitHub section, and the away card's GitHub group.
+ * Customize › Integrations' GitHub section, and the away card's GitHub group.
  * Run after `npm run build`:  npx playwright test ui-github   (from apps/desktop)
  */
 import { execFileSync } from "node:child_process";
@@ -146,10 +146,10 @@ test("GitHub's watchers: a run, a red run, a PR, a restart, the inbox", async ()
   expect(direct).toBe("status 401");
   mock.requests.splice(0);
 
-  // D37: the inbox is on from the first start, with one notice; Customize › Notifications shows who ARIA reads GitHub as.
+  // D37: the inbox is on from the first start, with one notice; Customize › Integrations shows who ARIA reads GitHub as.
   await expect(page.locator('[data-testid="notice"][data-cause="github_inbox"]')).toHaveCount(1);
   await page.getByTestId("nav-customize").click();
-  await page.getByTestId("customize-notifications").click();
+  await page.getByTestId("customize-integrations").click();
   await expect(page.getByTestId("github-access")).toHaveAttribute("data-status", "ok");
   await expect(page.getByTestId("github-access")).toContainText("@sam-test");
   await expect(page.getByTestId("github-inbox")).toBeChecked();

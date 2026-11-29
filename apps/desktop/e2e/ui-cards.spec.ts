@@ -191,6 +191,7 @@ test("task cards: question, budget, failure, restart, discard; session view; pro
 
   // Worker profiles in Customize: add one, make it the default, pick the policy, delete it.
   await page.getByTestId("nav-customize").click();
+  await page.getByTestId("customize-models").click();
   const profiles = page.getByTestId("worker-profiles");
   // Default, Quick, Deep and (item 4, D47: new installs) CI fix, which "Fix it uses" names.
   await expect(profiles.getByTestId("profile")).toHaveCount(4);
