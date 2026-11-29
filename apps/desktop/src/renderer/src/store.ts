@@ -79,6 +79,7 @@ import type {
 import type { z } from "zod";
 import { create } from "zustand";
 import { speakAnnouncement } from "./voice";
+import type { SettingTarget } from "./settingsIndex";
 import { watchTarget } from "./rows";
 import { isActive } from "./components/tasks";
 
@@ -298,6 +299,8 @@ interface AriaStore {
   yours: Record<string, YourWords[]>;
   /** Last error from an action (send, save, add project, a task button), shown near where it happened. */
   actionError: string | null;
+  /** The Customize section to scroll to and highlight (D81): a menu click, a search result or a link. `at` makes a second click on the same one count. */
+  customizeFocus: { section: string; at: number } | null;
   /** Text to put in the composer (e.g. "@Moonrise "), consumed by the composer. */
   prefill: string | null;
   /** The task open in the session view, next to the chat. */
@@ -340,6 +343,8 @@ interface AriaStore {
   send(text: string): Promise<boolean>;
   setView(view: UiState["view"]): void;
   setCustomizePage(page: CustomizePage, editingProfileId?: string | null): void;
+  /** Opens a Customize page at one of its sections (D81), or the view a setting is in. */
+  openSetting(target: SettingTarget): void;
   setSidebarCollapsed(collapsed: boolean): void;
   saveConductorModel(model: string, reasoningEffort?: string): Promise<boolean>;
   reconnect(): Promise<boolean>;
@@ -818,6 +823,7 @@ export const useAria = create<AriaStore>((set, get) => {
     offers: {},
     yours: {},
     actionError: null,
+    customizeFocus: null,
     prefill: null,
     openTaskId: null,
     inspecting: false,
@@ -1086,6 +1092,15 @@ export const useAria = create<AriaStore>((set, get) => {
         customizePage: page,
         ...(editingProfileId !== undefined ? { editingProfileId } : {}),
       });
+    },
+
+    openSetting(target) {
+      if (target.view !== "customize") {
+        get().setView(target.view);
+        return;
+      }
+      get().setCustomizePage(target.page);
+      set({ customizeFocus: target.section ? { section: target.section, at: Date.now() } : null });
     },
 
     setSidebarCollapsed(collapsed) {

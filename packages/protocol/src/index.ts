@@ -215,7 +215,7 @@ export interface ReleaseFeatureItem {
   title: string;
   description: string;
   action?:
-    | { kind: "view"; view: UiState["view"]; customizePage?: CustomizePage; label: string }
+    | { kind: "view"; view: UiState["view"]; customizePage?: CustomizePage; customizeSection?: string; label: string }
     | { kind: "prefill"; text: string; label: string }
     | { kind: "tour"; label: string };
 }
@@ -224,6 +224,8 @@ export interface ReleaseSettingHighlight {
   title: string;
   description: string;
   customizePage: CustomizePage;
+  /** The section on that page to scroll to (its id in the renderer's settings index, D81). */
+  customizeSection?: string;
 }
 
 export interface ReleaseNoteEntry {
@@ -916,7 +918,8 @@ export interface UiState {
   selectedTimeDate?: string;
 }
 
-export type CustomizePage = "models" | "permissions" | "prompts" | "notifications" | "memory" | "integrations" | "data";
+/** Customize's pages (D81): the side menu's order is `CUSTOMIZE_PAGES` in the renderer's settings index. */
+export type CustomizePage = "general" | "models" | "permissions" | "notifications" | "integrations" | "plugins" | "prompts" | "memory" | "data";
 
 export interface TodayTimeSummary {
   date: string;
@@ -2252,7 +2255,7 @@ export const CloneProjectInput = z.object({
 export const UiPatchInput = z.object({
   sidebarCollapsed: z.boolean().optional(),
   view: z.enum(["chat", "customize", "time", "search", "automations"]).optional(),
-  customizePage: z.enum(["models", "permissions", "prompts", "notifications", "memory", "integrations", "data"]).optional(),
+  customizePage: z.enum(["general", "models", "permissions", "notifications", "integrations", "plugins", "prompts", "memory", "data"]).optional(),
   editingProfileId: z.string().min(1).max(100).nullable().optional(),
   selectedTimeDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });

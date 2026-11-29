@@ -74,7 +74,7 @@ export function AlwaysAllow({ taskId, offerId, offer: given }: { taskId: string;
   const loadOffers = useAria((s) => s.loadOffers);
   const acceptOffer = useAria((s) => s.acceptOffer);
   const usesDefaults = useAria((s) => s.policy.usesDefaults === true);
-  const setCustomizePage = useAria((s) => s.setCustomizePage);
+  const openSetting = useAria((s) => s.openSetting);
   const [open, setOpen] = useState(false);
   const [rules, setRules] = useState<Array<{ match: string; exact: boolean }> | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -98,7 +98,7 @@ export function AlwaysAllow({ taskId, offerId, offer: given }: { taskId: string;
     return (
       <div className="mt-1.5 flex items-center gap-1.5 text-xs text-ok" data-testid="always-allow-saved">
         <ShieldCheck className="h-3.5 w-3.5" /> Saved to your rules: it runs on its own {offer ? scopeWords(offer.scope) : ""} from the next request on.
-        <button ref={savedLink} className="text-accent hover:underline" onClick={() => setCustomizePage("permissions")}>
+        <button ref={savedLink} className="text-accent hover:underline" onClick={() => openSetting({ view: "customize", page: "permissions", section: "commands" })}>
           Customize › Permissions
         </button>
       </div>
@@ -203,7 +203,7 @@ export function SaveMemory({ text, from, taskId, children }: { text: string; fro
   const task = useAria((s) => s.tasks.find((t) => t.id === taskId));
   const usesTemplate = useAria((s) => s.memory.templateUsesMemory);
   const saveMemory = useAria((s) => s.saveMemory);
-  const setCustomizePage = useAria((s) => s.setCustomizePage);
+  const openSetting = useAria((s) => s.openSetting);
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState(() => memoryPrefill(text));
   const [scope, setScope] = useState<"project" | "global">(task ? "project" : "global");
@@ -217,7 +217,7 @@ export function SaveMemory({ text, from, taskId, children }: { text: string; fro
     return (
       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ok" data-testid="memory-saved">
         {saved}
-        <button ref={savedLink} className="text-accent hover:underline" onClick={() => setCustomizePage("memory")}>
+        <button ref={savedLink} className="text-accent hover:underline" onClick={() => openSetting({ view: "customize", page: "memory", section: "notes" })}>
           Customize › Memory
         </button>
       </div>

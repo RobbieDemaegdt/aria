@@ -31,7 +31,7 @@ Time view keeps times and comments only. The tasks part is the one every config 
    (`%APPDATA%\ARIA\trackers`). The `id` key inside the file must be the same as the name: `acme.json` holds `"id": "acme"`. The id is 2
    to 32 lower-case letters, digits or `-`, starting with a letter, and not `none` or `default`. It stays on the tracker's data
    (task and time-log IDs are stored as `<id>:<task>:<date>`), so choose it once.
-2. **Customize › Integrations.** The page starts with a **Task tracker** panel: **Import config…** checks a file and copies it into the
+2. **Customize › Integrations.** The page has a **Task tracker** panel, after GitHub: **Import config…** checks a file and copies it into the
    trackers folder as `<id>.json` (it asks before replacing one), and **Open folder** opens the folder, where you can also put a file by hand.
    The panel lists every file it finds, with its label and a short hash, and for one that can't be used, why. Then, on the card of the
    tracker's MCP server, click **Use as task tracker**, pick the config, see which of its tools that server has, and click Use.

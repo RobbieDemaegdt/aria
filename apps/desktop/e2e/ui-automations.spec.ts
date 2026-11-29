@@ -85,6 +85,7 @@ test("Automations view, reminders, routines, utility model and morning brief", a
 
   // 1. Customize › Models: enable the Utility model slot
   await page.getByTestId("nav-customize").click();
+  await page.getByTestId("customize-models").click();
   const utilSection = page.getByTestId("utility-model");
   await expect(utilSection).toBeVisible();
   await utilSection.getByTestId("utility-enabled").check();

@@ -1,0 +1,133 @@
+/** D81: Customize's pages, their sections and the settings search, held to the pages as they render. */
+import { UiPatchInput, type AriaApi, type CustomizePage, type DataState } from "@aria/protocol";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+// The pages read the store through its hook; rendered on the server, the hook just reads the state as it is.
+vi.mock("zustand", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("zustand")>();
+  return {
+    ...actual,
+    create: (createState: any) => {
+      const store = actual.createStore(createState);
+      const useBoundStore = (selector: (s: any) => any = (s: any) => s) => selector(store.getState());
+      Object.assign(useBoundStore, store);
+      return useBoundStore;
+    },
+  };
+});
+
+import { DataPanel } from "../src/renderer/src/components/CustomizeData";
+import { CustomizeGeneral } from "../src/renderer/src/components/CustomizeGeneral";
+import { CustomizeIntegrations } from "../src/renderer/src/components/CustomizeIntegrations";
+import { CustomizeMemory } from "../src/renderer/src/components/CustomizeMemory";
+import { CustomizeModels } from "../src/renderer/src/components/CustomizeModels";
+import { CustomizeNotifications } from "../src/renderer/src/components/CustomizeNotifications";
+import { CustomizePermissions } from "../src/renderer/src/components/CustomizePermissions";
+import { CustomizePlugins } from "../src/renderer/src/components/CustomizePlugins";
+import { CUSTOMIZE_PAGES, normalizeSearch, searchSettings, SETTINGS, settingDomId, whereText } from "../src/renderer/src/settingsIndex";
+import { useAria } from "../src/renderer/src/store";
+
+(globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
+
+const data: DataState = { retention: { enabled: true, keepDays: 30 }, fileBytes: 1024, freeBytes: 0, cleaning: false, compactPending: false };
+const DataPage = () => <DataPanel state={data} saving={false} cleaning={false} onRetention={() => Promise.resolve(true)} onCleanUp={() => undefined} />;
+
+/** Every page with sections, as it renders (Prompts has none: it's one editor). */
+const PAGES: Partial<Record<CustomizePage, ComponentType>> = {
+  general: CustomizeGeneral,
+  models: CustomizeModels,
+  permissions: CustomizePermissions,
+  notifications: CustomizeNotifications,
+  integrations: CustomizeIntegrations,
+  plugins: CustomizePlugins,
+  memory: CustomizeMemory,
+  data: DataPage,
+};
+
+const top = (query: string) => searchSettings(query)[0];
+
+describe("Customize's pages (D81)", () => {
+  it("has each page once, in the protocol's list, and each section id once", () => {
+    const pages = CUSTOMIZE_PAGES.map((p) => p.page);
+    expect(new Set(pages).size).toBe(pages.length);
+    expect([...pages].sort()).toEqual([...UiPatchInput.shape.customizePage.unwrap().options].sort());
+    const ids = CUSTOMIZE_PAGES.flatMap((p) => p.sections.map((s) => s.id));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("renders every section the menu lists, on its own page and no other", () => {
+    useAria.setState({ memory: { ...useAria.getState().memory, memories: [] } });
+    for (const info of CUSTOMIZE_PAGES) {
+      const Page = PAGES[info.page];
+      if (info.sections.length === 0) continue;
+      if (!Page) throw new Error(`No page to render for ${info.page}`);
+      const html = renderToStaticMarkup(<Page />);
+      const rendered = [...html.matchAll(/data-setting-section="([^"]+)"/g)].map((m) => m[1]);
+      expect(rendered, info.page).toEqual(info.sections.map((s) => s.id));
+      for (const s of info.sections) expect(html).toContain(`id="${settingDomId(s.id)}"`);
+    }
+  });
+
+  it("keeps the moved sections' test ids", () => {
+    const general = renderToStaticMarkup(<CustomizeGeneral />);
+    for (const id of ["desktop-section", "start-at-login", "start-minimized", "quick-prompt-hotkey", "voice-section", "updates-section", "update-check-now"]) expect(general).toContain(`data-testid="${id}"`);
+    expect(renderToStaticMarkup(<CustomizeIntegrations />)).toContain('data-testid="github-section"');
+    const plugins = renderToStaticMarkup(<CustomizePlugins />);
+    for (const id of ["integrations-marketplaces", "integrations-plugins", "integrations-agents", "integrations-skills"]) expect(plugins).toContain(`data-testid="${id}"`);
+    const notifications = renderToStaticMarkup(<CustomizeNotifications />);
+    for (const id of ["github-section", "voice-section", "desktop-section", "updates-section"]) expect(notifications).not.toContain(`data-testid="${id}"`);
+  });
+});
+
+describe("The settings search (D81)", () => {
+  it("points every setting at a page and section that exist, and finds every section", () => {
+    for (const entry of SETTINGS) {
+      if (entry.target.view !== "customize") continue;
+      const { page, section } = entry.target;
+      const info = CUSTOMIZE_PAGES.find((p) => p.page === page);
+      expect(info, entry.title).toBeDefined();
+      if (section) expect(info!.sections.map((s) => s.id), entry.title).toContain(section);
+    }
+    for (const info of CUSTOMIZE_PAGES) {
+      for (const s of info.sections) {
+        const found = SETTINGS.some((e) => e.target.view === "customize" && e.target.page === info.page && e.target.section === s.id);
+        expect(found, `${info.label} › ${s.title}`).toBe(true);
+      }
+    }
+  });
+
+  it("finds a setting by the words people use for it", () => {
+    expect(top("startup")?.entry.title).toBe("Start ARIA when I sign in to Windows");
+    expect(top("startup")?.where).toBe("General › Desktop & shortcuts");
+    expect(top("Start at login")?.entry.target).toEqual({ view: "customize", page: "general", section: "desktop" });
+    expect(top("github")?.where).toBe("Integrations › GitHub");
+    expect(top("budget")?.entry.target).toEqual({ view: "customize", page: "models", section: "daily-budget" });
+    expect(top("push-to-talk")?.entry.title).toBe("Push-to-talk");
+    expect(top("push to talk")?.entry.title).toBe("Push-to-talk");
+    expect(top("hotkey")?.entry.title).toBe("Global quick prompt hotkey");
+    expect(top("skills")?.where).toBe("Plugins & skills › Installed skills");
+    expect(top("routines")?.entry.target).toEqual({ view: "automations", label: "Automations" });
+  });
+
+  it("needs every word, puts the title's words first, and finds nothing for nothing", () => {
+    expect(searchSettings("")).toEqual([]);
+    expect(searchSettings("   ")).toEqual([]);
+    expect(searchSettings("qwxyz")).toEqual([]);
+    // Both words: "phone" alone finds Telegram too, "phone push" only the push.
+    expect(searchSettings("phone").map((m) => m.entry.title)).toContain("Telegram two-way relay");
+    expect(searchSettings("phone push").map((m) => m.entry.title)).toEqual(["Phone push notifications"]);
+    // A title that starts with the word comes before one that only has it in its keywords.
+    const focus = searchSettings("focus").map((m) => m.entry.title);
+    expect(focus[0]).toBe("Focus mode");
+    expect(searchSettings("a", 3)).toHaveLength(3);
+  });
+
+  it("reads case, accents and punctuation alike", () => {
+    expect(normalizeSearch("  Push-to-TALK! ")).toBe("push to talk");
+    expect(normalizeSearch("Café 80%")).toBe("cafe 80%");
+    expect(whereText({ view: "customize", page: "prompts" })).toBe("Prompts");
+    expect(whereText({ view: "time", label: "Time view" })).toBe("Time view");
+  });
+});

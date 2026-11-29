@@ -3,6 +3,7 @@ import { Pencil, Plus, Star, Trash } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
+import { SettingsSection } from "./Settings";
 
 const PRICE_WORDS: Record<string, string> = { low: "Low cost", medium: "Medium cost", high: "High cost", very_high: "Very high cost" };
 const CATEGORY_ORDER = ["lightweight", "versatile", "powerful"];
@@ -15,7 +16,7 @@ export const authorLinesOk = (lines: readonly string[]): boolean => lines.length
 const priceWord = (m: ModelOption) => (m.priceCategory ? (PRICE_WORDS[m.priceCategory] ?? m.priceCategory) : "Price unknown");
 const effortLabel = (e: string) => (e === "none" ? "None (no reasoning)" : e === "xhigh" ? "Extra high" : e[0]!.toUpperCase() + e.slice(1));
 
-/** Customize › Models (PLAN.md §4.12): the ARIA (Conductor) slot and worker profiles. Billing is token-based (§4.11). */
+/** Customize › Models & budget (PLAN.md §4.12, D81): the ARIA (Conductor) slot, worker profiles, the daily budget, the Timekeeper and the utility model. Billing is token-based (§4.11). */
 export function CustomizeModels() {
   const models = useAria((s) => s.models);
   const conductor = useAria((s) => s.conductor);
@@ -59,7 +60,7 @@ export function CustomizeModels() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-2xl space-y-5 p-6">
-        <section className="space-y-4 rounded-lg border border-line bg-panel p-4" data-testid="conductor-model">
+        <SettingsSection id="chat-model" testId="conductor-model" className="space-y-4">
           <div>
             <div className="font-medium">ARIA (the chat)</div>
             <div className="text-xs text-muted">
@@ -143,7 +144,7 @@ export function CustomizeModels() {
             {saved && <span className="text-xs text-ok" data-testid="saved">Saved. Applies from your next message.</span>}
             {actionError && <span className="text-xs text-bad">{actionError}</span>}
           </div>
-        </section>
+        </SettingsSection>
 
         <WorkerProfiles groups={groups} />
 
@@ -188,7 +189,7 @@ function DailyBudgetSlot() {
   const unchanged = parsedCap === currentCap && parsedWarn === currentWarn;
 
   return (
-    <section className="space-y-4 rounded-lg border border-line bg-panel p-4" data-testid="daily-budget">
+    <SettingsSection id="daily-budget" testId="daily-budget" className="space-y-4">
       <div>
         <div className="font-medium">Daily budget &amp; alerts</div>
         <div className="text-xs text-muted">
@@ -283,7 +284,7 @@ function DailyBudgetSlot() {
           </span>
         )}
       </div>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -317,7 +318,7 @@ function UtilitySlot({ groups }: { groups: Array<{ key: string; models: ModelOpt
     effort === (utility.reasoningEffort ?? "");
 
   return (
-    <section className="space-y-4 rounded-lg border border-line bg-panel p-4" data-testid="utility-model">
+    <SettingsSection id="utility-model" testId="utility-model" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="font-medium">Utility model (optional summaries)</div>
@@ -420,7 +421,7 @@ function UtilitySlot({ groups }: { groups: Array<{ key: string; models: ModelOpt
           </span>
         )}
       </div>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -474,7 +475,7 @@ function TimekeeperSlot({ groups }: { groups: Array<{ key: string; models: Model
     timesheetTime === (timekeeper.timesheetTime ?? "16:30");
 
   return (
-    <section className="space-y-4 rounded-lg border border-line bg-panel p-4" data-testid="timekeeper-model">
+    <SettingsSection id="timekeeper-model" testId="timekeeper-model" className="space-y-4">
       <div>
         <div className="font-medium">Timekeeper (daily timesheet)</div>
         <div className="text-xs text-muted">
@@ -669,7 +670,7 @@ function TimekeeperSlot({ groups }: { groups: Array<{ key: string; models: Model
           </span>
         )}
       </div>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -866,7 +867,7 @@ function WorkerProfiles({ groups }: { groups: Array<{ key: string; models: Model
     { value: "ask", label: "Ask me", hint: "ARIA proposes the task and a profile on a card, and the task starts when you press Start there." },
   ];
   return (
-    <section className="space-y-4 rounded-lg border border-line bg-panel p-4" data-testid="worker-profiles">
+    <SettingsSection id="worker-profiles" testId="worker-profiles" className="space-y-4">
       <div>
         <div className="font-medium">Background tasks (worker profiles)</div>
         <div className="text-xs text-muted">Each task runs with one of these: a model, an effort, a mode and a budget you chose.</div>
@@ -932,6 +933,6 @@ function WorkerProfiles({ groups }: { groups: Array<{ key: string; models: Model
           </button>
         )}
       </div>
-    </section>
+    </SettingsSection>
   );
 }

@@ -72,6 +72,7 @@ test("Timekeeper model slot, Timesheet draft card, learning rule offer, and conv
 
   // 1. Configure the Timekeeper model in Customize › Models
   await page.getByTestId("nav-customize").click();
+  await page.getByTestId("customize-models").click();
   const tkSection = page.getByTestId("timekeeper-model");
   await expect(tkSection).toBeVisible();
   await tkSection.getByTestId("timekeeper-model-select").selectOption("fake-strong");

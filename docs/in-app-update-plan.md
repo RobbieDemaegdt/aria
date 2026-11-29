@@ -56,7 +56,7 @@ What was missing:
 - **The tray menu** has `Update to ARIA v0.2.0…` at the top while an update is available. It brings the window up
   with the bar's question (`Updating restarts ARIA.`), also after Later, because you asked. While the download runs,
   waits for the tasks, or restarts, the item says so. A development build's item is `Download ARIA v0.2.0…`.
-- **Customize › Notifications › Updates** has **Check now**, which says what GitHub's latest release is (`ARIA v0.2.0
+- **Customize › General › Updates** (under Notifications until [D81](customize-layout-plan.md)) has **Check now**, which says what GitHub's latest release is (`ARIA v0.2.0
   is available: the bar at the top of the window has it.`, `You have the latest version.`, or why it couldn't check),
   and **Check for ARIA updates automatically** (on by default). An update Check now finds isn't hidden by Later any
   more.

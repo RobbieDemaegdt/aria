@@ -2,7 +2,7 @@
  * Phase 6D E2E spec (PLAN.md §4.7, §5.5, §10 Phase 6D), against the scripted runtime
  * (`ARIA_FAKE_RUNTIME=ui-cards` and `ARIA_E2E_HOOKS=1`):
  * - Configuring **Spoken announcements** (`voice-spoken`), **Test voice** (`voice-test-tts`), and OS-keychain cloud
- *   API key storage (`voice-cloud-key`) in Customize › Notifications.
+ *   API key storage (`voice-cloud-key`) in Customize › General.
  * - Verifying ARIA speaks a short announcement when a background task finishes (`__ariaE2E.spoken` and
  *   `window.__ariaSpoken`).
  * - Using **Push-to-talk** in the chat composer (`composer-ptt`) and in the Quick prompt bar (`quick-prompt-ptt` /
@@ -67,14 +67,14 @@ test("Voice spoken announcements and Push-to-talk in chat and Quick prompt bar",
   test.setTimeout(5 * 60_000);
   const page = await launch();
 
-  // 1. Configure Voice in Customize › Notifications
+  // 1. Configure Voice in Customize › General
   await page.getByTestId("nav-customize").click();
-  await page.getByTestId("customize-notifications").click();
+  await page.getByTestId("customize-general").click();
   const voiceSection = page.getByTestId("voice-section");
   await expect(voiceSection).toBeVisible();
 
   await page.getByTestId("voice-spoken").selectOption("all");
-  await expect(page.getByTestId("notifications-saved")).toContainText("ARIA will speak milestones and blocking items.");
+  await expect(page.getByTestId("general-saved")).toContainText("ARIA will speak milestones and blocking items.");
 
   // Click Test voice -> records spoken utterance in window.__ariaSpoken
   await page.getByTestId("voice-test-tts").click();
@@ -89,10 +89,10 @@ test("Voice spoken announcements and Push-to-talk in chat and Quick prompt bar",
   await expect(page.getByTestId("voice-cloud-config")).toBeVisible();
   await page.getByTestId("voice-cloud-key").fill("sk-e2e-secret-key");
   await page.getByTestId("voice-cloud-key-save").click();
-  await expect(page.getByTestId("notifications-saved")).toContainText("Saved cloud voice API key in OS keychain.");
+  await expect(page.getByTestId("general-saved")).toContainText("Saved cloud voice API key in OS keychain.");
   await expect(page.getByTestId("voice-cloud-key-clear")).toBeVisible();
   await page.getByTestId("voice-cloud-key-clear").click();
-  await expect(page.getByTestId("notifications-saved")).toContainText("Cleared cloud voice API key.");
+  await expect(page.getByTestId("general-saved")).toContainText("Cleared cloud voice API key.");
   await page.getByTestId("voice-stt-provider").selectOption("whisper.cpp");
 
   // 2. Start a task and verify ARIA speaks a short announcement when it finishes

@@ -1,6 +1,7 @@
 import type { DataState, TranscriptRetention } from "@aria/protocol";
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
+import { SettingsSection } from "./Settings";
 
 const field = "w-20 rounded-md border border-line bg-canvas px-2 py-1 text-sm outline-none focus:border-accent";
 const button = "rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:border-accent hover:text-fg disabled:opacity-40";
@@ -49,7 +50,7 @@ export function DataPanel({ state, saving, cleaning, onRetention, onCleanUp }: D
   };
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-6">
-      <section className="space-y-2 rounded-lg border border-line bg-panel p-4" data-testid="data-size">
+      <SettingsSection id="database" testId="data-size" className="space-y-2">
         <div className="font-medium">Database</div>
         <div className="text-sm">
           <span data-testid="data-file-size">{sizeText(state.fileBytes)}</span>
@@ -67,9 +68,9 @@ export function DataPanel({ state, saving, cleaning, onRetention, onCleanUp }: D
               : `Compacted at the start on ${when(lastCompact.at)}: ${sizeText(lastCompact.beforeBytes)} to ${sizeText(lastCompact.afterBytes)}, in ${(lastCompact.ms / 1000).toFixed(1)} s.`}
           </div>
         )}
-      </section>
+      </SettingsSection>
 
-      <section className="space-y-3 rounded-lg border border-line bg-panel p-4" data-testid="data-retention">
+      <SettingsSection id="transcripts" testId="data-retention" className="space-y-3">
         <div>
           <div className="font-medium">Task transcripts</div>
           <p className="text-xs text-muted">
@@ -119,7 +120,7 @@ export function DataPanel({ state, saving, cleaning, onRetention, onCleanUp }: D
               : "No clean-up yet."}
           </span>
         </div>
-      </section>
+      </SettingsSection>
     </div>
   );
 }
