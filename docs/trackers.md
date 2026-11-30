@@ -33,9 +33,11 @@ Time view keeps times and comments only. The tasks part is the one every config 
    (task and time-log IDs are stored as `<id>:<task>:<date>`), so choose it once.
 2. **Customize › Integrations.** The page has a **Task tracker** panel, after GitHub: **Import config…** checks a file and copies it into the
    trackers folder as `<id>.json` (it asks before replacing one), and **Open folder** opens the folder, where you can also put a file by hand.
-   The panel lists every file it finds, with its label and a short hash, and for one that can't be used, why. Then, on the card of the
-   tracker's MCP server, click **Use as task tracker**, pick the config, see which of its tools that server has, and click Use.
-   **Stop using** takes the tracker away again.
+   The panel lists every file it finds, with its label and a short hash, and for one that can't be used, why. With no tracker in use, it
+   says what's next: a config that matches a server of yours, with **Use it**; or what the config looks for in a server's name when none
+   matches; and which server ARIA leaves out because it has the same address as another. Then, on the card of the tracker's MCP server
+   (or with **Use it**), click **Use as task tracker**, pick the config, see which of its tools that server has, click **Try it** to see
+   what ARIA reads with it (see [Checking a config](#checking-a-config)), and click Use. **Stop using** takes the tracker away again.
 3. **The chat.** `/tracker` lists the configs and the one in use. `/tracker <id>` switches to a config, `/tracker none` to no tracker, and
    `/tracker default` to the tracker of your task data (or none, if there is no data).
 4. **Loading.** A config loads whole or not at all: at most 256 KB, valid JSON, the schema, and the cross-checks below. ARIA reads the folder
@@ -44,6 +46,33 @@ Time view keeps times and comments only. The tasks part is the one every config 
 5. **Switching.** Another tracker's task and time-log data is kept, dormant, when you switch, unless you tell ARIA to clear it; it asks first.
 
 Without a Copilot subscription you can still see a tracker at work: see [Trying a config without a model](#trying-a-config-without-a-model).
+
+## Checking a config
+
+A config can load and still read nothing useful: a wrong path reads nothing and says nothing. **Try it** shows what ARIA makes of the
+server's answers. It is in the **Use as task tracker** dialog, for the config you picked before you use it, and in the Task tracker panel,
+for the tracker in use. It reads once, with no model, and only with the tools ARIA already reads with on its own (a tool set to Ask or
+Never, or left out by the server's tools filter, is named, not called):
+
+| Step | What it reads | What it shows |
+| --- | --- | --- |
+| My work | `tasks.myTasks` | How many items the answer has and how many became tasks, the first three, and how many are closed. |
+| Task details | `tasks.byId`, with the first task's ID | Whether the answer has the task asked for. |
+| Registered time | `timeLogs.byRange`, today, or the workday before when today has nothing | The time logs on that day. |
+| Project search | `projects.search`, with the first task's project name | The projects it found. |
+| Submit (not sent) | Nothing: `timeLogs.create` is filled in for a sample row, 09:00–09:30 on the first task | The arguments Submit would send. |
+| Connection test | `tools.testConnection` | That it answered. |
+
+For each item an answer has that ARIA left out, it says why and names the key to look at: no ID at `tasks.fields.id`, an ID that doesn't
+fit `ids.task` (with the value it found), no title at `tasks.fields.title`, a time log that isn't on the day, and so on. For each field the
+config names, it counts on how many items the field was found; a field found on none, such as `tasks.fields.customerId`, is a warning
+(except `tasks.fields.dueDate`, comments and a time log's comment, which are often empty). An answer it can't read at all shows its
+top-level keys and its first 2,000 characters. **The report as text** under it is the whole report, to pass on to whoever writes the
+config.
+
+After that, the panel says how the last read of your tasks went (every 10 minutes, the same read My work makes): how many tasks, how many
+items were left out, and the fields found on none. The doctor's **Task tracker** check says the same, as a warning when items were left out
+or a field was found on none.
 
 ## A complete example
 
@@ -523,4 +552,4 @@ The app has a scripted runtime for demos and UI work: it replaces the model and 
   `Acme Cloud` with the tools of the Acme example. In Customize › Integrations, **Import config…** the Acme file and click **Use as task tracker** on that server.
 
 The README has the exact commands. A config for your own tracker is tried against the real server: import it, click **Use as task tracker** on the server's card, which shows
-which of the config's tools that server has, and then **Test** on the card.
+which of the config's tools that server has, and then **Try it** in that dialog (see [Checking a config](#checking-a-config)).

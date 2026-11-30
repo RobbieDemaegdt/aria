@@ -129,7 +129,7 @@ export type DoctorCheckId =
   | "sandbox"
   | "github_cli"
   | "mcp_integrations"
-  /** Only with no task tracker: an `info` line saying it is optional. */
+  /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
   | "task_tracker";
 
 export interface DoctorCheck {
@@ -1111,6 +1111,8 @@ export interface MyWorkTrackerState {
   checkedAt?: number;
   message?: string;
   tasks: MyWorkTrackerTask[];
+  /** The last poll that got an answer: what was read of it (since ARIA started). */
+  read?: TrackerReadSummary;
 }
 
 export interface MyWorkOutlookMessage {
@@ -1805,11 +1807,19 @@ export {
   type TrackerImportResult,
   type TrackerInfo,
   type TrackerPurgeCounts,
+  type TrackerReadSummary,
   type TrackerSetup,
   type TrackerToolPart,
   type TrackerToolStatus,
+  type TrackerTryDropped,
+  type TrackerTryField,
+  type TrackerTryPart,
+  type TrackerTryReport,
+  type TrackerTryResult,
+  type TrackerTryState,
+  type TrackerTryStep,
 } from "./tracker.ts";
-import type { TrackerChangePreview, TrackerImportResult, TrackerInfo, TrackerSetup } from "./tracker.ts";
+import type { TrackerChangePreview, TrackerImportResult, TrackerInfo, TrackerReadSummary, TrackerSetup, TrackerTryResult } from "./tracker.ts";
 
 export interface TaskDiff {
   /** Unified diff of everything the task changed since its base, committed or not (LF line endings). */
@@ -2483,6 +2493,15 @@ export const SetActiveTrackerInput = z.object({
   purge: z.boolean().optional(),
 });
 
+/** Try it (D82): a config of the trackers folder (left out: the tracker in use) on one of your servers (left out: its best). */
+export const TryTrackerInput = z.object({
+  config: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{1,31}$/)
+    .optional(),
+  server: serverName.optional(),
+});
+
 export const TestMcpServerInput = z.object({
   server: serverName,
 });
@@ -3109,6 +3128,8 @@ export interface AriaApi {
   setActiveTracker(input: z.infer<typeof SetActiveTrackerInput>): Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   /** What choosing it would do: why it is refused, or which of its tools its servers have and what ARIA would call without asking. */
   previewTrackerChange(input: z.infer<typeof SetActiveTrackerInput>): Promise<TrackerChangePreview>;
+  /** Try it (D82): runs a config's reads once on a server, with no model and no write, and says what ARIA read. */
+  tryTracker(input: z.infer<typeof TryTrackerInput>): Promise<TrackerTryResult>;
   /** Picks a config file (main shows the dialog), checks it and copies it into the trackers folder, asking before it replaces one. */
   importTrackerConfig(): Promise<TrackerImportResult>;
   /** Opens the trackers folder in the file manager. */

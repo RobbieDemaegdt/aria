@@ -531,7 +531,15 @@ export function fakeRuntime(scenario: string): AgentRuntime {
     streamReplies(prompt);
   runtime.inventoryResult = scenario === "ui-tracker" ? uiTrackerInventory() : structuredClone(INVENTORY);
   runtime.mcpResults = {
-    ...(scenario === "ui-tracker" ? { "Acme-Cloud-list_my_issues": ACME_ISSUES, "Acme-Cloud-get_current_user": { name: "Sam Rivera" } } : {}),
+    // Try it (D82) reads each of them once: the issues by key, and no worklogs on the day.
+    ...(scenario === "ui-tracker"
+      ? {
+          "Acme-Cloud-list_my_issues": ACME_ISSUES,
+          "Acme-Cloud-get_issues": ACME_ISSUES,
+          "Acme-Cloud-list_worklogs": { worklogs: [] },
+          "Acme-Cloud-get_current_user": { name: "Sam Rivera" },
+        }
+      : {}),
     // The tracker's issues as `list_my_issues` answers them: what My work and the poll of the watcher show, and what the
     // "what's on my plate?" read gets
     [`${TRACKER_SERVER}-list_my_issues`]: {

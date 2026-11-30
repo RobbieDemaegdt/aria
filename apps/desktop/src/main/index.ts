@@ -56,6 +56,7 @@ import {
   SetProfilePolicyInput,
   SetSkillEnabledInput,
   SetActiveTrackerInput,
+  TryTrackerInput,
   SetAttentionInput,
   SetSandboxInput,
   SetTaskAgentInput,
@@ -987,6 +988,7 @@ function registerIpc(): void {
     const { purge: _purge, ...choice } = SetActiveTrackerInput.parse(arg);
     return engine.previewTrackerChange(choice);
   });
+  handle(CHANNELS.tryTracker, (_e, arg) => engine.tryTracker(TryTrackerInput.parse(arg ?? {})));
   handle(CHANNELS.importTrackerConfig, () => importTrackerConfigFile());
   handle(CHANNELS.openTrackerFolder, async () => {
     const dir = engine.trackersFolder();

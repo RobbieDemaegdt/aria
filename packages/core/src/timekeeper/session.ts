@@ -25,7 +25,7 @@ import { z } from "zod";
 import { digestText } from "../github/text.ts";
 import { DISGUISE_CHARS } from "../integrations/actions.ts";
 import type { McpConfigState, RuntimeMcpServerConfig } from "../integrations/config.ts";
-import { isSeen, viewTools, type Catalog, type StoredRule } from "../integrations/rules.ts";
+import { isSeen, type Catalog, type StoredRule } from "../integrations/rules.ts";
 import type { AgentRuntime, AriaTool, McpActionOutcome } from "../runtime/types.ts";
 import type { Store } from "../store/store.ts";
 import { within } from "../tasks/manager.ts";
@@ -54,7 +54,7 @@ import { serverWirePrefix } from "../integrations/scope.ts";
 import { isNoTracker, NO_TRACKER_SET_UP } from "../trackers/none.ts";
 import { ownedBy } from "../trackers/owner.ts";
 import { matchRoutes } from "../trackers/routes.ts";
-import { isAllowedByServerToolsFilter, orderToolChoice, rankTrackerServers } from "../trackers/servers.ts";
+import { isAllowedByServerToolsFilter, rankTrackerServers, readToolBlocked, readToolCandidates } from "../trackers/servers.ts";
 import type { ReadOutcome, ReaderInput, TaskTracker, TrackerTimekeeperReader } from "../trackers/types.ts";
 import { extractJsonPayloads, payloadItems } from "../util/mcp-payloads.ts";
 import type { ActivityCollector } from "./collectors.ts";
@@ -1744,19 +1744,7 @@ export class TimekeeperRunner {
   }
 
   private isReadToolExplicitlyBlocked(server: string, toolName: string): boolean {
-    const catalog = this.deps.catalog();
-    const rules = this.deps.toolRules();
-    const allViews = viewTools(catalog, rules).filter((v) => v.entry.server === server && v.seen);
-    const rule = rules.find(
-      (r) =>
-        r.server === server &&
-        r.scope === "aria" &&
-        (r.wireName === `${serverWirePrefix(server)}${toolName}` || r.wireName === toolName),
-    );
-    if (rule && rule.effect !== "auto") return true;
-    const v = allViews.find((x) => x.entry.tool === toolName);
-    if (v && v.rules.aria.effect !== "auto") return true;
-    return false;
+    return readToolBlocked(server, toolName, { catalog: this.deps.catalog(), toolRules: this.deps.toolRules() });
   }
 
   private resolveTasksByIdCandidates(server: string): Array<{ tool: string; wireName: string }> {
@@ -1764,32 +1752,13 @@ export class TimekeeperRunner {
     return byId ? this.resolveToolCandidates(server, byId.tools) : [];
   }
 
-  /**
-   * The tools of a tracker's tool choice that ARIA may call on `server`, in the order to try: the ones its `tools`
-   * filter allows (directly, or through the tracker's raw companions) that no rule blocks, whether or not the catalog
-   * lists them yet.
-   */
+  /** The tools of a tracker's tool choice that ARIA may call on `server`, in the order to try (`readToolCandidates`). */
   private resolveToolCandidates(server: string, tools: readonly string[]): Array<{ tool: string; wireName: string }> {
-    const tracker = this.tracker();
-    const catalog = this.deps.catalog();
-    const rules = this.deps.toolRules();
-    const cfgServer = this.deps.mcpConfig?.().servers.find((s) => s.name === server && s.enabled);
-    const allViews = viewTools(catalog, rules).filter((v) => v.entry.server === server && v.seen);
-    const autoViews = allViews.filter((v) => v.cls === "read" && v.rules.aria.effect === "auto");
-
-    const candidates: Array<{ tool: string; wireName: string }> = [];
-    const addCandidate = (toolName: string) => {
-      if (this.isReadToolExplicitlyBlocked(server, toolName)) return;
-      if (!isAllowedByServerToolsFilter(tracker, server, cfgServer?.tools, toolName)) return;
-      const view = autoViews.find((v) => v.entry.tool === toolName);
-      candidates.push({
-        tool: toolName,
-        wireName: view?.entry.wireName ?? `${serverWirePrefix(server)}${toolName}`,
-      });
-    };
-
-    for (const toolName of orderToolChoice(tools, cfgServer?.tools)) addCandidate(toolName);
-    return candidates;
+    return readToolCandidates(this.tracker(), server, tools, {
+      catalog: this.deps.catalog(),
+      toolRules: this.deps.toolRules(),
+      mcpConfig: this.deps.mcpConfig?.(),
+    }).candidates;
   }
 
   /**

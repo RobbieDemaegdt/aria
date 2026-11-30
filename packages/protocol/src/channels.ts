@@ -83,6 +83,7 @@ export const CHANNELS = {
   removeAgentDirectory: "aria:remove-agent-directory",
   setActiveTracker: "aria:set-active-tracker",
   previewTrackerChange: "aria:preview-tracker-change",
+  tryTracker: "aria:try-tracker",
   importTrackerConfig: "aria:import-tracker-config",
   openTrackerFolder: "aria:open-tracker-folder",
   unwatch: "aria:unwatch",

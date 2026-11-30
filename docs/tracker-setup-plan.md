@@ -1,7 +1,7 @@
 # Plan: A task tracker you can set up and check
 
-> Status: proposed · 2026-11-30. Nothing built yet. A decision (D82) goes in [the decisions log](../PLAN.md#03-decisions-log) once the
-> approach is chosen.
+> Status: phase 1 built · 2026-11-30 (the next step, Try it, the last read and the doctor's check; see
+> [What was built](#what-was-built)), as D82 in [the decisions log](../PLAN.md#03-decisions-log). Phases 2 and 3 are not built.
 
 ## Context
 
@@ -174,11 +174,30 @@ instructions. Import config… already says this. No change is planned beyond th
 2. **Draft a config.** `/tracker new`, Draft a config…, the session, the propose-and-try loop, the card. Medium. It uses Try it from phase 1.
 3. **Optional: import from a link.** See the open questions.
 
+## What was built
+
+Phase 1, as planned, with these differences:
+
+- **The reads are the watcher's and the Timekeeper's.** The inspector
+  ([config/inspect.ts](../packages/core/src/trackers/config/inspect.ts)) reads an answer with the same readers as `parse` (`readTrackerTask`
+  is shared), and says, per item left out, why and which key; Try it ([try.ts](../packages/core/src/trackers/try.ts)) takes its tools from
+  `readToolCandidates` ([servers.ts](../packages/core/src/trackers/servers.ts)), which the Timekeeper's direct reads now use too, and calls
+  them with the engine's `callTrackerRead`, the Timekeeper's. A tool your rules keep from Auto, or the server's tools filter leaves out, is
+  named in the step and not called.
+- **A config of the folder, not a draft.** In the dialog, Try it tries the config you picked, on that server, before Use; trying isn't using.
+  A draft that isn't in the folder comes with phase 2.
+- **The report as text, not a Copy button.** The window only grants the audio permission, so the report is in a read-only text box under the
+  report, to select and copy.
+- **The last read** is a summary (items, tasks, left out, the fields found on none) kept by the watcher since ARIA started, not stored.
+- **An empty list in an envelope that arrives as text** (`{"issues": []}`, as an MCP answer does) now reads as no tasks. Before, `parse`
+  read it as an answer it couldn't read, so a tracker with no open tasks for you showed as an error.
+
 ## Open questions
 
 - **Which model drafts?** The Timekeeper's model (it already reads tracker answers), the Conductor's, or a slot of its own in Customize › Models.
 - **Should Try it run on its own after Use**, once, with its report in the chat? It makes the first check automatic. It costs one round of reads.
-- **Registered time on a Monday morning:** is "today, then the previous workday" right, or should it be the last day that has entries?
+- **Registered time on a Monday morning:** is "today, then the previous workday" right (what phase 1 does), or should it be the last day that
+  has entries?
 - **Which reads may the drafter call with arguments?** The time-log read needs dates. The session would pick them, checked against the tool's
   input schema. The alternative is to call only reads that take no arguments, and then guess the time-log shape from the tool's description.
 - **Import from a link**, https only, with the same checks and the hash shown, so a team can publish one file? Not planned yet.

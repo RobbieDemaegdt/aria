@@ -8,6 +8,7 @@ import type {
   GitHubState,
   IntegrationsState,
   ModelOption,
+  MyWorkTrackerState,
   SandboxStatus,
 } from "@aria/protocol";
 import { findGh } from "../github/access.ts";
@@ -46,6 +47,8 @@ export interface DoctorDeps {
   sandbox: () => SandboxStatus;
   github: () => GitHubState;
   integrations: () => IntegrationsState;
+  /** The watcher's view of the tracker in use: how its last read of your tasks went (D82). */
+  trackerRead?: () => MyWorkTrackerState | undefined;
   logDir?: string;
 }
 
@@ -88,6 +91,62 @@ function classifyRuntimeError(detail: string | undefined): {
     remediation: "Run `copilot` in a terminal to verify it starts and is signed in, then click Reconnect.",
     action: "open_copilot_login",
   };
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The Task tracker check with a tracker in use (D82): whether its config is the one the setting names, and how the
+ * watcher's last read of your tasks went, so a config that reads nothing or leaves tasks out shows here too.
+ */
+export function trackerCheck(label: string, setupError: string | undefined, watcher: MyWorkTrackerState | undefined): DoctorCheck {
+  const check = { id: "task_tracker", title: `Task tracker (${label})`, category: "optional", action: "open_integrations" } as const;
+  const tryIt = "Open Customize › Integrations and click Try it under the task tracker to see what ARIA reads.";
+  if (setupError) {
+    return { ...check, status: "warning", summary: setupError, remediation: "Open Customize › Integrations to fix the config or pick another." };
+  }
+  if (!watcher) return { ...check, status: "info", summary: `${label} is in use; ARIA hasn't read your tasks yet.`, remediation: tryIt };
+  if (watcher.status === "needs_auth") {
+    return { ...check, status: "warning", summary: watcher.message ?? `${watcher.server ?? label} needs signing in.`, remediation: "Open Customize › Integrations and click Sign in next to the server." };
+  }
+  if (watcher.status === "off") {
+    return {
+      ...check,
+      status: "warning",
+      summary: `${label} is in use, but ARIA has no server of yours to read your tasks from, or its task list is set to Ask or Never.`,
+      remediation: "Open Customize › Integrations: check the tracker's servers and that its task list is on Auto.",
+    };
+  }
+  if (watcher.status === "error") {
+    return { ...check, status: "warning", summary: `ARIA's last read of your tasks failed: ${watcher.message ?? "no reason given"}`, remediation: tryIt };
+  }
+  const read = watcher.read;
+  if (!read) {
+    return {
+      ...check,
+      status: "info",
+      summary: watcher.status === "loading" ? `Reading your ${label} tasks now.` : `${label} is in use; ARIA hasn't read your tasks since it started.`,
+      remediation: tryIt,
+    };
+  }
+  const from = watcher.server ? ` from ${watcher.server}` : "";
+  if (read.dropped > 0) {
+    return {
+      ...check,
+      status: "warning",
+      summary: `The last read${from} got ${plural(read.tasks, "task")} and left ${read.dropped} of ${plural(read.items, "item")} out.`,
+      remediation: tryIt,
+    };
+  }
+  if (read.missing.length > 0) {
+    return {
+      ...check,
+      status: "warning",
+      summary: `The last read${from} got ${plural(read.tasks, "task")}, but found nothing at ${read.missing.join(", ")} on any of them.`,
+      remediation: tryIt,
+    };
+  }
+  return { ...check, status: "ok", summary: `The last read${from} got ${plural(read.tasks, "task")}.` };
 }
 
 /**
@@ -390,6 +449,8 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       remediation: "Pick one in Customize › Integrations to read your tasks and register time.",
       action: "open_integrations",
     });
+  } else {
+    checks.push(trackerCheck(deps.tracker().label, integrations.tracker?.error, deps.trackerRead?.()));
   }
 
   const hasError = checks.some((c) => c.status === "error");

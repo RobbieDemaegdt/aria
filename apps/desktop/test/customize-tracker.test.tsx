@@ -4,11 +4,29 @@
  * choice (the config, its tools on the server, what ARIA would call), and the pure choices behind the buttons.
  * Fictional trackers only: Acme Tracker and Orbit Desk.
  */
-import type { TrackerChangePreview, TrackerImportResult, TrackerSetup, TrackerToolStatus } from "@aria/protocol";
+import type { TrackerChangePreview, TrackerImportResult, TrackerSetup, TrackerToolStatus, TrackerTryReport } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ImportResult, TrackerChoice, TrackerPanel } from "../src/renderer/src/components/CustomizeTracker";
-import { activeText, configsFor, errorLines, missingRequired, NO_TRACKER_TEXT, partState, purgeText, startConfig, stopChoice, choiceFor } from "../src/renderer/src/trackerSetup";
+import { ImportResult, TrackerChoice, TrackerPanel, TryReport } from "../src/renderer/src/components/CustomizeTracker";
+import {
+  activeText,
+  choiceFor,
+  configsFor,
+  droppedLines,
+  duplicateNotes,
+  errorLines,
+  lastReadText,
+  missingFields,
+  missingRequired,
+  nextStep,
+  NO_TRACKER_TEXT,
+  partState,
+  purgeText,
+  reportText,
+  startConfig,
+  stepSummary,
+  stopChoice,
+} from "../src/renderer/src/trackerSetup";
 
 const SERVER = "Acme Cloud";
 const status = (part: TrackerToolStatus["part"], over: Partial<TrackerToolStatus> = {}): TrackerToolStatus => ({ server: SERVER, part, tools: [`${part}_tool`], required: false, ...over });
@@ -300,5 +318,133 @@ describe("the question about another tracker's data", () => {
     const html = render({ ...base, refusal: "Wait until the timesheet is done.", purge: purge() });
     expect(html).toContain("Wait until the timesheet is done.");
     expect(html).not.toContain("tracker-dialog-purge");
+  });
+});
+
+describe("the next step, the last read and Try it (D82)", () => {
+  const none = (configs: TrackerSetup["configs"]) => setup({ active: undefined, configs });
+  const acmeListing = { id: "acme", label: "Acme Tracker", file: "acme.json", hash: "3f2a9c1e", suggestedServers: [SERVER], serverMatch: ["acme"] };
+
+  it("offers Use it for a config that matches a server of yours, with no tracker in use", () => {
+    const step = nextStep(none([acmeListing]));
+    expect(step).toEqual({ kind: "use", config: "acme", server: SERVER, text: "Not in use yet. Acme Tracker (acme.json) matches Acme Cloud." });
+    const html = renderToStaticMarkup(
+      <TrackerPanel setup={none([acmeListing])} importing={false} result={undefined} onImport={() => undefined} onOpenFolder={() => undefined} onUse={() => undefined} />,
+    );
+    expect(html).toContain('data-testid="tracker-next" data-kind="use"');
+    expect(html).toContain('data-testid="tracker-next-use"');
+    // With a tracker in use there is no next step.
+    expect(nextStep(setup())).toBeUndefined();
+  });
+
+  it("says what a config looks for when no server matches, and why a server with another's address is left out", () => {
+    const lonely = { ...acmeListing, suggestedServers: [], serverMatch: ["acme", "acme-cloud"], duplicateServers: [{ server: "Acme API", keeps: "Acme Cloud" }] };
+    expect(nextStep(none([lonely]))?.text).toBe(
+      'Not in use yet. No server of your setup matches Acme Tracker: its config looks for "acme" or "acme-cloud" in a server\'s name. Use as task tracker on a server below picks one by hand.',
+    );
+    expect(nextStep(none([{ ...lonely, serverMatch: [] }]))?.text).toContain("its config names nothing to look for in a server's name (servers.match)");
+    expect(duplicateNotes(none([lonely]))).toEqual(["Acme API has the same address as Acme Cloud, so ARIA leaves it out and uses Acme Cloud."]);
+    expect(nextStep(none([]))).toBeUndefined();
+  });
+
+  it("shows the last read under the tracker in use, as a warning when items were left out or a field found on none", () => {
+    const read = { at: Date.UTC(2026, 10, 30, 9, 42), items: 4, tasks: 3, dropped: 0, missing: [] as string[] };
+    expect(lastReadText(read, SERVER)).toEqual({ state: "ok", text: expect.stringMatching(/^Last read at .+ from Acme Cloud: 3 tasks\.$/) });
+    const warn = lastReadText({ ...read, dropped: 1, missing: ["tasks.fields.status"] }, SERVER);
+    expect(warn.state).toBe("warning");
+    expect(warn.text).toMatch(/: 3 tasks; 1 of 4 items left out; nothing found at tasks\.fields\.status\. Try it shows why\.$/);
+    const html = renderToStaticMarkup(
+      <TrackerPanel
+        setup={setup()}
+        importing={false}
+        result={undefined}
+        watcher={{ status: "ok", server: SERVER, tasks: [], read }}
+        onImport={() => undefined}
+        onOpenFolder={() => undefined}
+        onTry={() => undefined}
+      />,
+    );
+    expect(html).toContain('data-testid="tracker-last-read" data-state="ok"');
+    expect(html).toContain('data-testid="tracker-try"');
+  });
+
+  const report: TrackerTryReport = {
+    label: "Acme Tracker",
+    server: SERVER,
+    at: Date.UTC(2026, 10, 30, 10, 0),
+    state: "warning",
+    steps: [
+      {
+        part: "myWork",
+        state: "warning",
+        tool: "list_my_issues",
+        args: "{}",
+        items: 3,
+        read: 2,
+        samples: ["ACME-1 · Fix login · In progress"],
+        fields: [
+          { key: "tasks.fields.status", found: 2, expected: true },
+          { key: "tasks.fields.customerName", found: 0, expected: true },
+          { key: "tasks.fields.dueDate", found: 0, expected: false },
+        ],
+        dropped: [{ count: 1, reason: "have an ID that doesn't fit ids.task", key: "ids.task", example: "nope" }],
+      },
+      { part: "registered", state: "ok", tool: "list_worklogs", items: 0, read: 0, date: "2026-11-30", note: "Nothing is registered on 2026-11-30 or 2026-11-27." },
+      { part: "submit", state: "ok", tool: "add_worklogs", args: '{"worklogs":[]}', note: "Not sent." },
+      { part: "test", state: "failed", tool: "get_current_user", note: "get_current_user is set to Ask or Never for ARIA." },
+    ],
+  };
+
+  it("draws a report a step a line: what it read, a sample, what it left out with the key to check, and fields found on none", () => {
+    const html = renderToStaticMarkup(<TryReport result={report} />);
+    expect(html).toContain('data-testid="tracker-try-report" data-state="warning"');
+    expect(html).toContain('data-testid="tracker-try-step" data-part="myWork" data-state="warning"');
+    expect(html).toContain("read 2 of 3 items");
+    expect(html).toContain("ACME-1 · Fix login · In progress");
+    expect(html).toContain("Left out: 1 have an ID that doesn&#x27;t fit ids.task (such as &quot;nope&quot;): check ids.task.");
+    expect(html).toContain("tasks.fields.customerName</span>");
+    // A field that is often empty is no warning.
+    expect(html).not.toContain("tasks.fields.dueDate</span>");
+    expect(html).toContain("Submit (not sent)");
+    expect(html).toContain('data-testid="tracker-try-text"');
+    expect(renderToStaticMarkup(<TryReport result={{ error: "Try it is already running." }} />)).toContain('data-state="error"');
+  });
+
+  it("gives the report as text to pass on, with every step, sample, left-out item and field count", () => {
+    const text = reportText(report);
+    expect(text.split("\n")[0]).toBe("Try it: Acme Tracker on Acme Cloud, 2026-11-30T10:00:00.000Z (warning)");
+    expect(text).toContain("My work: warning (list_my_issues {})");
+    expect(text).toContain("  - ACME-1 · Fix login · In progress");
+    expect(text).toContain('  Left out: 1 have an ID that doesn\'t fit ids.task (such as "nope"): check ids.task.');
+    expect(text).toContain("  tasks.fields.dueDate: found on 0 (often empty)");
+    expect(text).toContain("Connection test: failed (get_current_user)");
+    expect(stepSummary(report.steps[1]!)).toBe("Nothing is registered on 2026-11-30 or 2026-11-27.");
+    expect(stepSummary(report.steps[0]!)).toBe("read 2 of 3 items");
+    expect(droppedLines(report.steps[0]!)).toHaveLength(1);
+    expect(missingFields(report.steps[0]!)).toEqual(["tasks.fields.customerName"]);
+  });
+
+  it("puts Try it beside Use in the dialog, off while Use is, and shows its report there", () => {
+    const choice = (preview: TrackerChangePreview, tryResult?: TrackerTryReport) =>
+      renderToStaticMarkup(
+        <TrackerChoice
+          server={SERVER}
+          setup={setup()}
+          configId="acme"
+          preview={preview}
+          checking={false}
+          error={null}
+          using={false}
+          tryResult={tryResult}
+          onConfig={() => undefined}
+          onUse={() => undefined}
+          onTry={() => undefined}
+          onCancel={() => undefined}
+        />,
+      );
+    const html = choice({ label: "Acme Tracker", tools: [], reads: [], reserved: [] }, report);
+    expect(html).toMatch(/data-testid="tracker-try"(?![^>]*disabled="")/);
+    expect(html).toContain('data-testid="tracker-try-report"');
+    expect(choice({ label: "Acme Tracker", tools: [], reads: [], reserved: [], refusal: "Wait." })).toMatch(/data-testid="tracker-try"[^>]*disabled=""/);
   });
 });

@@ -3,7 +3,7 @@
  * shared by the tracker (`parse`, `lastSeenFields`), the Timekeeper's reader and the create-result parser.
  * One place, so the watcher, the reader and the cache read a task object the same way.
  */
-import type { TrackerTaskFields } from "../types.ts";
+import type { TrackerTask, TrackerTaskFields } from "../types.ts";
 import {
   firstValid,
   isPlainObject,
@@ -79,6 +79,8 @@ export interface ConfigReaders {
   modifiedAt(item: JsonObject, zone: string): number | undefined;
   /** The task objects of a payload (a list, or the payload itself as one). */
   taskItems(payload: unknown): unknown[];
+  /** The payload's list of tasks when it is one or has one (`tasks.lists`); undefined when the payload is read as one task. */
+  taskList(payload: unknown): unknown[] | undefined;
   isEmptyTasksAnswer(raw: unknown): boolean;
   isClosedStatus(status: string | undefined): boolean;
   statusRank(status: string | undefined): number;
@@ -99,6 +101,37 @@ export interface ConfigReaders {
   // Project lookups (when the config has them)
   projectItems(payload: unknown): unknown[] | undefined;
   projectLookup(item: JsonObject): { id?: string; name?: string; customerId?: string; customerName?: string };
+}
+
+/**
+ * One item of a task list as a task: its ID and title (both needed), and the fields the config reads. The one reading
+ * of a task item, for the tracker's `parse` (the watcher) and Try it (`inspect.ts`).
+ */
+export function readTrackerTask(readers: ConfigReaders, item: unknown): TrackerTask | undefined {
+  if (!isPlainObject(item)) return undefined;
+  const taskId = readers.taskId(item);
+  const title = readers.title(item);
+  if (!taskId || !title) return undefined;
+  const projectId = readers.projectId(item);
+  const customerId = readers.customerId(item);
+  const read = readers.fields(item);
+  return {
+    taskId,
+    title,
+    ...(read.status ? { status: read.status } : {}),
+    ...(read.priority ? { priority: read.priority } : {}),
+    ...(read.taskType ? { taskType: read.taskType } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(read.projectName ? { projectName: read.projectName } : {}),
+    ...(customerId ? { customerId } : {}),
+    ...(read.customerName ? { customerName: read.customerName } : {}),
+    ...(read.dueDate ? { dueDate: read.dueDate } : {}),
+    ...(read.comment ? { comment: read.comment } : {}),
+    ...(read.commentBy ? { commentBy: read.commentBy } : {}),
+    ...(read.commentKey ? { commentKey: read.commentKey } : {}),
+    ...(readers.isClosedStatus(read.status) ? { closed: true } : {}),
+    raw: item,
+  };
 }
 
 export function createReaders(config: TrackerConfig): ConfigReaders {
@@ -143,6 +176,7 @@ export function createReaders(config: TrackerConfig): ConfigReaders {
     }),
     modifiedAt: (item, zone) => firstValid(item, f.modifiedAt, (v) => readTime(v, zone)),
     taskItems: (payload) => listOf(payload, config.tasks.lists) ?? (isPlainObject(payload) ? [payload] : []),
+    taskList: (payload) => listOf(payload, config.tasks.lists),
     isEmptyTasksAnswer: emptyTasks,
     isClosedStatus: (status) => {
       const s = status?.trim().toLowerCase();

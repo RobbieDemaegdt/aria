@@ -121,6 +121,9 @@ test("Customize › Integrations: configs, Use as task tracker, My work, Import 
   await expect(active).toContainText("None. ARIA works without one");
   await expect(active).toHaveAttribute("data-tracker", "");
   await expect(server(page, "Acme Cloud").getByTestId("server-tracker-badge")).toHaveCount(0);
+  // The next step (D82): the config that matches a server of yours, with Use it.
+  await expect(panel.getByTestId("tracker-next")).toHaveAttribute("data-kind", "use");
+  await expect(panel.getByTestId("tracker-next")).toContainText("Not in use yet. Acme Tracker (acme.json) matches Acme Cloud.");
 
   // A server without the config's tools: what is missing, as a warning and not a block (Use stays on); Cancel changes nothing.
   await server(page, "Odd").getByTestId("tracker-use").click();
@@ -134,9 +137,11 @@ test("Customize › Integrations: configs, Use as task tracker, My work, Import 
   await expect(dialog).toBeHidden();
   await expect(active).toHaveAttribute("data-tracker", "");
 
-  // Use as task tracker: the config suggested for the server, the server's tools part by part, what is read and what is reserved.
-  await server(page, "Acme Cloud").getByTestId("tracker-use").click();
+  // Use it opens Use as task tracker on the server it matches: the config suggested for the server, the server's tools
+  // part by part, what is read and what is reserved.
+  await panel.getByTestId("tracker-next-use").click();
   await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Use Acme Cloud as task tracker");
   await expect(dialog.getByTestId("tracker-dialog-config")).toHaveValue("acme");
   await expect(dialog.getByTestId("tracker-dialog-config")).toContainText("suggested");
   await expect(dialog.locator('[data-testid="tracker-dialog-part"][data-part="myWork"]')).toHaveAttribute("data-state", "found");
@@ -147,9 +152,28 @@ test("Customize › Integrations: configs, Use as task tracker, My work, Import 
   await expect(dialog.getByTestId("tracker-reserved")).toContainText("add_worklogs");
   await expect(dialog.getByTestId("tracker-reserved")).toContainText("delete_worklogs");
   await page.screenshot({ path: path.join(shots, "ui-tracker-1-use.png") });
+  // Try it before Use: what ARIA reads with the config on the server, step by step, and nothing is in use yet.
+  await dialog.getByTestId("tracker-try").click();
+  const dialogReport = dialog.getByTestId("tracker-try-report");
+  await expect(dialogReport).toBeVisible();
+  await expect(dialogReport.locator('[data-testid="tracker-try-step"][data-part="myWork"]')).toContainText("read 2 of 2 items");
+  await expect(dialogReport.locator('[data-testid="tracker-try-step"][data-part="myWork"]')).toContainText("ACME-12 · Billing export");
+  // The fixture's issues have no account: the fields that read it are found on none, which is what Try it is for.
+  await expect(dialogReport.locator('[data-testid="tracker-try-step"][data-part="myWork"]').getByTestId("tracker-try-missing")).toContainText("tasks.fields.customerId");
+  await expect(dialogReport.locator('[data-testid="tracker-try-step"][data-part="submit"]')).toContainText("Not sent");
+  await expect(dialogReport.locator('[data-testid="tracker-try-step"][data-part="test"]')).toHaveAttribute("data-state", "ok");
+  await expect(active).toHaveAttribute("data-tracker", "");
+  await page.screenshot({ path: path.join(shots, "ui-tracker-1b-try.png") });
   await dialog.getByTestId("tracker-dialog-use").click();
   await expect(dialog).toBeHidden();
   await expect(active).toHaveText(/^Acme Tracker, through Acme Cloud — acme\.json \([0-9a-f]{8}\)$/);
+  await expect(panel.getByTestId("tracker-next")).toHaveCount(0);
+  // The watcher's first read shows under it, and Try it is there for the tracker in use.
+  await expect(panel.getByTestId("tracker-last-read")).toContainText(/Last read at .+ from Acme Cloud: 2 tasks/);
+  await expect(panel.getByTestId("tracker-last-read")).toHaveAttribute("data-state", "warning");
+  await panel.getByTestId("tracker-try").click();
+  await expect(panel.getByTestId("tracker-try-report")).toContainText("Acme Tracker on Acme Cloud");
+  await expect(panel.locator('[data-testid="tracker-try-step"][data-part="registered"]')).toContainText("Nothing is registered on");
   await expect(active).toHaveAttribute("data-tracker", "acme");
   await expect(configRow(page, "acme.json")).toContainText("In use");
   await expect(server(page, "Acme Cloud").getByTestId("server-tracker-badge")).toHaveText("Task tracker");

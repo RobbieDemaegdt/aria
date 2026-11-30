@@ -57,6 +57,7 @@ import type {
   TimelineItem,
   TimeRule,
   TrackerChangePreview,
+  TrackerTryResult,
   TrackerImportResult,
   TrackerInfo,
   TimeViewState,
@@ -454,6 +455,8 @@ interface AriaStore {
   // The task tracker
   setActiveTracker(input: z.infer<typeof SetActiveTrackerInput>): Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   previewTrackerChange(input: z.infer<typeof SetActiveTrackerInput>): Promise<TrackerChangePreview | { error: string }>;
+  /** Try it (D82): a tracker's reads, once, and what ARIA made of each answer. */
+  tryTracker(input: { config?: string; server?: string }): Promise<TrackerTryResult>;
   importTrackerConfig(): Promise<TrackerImportResult>;
   openTrackerFolder(): Promise<void>;
   addMarketplace(source: string): Promise<{ name?: string; error?: string }>;
@@ -1690,6 +1693,13 @@ export const useAria = create<AriaStore>((set, get) => {
     async previewTrackerChange(input) {
       try {
         return await window.aria.previewTrackerChange(input);
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async tryTracker(input) {
+      try {
+        return await window.aria.tryTracker(input);
       } catch (error) {
         return { error: errorText(error) };
       }

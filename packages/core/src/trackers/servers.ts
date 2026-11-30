@@ -1,7 +1,9 @@
 /**
  * Which MCP server is the tracker's, and which of its tools a configured `tools` filter allows.
  */
-import { duplicates, isSeen, type Catalog } from "../integrations/rules.ts";
+import type { McpConfigState } from "../integrations/config.ts";
+import { duplicates, isSeen, viewTools, type Catalog, type StoredRule } from "../integrations/rules.ts";
+import { serverWirePrefix } from "../integrations/scope.ts";
 import type { TaskTracker } from "./types.ts";
 
 /** What the ranking reads of ARIA's own MCP configuration: the servers it names and whether each is on. */
@@ -82,4 +84,44 @@ export function orderToolChoice(choice: readonly string[], toolsFilter: readonly
   if (first === undefined) return [];
   const firstInFilter = !toolsFilter || toolsFilter.includes("*") || toolsFilter.includes(first);
   return firstInFilter ? [...choice] : [...rest, first];
+}
+
+/** What deciding which read tools ARIA may call on a server looks at: the catalog, your rules and ARIA's MCP configuration. */
+export interface ReadToolContext {
+  catalog: Catalog;
+  toolRules: readonly StoredRule[];
+  mcpConfig: McpConfigState | undefined;
+}
+
+/** Whether your rules keep ARIA from calling `toolName` on its own: a rule for ARIA that isn't Auto, stored or in the view. */
+export function readToolBlocked(server: string, toolName: string, ctx: Pick<ReadToolContext, "catalog" | "toolRules">): boolean {
+  const rule = ctx.toolRules.find(
+    (r) => r.server === server && r.scope === "aria" && (r.wireName === `${serverWirePrefix(server)}${toolName}` || r.wireName === toolName),
+  );
+  if (rule && rule.effect !== "auto") return true;
+  const view = viewTools(ctx.catalog, ctx.toolRules).find((v) => v.entry.server === server && v.seen && v.entry.tool === toolName);
+  return Boolean(view && view.rules.aria.effect !== "auto");
+}
+
+/** A read tool ARIA may call, and the ones of a choice it may not, with why. */
+export interface ReadCandidates {
+  candidates: Array<{ tool: string; wireName: string }>;
+  skipped: Array<{ tool: string; reason: "rule" | "filter" }>;
+}
+
+/**
+ * The tools of a tracker's tool choice that ARIA may call on `server`, in the order to try: the ones its `tools` filter
+ * allows (directly, or through the tracker's raw companions) that no rule blocks, whether or not the catalog lists them
+ * yet. The Timekeeper's direct reads and Try it (D82) both take them from here.
+ */
+export function readToolCandidates(tracker: TaskTracker, server: string, tools: readonly string[], ctx: ReadToolContext): ReadCandidates {
+  const cfgServer = ctx.mcpConfig?.servers.find((s) => s.name === server && s.enabled);
+  const autoViews = viewTools(ctx.catalog, ctx.toolRules).filter((v) => v.entry.server === server && v.seen && v.cls === "read" && v.rules.aria.effect === "auto");
+  const out: ReadCandidates = { candidates: [], skipped: [] };
+  for (const tool of orderToolChoice(tools, cfgServer?.tools)) {
+    if (readToolBlocked(server, tool, ctx)) out.skipped.push({ tool, reason: "rule" });
+    else if (!isAllowedByServerToolsFilter(tracker, server, cfgServer?.tools, tool)) out.skipped.push({ tool, reason: "filter" });
+    else out.candidates.push({ tool, wireName: autoViews.find((v) => v.entry.tool === tool)?.entry.wireName ?? `${serverWirePrefix(server)}${tool}` });
+  }
+  return out;
 }

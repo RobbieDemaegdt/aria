@@ -2,7 +2,18 @@
  * The task tracker in Customize › Integrations, in words: what the tracker in use
  * is, which of a config's tools a server has, and the choices the buttons make. Pure; the window draws what these say.
  */
-import type { SetActiveTrackerInput, TrackerChangePreview, TrackerConfigListing, TrackerSetup, TrackerToolPart, TrackerToolStatus } from "@aria/protocol";
+import type {
+  SetActiveTrackerInput,
+  TrackerChangePreview,
+  TrackerConfigListing,
+  TrackerReadSummary,
+  TrackerSetup,
+  TrackerToolPart,
+  TrackerToolStatus,
+  TrackerTryPart,
+  TrackerTryReport,
+  TrackerTryStep,
+} from "@aria/protocol";
 import type { z } from "zod";
 
 /**
@@ -87,6 +98,102 @@ export function choiceFor(setup: TrackerSetup, configId: string, server: string)
   const active = setup.active;
   const same = active && !active.builtIn && active.id === configId ? active.servers : [];
   return { config: configId, servers: [...new Set([...same, server])] };
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const quoted = (words: readonly string[]) => {
+  const list = words.map((w) => `"${w}"`);
+  return list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list.at(-1)}` : (list[0] ?? "");
+};
+
+/** The panel's next step with no tracker in use (D82): a config that matches a server of yours, or why none does. */
+export type NextStep = { kind: "use"; config: string; server: string; text: string } | { kind: "no-match"; text: string };
+
+export function nextStep(setup: TrackerSetup): NextStep | undefined {
+  if (setup.active) return undefined;
+  const usable = setup.configs.filter((c) => c.error === undefined && c.label !== undefined);
+  const matched = usable.find((c) => c.suggestedServers.length > 0);
+  if (matched) {
+    const server = matched.suggestedServers[0]!;
+    return { kind: "use", config: matched.id, server, text: `Not in use yet. ${matched.label} (${matched.file}) matches ${server}.` };
+  }
+  const only = usable.length === 1 ? usable[0] : undefined;
+  if (only) {
+    const looks = only.serverMatch && only.serverMatch.length > 0 ? `its config looks for ${quoted(only.serverMatch)} in a server's name` : "its config names nothing to look for in a server's name (servers.match)";
+    return { kind: "no-match", text: `Not in use yet. No server of your setup matches ${only.label}: ${looks}. Use as task tracker on a server below picks one by hand.` };
+  }
+  if (usable.length > 1) return { kind: "no-match", text: "Not in use yet. No server of your setup matches a config in the folder. Use as task tracker on a server below picks one by hand." };
+  return undefined;
+}
+
+/** Why a server of yours that a config matches isn't offered: ARIA leaves out a server with the same address as another. */
+export function duplicateNotes(setup: TrackerSetup): string[] {
+  const notes = new Map<string, string>();
+  for (const config of setup.configs) {
+    for (const { server, keeps } of config.duplicateServers ?? []) notes.set(server, `${server} has the same address as ${keeps}, so ARIA leaves it out and uses ${keeps}.`);
+  }
+  return [...notes.values()];
+}
+
+/** "10:42" in your locale's clock. */
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** The watcher's last read of your tasks, in a line, and whether it calls for a look (items left out, a field found on none). */
+export function lastReadText(read: TrackerReadSummary, server: string | undefined): { state: "ok" | "warning"; text: string } {
+  const parts = [`Last read at ${clock(read.at)}${server ? ` from ${server}` : ""}: ${plural(read.tasks, "task")}`];
+  if (read.dropped > 0) parts.push(`${read.dropped} of ${plural(read.items, "item")} left out`);
+  if (read.missing.length > 0) parts.push(`nothing found at ${read.missing.join(", ")}`);
+  const warn = read.dropped > 0 || read.missing.length > 0;
+  return { state: warn ? "warning" : "ok", text: `${parts.join("; ")}.${warn ? " Try it shows why." : ""}` };
+}
+
+/** What Try it calls each step. */
+export const TRY_PART_NAMES: Record<TrackerTryPart, string> = {
+  myWork: PART_NAMES.myWork,
+  taskDetails: PART_NAMES.taskDetails,
+  registered: PART_NAMES.registered,
+  projects: PART_NAMES.projects,
+  submit: `${PART_NAMES.submit} (not sent)`,
+  test: PART_NAMES.test,
+};
+
+/** The report's first line. */
+export function tryHeadline(report: TrackerTryReport): string {
+  const on = `${report.label} on ${report.server}`;
+  if (report.state === "failed") return `ARIA couldn't read your tasks with ${on}.`;
+  if (report.state === "warning") return `ARIA read your tasks with ${on}, but some of it needs a look.`;
+  return `ARIA read everything it tried with ${on}.`;
+}
+
+/** A step in a line: how much of the answer was read, on which day, and its note (an answer with no items has only its note). */
+export function stepSummary(step: TrackerTryStep): string {
+  const parts: string[] = [];
+  if (step.items && step.read !== undefined) parts.push(`read ${step.read} of ${plural(step.items, "item")}${step.date ? ` on ${step.date}` : ""}`);
+  if (step.note) parts.push(step.note);
+  return parts.join(". ");
+}
+
+/** What a step left out, with the config key to look at, a line each. */
+export const droppedLines = (step: TrackerTryStep): string[] =>
+  (step.dropped ?? []).map((d) => `${d.count} ${d.reason}${d.example ? ` (such as "${d.example}")` : ""}: check ${d.key}.`);
+
+/** The fields the config names that the items are expected to have and that none had. */
+export const missingFields = (step: TrackerTryStep): string[] => (step.fields ?? []).filter((f) => f.expected && f.found === 0).map((f) => f.key);
+
+/** The report as text, to paste to whoever writes the config: every step with what it called, read and left out. */
+export function reportText(report: TrackerTryReport): string {
+  const lines = [`Try it: ${report.label} on ${report.server}, ${new Date(report.at).toISOString()} (${report.state})`, tryHeadline(report), ""];
+  for (const step of report.steps) {
+    lines.push(`${TRY_PART_NAMES[step.part]}: ${step.state}${step.tool ? ` (${step.tool}${step.args ? ` ${step.args}` : ""})` : ""}`);
+    const summary = stepSummary(step);
+    if (summary) lines.push(`  ${summary}`);
+    for (const sample of step.samples ?? []) lines.push(`  - ${sample}`);
+    for (const line of droppedLines(step)) lines.push(`  Left out: ${line}`);
+    for (const field of step.fields ?? []) lines.push(`  ${field.key}: found on ${field.found}${field.expected ? "" : " (often empty)"}`);
+    if (step.keys) lines.push(`  The answer's keys: ${step.keys.join(", ")}`);
+    if (step.raw) lines.push("  The answer's start:", ...step.raw.split("\n").map((l) => `    ${l}`));
+  }
+  return lines.join("\n");
 }
 
 /** What "Stop using" makes of the choice: the tracker without this server, or no tracker when it was the last one. */

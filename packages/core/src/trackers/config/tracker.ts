@@ -11,9 +11,9 @@ import { trackerTaskUrl, type TimesheetEntry, type TrackerInfo } from "@aria/pro
 import { extractJsonPayloads } from "../../util/mcp-payloads.ts";
 import { hhmmToMinutes } from "../../timekeeper/checks.ts";
 import type { TaskTracker, TimeLogContext, TrackerRoute, TrackerTask, UpdateTimeLogInput } from "../types.ts";
-import { isPlainObject } from "./fields.ts";
+import { createInspector } from "./inspect.ts";
 import { buildTaskRefRegexes, firstGroup, MAX_BRANCH, MAX_SCAN_TEXT, scanText } from "./patterns.ts";
-import { createReaders } from "./read.ts";
+import { createReaders, readTrackerTask } from "./read.ts";
 import { ARGUMENT_SPECS, configPatterns, configUrlPatterns, derivedRoutes, type TrackerConfig } from "./schema.ts";
 import { checkTemplate, fillTemplate, fillText, TemplateValueError, type TemplateValues } from "./template.ts";
 import { createConfigReader } from "./reader.ts";
@@ -120,42 +120,19 @@ export function createConfigTracker(config: TrackerConfig, options: ConfigTracke
   // -------------------------------------------------------------------------------------------------------------------
   // Tasks
 
-  const readTask = (item: unknown): TrackerTask | undefined => {
-    if (!isPlainObject(item)) return undefined;
-    const taskId = readers.taskId(item);
-    const title = readers.title(item);
-    if (!taskId || !title) return undefined;
-    const projectId = readers.projectId(item);
-    const customerId = readers.customerId(item);
-    const read = readers.fields(item);
-    return {
-      taskId,
-      title,
-      ...(read.status ? { status: read.status } : {}),
-      ...(read.priority ? { priority: read.priority } : {}),
-      ...(read.taskType ? { taskType: read.taskType } : {}),
-      ...(projectId ? { projectId } : {}),
-      ...(read.projectName ? { projectName: read.projectName } : {}),
-      ...(customerId ? { customerId } : {}),
-      ...(read.customerName ? { customerName: read.customerName } : {}),
-      ...(read.dueDate ? { dueDate: read.dueDate } : {}),
-      ...(read.comment ? { comment: read.comment } : {}),
-      ...(read.commentBy ? { commentBy: read.commentBy } : {}),
-      ...(read.commentKey ? { commentKey: read.commentKey } : {}),
-      ...(readers.isClosedStatus(read.status) ? { closed: true } : {}),
-      raw: item,
-    };
-  };
-
   const parse = (rawResult: unknown): TrackerTask[] => {
     const byId = new Map<string, TrackerTask>();
+    // An empty list where the config says the tasks are (`{"issues": []}`) says there are none, as it does for the
+    // Timekeeper's reader: no tasks, not an answer ARIA can't read.
+    let emptyList = false;
     for (const payload of extractJsonPayloads(rawResult)) {
+      emptyList ||= readers.taskList(payload)?.length === 0;
       for (const item of readers.taskItems(payload)) {
-        const task = readTask(item);
+        const task = readTrackerTask(readers, item);
         if (task && !byId.has(task.taskId)) byId.set(task.taskId, task);
       }
     }
-    if (byId.size === 0 && !readers.isEmptyTasksAnswer(rawResult)) throw new Error(`Unrecognized response from ${label} tasks API.`);
+    if (byId.size === 0 && !emptyList && !readers.isEmptyTasksAnswer(rawResult)) throw new Error(`Unrecognized response from ${label} tasks API.`);
     return [...byId.values()];
   };
 
@@ -298,6 +275,7 @@ export function createConfigTracker(config: TrackerConfig, options: ConfigTracke
       ...(tk.resolveIdsHint ? { resolveIdsHint: (prefix: string, ids: readonly string[]) => fillText(tk.resolveIdsHint!, { prefix, ids: ids.join(",") }) } : {}),
       taskUpdatesName: tk.taskUpdatesName ?? `${label} task updates`,
     },
+    inspect: createInspector(config, readers),
     ...(options.hash ? { configHash: options.hash } : {}),
   };
   return tracker;

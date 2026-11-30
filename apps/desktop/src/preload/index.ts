@@ -88,6 +88,7 @@ const api: AriaApi = {
   removeAgentDirectory: (input) => ipcRenderer.invoke(CHANNELS.removeAgentDirectory, input),
   setActiveTracker: (input) => ipcRenderer.invoke(CHANNELS.setActiveTracker, input),
   previewTrackerChange: (input) => ipcRenderer.invoke(CHANNELS.previewTrackerChange, input),
+  tryTracker: (input) => ipcRenderer.invoke(CHANNELS.tryTracker, input),
   importTrackerConfig: () => ipcRenderer.invoke(CHANNELS.importTrackerConfig),
   openTrackerFolder: () => ipcRenderer.invoke(CHANNELS.openTrackerFolder),
   setAttention: (input) => ipcRenderer.invoke(CHANNELS.setAttention, input),

@@ -66,6 +66,8 @@ import type {
   TrackerChangePreview,
   TrackerImportResult,
   TrackerPurgeCounts,
+  TrackerTryReport,
+  TrackerTryResult,
   TimelineItem,
   TimeRegisteredCardPayload,
   TimeRule,
@@ -116,6 +118,7 @@ import { findGh, type GitHubAccess } from "./github/access.ts";
 import { ActionRunner, type ActionTracker } from "./integrations/actions.ts";
 import { EMPTY_MCP_CONFIG, type McpConfigStore } from "./integrations/config.ts";
 import type { McpDirectClient } from "./integrations/mcp-client.ts";
+import { normalizeTimeZone } from "./timekeeper/checks.ts";
 import { ActivityCollector } from "./timekeeper/collectors.ts";
 import { MAX_TIME_RULES, validateTimeRuleInput } from "./timekeeper/rules.ts";
 import { recordTimelineActivity } from "./timekeeper/timeline-activity.ts";
@@ -147,7 +150,9 @@ import { createConfigTracker } from "./trackers/config/tracker.ts";
 import { importTrackerConfigText, type ImportExists } from "./trackers/import.ts";
 import { windowTrackerInfo } from "./trackers/info.ts";
 import { isNoTracker, NO_TRACKER } from "./trackers/none.ts";
+import { rankTrackerServers, readToolCandidates } from "./trackers/servers.ts";
 import { trackerReads, trackerReserved, trackerServers, trackerToolStatus } from "./trackers/setup.ts";
+import { tryTrackerReads } from "./trackers/try.ts";
 import { unionToolSets } from "./trackers/tool-sets.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { Watchers } from "./watchers/watchers.ts";
@@ -175,7 +180,7 @@ import { PolicyStore, type RuleInput, type SandboxSettings } from "./policy/sett
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
-import type { AnyAriaTool, ConductorHandle, RuntimeEvent, RuntimeModel, WorkerSandbox } from "./runtime/types.ts";
+import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, WorkerSandbox } from "./runtime/types.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
@@ -272,6 +277,8 @@ const RUNTIME_CHECK_MS = 15_000;
 const RUNTIME_RECHECK_MS = 1_000;
 /** No answer this many times in a row and it's gone: one can be the PC waking from sleep. */
 const RUNTIME_MISSES = 3;
+/** How long one read of Try it waits for the server (D82). */
+const TRY_CALL_TIMEOUT_MS = 45_000;
 /** Your words in a digest line, quoted and kept short. */
 const quote = (text: string, max = 200) => {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -292,6 +299,8 @@ export class AriaEngine {
   private activeTracker: ActiveTracker;
   /** The trackers folder as last read: at start, on a listing, an import and Integrations' Refresh. */
   private trackerListing: ConfigListing[] = [];
+  /** The Try it that is running (D82): one at a time. */
+  private trackerTry: Promise<TrackerTryReport> | undefined;
   /** Why the config the setting names isn't the one in use: it didn't load at start. A switch clears it. */
   private trackerError: string | undefined;
   /** The reserved and confirm tools the action checks read: the union over every config in the folder. */
@@ -786,27 +795,7 @@ export class AriaEngine {
       registeredCards: () => this.db.listCards("time_registered"),
       saveCard: (card) => this.addToTimeline(card),
       executeApprovedMcpCall: (input) => this.actionRunner.executeApprovedMcpCall(input),
-      callReadMcpTool: async (input) => {
-        if (!this.mcpClient) return undefined;
-        const hasRealDirect =
-          Boolean(this.options.mcpClient) ||
-          Boolean(this.options.mcpTransportFactory) ||
-          Boolean(this.mcpConfigStore?.hasDirectAuth(input.server));
-        const fakeResults = (this.options.runtime as { mcpResults?: Record<string, unknown> }).mcpResults;
-        const hasExplicitFakeResult = fakeResults !== undefined && Object.hasOwn(fakeResults, input.wireName);
-        const catServer = this.catalog.servers.find((s) => s.name === input.server);
-        const canFallbackToRuntime =
-          fakeResults === undefined &&
-          Boolean(catServer && isSeen(this.catalog, catServer) && catServer.status !== "disabled" && catServer.status !== "needs-auth");
-        if (!hasRealDirect && !hasExplicitFakeResult && !canFallbackToRuntime) return undefined;
-        return this.mcpClient.callTool({
-          server: input.server,
-          tool: input.tool,
-          wireName: input.wireName,
-          approvedArgs: input.args,
-          ...(input.signal ? { signal: input.signal } : {}),
-        });
-      },
+      callReadMcpTool: (input) => this.callTrackerRead(input),
       onTimeChanged: () => this.emit({ type: "today_time", todayTime: this.timekeeperRunner.todaySummary() }),
       saveTimeRule: (input) => this.saveTimeRule(input),
       digest: (line) => this.digest.add(line),
@@ -2678,6 +2667,76 @@ export class AriaEngine {
   }
 
   /**
+   * One read of a tracker tool by ARIA's own MCP client, with no model in between: the Timekeeper's duplicate checks
+   * and lookups, and Try it. Undefined when ARIA can't call the server itself (no saved token or key, not a local
+   * server, and no connection of the runtime to fall back on).
+   */
+  private async callTrackerRead(input: {
+    server: string;
+    tool: string;
+    wireName: string;
+    args: Record<string, unknown>;
+    signal?: AbortSignal;
+  }): Promise<McpActionOutcome | undefined> {
+    if (!this.mcpClient) return undefined;
+    const hasRealDirect =
+      Boolean(this.options.mcpClient) ||
+      Boolean(this.options.mcpTransportFactory) ||
+      Boolean(this.mcpConfigStore?.hasDirectAuth(input.server));
+    const fakeResults = (this.options.runtime as { mcpResults?: Record<string, unknown> }).mcpResults;
+    const hasExplicitFakeResult = fakeResults !== undefined && Object.hasOwn(fakeResults, input.wireName);
+    const catServer = this.catalog.servers.find((s) => s.name === input.server);
+    const canFallbackToRuntime =
+      fakeResults === undefined &&
+      Boolean(catServer && isSeen(this.catalog, catServer) && catServer.status !== "disabled" && catServer.status !== "needs-auth");
+    if (!hasRealDirect && !hasExplicitFakeResult && !canFallbackToRuntime) return undefined;
+    return this.mcpClient.callTool({
+      server: input.server,
+      tool: input.tool,
+      wireName: input.wireName,
+      approvedArgs: input.args,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+  }
+
+  /**
+   * Try it (D82, trackers/try.ts): a tracker's reads, once, on one server, and what ARIA made of each answer. The
+   * tracker in use (no `config`), or a config of the trackers folder before it is used; its best server, or the one
+   * named. Only reads ARIA already makes on its own, through the same rules and filters, and never a write. One at a time.
+   */
+  async tryTracker(input: { config?: string; server?: string } = {}): Promise<TrackerTryResult> {
+    if (!this.store) return { error: "ARIA is still starting." };
+    if (this.trackerTry) return { error: "Try it is already running." };
+    let tracker: TaskTracker;
+    if (input.config === undefined) {
+      if (isNoTracker(this.tracker)) return { error: "There is no task tracker in use to try." };
+      tracker = this.tracker;
+    } else {
+      // A config from the folder, as Use would take it: the server named is its server.
+      const chosen = chooseConfig(this.options.dataDir, input.config, input.server ? [input.server] : undefined);
+      if (!chosen.ok) return { error: chosen.error };
+      tracker = chosen.active.tracker;
+    }
+    const ctx = this.integrations.trackerContext();
+    const server = input.server ?? rankTrackerServers(tracker, ctx.catalog, ctx.mcpConfig, { remembered: false })[0];
+    if (!server) return { error: `No server of yours is ${tracker.label}'s. Pick one with Use as task tracker first.` };
+    const run = tryTrackerReads({
+      tracker,
+      server,
+      candidates: (tools) => readToolCandidates(tracker, server, tools, ctx),
+      call: (call) => this.callTrackerRead({ server, ...call, signal: AbortSignal.timeout(TRY_CALL_TIMEOUT_MS) }),
+      now: (this.options.attentionClock ?? realClock).now(),
+      zone: normalizeTimeZone(),
+    });
+    this.trackerTry = run;
+    try {
+      return await run;
+    } finally {
+      this.trackerTry = undefined;
+    }
+  }
+
+  /**
    * Imports a config file's text into the trackers folder: checked as a whole, then copied in as `<id>.json`.
    * A file of that name is replaced only with `replace` (the caller asks first); the config in use is loaded again then.
    */
@@ -3916,6 +3975,7 @@ export class AriaEngine {
           : { ...this.sandboxSupport, enabled: true, allowedHosts: [], allowedPaths: [] },
       github: () => this.watchers?.githubState() ?? { status: "off", inbox: false },
       integrations: () => this.integrationsState(),
+      trackerRead: () => this.trackerWatcher?.view(),
       logDir: this.logDir(),
     });
     this.latestDoctorReport = report;

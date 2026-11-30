@@ -265,7 +265,8 @@ describe("an engine with no task tracker, against the same engine with one", () 
     const [none, acme] = [await observe(NO_TRACKER), await observe(ACME)];
     const check = none.doctor.checks.find((c) => c.id === "task_tracker");
     expect(check).toMatchObject({ title: "Task tracker", category: "optional", status: "info", summary: "No task tracker (optional)." });
-    expect(acme.doctor.checks.some((c) => c.id === "task_tracker")).toBe(false);
+    // With a tracker in use, the check says how its last read of your tasks went (D82).
+    expect(acme.doctor.checks.find((c) => c.id === "task_tracker")?.title).toBe("Task tracker (Acme Tracker)");
     expect(none.doctor.checks.find((c) => c.id === "mcp_integrations")?.title).toBe("MCP integrations (Work IQ)");
     expect(acme.doctor.checks.find((c) => c.id === "mcp_integrations")?.title).toBe("MCP integrations (Acme Tracker & Work IQ)");
     expect(none.doctor.overallStatus).toBe(acme.doctor.overallStatus);

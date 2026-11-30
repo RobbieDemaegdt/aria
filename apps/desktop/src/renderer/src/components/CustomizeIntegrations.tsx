@@ -354,7 +354,7 @@ export function CustomizeIntegrations() {
   const setActiveTracker = useAria((s) => s.setActiveTracker);
 
   // The server whose "Use as task tracker" dialog is open.
-  const [trackerDialog, setTrackerDialog] = useState<string | null>(null);
+  const [trackerDialog, setTrackerDialog] = useState<{ server: string; config?: string } | null>(null);
   const [query, setQuery] = useState("");
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -505,7 +505,7 @@ export function CustomizeIntegrations() {
         <GitHubSection />
 
         <SettingsSection id="tracker" card={false}>
-          <TrackerSection />
+          <TrackerSection onUse={(config, server) => setTrackerDialog({ server, config })} />
         </SettingsSection>
 
         <SettingsSection id="servers" testId="integrations-servers" className="space-y-2">
@@ -723,7 +723,7 @@ export function CustomizeIntegrations() {
                           Stop using
                         </button>
                       ) : (
-                        <button data-testid="tracker-use" className={button} title="Read tasks and register time through this server" onClick={() => setTrackerDialog(server.name)}>
+                        <button data-testid="tracker-use" className={button} title="Read tasks and register time through this server" onClick={() => setTrackerDialog({ server: server.name })}>
                           Use as task tracker
                         </button>
                       ))}
@@ -825,7 +825,7 @@ export function CustomizeIntegrations() {
         </SettingsSection>
 
       </div>
-      {trackerDialog !== null && <UseAsTrackerDialog server={trackerDialog} onClose={() => setTrackerDialog(null)} />}
+      {trackerDialog !== null && <UseAsTrackerDialog server={trackerDialog.server} config={trackerDialog.config} onClose={() => setTrackerDialog(null)} />}
     </div>
   );
 }

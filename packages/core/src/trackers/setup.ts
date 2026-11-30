@@ -122,12 +122,27 @@ export function listedTracker(entry: ConfigListing & { ok: true }): TaskTracker 
   return tracker;
 }
 
-/** The trackers folder as the window lists it: each file's label and hash, or what is wrong with it, and the servers that suit it. */
+/**
+ * The trackers folder as the window lists it: each file's label and hash, or what is wrong with it, the servers that
+ * suit it, what it looks for in a server's name, and the servers it matches that ARIA leaves out as another's duplicate
+ * (the same address), so the panel can say why one of yours isn't offered (D82).
+ */
 export function listConfigs(listing: readonly ConfigListing[], ctx: Pick<SetupContext, "catalog" | "mcpConfig">): TrackerConfigListing[] {
   const candidates = candidateServers(ctx);
+  const dupes = duplicates(ctx.catalog);
   return listing.map((entry): TrackerConfigListing => {
     if (!entry.ok) return { id: entry.id, file: entry.file, error: entry.errors.join("\n"), suggestedServers: [] };
-    return { id: entry.id, label: entry.config.label, file: entry.file, hash: entry.hash, suggestedServers: trackerServers(listedTracker(entry), ctx, candidates) };
+    const tracker = listedTracker(entry);
+    const duplicateServers = [...dupes].filter(([server]) => tracker.matchesServer(server)).map(([server, keeps]) => ({ server, keeps }));
+    return {
+      id: entry.id,
+      label: entry.config.label,
+      file: entry.file,
+      hash: entry.hash,
+      suggestedServers: trackerServers(tracker, ctx, candidates),
+      serverMatch: [...entry.config.servers.match],
+      ...(duplicateServers.length > 0 ? { duplicateServers } : {}),
+    };
   });
 }
 
