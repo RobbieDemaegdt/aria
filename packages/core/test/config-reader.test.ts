@@ -106,6 +106,22 @@ describe("the config reader: tasks", () => {
     expect(reader.tasks(input(json({ something: "else" })))).toBe("unreadable");
   });
 
+  it("reads a big Copilot SDK result from its own blocks, not the runtime's too-large note or its cut detailedContent", () => {
+    const { reader, input, json, cache } = setup();
+    const whole = json({ issues: [issue("ACME-1"), issue("ACME-2")] });
+    const sdkResult = {
+      content: `Output too large to read at once (33.2 KB). Saved to: C:\\Temp\\1-copilot-tool-output-abc.txt\n\nPreview (first 500 chars):\n${whole.slice(0, 40)}`,
+      detailedContent: whole.slice(0, whole.length - 30),
+      contents: [{ type: "text", text: whole }],
+    };
+    expect(reader.tasks(input(sdkResult))).toBe("read");
+    expect(cache().map((e) => e.taskId)).toEqual(["ACME-1", "ACME-2"]);
+    // Without blocks, as before: `content` and `detailedContent`.
+    const plain = setup();
+    expect(plain.reader.tasks(plain.input({ content: "Done", detailedContent: json({ issues: [issue("ACME-3")] }) }))).toBe("read");
+    expect(plain.cache().map((e) => e.taskId)).toEqual(["ACME-3"]);
+  });
+
   it("records an update when the issue changed on the day, as a status change when the status differs from the cache's", () => {
     const { reader, input, json, updates } = setup();
     // First sight: changed on the day, nothing to compare with.
