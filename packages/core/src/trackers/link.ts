@@ -5,6 +5,7 @@
  * what it checked until you click Import.
  */
 import type { FetchLike } from "../github/fetch.ts";
+import type { Store } from "../store/store.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
 import { MAX_CONFIG_BYTES } from "./config/load.ts";
 
@@ -135,4 +136,49 @@ export async function readConfigLink(raw: string, fetch: FetchLike, options: { s
     if (options.signal?.aborted) return { ok: false, error: "The check was stopped." };
     return { ok: false, error: `ARIA couldn't read the link from ${url.host}: ${errorText(error)}` };
   }
+}
+
+/**
+ * Check link again (D85): the link each file of the trackers folder was imported from with From link…, and the hash it
+ * had then, kept in ARIA's settings (the config file has no key for it). Import config… or a draft's Import into that
+ * file forgets it, and so does the file leaving the folder. Nothing reads a link on its own: only your click.
+ */
+export const TRACKER_LINKS_SETTING = "integrations.trackerLinks";
+
+export interface ConfigLink {
+  /** The link as you pasted it. */
+  url: string;
+  /** The config's hash when it was imported from the link. */
+  hash: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The kept links, by file, as far as they are well formed. */
+export function readConfigLinks(db: Store): Record<string, ConfigLink> {
+  const raw = db.getSetting<unknown>(TRACKER_LINKS_SETTING);
+  if (!isRecord(raw)) return {};
+  const links: Record<string, ConfigLink> = {};
+  for (const [file, value] of Object.entries(raw)) {
+    if (!/^[a-z][a-z0-9-]{1,31}\.json$/.test(file) || !isRecord(value)) continue;
+    const { url, hash } = value;
+    if (typeof url === "string" && url.startsWith("https://") && typeof hash === "string" && /^[0-9a-f]{8}$/.test(hash)) links[file] = { url, hash };
+  }
+  return links;
+}
+
+/** Keeps `link` for `file`, or forgets the file's link (undefined). */
+export function setConfigLink(db: Store, file: string, link: ConfigLink | undefined): void {
+  const links = readConfigLinks(db);
+  if (link) links[file] = { url: link.url, hash: link.hash };
+  else if (file in links) delete links[file];
+  else return;
+  db.setSetting(TRACKER_LINKS_SETTING, links);
+}
+
+/** Forgets the links of files that aren't in the trackers folder any more. */
+export function keepConfigLinks(db: Store, files: ReadonlySet<string>): void {
+  const links = readConfigLinks(db);
+  const kept = Object.fromEntries(Object.entries(links).filter(([file]) => files.has(file)));
+  if (Object.keys(kept).length !== Object.keys(links).length) db.setSetting(TRACKER_LINKS_SETTING, kept);
 }

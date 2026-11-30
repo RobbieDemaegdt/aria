@@ -521,7 +521,35 @@ describe("From link…", () => {
     expect(other).toContain("orbit.json is in the trackers folder already (11112222), and it is the tracker in use. Replace puts this one in its place.");
     expect(other).toMatch(/data-testid="tracker-link-replace"[^>]*>Replace</);
     expect(other).not.toContain("tracker-link-import");
-    expect(view(ready({ exists: { existingHash: "9b1d0c77", active: false } }))).toContain("orbit.json in the trackers folder is this same config.");
+    // The same config: nothing newer, so nothing to click.
+    const same = view(ready({ exists: { existingHash: "9b1d0c77", active: false } }));
+    expect(same).toContain("orbit.json in the trackers folder is this same config: there is nothing newer to import.");
+    expect(same).not.toContain("tracker-link-replace");
+    expect(same).not.toContain("tracker-link-import");
+  });
+
+  it("names the link a config was imported from on its row, with Check link again, and says when the file changed since", () => {
+    const linked = setup({
+      configs: [
+        { id: "orbit", label: "Orbit Desk", file: "orbit.json", hash: "9b1d0c77", suggestedServers: [], link: { url: LINK, hash: "9b1d0c77" } },
+        { id: "comet", label: "Comet Board", file: "comet.json", hash: "22223333", suggestedServers: [], link: { url: "https://configs.example.com/comet.json", hash: "11112222" } },
+        { id: "broken", file: "broken.json", error: "timeLogs: required", suggestedServers: [], link: { url: "https://configs.example.com/broken.json", hash: "44445555" } },
+        { id: "acme", label: "Acme Tracker", file: "acme.json", hash: "3f2a9c1e", suggestedServers: [] },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <TrackerPanel setup={linked} importing={false} result={undefined} onImport={() => undefined} onOpenFolder={() => undefined} onRecheck={() => undefined} />,
+    );
+    expect(html.match(/data-testid="tracker-config-link"/g)).toHaveLength(3);
+    expect(html.match(/<\/svg> Check link again<\/button>/g)).toHaveLength(3);
+    expect(html).toContain(`From <span class="font-mono">${LINK}</span>`);
+    expect(html).toContain('data-changed="false"');
+    expect(html).toContain(" (changed here since it was imported as 11112222)");
+    // A file that doesn't load can still be checked again at its link (a fixed version may be there).
+    expect(html).toContain("https://configs.example.com/broken.json");
+    // Without the button's handler, the line is there and the button isn't.
+    expect(panel(linked)).toContain('data-testid="tracker-config-link"');
+    expect(panel(linked)).not.toContain("Check link again");
   });
 
   it("names what is wrong with a file that isn't a config, and why a link couldn't be read", () => {

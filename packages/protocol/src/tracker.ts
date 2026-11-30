@@ -64,6 +64,8 @@ export interface TrackerConfigListing {
   serverMatch?: string[];
   /** Servers it matches that have the same address as another server of your setup, which ARIA keeps instead. */
   duplicateServers?: Array<{ server: string; keeps: string }>;
+  /** The https link it was imported from with From link…, and its hash then, for Check link again (D85). */
+  link?: { url: string; hash: string };
 }
 
 /**

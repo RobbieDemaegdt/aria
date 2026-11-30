@@ -105,15 +105,17 @@ function LinkCheckResult({ check, importing, onImport }: { check: TrackerLinkChe
         <textarea readOnly data-testid="tracker-link-text" className={`${field} mt-1 h-48 w-full font-mono text-[11px]`} value={check.text} onFocus={(e) => e.currentTarget.select()} />
       </details>
       {exists && (
-        <div className="text-warn" data-testid="tracker-link-exists">
+        <div className={same ? "text-ok" : "text-warn"} data-testid="tracker-link-exists" data-same={same ? "true" : "false"}>
           {same
-            ? `${check.file} in the trackers folder is this same config.`
+            ? `${check.file} in the trackers folder is this same config: there is nothing newer to import.`
             : `${check.file} is in the trackers folder already${exists.existingHash ? ` (${exists.existingHash})` : ""}${exists.active ? ", and it is the tracker in use" : ""}. Replace puts this one in its place.`}
         </div>
       )}
-      <button data-testid={exists ? "tracker-link-replace" : "tracker-link-import"} className={button} disabled={importing} onClick={() => onImport(exists !== undefined)}>
-        {importing ? "Importing…" : exists ? "Replace" : "Import"}
-      </button>
+      {!same && (
+        <button data-testid={exists ? "tracker-link-replace" : "tracker-link-import"} className={button} disabled={importing} onClick={() => onImport(exists !== undefined)}>
+          {importing ? "Importing…" : exists ? "Replace" : "Import"}
+        </button>
+      )}
     </div>
   );
 }
@@ -168,6 +170,29 @@ export function LinkImport({
         before Import.
       </div>
       {check && <LinkCheckResult check={check} importing={importing} onImport={onImport} />}
+    </div>
+  );
+}
+
+/** Check link again (D85): where a config was imported from, whether its file changed here since, and the button. */
+function ConfigLinkLine({ link, hash, onRecheck }: { link: { url: string; hash: string }; hash: string | undefined; onRecheck: ((url: string) => void) | undefined }) {
+  const changed = hash !== undefined && hash !== link.hash;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted" data-testid="tracker-config-link" data-changed={changed ? "true" : "false"}>
+      <span className="wrap-anywhere">
+        From <span className="font-mono">{link.url}</span>
+        {changed ? ` (changed here since it was imported as ${link.hash})` : ""}
+      </span>
+      {onRecheck && (
+        <button
+          data-testid="tracker-config-recheck"
+          className={button}
+          title="Reads the link again and checks its file, to see whether a newer version is published there; nothing changes before you click Replace"
+          onClick={() => onRecheck(link.url)}
+        >
+          <Link2 className="h-3 w-3" /> Check link again
+        </button>
+      )}
     </div>
   );
 }
@@ -307,6 +332,7 @@ export function TrackerPanel({
   onUse,
   onLink,
   link,
+  onRecheck,
 }: {
   setup: TrackerSetup | undefined;
   importing: boolean;
@@ -323,6 +349,8 @@ export function TrackerPanel({
   /** From link… (D84): opens or closes `link`, the link's field and what its check found. */
   onLink?: () => void;
   link?: ReactNode;
+  /** Check link again on a config imported from a link (D85): checks that link as From link… does. */
+  onRecheck?: (url: string) => void;
 }) {
   const active = setup?.active;
   const next = setup ? nextStep(setup) : undefined;
@@ -406,6 +434,7 @@ export function TrackerPanel({
                   ))}
                 </div>
               )}
+              {config.link && <ConfigLinkLine link={config.link} hash={config.hash} onRecheck={onRecheck} />}
             </li>
           ))}
         </ul>
@@ -434,6 +463,7 @@ export function TrackerSection({ onUse }: { onUse?: (config: string, server: str
   const [checking, setChecking] = useState(false);
   const [linkCheck, setLinkCheck] = useState<TrackerLinkCheck | undefined>();
   const [linkImporting, setLinkImporting] = useState(false);
+  const linkRef = useRef<HTMLDivElement>(null);
   const [result, setResult] = useState<TrackerImportResult | undefined>();
   const [trying, setTrying] = useState(false);
   const [tryResult, setTryResult] = useState<TrackerTryResult | undefined>();
@@ -457,12 +487,20 @@ export function TrackerSection({ onUse }: { onUse?: (config: string, server: str
     setLinkUrl("");
     setLinkCheck(undefined);
   };
-  const handleCheck = async () => {
-    if (checking || !linkUrl.trim()) return;
+  const runCheck = async (url: string) => {
+    if (checking || !url.trim()) return;
     setChecking(true);
     setLinkCheck(undefined);
-    setLinkCheck(await checkTrackerLink(linkUrl));
+    setLinkCheck(await checkTrackerLink(url));
     setChecking(false);
+  };
+  // Check link again: the link's field opens with that link, scrolled into view (the row may be far below it), and the
+  // check runs at once.
+  const recheck = (url: string) => {
+    setLinkOpen(true);
+    setLinkUrl(url);
+    requestAnimationFrame(() => linkRef.current?.scrollIntoView({ block: "nearest" }));
+    void runCheck(url);
   };
   const handleLinkImport = async (replace: boolean) => {
     if (linkImporting || linkCheck?.status !== "ready") return;
@@ -485,22 +523,25 @@ export function TrackerSection({ onUse }: { onUse?: (config: string, server: str
       onTry={() => void handleTry()}
       {...(onUse ? { onUse } : {})}
       onLink={() => (linkOpen ? closeLink() : setLinkOpen(true))}
+      onRecheck={recheck}
       link={
         linkOpen ? (
-          <LinkImport
-            url={linkUrl}
-            checking={checking}
-            importing={linkImporting}
-            check={linkCheck}
-            onUrl={(url) => {
-              setLinkUrl(url);
-              // A check is about the link it read: another link needs its own.
-              setLinkCheck(undefined);
-            }}
-            onCheck={() => void handleCheck()}
-            onImport={(replace) => void handleLinkImport(replace)}
-            onCancel={closeLink}
-          />
+          <div ref={linkRef}>
+            <LinkImport
+              url={linkUrl}
+              checking={checking}
+              importing={linkImporting}
+              check={linkCheck}
+              onUrl={(url) => {
+                setLinkUrl(url);
+                // A check is about the link it read: another link needs its own.
+                setLinkCheck(undefined);
+              }}
+              onCheck={() => void runCheck(linkUrl)}
+              onImport={(replace) => void handleLinkImport(replace)}
+              onCancel={closeLink}
+            />
+          </div>
         ) : undefined
       }
     />

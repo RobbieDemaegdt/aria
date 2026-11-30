@@ -210,4 +210,68 @@ describe("the engine's check and Import", () => {
     expect(engine.importTrackerLink({ token: tokens[0]! })).toMatchObject({ status: "failed" });
     expect(engine.importTrackerLink({ token: tokens[5]! })).toMatchObject({ status: "imported" });
   });
+
+  describe("Check link again (D85)", () => {
+    const configs = (engine: AriaEngine) => engine.getState().integrations.tracker?.configs ?? [];
+    const comet = (label = "Comet Board") => ACME_TEXT.replace('"id": "acme"', '"id": "comet"').replace('"Acme Tracker"', `"${label}"`);
+
+    it("keeps the link a config was imported from, and its hash then, over a restart", async () => {
+      const { engine, folder } = await started({ [LINK]: { body: comet() } });
+      const check = await engine.checkTrackerLink({ url: `  ${LINK}  ` });
+      if (check.status !== "ready") throw new Error(JSON.stringify(check));
+      engine.importTrackerLink({ token: check.token });
+      expect(configs(engine).find((c) => c.file === "comet.json")?.link).toEqual({ url: LINK, hash: check.hash });
+      // A file put there another way has none.
+      writeFileSync(path.join(folder, "acme.json"), ACME_TEXT);
+      await engine.refreshIntegrations().catch(() => undefined);
+      expect(configs(engine).find((c) => c.file === "acme.json")).not.toHaveProperty("link");
+
+      const dataDir = path.dirname(folder);
+      await engines.pop()!.stop();
+      const again = new AriaEngine({ dataDir, runtime: new FakeRuntime(), projectRoots: [], watchJitter: 0 });
+      engines.push(again);
+      await again.start();
+      expect(configs(again).find((c) => c.file === "comet.json")?.link).toEqual({ url: LINK, hash: check.hash });
+    });
+
+    it("says when the file changed here since, keeps the link when the link's newer file replaces it, and forgets it when another file does", async () => {
+      const answers: Record<string, Answer> = { [LINK]: { body: comet() } };
+      const { engine, folder } = await started(answers);
+      const first = await engine.checkTrackerLink({ url: LINK });
+      if (first.status !== "ready") throw new Error(JSON.stringify(first));
+      engine.importTrackerLink({ token: first.token });
+
+      // Changed by hand: the listing's hash is the file's, the link's is the one imported.
+      writeFileSync(path.join(folder, "comet.json"), comet("Comet Board (mine)"));
+      await engine.refreshIntegrations().catch(() => undefined);
+      const edited = configs(engine).find((c) => c.file === "comet.json")!;
+      expect(edited.hash).not.toBe(first.hash);
+      expect(edited.link).toEqual({ url: LINK, hash: first.hash });
+
+      // A newer version at the link: the check says the file is there, and Replace keeps the link with the new hash.
+      answers[LINK] = { body: comet("Comet Board 2") };
+      const newer = await engine.checkTrackerLink({ url: LINK });
+      if (newer.status !== "ready") throw new Error(JSON.stringify(newer));
+      expect(newer.exists).toEqual({ existingHash: edited.hash, active: false });
+      expect(engine.importTrackerLink({ token: newer.token, replace: true })).toMatchObject({ status: "imported", replaced: true, label: "Comet Board 2" });
+      expect(configs(engine).find((c) => c.file === "comet.json")?.link).toEqual({ url: LINK, hash: newer.hash });
+
+      // Import config… of another file into it: the link isn't that file's any more.
+      expect(engine.importTrackerConfig(comet("Comet Board (picked)"), { replace: true })).toMatchObject({ status: "imported" });
+      expect(configs(engine).find((c) => c.file === "comet.json")).not.toHaveProperty("link");
+    });
+
+    it("forgets the link of a file that left the folder", async () => {
+      const { engine, folder } = await started({ [LINK]: { body: comet() } });
+      const check = await engine.checkTrackerLink({ url: LINK });
+      if (check.status !== "ready") throw new Error(JSON.stringify(check));
+      engine.importTrackerLink({ token: check.token });
+      rmSync(path.join(folder, "comet.json"));
+      await engine.refreshIntegrations().catch(() => undefined);
+      // Put back by hand: a file of that name, but not the one imported from the link.
+      writeFileSync(path.join(folder, "comet.json"), comet());
+      await engine.refreshIntegrations().catch(() => undefined);
+      expect(configs(engine).find((c) => c.file === "comet.json")).not.toHaveProperty("link");
+    });
+  });
 });

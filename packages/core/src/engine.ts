@@ -149,7 +149,7 @@ import {
 import { listTrackerConfigs, parseTrackerConfig, trackersDir, type ConfigListing } from "./trackers/config/load.ts";
 import { createConfigTracker } from "./trackers/config/tracker.ts";
 import { importTarget, importTrackerConfigText, type ImportExists } from "./trackers/import.ts";
-import { readConfigLink } from "./trackers/link.ts";
+import { keepConfigLinks, readConfigLink, readConfigLinks, setConfigLink } from "./trackers/link.ts";
 import { windowTrackerInfo } from "./trackers/info.ts";
 import { isNoTracker, NO_TRACKER } from "./trackers/none.ts";
 import { rankTrackerServers, readToolCandidates } from "./trackers/servers.ts";
@@ -386,7 +386,7 @@ export class AriaEngine {
   /** Drafting a tracker config from a server's own answers (D83): one at a time, on a card. */
   private drafter: TrackerDrafter | undefined;
   /** From link…'s checks (D84), by token: the text Import writes, and when it was read. The last 5, for 30 minutes. */
-  private readonly checkedLinks = new Map<string, { text: string; at: number }>();
+  private readonly checkedLinks = new Map<string, { text: string; link: string; at: number }>();
   private scheduler: Scheduler | undefined;
   /** D1: trims finished tasks' transcripts once a day (Customize › Data). */
   private retention: TranscriptRetentionRunner | undefined;
@@ -461,6 +461,7 @@ export class AriaEngine {
         active: isNoTracker(this.tracker) ? undefined : this.activeTracker,
         choice: this.store ? readTrackerChoice(this.db) : {},
         listing: this.trackerListing,
+        links: this.store ? readConfigLinks(this.db) : {},
         error: this.trackerProblem(),
       }),
       relistTrackers: () => {
@@ -2549,6 +2550,7 @@ export class AriaEngine {
   /** Reads the trackers folder again, and with it the tool sets that are the union over its configs. */
   private readTrackerFolder(): ConfigListing[] {
     this.trackerListing = listTrackerConfigs(this.options.dataDir);
+    if (this.store) keepConfigLinks(this.db, new Set(this.trackerListing.map((entry) => entry.file)));
     this.refreshToolSets();
     return this.trackerListing;
   }
@@ -2825,8 +2827,9 @@ export class AriaEngine {
   /**
    * Imports a config file's text into the trackers folder: checked as a whole, then copied in as `<id>.json`.
    * A file of that name is replaced only with `replace` (the caller asks first); the config in use is loaded again then.
+   * `link`: the https link the text was read from (From link…), kept for Check link again; without it, the file's link is forgotten.
    */
-  importTrackerConfig(text: string, options: { replace?: boolean } = {}): TrackerImportResult | ImportExists {
+  importTrackerConfig(text: string, options: { replace?: boolean; link?: string } = {}): TrackerImportResult | ImportExists {
     const outcome = importTrackerConfigText(this.options.dataDir, text, options);
     if (outcome.status === "invalid") return { status: "invalid", errors: outcome.errors };
     if (outcome.status === "failed") return { status: "failed", error: outcome.error };
@@ -2841,6 +2844,7 @@ export class AriaEngine {
         active: this.activeTracker.source === "config" && this.activeTracker.file === outcome.file,
       };
     }
+    if (this.store) setConfigLink(this.db, outcome.file, options.link ? { url: options.link, hash: outcome.hash } : undefined);
     this.readTrackerFolder();
     const note = this.store ? this.reloadActiveConfig() : undefined;
     this.integrations.emitIntegrations();
@@ -2876,7 +2880,7 @@ export class AriaEngine {
     for (const [token, checked] of this.checkedLinks) if (now - checked.at > CHECKED_LINK_MS) this.checkedLinks.delete(token);
     while (this.checkedLinks.size >= MAX_CHECKED_LINKS) this.checkedLinks.delete(this.checkedLinks.keys().next().value!);
     const token = randomBytes(12).toString("hex");
-    this.checkedLinks.set(token, { text: read.text, at: now });
+    this.checkedLinks.set(token, { text: read.text, link: read.link, at: now });
     const tracker = createConfigTracker(config, { hash });
     return {
       status: "ready",
@@ -2908,7 +2912,7 @@ export class AriaEngine {
       this.checkedLinks.delete(input.token);
       return { status: "failed", error: "That check is too old, or ARIA restarted since. Check the link again." };
     }
-    const result = this.importTrackerConfig(checked.text, { replace: input.replace ?? false });
+    const result = this.importTrackerConfig(checked.text, { replace: input.replace ?? false, link: checked.link });
     if (result.status === "exists") return { status: "failed", error: `${result.file} is in the trackers folder now. Check the link again to replace it.` };
     if (result.status === "imported") this.checkedLinks.delete(input.token);
     return result;

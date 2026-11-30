@@ -11,7 +11,8 @@
  *    task tracker is optional and name none; `/tracker acme` brings it back.
  * 3. Draft a config…: a config drafted from the server's own answers (a scripted drafter), on a card in the chat, and Import.
  * 4. From link…: a link that isn't https and a web page are refused; a GitHub file page's link is read as its raw file
- *    (the test's answer, no network), checked, shown with its hash, imported, and then offered again as Replace.
+ *    (the test's answer, no network), checked, shown with its hash, and imported. Check link again on its row: the same
+ *    config (nothing to import), then a newer version published at the link, which Replace takes.
  * Run after `npm run build`:  npx playwright test ui-tracker   (from apps/desktop)
  */
 import { createHash } from "node:crypto";
@@ -377,7 +378,7 @@ test("Draft a config…: a config drafted from the server's own answers, on a ca
   await expect(page.getByTestId("tracker-active")).toHaveAttribute("data-tracker", "");
 });
 
-test("From link…: a config read from an https link, checked and shown with its hash, then Import", async () => {
+test("From link…: a config read from an https link, checked and shown with its hash, then Import, and Check link again", async () => {
   test.setTimeout(3 * 60_000);
   const page = await app!.firstWindow();
   // Comet Board: Acme's config under another name, published in a (fictional) repository on GitHub.
@@ -437,13 +438,31 @@ test("From link…: a config read from an https link, checked and shown with its
   await expect(link).toHaveCount(0);
   await expect(configRow(page, "comet.json")).toContainText(`comet.json (${hash})`);
 
-  // The same link again: the folder has that file, the same config; Replace writes it again.
-  await panel.getByTestId("tracker-link-open").click();
-  await field.fill(pageLink);
-  await link.getByTestId("tracker-link-check").click();
-  await expect(checked.getByTestId("tracker-link-exists")).toHaveText("comet.json in the trackers folder is this same config.");
+  // The row says where it came from. Check link again: the same config, so nothing to import.
+  const row = configRow(page, "comet.json");
+  await expect(row.getByTestId("tracker-config-link")).toContainText(`From ${pageLink}`);
+  await expect(row.getByTestId("tracker-config-link")).toHaveAttribute("data-changed", "false");
+  await expect(configRow(page, "acme.json").getByTestId("tracker-config-link")).toHaveCount(0);
+  await row.getByTestId("tracker-config-recheck").click();
+  await expect(field).toHaveValue(pageLink);
+  await expect(link).toBeInViewport();
+  await expect(checked.getByTestId("tracker-link-exists")).toHaveText("comet.json in the trackers folder is this same config: there is nothing newer to import.");
+  await expect(checked.getByTestId("tracker-link-replace")).toHaveCount(0);
   await expect(checked.getByTestId("tracker-link-import")).toHaveCount(0);
+  await link.getByTestId("tracker-link-cancel").click();
+
+  // A newer version is published at the link: Check link again offers it with its own hash, and Replace takes it.
+  const newer = JSON.stringify({ ...comet, label: "Comet Board 2" }, null, 2);
+  const newerHash = createHash("sha256").update(JSON.stringify(JSON.parse(newer)), "utf8").digest("hex").slice(0, 8);
+  await linkAnswers({ [raw]: { body: newer, contentType: "text/plain; charset=utf-8" } });
+  await row.getByTestId("tracker-config-recheck").click();
+  await expect(checked).toHaveAttribute("data-status", "ready");
+  await expect(checked.getByTestId("tracker-link-hash")).toHaveText(newerHash);
+  await expect(checked.getByTestId("tracker-link-exists")).toHaveText(`comet.json is in the trackers folder already (${hash}). Replace puts this one in its place.`);
+  await page.screenshot({ path: path.join(shots, "ui-tracker-8-recheck.png") });
   await checked.getByTestId("tracker-link-replace").click();
-  await expect(result).toContainText("in place of the file that was there");
+  await expect(result).toContainText(`Imported Comet Board 2 as comet.json (${newerHash}), in place of the file that was there.`);
   await expect(link).toHaveCount(0);
+  await expect(row).toContainText(`comet.json (${newerHash})`);
+  await expect(row.getByTestId("tracker-config-link")).toContainText(`From ${pageLink}`);
 });

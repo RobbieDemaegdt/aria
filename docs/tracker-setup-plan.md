@@ -1,7 +1,8 @@
 # Plan: A task tracker you can set up and check
 
 > Status: phases 1, 2 and 3 built · 2026-11-30 (the next step, Try it, the last read and the doctor's check, as D82; drafting a config,
-> as D83; importing from a link, as D84; see [What was built](#what-was-built)) in [the decisions log](../PLAN.md#03-decisions-log).
+> as D83; importing from a link, as D84, with Check link again, as D85; see [What was built](#what-was-built)) in
+> [the decisions log](../PLAN.md#03-decisions-log).
 
 ## Context
 
@@ -230,8 +231,12 @@ reads the file and checks it, and shows the config, its hash, where it was read 
   page is refused with a word about the raw link, and a `github.com/<owner>/<repo>/blob/…` page is read as its raw file. In the app the
   request goes through Chromium's network stack (the proxy settings and certificate store, as GitHub's requests do), in a session of its
   own that keeps nothing on disk.
-- **No link kept.** The config file has no key for its source, and ARIA doesn't watch the link for a newer version: check it again to
-  take one. A hash to compare is shown, not asked for.
+- **The link, kept for Check link again (D85).** The config file has no key for its source, so ARIA keeps each file's link, and its
+  hash when it was imported, in its own settings. The panel lists it on the config's row, says when the file changed in the folder since,
+  and has **Check link again**, which runs Check on that link: the same config says there is nothing newer to import, and another
+  version is offered with its hash and Replace. ARIA reads a link only on your click, never in the background, and never replaces a
+  config on its own. Import config… or a draft's Import into that file forgets the link, and so does the file leaving the folder.
+- **A hash to compare** is shown, not asked for.
 
 ## Open questions
 
@@ -244,6 +249,7 @@ reads the file and checks it, and shows the config, its hash, where it was read 
   input schema. The alternative is to call only reads that take no arguments, and then guess the time-log shape from the tool's description.
   Phase 2 lets the session pick them, for reads only, at most 30.
 - **Import from a link**, https only, with the same checks and the hash shown, so a team can publish one file? Phase 3 builds it.
-- **Should ARIA keep a config's link** and say when a newer version is published there? Phase 3 doesn't.
+- **Should ARIA keep a config's link** and say when a newer version is published there? It keeps it for **Check link again** (D85), on
+  your click only: no check in the background.
 - **Starter configs** for common trackers in `docs/`, as well as the drafter? MCP servers for the same tracker differ, so a drafter that reads
   the real server probably does better than a starter file.

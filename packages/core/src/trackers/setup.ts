@@ -8,6 +8,7 @@ import type { McpConfigState } from "../integrations/config.ts";
 import { duplicates, isSeen, viewTools, type Catalog, type StoredRule } from "../integrations/rules.ts";
 import type { ActiveTracker, TrackerChoice } from "./active.ts";
 import type { ConfigListing } from "./config/load.ts";
+import type { ConfigLink } from "./link.ts";
 import { createConfigTracker } from "./config/tracker.ts";
 import { isAllowedByServerToolsFilter } from "./servers.ts";
 import type { TaskTracker } from "./types.ts";
@@ -127,11 +128,17 @@ export function listedTracker(entry: ConfigListing & { ok: true }): TaskTracker 
  * suit it, what it looks for in a server's name, and the servers it matches that ARIA leaves out as another's duplicate
  * (the same address), so the panel can say why one of yours isn't offered (D82).
  */
-export function listConfigs(listing: readonly ConfigListing[], ctx: Pick<SetupContext, "catalog" | "mcpConfig">): TrackerConfigListing[] {
+export function listConfigs(
+  listing: readonly ConfigListing[],
+  ctx: Pick<SetupContext, "catalog" | "mcpConfig">,
+  links: Readonly<Record<string, ConfigLink>> = {},
+): TrackerConfigListing[] {
   const candidates = candidateServers(ctx);
   const dupes = duplicates(ctx.catalog);
   return listing.map((entry): TrackerConfigListing => {
-    if (!entry.ok) return { id: entry.id, file: entry.file, error: entry.errors.join("\n"), suggestedServers: [] };
+    const kept = Object.hasOwn(links, entry.file) ? links[entry.file] : undefined;
+    const link = kept ? { link: { url: kept.url, hash: kept.hash } } : {};
+    if (!entry.ok) return { id: entry.id, file: entry.file, error: entry.errors.join("\n"), suggestedServers: [], ...link };
     const tracker = listedTracker(entry);
     const duplicateServers = [...dupes].filter(([server]) => tracker.matchesServer(server)).map(([server, keeps]) => ({ server, keeps }));
     return {
@@ -142,6 +149,7 @@ export function listConfigs(listing: readonly ConfigListing[], ctx: Pick<SetupCo
       suggestedServers: trackerServers(tracker, ctx, candidates),
       serverMatch: [...entry.config.servers.match],
       ...(duplicateServers.length > 0 ? { duplicateServers } : {}),
+      ...link,
     };
   });
 }
@@ -151,6 +159,8 @@ export interface SetupInput extends SetupContext {
   active: ActiveTracker | undefined;
   choice: TrackerChoice;
   listing: readonly ConfigListing[];
+  /** The links the folder's files were imported from (D85), by file. */
+  links?: Readonly<Record<string, ConfigLink>>;
   /** Why the config named in the setting isn't the one in use (it didn't load at start), or has gone wrong since. */
   error?: string | undefined;
 }
@@ -174,7 +184,7 @@ export function buildTrackerSetup(input: SetupInput): TrackerSetup {
         }
       : {}),
     ...(error ? { error } : {}),
-    configs: listConfigs(listing, input),
+    configs: listConfigs(listing, input, input.links),
     tools: active ? trackerToolStatus(active.tracker, servers, input) : [],
   };
 }

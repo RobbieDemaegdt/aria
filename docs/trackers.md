@@ -121,9 +121,14 @@ The others import it with **Import config…** from a copy, or with **From link�
    the writes reserved for the Time view, and the file itself.
 3. **Import.** **Import** writes the file that was checked (ARIA doesn't read the link again), or **Replace** when the trackers folder has
    a file of that name. A check can be imported for 30 minutes. Then **Use as task tracker** uses it.
+4. **Check link again.** The panel lists the config with the link it came from, and says when its file was changed in the folder since.
+   **Check link again** on its row checks that link as Check does: it says when the file there is the same config (nothing newer to
+   import), and otherwise shows the published version, with its hash, and **Replace**. ARIA reads the link only when you click, and
+   nothing changes before Replace.
 
-A config is trusted like a plugin: its steps go into the Timekeeper's instructions, so import only a file from a source you trust, and
-read it first. ARIA doesn't keep the link: to take a newer version, check the link again.
+ARIA keeps the link in its own settings, not in the config file. It forgets it when Import config… or a draft's Import replaces that file,
+or when the file leaves the folder. A config is trusted like a plugin: its steps go into the Timekeeper's instructions, so import only a
+file from a source you trust, and read it first.
 
 ## A complete example
 
