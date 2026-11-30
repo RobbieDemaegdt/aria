@@ -1014,7 +1014,9 @@ where a task's fields are in the JSON they return, what a task reference looks l
 (the format is in [`docs/trackers.md`](docs/trackers.md)). In **Customize › Integrations**, a server's card has **Use as task tracker**,
 which picks a config for it (or **Import config…**), and `/tracker` lists the configs and switches between them. With no tracker, nothing
 that needs one is shown. Phases 5 and 7 were built for one tracker and made generic afterwards, so this section and §4.14 say what the
-app does with any config.
+app does with any config. Setting a config up is planned in [`docs/tracker-setup-plan.md`](docs/tracker-setup-plan.md) (proposed,
+2026-11-30). The plan covers a next step when none is in use, a Try it that shows what ARIA reads with it, and drafting one from a server's own
+answers.
 
 ARIA classifies the tools of the tracker's server like this by default (you can change any rule). The config names the tools of the
 first groups; any other tool of the server is classed by its name, as above:

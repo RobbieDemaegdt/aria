@@ -1,0 +1,186 @@
+# Plan: A task tracker you can set up and check
+
+> Status: proposed · 2026-11-30. Nothing built yet. A decision (D82) goes in [the decisions log](../PLAN.md#03-decisions-log) once the
+> approach is chosen.
+
+## Context
+
+ARIA reads tasks and registers time through one task tracker, described by a config file
+([`docs/trackers.md`](trackers.md); [PLAN.md](../PLAN.md) §4.13 and §4.14). What's there today:
+
+- **The file.** A config is `<id>.json` in the trackers folder. The loader ([load.ts](../packages/core/src/trackers/config/load.ts),
+  [schema.ts](../packages/core/src/trackers/config/schema.ts)) takes it whole or not at all, and says what's wrong as `path: message` lines.
+- **Customize › Integrations.** The Task tracker panel has Import config… and Open folder, and lists each config with its hash or its errors
+  ([CustomizeTracker.tsx](../apps/desktop/src/renderer/src/components/CustomizeTracker.tsx)). On a server's card, **Use as task tracker**
+  shows which of the config's tools that server has, part by part ([setup.ts](../packages/core/src/trackers/setup.ts)). **Test** lists the
+  server's tools and calls `tools.testConnection`, which checks the sign-in ([mcp-client.ts](../packages/core/src/integrations/mcp-client.ts)).
+- **The chat.** `/tracker` lists the configs and switches between them.
+- **Once in use.** The watcher polls `tasks.myTasks` every 10 minutes ([watchers/tracker.ts](../packages/core/src/watchers/tracker.ts)).
+  My work lists the tasks, or says "No open … tasks assigned to you", or shows the watcher's error.
+
+Setting up a real tracker's config (2026-11-29) showed what's missing:
+
+1. **"None" doesn't say what to do next.** If a config loads but isn't in use, the panel says "None. ARIA works without one; pick an MCP server
+   below…", and the config is listed under that line. The engine already knows which servers the config matches (`suggestedServers`), but only
+   the dialog uses that. The panel also doesn't say when two servers in the CLI setup have the same address. ARIA keeps the one with more tools
+   (`duplicates` in [rules.ts](../packages/core/src/integrations/rules.ts)) and leaves the other out without saying so.
+2. **Nothing shows that the config can read your data.** The dialog checks that the tool names exist, and Test checks the sign-in. Neither one
+   calls the reads and shows what ARIA got from them. The only way to find out is to look at My work, the Time view and the Timekeeper's draft.
+3. **Partial misreads go unnoticed.** `tasks.parse` ([config/tracker.ts](../packages/core/src/trackers/config/tracker.ts)) fails only when it
+   reads no task at all ("Unrecognized response from … tasks API"). It drops items without a title or without an ID that fits `ids.task`, and says
+   nothing. Optional fields whose paths don't match (status, project, customer, due date) are simply missing. With `requiresProjectCustomer`,
+   that shows up much later as rows that Submit refuses, a long way from the real cause.
+4. **Writing a config means writing about 150 keys by hand.** [`docs/trackers.md`](trackers.md) is a complete reference, but nothing gets you
+   from "I have an MCP server" to a file. You need to know what each tool returns. The loader tells you what's invalid, not what reads wrong.
+5. **The doctor says nothing about a tracker in use.** [doctor.ts](../packages/core/src/doctor/doctor.ts) reports only "No task tracker
+   (optional)".
+
+## What changes for the user
+
+### 1. The panel says what's next
+
+The Task tracker panel's first line depends on the state:
+
+| State | The panel says |
+| --- | --- |
+| No tracker, a config that loads, a server it matches | **Not in use yet.** `acme.json` matches **Acme Cloud**. [Use it] |
+| No tracker, a config that loads, no server it matches | `acme.json` matches no server in your setup (it looks for: acme). Import the tracker's server from Copilot CLI, or add it below. |
+| No tracker, no config | As now: None, with Import config… |
+| In use | As now ("Acme Tracker, through Acme Cloud — acme.json (3f2a9c1e)"), plus the last read (see 3). |
+
+**Use it** opens the Use as task tracker dialog for that server, with that config already picked. If a matching server has a duplicate at the same
+address, a second line says so: "Acme API has the same address as Acme Cloud and is left out."
+
+### 2. Try it
+
+The Use as task tracker dialog gets a **Try it** button, next to Use. The panel gets one too once a tracker is in use. Try it runs the config's
+reads once. It uses the built-in MCP client, the same way the watcher and the Timekeeper do, with no model involved:
+
+- **My work:** `tasks.myTasks`.
+- **Task details:** `tasks.byId`, with the first ID that My work returned.
+- **Registered time:** `timeLogs.byRange` for today. If today is empty, it tries the previous workday.
+- **Project search:** `projects.search`, with the project name of the first task that has one.
+- **Connection test:** `tools.testConnection`.
+
+**It never writes.** Submit, Update and Delete can't be tried without registering time. Try it shows instead what Submit *would* send: the
+config's create template, filled with one sample row on the first task. That shows a template mistake, or a project or customer that won't
+fill in, before your first real Submit.
+
+```
+┌ Try Acme Tracker on Acme Cloud ─────────────────────────────────────────────────────────────┐
+│ My work          list_my_issues            23 items → 23 tasks                              │
+│                  ACME-412 · Fix login timeout · In progress · Web app · Globex Corp         │
+│                  status 23/23 · priority 23/23 · project 23/23 · customer 0/23 ⚠            │
+│                  due date 4/23 · comment 11/23                                              │
+│ Task details     get_issues (ACME-412)     1 task, the same ID                              │
+│ Registered time  list_worklogs (2026-11-30 → 2026-12-01)  3 entries, 3 read                 │
+│                  09:00–10:30 · ACME-412 · "Standup and triage"                              │
+│ Submit would send  add_worklogs {"worklogs":[{"issueKey":"ACME-412",…}]}   (not sent)        │
+│ Connection test  get_current_user          ok                                               │
+│                                                                     [Copy report]  [Close] │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **The field counts** ("customer 0/23") catch a wrong path. A field that's found on none of the tasks gets a warning, together with the config
+  key that reads it (`tasks.fields.customerId`).
+- **Dropped items** are counted, with the reason: "5 of 23 items have no ID that fits `ids.task`", "2 items have no title at `Title`, `title`,
+  `Name`…".
+- **An answer ARIA can't read at all** is shown as its first 2,000 characters, as untrusted text (control characters as spaces, the way errors
+  are shown now), next to the config keys that should have read it (`tasks.lists`, `tasks.fields.id`). That's usually all it takes to fix the path.
+- **A part ARIA can't call** gets one line saying why, the same reasons the watcher has: the server needs a sign-in, a read is set to Ask or
+  Never for ARIA, or the tool is reachable only through direct access.
+- **Copy report** copies the report as Markdown, to paste into a question or an issue.
+
+### 3. The last read, kept
+
+After each watcher poll, and after Try it, the panel shows one line: "Last read 10:42: 23 tasks, all fields found", or "Last read 10:42: 23
+tasks; customer found on none". The watcher already has the parsed tasks, so counting the fields costs nothing.
+
+The doctor gets a **Task tracker** check, built from the same data:
+
+- **ok:** the last read worked and every field the config names was found on at least one task.
+- **warning:** a field was found on none of the tasks, items were dropped, or the last poll failed.
+- **error:** the config the setting names didn't load.
+
+### 4. Drafting a config
+
+`/tracker new <server>` in the chat, or **Draft a config…** on the card of a server that isn't the tracker. It's for a tracker that has an MCP
+server but no config yet.
+
+1. **Plain code gathers what it can**, with no model: the server's tools, their descriptions and input schemas (from Test and the catalog), and
+   each tool's class by its name (D33).
+2. **A short-lived drafting session** gets that server's *read* tools, without the generic request tools such as `api_get`, plus one tool of its
+   own: `propose_tracker_config`. It has no write tools at all. It calls the reads it needs (my tasks, a task by ID, a day's time logs) and looks
+   at what they return.
+3. **`propose_tracker_config` runs the loader.** If the draft doesn't load, the `path: message` lines go back to the session as the tool's
+   result, and it tries again, up to 5 times.
+4. **Once a draft loads, plain code runs Try it with it**, before it is in the trackers folder, and gives the report back. "customer 0/23" sends
+   the session back to fix that path, up to 3 times.
+5. **You get a card** with the draft, its Try it report, the reads ARIA would make without asking, the writes reserved for the Time view, and
+   **Import** and **Discard**. Nothing goes into the trackers folder without your click. Import goes through the same checks as Import config…
+   now.
+
+**What the model may not write.** Some of a config's text goes into prompts: `timekeeper.steps`, the `timekeeper` hints and `messages`. The
+Timekeeper's instructions are made from these. A drafted config gets them from plain code, filled in from the tool names it chose ("The user's
+open Acme Tracker tasks ({prefix}list_my_issues)…"). The schema of `propose_tracker_config` leaves them out. The reason: the server's tool
+descriptions and answers are untrusted text, and a model that has read them mustn't write instructions that another session will follow. You can
+still add these keys by hand after Import.
+
+**What the loader already guarantees for a draft.** Every tool the draft reads with must be named like a read. Every time-log write must be in
+`tools.reserved`. A draft can't widen what ARIA calls on its own, whatever the session read.
+
+**What a draft can't check.** Submit, Update and Delete are never tried. The card says so, and the Time view's exact-payload card shows the first
+real Submit before it runs, as it does now.
+
+### 5. Sharing a config
+
+A config holds no secrets: tokens stay in ARIA's MCP configuration. People who use the same tracker can share one file, and each of them uses
+Import config…. As with a plugin, they should only import a file from a source they trust, because its steps go into the Timekeeper's
+instructions. Import config… already says this. No change is planned beyond the open question about importing from a link.
+
+## Where the code goes
+
+- **`packages/core/src/trackers/try.ts`** (new, pure): turns the raw results of the reads into a `TrackerTryReport`: per part, the tool, the
+  arguments, the counts, the field coverage, the dropped items with their reasons, a sample, and the error or the start of the raw text. The
+  readers ([read.ts](../packages/core/src/trackers/config/read.ts)) get an `explainTask(item)` next to `readTask`, which names the piece an
+  item is missing, and the same for time logs.
+- **The engine:** `tryTracker(choice)` picks the server the way the watcher's `resolveTarget` does, calls the reads through
+  `NativeMcpClient.callTool`, and hands the results to `try.ts`. A draft that isn't in the folder yet goes in as a `TaskTracker`, with no file.
+- **The watcher** keeps the field coverage of its last poll in its state, next to `status` and `message`.
+- **`packages/protocol`:** `TrackerTryReport`, a `tryTracker` channel, and the coverage in `MyWorkTrackerState`.
+- **The window:** the panel's next-step line ([trackerSetup.ts](../apps/desktop/src/renderer/src/trackerSetup.ts), which stays pure), Try it in
+  the dialog and the panel, and the draft card.
+- **The drafter:** a short-lived session with an exact `availableTools` list, like the Timekeeper's
+  ([timekeeper/session.ts](../packages/core/src/timekeeper/session.ts)). What the tools return is fenced as `<untrusted_data>`, as the Utility
+  summary does (D66). It has a turn limit. It counts toward the daily AI-credit budget (D75).
+
+## Tests
+
+- **Core, `try.ts`**, on the Acme and Globex fixtures: a clean read; a wrong field path (coverage 0/n); dropped items with their reasons; an
+  answer it can't read; an empty answer; a read set to Never; "Submit would send" with `requiresProjectCustomer` and a missing customer.
+- **Core, watcher:** the coverage of a poll, and the doctor's three states.
+- **Core, drafter**, with the scripted runtime: an invalid draft gets its errors back; a valid one gets its Try it report; the steps and hints are
+  plain code's whatever the model sends; `availableTools` holds no write tool and no generic request tool; nothing is written to the folder
+  without Import.
+- **Window:** the panel's four states ([customize-tracker.test.tsx](../apps/desktop/test/customize-tracker.test.tsx)), the Try it report, the
+  draft card.
+- **End to end:** [ui-tracker.spec.ts](../apps/desktop/e2e/ui-tracker.spec.ts) (no tracker, a server called Acme Cloud): Use it from the panel,
+  Try it, then Use.
+
+## Phases
+
+1. **Next step and Try it.** The panel's line, Try it in the dialog and the panel, the last read, the doctor's check. Small to medium. This
+   answers "is it working?".
+2. **Draft a config.** `/tracker new`, Draft a config…, the session, the propose-and-try loop, the card. Medium. It uses Try it from phase 1.
+3. **Optional: import from a link.** See the open questions.
+
+## Open questions
+
+- **Which model drafts?** The Timekeeper's model (it already reads tracker answers), the Conductor's, or a slot of its own in Customize › Models.
+- **Should Try it run on its own after Use**, once, with its report in the chat? It makes the first check automatic. It costs one round of reads.
+- **Registered time on a Monday morning:** is "today, then the previous workday" right, or should it be the last day that has entries?
+- **Which reads may the drafter call with arguments?** The time-log read needs dates. The session would pick them, checked against the tool's
+  input schema. The alternative is to call only reads that take no arguments, and then guess the time-log shape from the tool's description.
+- **Import from a link**, https only, with the same checks and the hash shown, so a team can publish one file? Not planned yet.
+- **Starter configs** for common trackers in `docs/`, as well as the drafter? MCP servers for the same tracker differ, so a drafter that reads
+  the real server probably does better than a starter file.
