@@ -32,7 +32,8 @@ Time view keeps times and comments only. The tasks part is the one every config 
    to 32 lower-case letters, digits or `-`, starting with a letter, and not `none` or `default`. It stays on the tracker's data
    (task and time-log IDs are stored as `<id>:<task>:<date>`), so choose it once.
 2. **Customize › Integrations.** The page has a **Task tracker** panel, after GitHub: **Import config…** checks a file and copies it into the
-   trackers folder as `<id>.json` (it asks before replacing one), and **Open folder** opens the folder, where you can also put a file by hand.
+   trackers folder as `<id>.json` (it asks before replacing one), **From link…** does the same with a file someone published at an https
+   link (see [Sharing a config](#sharing-a-config)), and **Open folder** opens the folder, where you can also put a file by hand.
    The panel lists every file it finds, with its label and a short hash, and for one that can't be used, why. With no tracker in use, it
    says what's next: a config that matches a server of yours, with **Use it**; or what the config looks for in a server's name when none
    matches; and which server ARIA leaves out because it has the same address as another. Then, on the card of the tracker's MCP server
@@ -105,6 +106,24 @@ takes out whatever the draft has for these keys and writes them itself: `id` and
 
 **What a draft can't check.** Submit, Update and Delete are never tried. The task link (`info.urlTemplate`) is the drafter's guess: open a
 task from My work once to see it is right. As for any config, the Time view shows the exact payload of your first Submit before it runs.
+
+## Sharing a config
+
+A config holds no secrets (sign-ins and tokens stay in ARIA's MCP setup), so people who use the same tracker can share one file. Whoever
+writes it publishes it, for example in a repository, with its hash: the short hash the Task tracker panel lists next to the file.
+The others import it with **Import config…** from a copy, or with **From link…** in the Task tracker panel:
+
+1. **The link.** Paste the file's https link and click **Check**. A GitHub file page (`github.com/<owner>/<repo>/blob/…`) is read as
+   its raw file. ARIA reads it with no sign-in, no cookies and no token, follows at most 5 redirects, each to https too, and reads at most
+   256 KB. A file that needs a sign-in can't be read from its link: download it and use Import config….
+2. **The check.** The file is checked as Import config… checks one, and nothing is written yet. The panel shows the config's name, its
+   file, its hash (compare it with the one that was published), where the file was read from, the reads ARIA would make without asking,
+   the writes reserved for the Time view, and the file itself.
+3. **Import.** **Import** writes the file that was checked (ARIA doesn't read the link again), or **Replace** when the trackers folder has
+   a file of that name. A check can be imported for 30 minutes. Then **Use as task tracker** uses it.
+
+A config is trusted like a plugin: its steps go into the Timekeeper's instructions, so import only a file from a source you trust, and
+read it first. ARIA doesn't keep the link: to take a newer version, check the link again.
 
 ## A complete example
 
@@ -583,6 +602,7 @@ The app has a scripted runtime for demos and UI work: it replaces the model and 
 - **Choose it in the window.** Start with `ARIA_FAKE_RUNTIME=ui-tracker` and `ARIA_DATA_DIR=<an empty folder>`. The scenario has no tracker yet and a server called
   `Acme Cloud` with the tools of the Acme example. In Customize › Integrations, **Import config…** the Acme file and click **Use as task tracker** on that server.
   **Draft a config…** on that server drafts one with a scripted drafter, which proposes the Acme example and then fixes what Try it finds.
+  **From link…** reads real links in this run: there is no made-up file to read.
 
 The README has the exact commands. A config for your own tracker is tried against the real server: import it, click **Use as task tracker** on the server's card, which shows
 which of the config's tools that server has, and then **Try it** in that dialog (see [Checking a config](#checking-a-config)).

@@ -4,10 +4,10 @@
  * choice (the config, its tools on the server, what ARIA would call), and the pure choices behind the buttons.
  * Fictional trackers only: Acme Tracker and Orbit Desk.
  */
-import type { TrackerChangePreview, TrackerImportResult, TrackerSetup, TrackerToolStatus, TrackerTryReport } from "@aria/protocol";
+import type { TrackerChangePreview, TrackerImportResult, TrackerLinkCheck, TrackerSetup, TrackerToolStatus, TrackerTryReport } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ImportResult, TrackerChoice, TrackerPanel, TryReport } from "../src/renderer/src/components/CustomizeTracker";
+import { ImportResult, LinkImport, TrackerChoice, TrackerPanel, TryReport } from "../src/renderer/src/components/CustomizeTracker";
 import {
   activeText,
   choiceFor,
@@ -449,5 +449,89 @@ describe("the next step, the last read and Try it (D82)", () => {
     expect(html).toMatch(/data-testid="tracker-try"(?![^>]*disabled="")/);
     expect(html).toContain('data-testid="tracker-try-report"');
     expect(choice({ label: "Acme Tracker", tools: [], reads: [], reserved: [], refusal: "Wait." })).toMatch(/data-testid="tracker-try"[^>]*disabled=""/);
+  });
+});
+
+describe("From link…", () => {
+  const LINK = "https://configs.example.com/trackers/orbit.json";
+  const ready = (over: Partial<Extract<TrackerLinkCheck, { status: "ready" }>> = {}): TrackerLinkCheck => ({
+    status: "ready",
+    token: "a".repeat(24),
+    link: LINK,
+    url: LINK,
+    id: "orbit",
+    label: "Orbit Desk",
+    file: "orbit.json",
+    hash: "9b1d0c77",
+    reads: ["list_my_issues"],
+    reserved: ["file_orbit_hours"],
+    text: '{ "schema": 1, "id": "orbit" }',
+    ...over,
+  });
+  const view = (check: TrackerLinkCheck | undefined, extra: { checking?: boolean; url?: string } = {}) =>
+    renderToStaticMarkup(
+      <LinkImport
+        url={extra.url ?? LINK}
+        checking={extra.checking ?? false}
+        importing={false}
+        check={check}
+        onUrl={() => undefined}
+        onCheck={() => undefined}
+        onImport={() => undefined}
+        onCancel={() => undefined}
+      />,
+    );
+
+  it("is a button in the panel when it can open, and nothing else until it does", () => {
+    const html = renderToStaticMarkup(
+      <TrackerPanel setup={setup()} importing={false} result={undefined} onImport={() => undefined} onOpenFolder={() => undefined} onLink={() => undefined} />,
+    );
+    expect(html).toContain("</svg> From link…</button>");
+    expect(html).not.toContain('data-testid="tracker-link"');
+    expect(panel(setup())).not.toContain("From link…");
+  });
+
+  it("asks for the link and says what Check does; Check waits for a link", () => {
+    const html = view(undefined, { url: " " });
+    expect(html).toContain('data-testid="tracker-link-url"');
+    expect(html).toMatch(/data-testid="tracker-link-check"[^>]*disabled/);
+    expect(html).toContain("no sign-in and no cookies (https only)");
+    expect(html).toContain("Nothing goes into the trackers folder");
+    expect(html).not.toContain('data-testid="tracker-link-result"');
+    expect(view(undefined, { checking: true })).toContain(">Checking…</button>");
+  });
+
+  it("shows a config that checked: its name, file, hash and source, what it reaches, the file, and Import", () => {
+    const html = view(ready({ url: "https://raw.example.net/orbit.json" }));
+    expect(html).toContain('data-status="ready"');
+    expect(html).toContain("Orbit Desk");
+    expect(html).toContain('data-testid="tracker-link-hash">9b1d0c77<');
+    expect(html).toContain("Read from <span class=\"font-mono\">https://raw.example.net/orbit.json</span>");
+    expect(html).toContain("it should be 9b1d0c77");
+    expect(html).toContain("list_my_issues");
+    expect(html).toContain("file_orbit_hours");
+    expect(html).toContain("import only files you trust");
+    expect(html).toContain('data-testid="tracker-link-text"');
+    expect(html).toMatch(/data-testid="tracker-link-import"[^>]*>Import</);
+    expect(html).not.toContain("tracker-link-replace");
+  });
+
+  it("offers Replace when the trackers folder has a file of that name, and says whether it's the same or in use", () => {
+    const other = view(ready({ exists: { existingHash: "11112222", active: true } }));
+    expect(other).toContain("orbit.json is in the trackers folder already (11112222), and it is the tracker in use. Replace puts this one in its place.");
+    expect(other).toMatch(/data-testid="tracker-link-replace"[^>]*>Replace</);
+    expect(other).not.toContain("tracker-link-import");
+    expect(view(ready({ exists: { existingHash: "9b1d0c77", active: false } }))).toContain("orbit.json in the trackers folder is this same config.");
+  });
+
+  it("names what is wrong with a file that isn't a config, and why a link couldn't be read", () => {
+    const invalid = view({ status: "invalid", link: LINK, url: LINK, errors: ["timeLogs: required", "tasks.myTasks: required"] });
+    expect(invalid).toContain('data-status="invalid"');
+    expect(invalid).toContain("timeLogs: required");
+    expect(invalid).toContain("tasks.myTasks: required");
+    expect(invalid).not.toContain("tracker-link-import");
+    const failed = view({ status: "failed", error: "ARIA imports a config only from an https:// link." });
+    expect(failed).toContain('data-status="failed"');
+    expect(failed).toContain("only from an https:// link");
   });
 });

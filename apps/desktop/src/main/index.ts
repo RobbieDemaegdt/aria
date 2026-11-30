@@ -58,6 +58,8 @@ import {
   SetActiveTrackerInput,
   TryTrackerInput,
   DraftTrackerInput,
+  CheckTrackerLinkInput,
+  ImportTrackerLinkInput,
   ImportTrackerDraftInput,
   SetAttentionInput,
   SetSandboxInput,
@@ -183,6 +185,8 @@ interface E2EHooks {
   trackerImportFile?: string;
   /** What the question "replace the config that is there?" is answered, instead of a message box (default: yes). */
   trackerReplace?: boolean;
+  /** From link…'s answers by URL, instead of the network (a URL not here answers 404). */
+  trackerLinks: Record<string, { status?: number; body?: string; contentType?: string; location?: string }>;
   /** The fetch ARIA's GitHub code goes through (Chromium's), for the spec's canary. */
   githubFetch: FetchLike;
   /** What the GitHub session's proxy is for a URL ("DIRECT" under the hooks). */
@@ -218,6 +222,7 @@ const hooks: E2EHooks | undefined =
         spoken: [],
         opened: [],
         external: [],
+        trackerLinks: {},
         window: { exists: true, visible: !launchedHidden, minimized: false, focused: !launchedHidden },
         idle: { state: "active", seconds: 0 },
         launchedAtStartup,
@@ -246,6 +251,23 @@ const githubSessionOf = () =>
     return made;
   })());
 const githubFetch: FetchLike = chromiumFetch(githubSessionOf);
+
+/**
+ * From link… (D84) reads a tracker config's file through Chromium's network stack too (Windows' proxy settings and
+ * certificate store), in a session of its own that keeps nothing on disk and shares no cookies; core checks each
+ * redirect. Under the hooks, the spec's answers instead.
+ */
+let linkSession: Promise<Electron.Session> | undefined;
+const trackerLinkFetch: FetchLike = hooks
+  ? async (url) => {
+      const answer = hooks.trackerLinks[url];
+      if (!answer) return new Response("Not found", { status: 404 });
+      const headers = new Headers();
+      if (answer.contentType) headers.set("content-type", answer.contentType);
+      if (answer.location) headers.set("location", answer.location);
+      return new Response(answer.body ?? null, { status: answer.status ?? 200, headers });
+    }
+  : chromiumFetch(() => (linkSession ??= Promise.resolve(session.fromPartition("aria-tracker-links"))));
 if (hooks) {
   hooks.githubFetch = githubFetch;
   hooks.githubProxy = async (url) => (await githubSessionOf()).resolveProxy(url);
@@ -413,6 +435,7 @@ engine = new AriaEngine({
   ...(hooks ? { attentionClock: hooks.clock } : {}),
   ...(github ? { github } : {}),
   ...updateOpts,
+  trackerLinkFetch,
   // The scripted runtime's spec moves the clock itself: no jitter, so intervals are exact.
   ...(fakeScenario ? { watchJitter: 0 } : {}),
   // ARIA_FAKE_TRACKER=<config id>: with the scripted runtime only, stands in for a missing tracker setting.
@@ -995,6 +1018,8 @@ function registerIpc(): void {
   handle(CHANNELS.importTrackerDraft, (_e, arg) => engine.importTrackerDraft(ImportTrackerDraftInput.parse(arg)));
   handle(CHANNELS.discardTrackerDraft, (_e, arg) => engine.discardTrackerDraft(CardIdInput.parse(arg).cardId));
   handle(CHANNELS.importTrackerConfig, () => importTrackerConfigFile());
+  handle(CHANNELS.checkTrackerLink, (_e, arg) => engine.checkTrackerLink(CheckTrackerLinkInput.parse(arg)));
+  handle(CHANNELS.importTrackerLink, (_e, arg) => engine.importTrackerLink(ImportTrackerLinkInput.parse(arg)));
   handle(CHANNELS.openTrackerFolder, async () => {
     const dir = engine.trackersFolder();
     if (hooks) {

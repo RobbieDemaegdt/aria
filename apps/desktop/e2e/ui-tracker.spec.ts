@@ -9,8 +9,12 @@
  * 2. After a restart there is still no tracker, and the window is without one: My work, the new session dialog, the Time
  *    view (draft rows with times and comments, no Submit), the chat's questions, the setup guide and the doctor say a
  *    task tracker is optional and name none; `/tracker acme` brings it back.
+ * 3. Draft a config…: a config drafted from the server's own answers (a scripted drafter), on a card in the chat, and Import.
+ * 4. From link…: a link that isn't https and a web page are refused; a GitHub file page's link is read as its raw file
+ *    (the test's answer, no network), checked, shown with its hash, imported, and then offered again as Replace.
  * Run after `npm run build`:  npx playwright test ui-tracker   (from apps/desktop)
  */
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -26,7 +30,8 @@ let app: ElectronApplication | undefined;
 
 test.describe.configure({ mode: "serial" });
 
-type Hooks = { external: string[]; trackerImportFile?: string; trackerReplace?: boolean };
+type LinkAnswer = { status?: number; body?: string; contentType?: string; location?: string };
+type Hooks = { external: string[]; trackerImportFile?: string; trackerReplace?: boolean; trackerLinks: Record<string, LinkAnswer> };
 const opened = () => app!.evaluate(() => (globalThis as unknown as { __ariaE2E: Hooks }).__ariaE2E.external);
 const importFile = (file: string | undefined) =>
   app!.evaluate((_electron, picked) => {
@@ -34,6 +39,12 @@ const importFile = (file: string | undefined) =>
     if (picked === undefined) delete h.trackerImportFile;
     else h.trackerImportFile = picked;
   }, file);
+
+/** What From link… reads, by URL, instead of the network. */
+const linkAnswers = (answers: Record<string, LinkAnswer>) =>
+  app!.evaluate((_electron, given) => {
+    (globalThis as unknown as { __ariaE2E: Hooks }).__ariaE2E.trackerLinks = given;
+  }, answers);
 
 async function launch(): Promise<Page> {
   app = await electron.launch({ args: [appDir], env, timeout: 60_000 });
@@ -364,4 +375,75 @@ test("Draft a config…: a config drafted from the server's own answers, on a ca
   await card.getByTestId("tracker-draft-open").click();
   await expect(configRow(page, "acme-cloud.json")).toContainText("Acme Cloud");
   await expect(page.getByTestId("tracker-active")).toHaveAttribute("data-tracker", "");
+});
+
+test("From link…: a config read from an https link, checked and shown with its hash, then Import", async () => {
+  test.setTimeout(3 * 60_000);
+  const page = await app!.firstWindow();
+  // Comet Board: Acme's config under another name, published in a (fictional) repository on GitHub.
+  const comet = JSON.parse(readFileSync(ACME_FIXTURE, "utf8")) as { id: string; label: string; info: Record<string, string>; servers: { match: string[]; fallback: string } };
+  comet.id = "comet";
+  comet.label = "Comet Board";
+  comet.info.serverHint = "Comet Board";
+  comet.servers = { match: ["comet"], fallback: "Comet" };
+  const text = JSON.stringify(comet, null, 2);
+  const hash = createHash("sha256").update(JSON.stringify(JSON.parse(text)), "utf8").digest("hex").slice(0, 8);
+  const pageLink = "https://github.com/acme-team/configs/blob/main/trackers/comet.json";
+  const raw = "https://raw.githubusercontent.com/acme-team/configs/main/trackers/comet.json";
+  await linkAnswers({
+    [raw]: { body: text, contentType: "text/plain; charset=utf-8" },
+    "https://configs.example.com/trackers": { body: "<!DOCTYPE html><html><body>Configs</body></html>", contentType: "text/html" },
+  });
+
+  await integrationsPage(page);
+  const panel = page.getByTestId("tracker-panel");
+  await panel.getByTestId("tracker-link-open").click();
+  const link = panel.getByTestId("tracker-link");
+  const field = link.getByTestId("tracker-link-url");
+  const checked = link.getByTestId("tracker-link-result");
+  await expect(link.getByTestId("tracker-link-check")).toBeDisabled();
+
+  // Only https, and a file rather than a web page.
+  await field.fill("http://configs.example.com/trackers/comet.json");
+  await link.getByTestId("tracker-link-check").click();
+  await expect(checked).toHaveAttribute("data-status", "failed");
+  await expect(checked).toContainText("ARIA imports a config only from an https:// link.");
+  // Another link clears what the last check found.
+  await field.fill("https://configs.example.com/trackers");
+  await expect(checked).toHaveCount(0);
+  await field.press("Enter");
+  await expect(checked).toContainText("configs.example.com sent a web page, not a config file.");
+
+  // A GitHub file page: its raw file is read and checked; the hash is the one the panel lists for a config. Nothing is
+  // in the trackers folder yet.
+  await field.fill(pageLink);
+  await link.getByTestId("tracker-link-check").click();
+  await expect(checked).toHaveAttribute("data-status", "ready");
+  await expect(checked).toContainText("Comet Board, as comet.json");
+  await expect(checked.getByTestId("tracker-link-hash")).toHaveText(hash);
+  await expect(checked.getByTestId("tracker-link-source")).toContainText(raw);
+  await expect(checked.getByTestId("tracker-reads")).toContainText("list_my_issues");
+  await expect(checked.getByTestId("tracker-reserved")).toContainText("add_worklogs");
+  await expect(checked).toContainText("import only files you trust");
+  await expect(checked.getByTestId("tracker-link-text")).toHaveValue(text);
+  await expect(configRow(page, "comet.json")).toHaveCount(0);
+  await page.screenshot({ path: path.join(shots, "ui-tracker-7-link.png") });
+
+  // Import writes it: the panel lists it with that hash, and the link's field closes.
+  await checked.getByTestId("tracker-link-import").click();
+  const result = page.getByTestId("tracker-import-result");
+  await expect(result).toHaveAttribute("data-status", "imported");
+  await expect(result).toContainText(`Imported Comet Board as comet.json (${hash}).`);
+  await expect(link).toHaveCount(0);
+  await expect(configRow(page, "comet.json")).toContainText(`comet.json (${hash})`);
+
+  // The same link again: the folder has that file, the same config; Replace writes it again.
+  await panel.getByTestId("tracker-link-open").click();
+  await field.fill(pageLink);
+  await link.getByTestId("tracker-link-check").click();
+  await expect(checked.getByTestId("tracker-link-exists")).toHaveText("comet.json in the trackers folder is this same config.");
+  await expect(checked.getByTestId("tracker-link-import")).toHaveCount(0);
+  await checked.getByTestId("tracker-link-replace").click();
+  await expect(result).toContainText("in place of the file that was there");
+  await expect(link).toHaveCount(0);
 });

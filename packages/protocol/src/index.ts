@@ -1811,6 +1811,7 @@ export {
   type TrackerDraftStatus,
   type TrackerImportResult,
   type TrackerInfo,
+  type TrackerLinkCheck,
   type TrackerPurgeCounts,
   type TrackerReadSummary,
   type TrackerSetup,
@@ -1824,7 +1825,16 @@ export {
   type TrackerTryState,
   type TrackerTryStep,
 } from "./tracker.ts";
-import type { TrackerChangePreview, TrackerDraftCardPayload, TrackerImportResult, TrackerInfo, TrackerReadSummary, TrackerSetup, TrackerTryResult } from "./tracker.ts";
+import type {
+  TrackerChangePreview,
+  TrackerDraftCardPayload,
+  TrackerImportResult,
+  TrackerInfo,
+  TrackerLinkCheck,
+  TrackerReadSummary,
+  TrackerSetup,
+  TrackerTryResult,
+} from "./tracker.ts";
 
 export interface TaskDiff {
   /** Unified diff of everything the task changed since its base, committed or not (LF line endings). */
@@ -2516,6 +2526,14 @@ export const DraftTrackerInput = z.object({
   server: serverName,
 });
 
+/** From link… (D84): the link as pasted (core checks it is https). */
+export const CheckTrackerLinkInput = z.object({ url: z.string().trim().min(1).max(2048) });
+/** Import after From link…'s check: the check's token, and `replace` when the panel said a file of that name is there. */
+export const ImportTrackerLinkInput = z.object({
+  token: z.string().regex(/^[0-9a-f]{24}$/),
+  replace: z.boolean().optional(),
+});
+
 const envOrHeaderKey = z
   .string()
   .trim()
@@ -3150,6 +3168,10 @@ export interface AriaApi {
   discardTrackerDraft(input: z.infer<typeof CardIdInput>): Promise<void>;
   /** Picks a config file (main shows the dialog), checks it and copies it into the trackers folder, asking before it replaces one. */
   importTrackerConfig(): Promise<TrackerImportResult>;
+  /** From link… (D84): reads a config file from an https link and checks it; nothing is written. */
+  checkTrackerLink(input: z.infer<typeof CheckTrackerLinkInput>): Promise<TrackerLinkCheck>;
+  /** Import after From link…: writes the text that was checked to the trackers folder, as Import config… would. */
+  importTrackerLink(input: z.infer<typeof ImportTrackerLinkInput>): Promise<TrackerImportResult>;
   /** Opens the trackers folder in the file manager. */
   openTrackerFolder(): Promise<void>;
 

@@ -88,6 +88,8 @@ export const CHANNELS = {
   importTrackerDraft: "aria:import-tracker-draft",
   discardTrackerDraft: "aria:discard-tracker-draft",
   importTrackerConfig: "aria:import-tracker-config",
+  checkTrackerLink: "aria:check-tracker-link",
+  importTrackerLink: "aria:import-tracker-link",
   openTrackerFolder: "aria:open-tracker-folder",
   unwatch: "aria:unwatch",
   retryGitHub: "aria:retry-github",

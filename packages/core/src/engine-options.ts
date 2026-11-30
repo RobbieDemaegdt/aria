@@ -113,6 +113,8 @@ export interface EngineOptions {
   releases?: readonly ReleaseNoteEntry[];
   /** Optional fetch function to check GitHub Releases for a newer version of ARIA (at start, then every 6 hours, D80). */
   updateCheckFetch?: FetchLike;
+  /** From link… (D84): the fetch a tracker config's link is read with (it follows no redirect itself). Default: Node's fetch. */
+  trackerLinkFetch?: FetchLike;
   /** An installed build's Update now (D80): where installers are downloaded, and how the shell starts one. */
   updateInstaller?: UpdateInstaller;
 }

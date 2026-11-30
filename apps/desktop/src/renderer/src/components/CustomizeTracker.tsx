@@ -1,6 +1,6 @@
-import type { MyWorkTrackerState, TrackerChangePreview, TrackerImportResult, TrackerSetup, TrackerTryResult, TrackerTryStep } from "@aria/protocol";
-import { FlaskConical, FolderOpen, TriangleAlert, Upload } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import type { MyWorkTrackerState, TrackerChangePreview, TrackerImportResult, TrackerLinkCheck, TrackerSetup, TrackerTryResult, TrackerTryStep } from "@aria/protocol";
+import { FlaskConical, FolderOpen, Link2, TriangleAlert, Upload } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAria } from "../store";
 import {
   activeText,
@@ -57,6 +57,117 @@ export function ImportResult({ result }: { result: TrackerImportResult }) {
       </div>
       <Reaches reads={result.reads} reserved={result.reserved} />
       <div className="text-muted">A config is trusted like a plugin: its steps go into the Timekeeper's instructions, so import only files you trust.</div>
+    </div>
+  );
+}
+
+/** What From link… read and checked (D84): the config, its hash and where it came from, what it reaches, the file, and Import. */
+function LinkCheckResult({ check, importing, onImport }: { check: TrackerLinkCheck; importing: boolean; onImport: (replace: boolean) => void }) {
+  if (check.status === "failed") {
+    return (
+      <div className="text-bad" data-testid="tracker-link-result" data-status="failed">
+        {check.error}
+      </div>
+    );
+  }
+  if (check.status === "invalid") {
+    return (
+      <div className="space-y-0.5 text-bad" data-testid="tracker-link-result" data-status="invalid">
+        <div className="wrap-anywhere">
+          The file at <span className="font-mono">{check.url}</span> isn&apos;t a task tracker config ARIA can use:
+        </div>
+        {check.errors.map((line) => (
+          <div key={line} className="whitespace-pre-wrap font-mono text-[11px]">
+            {line}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const exists = check.exists;
+  const same = exists?.existingHash === check.hash;
+  return (
+    <div className="space-y-1" data-testid="tracker-link-result" data-status="ready">
+      <div>
+        <span className="font-medium">{check.label}</span>, as <span className="font-mono">{check.file}</span> (
+        <span className="font-mono" data-testid="tracker-link-hash">
+          {check.hash}
+        </span>
+        )
+      </div>
+      <div className="wrap-anywhere text-muted" data-testid="tracker-link-source">
+        Read from <span className="font-mono">{check.url}</span>. When whoever shares the file gives its hash, it should be {check.hash}.
+      </div>
+      <Reaches reads={check.reads} reserved={check.reserved} />
+      <div className="text-muted">A config is trusted like a plugin: its steps go into the Timekeeper's instructions, so import only files you trust. Read it first:</div>
+      <details>
+        <summary className="cursor-pointer text-muted">The file</summary>
+        <textarea readOnly data-testid="tracker-link-text" className={`${field} mt-1 h-48 w-full font-mono text-[11px]`} value={check.text} onFocus={(e) => e.currentTarget.select()} />
+      </details>
+      {exists && (
+        <div className="text-warn" data-testid="tracker-link-exists">
+          {same
+            ? `${check.file} in the trackers folder is this same config.`
+            : `${check.file} is in the trackers folder already${exists.existingHash ? ` (${exists.existingHash})` : ""}${exists.active ? ", and it is the tracker in use" : ""}. Replace puts this one in its place.`}
+        </div>
+      )}
+      <button data-testid={exists ? "tracker-link-replace" : "tracker-link-import"} className={button} disabled={importing} onClick={() => onImport(exists !== undefined)}>
+        {importing ? "Importing…" : exists ? "Replace" : "Import"}
+      </button>
+    </div>
+  );
+}
+
+/** From link… (D84): the link, Check, and what the check found. */
+export function LinkImport({
+  url,
+  checking,
+  importing,
+  check,
+  onUrl,
+  onCheck,
+  onImport,
+  onCancel,
+}: {
+  url: string;
+  checking: boolean;
+  importing: boolean;
+  check: TrackerLinkCheck | undefined;
+  onUrl: (url: string) => void;
+  onCheck: () => void;
+  onImport: (replace: boolean) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="space-y-1.5 rounded border border-line p-2 text-xs" data-testid="tracker-link">
+      <form
+        className="flex flex-wrap items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onCheck();
+        }}
+      >
+        <input
+          data-testid="tracker-link-url"
+          aria-label="The config file's link"
+          className={`${field} min-w-0 flex-1 font-mono`}
+          placeholder="https://…/tracker.json"
+          spellCheck={false}
+          value={url}
+          onChange={(e) => onUrl(e.target.value)}
+        />
+        <button type="submit" data-testid="tracker-link-check" className={button} disabled={checking || !url.trim()}>
+          {checking ? "Checking…" : "Check"}
+        </button>
+        <button type="button" data-testid="tracker-link-cancel" className={button} onClick={onCancel}>
+          Cancel
+        </button>
+      </form>
+      <div className="text-muted">
+        ARIA reads the file with no sign-in and no cookies (https only), and checks it as Import config… does. Nothing goes into the trackers folder
+        before Import.
+      </div>
+      {check && <LinkCheckResult check={check} importing={importing} onImport={onImport} />}
     </div>
   );
 }
@@ -194,6 +305,8 @@ export function TrackerPanel({
   onOpenFolder,
   onTry,
   onUse,
+  onLink,
+  link,
 }: {
   setup: TrackerSetup | undefined;
   importing: boolean;
@@ -207,6 +320,9 @@ export function TrackerPanel({
   onTry?: () => void;
   /** Opens Use as task tracker for a server with a config picked. */
   onUse?: (config: string, server: string) => void;
+  /** From link… (D84): opens or closes `link`, the link's field and what its check found. */
+  onLink?: () => void;
+  link?: ReactNode;
 }) {
   const active = setup?.active;
   const next = setup ? nextStep(setup) : undefined;
@@ -219,10 +335,16 @@ export function TrackerPanel({
         <button data-testid="tracker-import" className={button} disabled={importing} title="Checks a config file and copies it into ARIA's trackers folder" onClick={onImport}>
           <Upload className="h-3 w-3" /> {importing ? "Importing…" : "Import config…"}
         </button>
+        {onLink && (
+          <button data-testid="tracker-link-open" className={button} title="Reads a config file from an https link and checks it, before you import it" onClick={onLink}>
+            <Link2 className="h-3 w-3" /> From link…
+          </button>
+        )}
         <button data-testid="tracker-open-folder" className={button} title="Opens ARIA's trackers folder" onClick={onOpenFolder}>
           <FolderOpen className="h-3 w-3" /> Open folder
         </button>
       </div>
+      {link}
       {setup && (
         <div className="flex flex-wrap items-center gap-2">
           <div className="text-sm" data-testid="tracker-active" data-tracker={active?.id ?? ""}>
@@ -304,7 +426,14 @@ export function TrackerSection({ onUse }: { onUse?: (config: string, server: str
   const importTrackerConfig = useAria((s) => s.importTrackerConfig);
   const openTrackerFolder = useAria((s) => s.openTrackerFolder);
   const tryTracker = useAria((s) => s.tryTracker);
+  const checkTrackerLink = useAria((s) => s.checkTrackerLink);
+  const importTrackerLink = useAria((s) => s.importTrackerLink);
   const [importing, setImporting] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [linkCheck, setLinkCheck] = useState<TrackerLinkCheck | undefined>();
+  const [linkImporting, setLinkImporting] = useState(false);
   const [result, setResult] = useState<TrackerImportResult | undefined>();
   const [trying, setTrying] = useState(false);
   const [tryResult, setTryResult] = useState<TrackerTryResult | undefined>();
@@ -323,6 +452,26 @@ export function TrackerSection({ onUse }: { onUse?: (config: string, server: str
     setTryResult(await tryTracker({}));
     setTrying(false);
   };
+  const closeLink = () => {
+    setLinkOpen(false);
+    setLinkUrl("");
+    setLinkCheck(undefined);
+  };
+  const handleCheck = async () => {
+    if (checking || !linkUrl.trim()) return;
+    setChecking(true);
+    setLinkCheck(undefined);
+    setLinkCheck(await checkTrackerLink(linkUrl));
+    setChecking(false);
+  };
+  const handleLinkImport = async (replace: boolean) => {
+    if (linkImporting || linkCheck?.status !== "ready") return;
+    setLinkImporting(true);
+    const res = await importTrackerLink({ token: linkCheck.token, ...(replace ? { replace: true } : {}) });
+    setLinkImporting(false);
+    setResult(res);
+    if (res.status === "imported") closeLink();
+  };
   return (
     <TrackerPanel
       setup={setup}
@@ -335,6 +484,25 @@ export function TrackerSection({ onUse }: { onUse?: (config: string, server: str
       onOpenFolder={() => void openTrackerFolder()}
       onTry={() => void handleTry()}
       {...(onUse ? { onUse } : {})}
+      onLink={() => (linkOpen ? closeLink() : setLinkOpen(true))}
+      link={
+        linkOpen ? (
+          <LinkImport
+            url={linkUrl}
+            checking={checking}
+            importing={linkImporting}
+            check={linkCheck}
+            onUrl={(url) => {
+              setLinkUrl(url);
+              // A check is about the link it read: another link needs its own.
+              setLinkCheck(undefined);
+            }}
+            onCheck={() => void handleCheck()}
+            onImport={(replace) => void handleLinkImport(replace)}
+            onCancel={closeLink}
+          />
+        ) : undefined
+      }
     />
   );
 }

@@ -59,6 +59,7 @@ import type {
   TrackerChangePreview,
   TrackerTryResult,
   TrackerImportResult,
+  TrackerLinkCheck,
   TrackerInfo,
   TimeViewState,
   TimekeeperSettings,
@@ -462,6 +463,9 @@ interface AriaStore {
   importTrackerDraft(input: { cardId: string; revision: number; replace?: boolean }): Promise<string | null>;
   discardTrackerDraft(cardId: string): Promise<string | null>;
   importTrackerConfig(): Promise<TrackerImportResult>;
+  /** From link… (D84): reads and checks a config file's link; nothing is written. */
+  checkTrackerLink(url: string): Promise<TrackerLinkCheck>;
+  importTrackerLink(input: { token: string; replace?: boolean }): Promise<TrackerImportResult>;
   openTrackerFolder(): Promise<void>;
   addMarketplace(source: string): Promise<{ name?: string; error?: string }>;
   removeMarketplace(name: string, force?: boolean): Promise<{ removed?: boolean; dependentPlugins?: string[]; error?: string }>;
@@ -1724,6 +1728,20 @@ export const useAria = create<AriaStore>((set, get) => {
     async importTrackerConfig() {
       try {
         return await window.aria.importTrackerConfig();
+      } catch (error) {
+        return { status: "failed", error: errorText(error) };
+      }
+    },
+    async checkTrackerLink(url) {
+      try {
+        return await window.aria.checkTrackerLink({ url });
+      } catch (error) {
+        return { status: "failed", error: errorText(error) };
+      }
+    },
+    async importTrackerLink(input) {
+      try {
+        return await window.aria.importTrackerLink(input);
       } catch (error) {
         return { status: "failed", error: errorText(error) };
       }

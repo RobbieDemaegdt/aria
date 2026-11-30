@@ -257,3 +257,32 @@ export interface TrackerDraftCardPayload {
   /** Import found a file of that name in the trackers folder: Replace imports it over that one. */
   exists?: { file: string; existingHash?: string; active: boolean };
 }
+
+/**
+ * From link… (D84): a config file read from an https link and checked as Import config… checks a picked file, before
+ * Import. Nothing is in the trackers folder yet.
+ */
+export type TrackerLinkCheck =
+  | {
+      status: "ready";
+      /** Import's handle on the text that was checked: Import writes that text, and doesn't read the link again. */
+      token: string;
+      /** The link as pasted, and where the file was read from (a GitHub file page's raw file, after redirects). */
+      link: string;
+      url: string;
+      id: string;
+      label: string;
+      /** `<id>.json`. */
+      file: string;
+      /** The same hash the panel lists for a config: whoever publishes the file can give it with the link. */
+      hash: string;
+      /** The read tools ARIA would call without asking, and the write tools reserved for the Time view. */
+      reads: string[];
+      reserved: string[];
+      /** The file, to read before Import (its steps go into the Timekeeper's instructions). */
+      text: string;
+      /** The trackers folder has a file of that name: its hash (when it loads), and whether it's the tracker in use. */
+      exists?: { existingHash?: string; active: boolean };
+    }
+  | { status: "invalid"; link: string; url: string; errors: string[] }
+  | { status: "failed"; error: string };

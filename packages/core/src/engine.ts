@@ -3,7 +3,7 @@
  * registry, model settings, worker profiles and background tasks. The desktop app (or a test) drives it and listens
  * to events.
  */
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -65,6 +65,7 @@ import type {
   TelegramRelayStatus,
   TrackerChangePreview,
   TrackerImportResult,
+  TrackerLinkCheck,
   TrackerPurgeCounts,
   TrackerTryReport,
   TrackerTryResult,
@@ -145,9 +146,10 @@ import {
   type ActiveTracker,
   type TrackerChoice,
 } from "./trackers/active.ts";
-import { listTrackerConfigs, trackersDir, type ConfigListing } from "./trackers/config/load.ts";
+import { listTrackerConfigs, parseTrackerConfig, trackersDir, type ConfigListing } from "./trackers/config/load.ts";
 import { createConfigTracker } from "./trackers/config/tracker.ts";
-import { importTrackerConfigText, type ImportExists } from "./trackers/import.ts";
+import { importTarget, importTrackerConfigText, type ImportExists } from "./trackers/import.ts";
+import { readConfigLink } from "./trackers/link.ts";
 import { windowTrackerInfo } from "./trackers/info.ts";
 import { isNoTracker, NO_TRACKER } from "./trackers/none.ts";
 import { rankTrackerServers, readToolCandidates } from "./trackers/servers.ts";
@@ -280,6 +282,9 @@ const RUNTIME_RECHECK_MS = 1_000;
 const RUNTIME_MISSES = 3;
 /** How long one read of Try it waits for the server (D82). */
 const TRY_CALL_TIMEOUT_MS = 45_000;
+/** From link…'s checks (D84): how long Import may use one, and how many are kept. */
+const CHECKED_LINK_MS = 30 * 60_000;
+const MAX_CHECKED_LINKS = 5;
 /** Your words in a digest line, quoted and kept short. */
 const quote = (text: string, max = 200) => {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -380,6 +385,8 @@ export class AriaEngine {
   private timekeeper: TimekeeperRunner | undefined;
   /** Drafting a tracker config from a server's own answers (D83): one at a time, on a card. */
   private drafter: TrackerDrafter | undefined;
+  /** From link…'s checks (D84), by token: the text Import writes, and when it was read. The last 5, for 30 minutes. */
+  private readonly checkedLinks = new Map<string, { text: string; at: number }>();
   private scheduler: Scheduler | undefined;
   /** D1: trims finished tasks' transcripts once a day (Customize › Data). */
   private retention: TranscriptRetentionRunner | undefined;
@@ -2849,6 +2856,62 @@ export class AriaEngine {
       reserved: trackerReserved(tracker),
       ...(note ? { note } : {}),
     };
+  }
+
+  /**
+   * From link… (D84): reads the config file an https link names and checks it as Import config… checks a picked file.
+   * Nothing is written: a config that loads is kept under a token for Import, which writes exactly that text.
+   */
+  async checkTrackerLink(input: { url: string }): Promise<TrackerLinkCheck> {
+    const fetch = this.options.trackerLinkFetch ?? ((url: string, init?: RequestInit) => globalThis.fetch(url, init));
+    const read = await readConfigLink(input.url, fetch);
+    if (!read.ok) return { status: "failed", error: read.error };
+    const parsed = parseTrackerConfig(read.text);
+    if (!parsed.ok) return { status: "invalid", link: read.link, url: read.url, errors: parsed.errors };
+    const { config, hash } = parsed;
+    const file = `${config.id}.json`;
+    const there = importTarget(this.options.dataDir, config.id);
+    if (there.present && there.folder) return { status: "failed", error: `${file} in the trackers folder is a folder, not a file.` };
+    const now = Date.now();
+    for (const [token, checked] of this.checkedLinks) if (now - checked.at > CHECKED_LINK_MS) this.checkedLinks.delete(token);
+    while (this.checkedLinks.size >= MAX_CHECKED_LINKS) this.checkedLinks.delete(this.checkedLinks.keys().next().value!);
+    const token = randomBytes(12).toString("hex");
+    this.checkedLinks.set(token, { text: read.text, at: now });
+    const tracker = createConfigTracker(config, { hash });
+    return {
+      status: "ready",
+      token,
+      link: read.link,
+      url: read.url,
+      id: config.id,
+      label: config.label,
+      file,
+      hash,
+      reads: trackerReads(tracker),
+      reserved: trackerReserved(tracker),
+      text: read.text,
+      ...(there.present
+        ? {
+            exists: {
+              ...(there.existingHash ? { existingHash: there.existingHash } : {}),
+              active: this.activeTracker.source === "config" && this.activeTracker.file === file,
+            },
+          }
+        : {}),
+    };
+  }
+
+  /** Import after From link…: the text its check read goes into the trackers folder, as Import config… would put a file. */
+  importTrackerLink(input: { token: string; replace?: boolean }): TrackerImportResult {
+    const checked = this.checkedLinks.get(input.token);
+    if (!checked || Date.now() - checked.at > CHECKED_LINK_MS) {
+      this.checkedLinks.delete(input.token);
+      return { status: "failed", error: "That check is too old, or ARIA restarted since. Check the link again." };
+    }
+    const result = this.importTrackerConfig(checked.text, { replace: input.replace ?? false });
+    if (result.status === "exists") return { status: "failed", error: `${result.file} is in the trackers folder now. Check the link again to replace it.` };
+    if (result.status === "imported") this.checkedLinks.delete(input.token);
+    return result;
   }
 
   /** The trackers folder (`<data folder>/trackers`), for the window's Open folder. */

@@ -1,7 +1,7 @@
 # Plan: A task tracker you can set up and check
 
-> Status: phases 1 and 2 built · 2026-11-30 (the next step, Try it, the last read and the doctor's check, as D82; drafting a config, as
-> D83; see [What was built](#what-was-built)) in [the decisions log](../PLAN.md#03-decisions-log). Phase 3 is not built.
+> Status: phases 1, 2 and 3 built · 2026-11-30 (the next step, Try it, the last read and the doctor's check, as D82; drafting a config,
+> as D83; importing from a link, as D84; see [What was built](#what-was-built)) in [the decisions log](../PLAN.md#03-decisions-log).
 
 ## Context
 
@@ -136,7 +136,7 @@ real Submit before it runs, as it does now.
 
 A config holds no secrets: tokens stay in ARIA's MCP configuration. People who use the same tracker can share one file, and each of them uses
 Import config…. As with a plugin, they should only import a file from a source they trust, because its steps go into the Timekeeper's
-instructions. Import config… already says this. No change is planned beyond the open question about importing from a link.
+instructions. Import config… already says this. Phase 3 adds importing from a link (see [What was built](#phase-3)).
 
 ## Where the code goes
 
@@ -215,6 +215,24 @@ keys plain code writes) and `drafter.ts` (the session, the card, Import).
 - **The id** is the server's name, made into an id (`acme-cloud`), and one the folder doesn't have yet. Import asks before it replaces a
   file of the same name (when one was added since), with Replace.
 
+### Phase 3
+
+Importing from a link, as the open question put it: https only, with the same checks and the hash shown
+([docs/trackers.md, Sharing a config](trackers.md#sharing-a-config)). **From link…** in the Task tracker panel takes a link; **Check**
+reads the file and checks it, and shows the config, its hash, where it was read from, what it reaches and the file; **Import** (or
+**Replace**) writes it. The choices:
+
+- **Check, then Import.** A link's file isn't on your PC to look at first, so nothing is written on Check. Import writes the text that was
+  checked, kept in the engine under a token for 30 minutes (the last 5 checks), and doesn't read the link again: the hash you saw is the
+  one written.
+- **How it reads.** [link.ts](../packages/core/src/trackers/link.ts): https only, no user name or password in the link, redirects checked
+  and followed by hand (at most 5, each https), no cookies, credentials or token, at most 256 KB as it arrives, UTF-8, 20 seconds. A web
+  page is refused with a word about the raw link, and a `github.com/<owner>/<repo>/blob/…` page is read as its raw file. In the app the
+  request goes through Chromium's network stack (the proxy settings and certificate store, as GitHub's requests do), in a session of its
+  own that keeps nothing on disk.
+- **No link kept.** The config file has no key for its source, and ARIA doesn't watch the link for a newer version: check it again to
+  take one. A hash to compare is shown, not asked for.
+
 ## Open questions
 
 - **Which model drafts?** The Timekeeper's model (it already reads tracker answers), the Conductor's, or a slot of its own in Customize › Models.
@@ -225,6 +243,7 @@ keys plain code writes) and `drafter.ts` (the session, the card, Import).
 - **Which reads may the drafter call with arguments?** The time-log read needs dates. The session would pick them, checked against the tool's
   input schema. The alternative is to call only reads that take no arguments, and then guess the time-log shape from the tool's description.
   Phase 2 lets the session pick them, for reads only, at most 30.
-- **Import from a link**, https only, with the same checks and the hash shown, so a team can publish one file? Not planned yet.
+- **Import from a link**, https only, with the same checks and the hash shown, so a team can publish one file? Phase 3 builds it.
+- **Should ARIA keep a config's link** and say when a newer version is published there? Phase 3 doesn't.
 - **Starter configs** for common trackers in `docs/`, as well as the drafter? MCP servers for the same tracker differ, so a drafter that reads
   the real server probably does better than a starter file.
