@@ -57,6 +57,8 @@ import {
   SetSkillEnabledInput,
   SetActiveTrackerInput,
   TryTrackerInput,
+  DraftTrackerInput,
+  ImportTrackerDraftInput,
   SetAttentionInput,
   SetSandboxInput,
   SetTaskAgentInput,
@@ -989,6 +991,9 @@ function registerIpc(): void {
     return engine.previewTrackerChange(choice);
   });
   handle(CHANNELS.tryTracker, (_e, arg) => engine.tryTracker(TryTrackerInput.parse(arg ?? {})));
+  handle(CHANNELS.draftTrackerConfig, (_e, arg) => engine.draftTrackerConfig(DraftTrackerInput.parse(arg)));
+  handle(CHANNELS.importTrackerDraft, (_e, arg) => engine.importTrackerDraft(ImportTrackerDraftInput.parse(arg)));
+  handle(CHANNELS.discardTrackerDraft, (_e, arg) => engine.discardTrackerDraft(CardIdInput.parse(arg).cardId));
   handle(CHANNELS.importTrackerConfig, () => importTrackerConfigFile());
   handle(CHANNELS.openTrackerFolder, async () => {
     const dir = engine.trackersFolder();

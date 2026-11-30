@@ -114,6 +114,8 @@ export type CardItem =
   | (CardBase & { cardType: "morning_brief"; payload: MorningBriefCardPayload })
   /** A change on one of your task tracker's tasks (Phase 7B, PLAN.md §4.6, §5.4, §10 Phase 7B). */
   | (CardBase & { cardType: "tracker_update"; payload: TrackerUpdateCardPayload })
+  /** A task tracker config drafted from a server's own answers (D83): Import or Discard; nothing is written before Import. */
+  | (CardBase & { cardType: "tracker_draft"; payload: TrackerDraftCardPayload })
   /** An unread Outlook email that requires your attention or reply. */
   | (CardBase & { cardType: "outlook_mail"; payload: OutlookMailCardPayload })
   /** Release notes shown when an update is installed. */
@@ -1804,6 +1806,9 @@ export {
   trackerTaskUrl,
   type TrackerChangePreview,
   type TrackerConfigListing,
+  type TrackerDraft,
+  type TrackerDraftCardPayload,
+  type TrackerDraftStatus,
   type TrackerImportResult,
   type TrackerInfo,
   type TrackerPurgeCounts,
@@ -1819,7 +1824,7 @@ export {
   type TrackerTryState,
   type TrackerTryStep,
 } from "./tracker.ts";
-import type { TrackerChangePreview, TrackerImportResult, TrackerInfo, TrackerReadSummary, TrackerSetup, TrackerTryResult } from "./tracker.ts";
+import type { TrackerChangePreview, TrackerDraftCardPayload, TrackerImportResult, TrackerInfo, TrackerReadSummary, TrackerSetup, TrackerTryResult } from "./tracker.ts";
 
 export interface TaskDiff {
   /** Unified diff of everything the task changed since its base, committed or not (LF line endings). */
@@ -2506,6 +2511,11 @@ export const TestMcpServerInput = z.object({
   server: serverName,
 });
 
+/** Draft a config… (D83): a server of yours to draft a tracker config from. */
+export const DraftTrackerInput = z.object({
+  server: serverName,
+});
+
 const envOrHeaderKey = z
   .string()
   .trim()
@@ -2616,6 +2626,8 @@ export const ConfirmPrInput = z.object({
 });
 export const DismissPrInput = z.object({ cardId: itemId });
 export const CardIdInput = z.object({ cardId: itemId });
+/** Import on a tracker draft card (D83): the draft of this revision; `replace` imports it over a file of the same name. */
+export const ImportTrackerDraftInput = z.object({ cardId: itemId, revision: z.number().int().nonnegative(), replace: z.boolean().optional() });
 /**
  * Fix it on a CI card, Address comments on a PR card, Start on ARIA's proposal (item 4). The window names the card;
  * `revision` is the proposal's; `ticked`: D51's extra tick for a review from outside the repository's people.
@@ -3130,6 +3142,12 @@ export interface AriaApi {
   previewTrackerChange(input: z.infer<typeof SetActiveTrackerInput>): Promise<TrackerChangePreview>;
   /** Try it (D82): runs a config's reads once on a server, with no model and no write, and says what ARIA read. */
   tryTracker(input: z.infer<typeof TryTrackerInput>): Promise<TrackerTryResult>;
+  /** Draft a config… (D83): drafts a config from a server's own answers, on a card in the chat; the card's id, or why it can't. */
+  draftTrackerConfig(input: z.infer<typeof DraftTrackerInput>): Promise<{ cardId: string } | { error: string }>;
+  /** Import on a tracker draft card: writes its draft to the trackers folder, as Import config… would. */
+  importTrackerDraft(input: z.infer<typeof ImportTrackerDraftInput>): Promise<void>;
+  /** Discard on a tracker draft card (and Stop while it drafts): nothing is written. */
+  discardTrackerDraft(input: z.infer<typeof CardIdInput>): Promise<void>;
   /** Picks a config file (main shows the dialog), checks it and copies it into the trackers folder, asking before it replaces one. */
   importTrackerConfig(): Promise<TrackerImportResult>;
   /** Opens the trackers folder in the file manager. */

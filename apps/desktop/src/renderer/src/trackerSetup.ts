@@ -6,6 +6,8 @@ import type {
   SetActiveTrackerInput,
   TrackerChangePreview,
   TrackerConfigListing,
+  TrackerDraftCardPayload,
+  TrackerDraftStatus,
   TrackerReadSummary,
   TrackerSetup,
   TrackerToolPart,
@@ -157,9 +159,12 @@ export const TRY_PART_NAMES: Record<TrackerTryPart, string> = {
   test: PART_NAMES.test,
 };
 
+/** "Acme Tracker on Acme Cloud"; the server's name once when the tracker is named after it (a draft, D83). */
+const triedOn = (report: Pick<TrackerTryReport, "label" | "server">) => (report.label === report.server ? report.server : `${report.label} on ${report.server}`);
+
 /** The report's first line. */
 export function tryHeadline(report: TrackerTryReport): string {
-  const on = `${report.label} on ${report.server}`;
+  const on = triedOn(report);
   if (report.state === "failed") return `ARIA couldn't read your tasks with ${on}.`;
   if (report.state === "warning") return `ARIA read your tasks with ${on}, but some of it needs a look.`;
   return `ARIA read everything it tried with ${on}.`;
@@ -182,7 +187,7 @@ export const missingFields = (step: TrackerTryStep): string[] => (step.fields ??
 
 /** The report as text, to paste to whoever writes the config: every step with what it called, read and left out. */
 export function reportText(report: TrackerTryReport): string {
-  const lines = [`Try it: ${report.label} on ${report.server}, ${new Date(report.at).toISOString()} (${report.state})`, tryHeadline(report), ""];
+  const lines = [`Try it: ${triedOn(report)}, ${new Date(report.at).toISOString()} (${report.state})`, tryHeadline(report), ""];
   for (const step of report.steps) {
     lines.push(`${TRY_PART_NAMES[step.part]}: ${step.state}${step.tool ? ` (${step.tool}${step.args ? ` ${step.args}` : ""})` : ""}`);
     const summary = stepSummary(step);
@@ -203,4 +208,31 @@ export function stopChoice(setup: TrackerSetup, server: string): Choice {
   const rest = active.servers.filter((s) => s !== server);
   if (rest.length === 0) return { config: null };
   return { ...(active.builtIn ? {} : { config: active.id }), servers: rest };
+}
+
+/** What a tracker draft card's status says (D83). */
+export const DRAFT_STATUS_LABEL: Record<TrackerDraftStatus, string> = {
+  drafting: "Drafting…",
+  ready: "Needs your click",
+  failed: "No draft",
+  imported: "Imported",
+  discarded: "Discarded",
+};
+
+/** A tracker draft card's line: what the drafter did so far, and what Import does. */
+export function draftProgressText(p: Pick<TrackerDraftCardPayload, "status" | "server" | "attempts">): string {
+  const { proposed, loaded, tried } = p.attempts;
+  const tally = `${plural(proposed, "draft")} proposed, ${loaded} loaded, ${tried === 0 ? "none" : tried} tried`;
+  switch (p.status) {
+    case "drafting":
+      return proposed === 0 ? `Reading ${p.server} with its read tools…` : `${tally}…`;
+    case "ready":
+      return `${tally}. This is the best of them. Nothing is in the trackers folder until you click Import.`;
+    case "failed":
+      return tally;
+    case "imported":
+      return `${tally}.`;
+    case "discarded":
+      return "Discarded: nothing was written to the trackers folder.";
+  }
 }

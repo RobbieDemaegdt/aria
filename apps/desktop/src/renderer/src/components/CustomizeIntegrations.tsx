@@ -352,6 +352,8 @@ export function CustomizeIntegrations() {
   const saveMcpServer = useAria((s) => s.saveMcpServer);
   const removeMcpServer = useAria((s) => s.removeMcpServer);
   const setActiveTracker = useAria((s) => s.setActiveTracker);
+  const draftTrackerConfig = useAria((s) => s.draftTrackerConfig);
+  const setView = useAria((s) => s.setView);
 
   // The server whose "Use as task tracker" dialog is open.
   const [trackerDialog, setTrackerDialog] = useState<{ server: string; config?: string } | null>(null);
@@ -363,6 +365,23 @@ export function CustomizeIntegrations() {
   const [importingCli, setImportingCli] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [testingServer, setTestingServer] = useState<Record<string, boolean>>({});
+  // Why Draft a config… couldn't start, by server.
+  const [draftError, setDraftError] = useState<Record<string, string>>({});
+  const [drafting, setDrafting] = useState<string | null>(null);
+
+  /** Draft a config… (D83): starts the draft and opens the chat at its card, the newest item, which it follows as the card grows. */
+  const handleDraft = async (serverName: string) => {
+    if (drafting) return;
+    setDrafting(serverName);
+    const result = await draftTrackerConfig(serverName);
+    setDrafting(null);
+    if ("error" in result) {
+      setDraftError((prev) => ({ ...prev, [serverName]: result.error }));
+      return;
+    }
+    setDraftError((prev) => Object.fromEntries(Object.entries(prev).filter(([name]) => name !== serverName)));
+    setView("chat");
+  };
 
   // Add / Edit server form state
   const [showForm, setShowForm] = useState(false);
@@ -723,10 +742,26 @@ export function CustomizeIntegrations() {
                           Stop using
                         </button>
                       ) : (
-                        <button data-testid="tracker-use" className={button} title="Read tasks and register time through this server" onClick={() => setTrackerDialog({ server: server.name })}>
-                          Use as task tracker
-                        </button>
+                        <>
+                          <button data-testid="tracker-use" className={button} title="Read tasks and register time through this server" onClick={() => setTrackerDialog({ server: server.name })}>
+                            Use as task tracker
+                          </button>
+                          <button
+                            data-testid="tracker-draft"
+                            className={button}
+                            disabled={drafting !== null || server.enabled === false}
+                            title="ARIA reads this server with its read tools and drafts a task tracker config from what it returns; nothing is written until you click Import on its card"
+                            onClick={() => void handleDraft(server.name)}
+                          >
+                            {drafting === server.name ? "Starting…" : "Draft a config…"}
+                          </button>
+                        </>
                       ))}
+                    {draftError[server.name] && (
+                      <span data-testid="tracker-draft-error" className="text-bad">
+                        {draftError[server.name]}
+                      </span>
+                    )}
                     {server.testResult && server.testResult.status !== "testing" && (
                       <span
                         data-testid="test-server-result"

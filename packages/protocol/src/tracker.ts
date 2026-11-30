@@ -217,3 +217,43 @@ export type TrackerImportResult =
   | { status: "invalid"; errors: string[] }
   | { status: "canceled" }
   | { status: "failed"; error: string };
+
+/** A config the drafter wrote (D83), as plain code finished it: what Import would write, and what loading it said. */
+export interface TrackerDraft {
+  /** The config's text, as Import writes it to the trackers folder. */
+  text: string;
+  id: string;
+  label: string;
+  /** `<id>.json`. */
+  file: string;
+  hash: string;
+  /** The read tools ARIA would call without asking, and the write tools reserved for the Time view. */
+  reads: string[];
+  reserved: string[];
+  /** `info.urlTemplate`: the task links it makes, which the model wrote and nothing checked against the tracker. */
+  taskLink: string;
+}
+
+export type TrackerDraftStatus = "drafting" | "ready" | "failed" | "imported" | "discarded";
+
+/** `/tracker new <server>` or Draft a config… (D83): a config drafted from a server's own answers, and Import or Discard. */
+export interface TrackerDraftCardPayload {
+  server: string;
+  status: TrackerDraftStatus;
+  revision: number;
+  startedAt: number;
+  endedAt?: number;
+  /** What the session did: the drafts it proposed, how many of them loaded, and how many of those were tried. */
+  attempts: { proposed: number; loaded: number; tried: number };
+  /** The best draft that loaded, and its Try it report. */
+  draft?: TrackerDraft;
+  report?: TrackerTryReport;
+  /** The loader's last errors, when no draft loaded. */
+  errors?: string[];
+  /** Why there is no draft to import (the session failed, ARIA closed, no draft loaded). */
+  error?: string;
+  /** What Import did. */
+  imported?: { file: string; replaced: boolean; note?: string };
+  /** Import found a file of that name in the trackers folder: Replace imports it over that one. */
+  exists?: { file: string; existingHash?: string; active: boolean };
+}

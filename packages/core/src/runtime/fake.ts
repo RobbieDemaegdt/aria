@@ -27,6 +27,7 @@ import type {
   SignInStart,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
+  TrackerDrafterSessionRequest,
   ToolInventory,
   UtilitySummaryRequest,
   UtilitySummaryResult,
@@ -164,6 +165,28 @@ export class FakeRuntime implements AgentRuntime {
     pluginDirectories?: string[];
     prompt: string;
   }> = [];
+  /** Recorded tracker drafter session runs (D83), with what each `propose_tracker_config` call answered. */
+  drafterCalls: Array<{
+    sessionId: string;
+    model: string;
+    availableTools: string[];
+    disabledMcpServers: string[];
+    systemPrompt: string;
+    prompt: string;
+    tools: string[];
+    answers: unknown[];
+  }> = [];
+  /**
+   * Optional scripted drafter: the MCP reads it makes (each checked against `availableTools` and the policy, like the
+   * runtime's), then the drafts it proposes, one call each, in order; `next` sees each answer and may stop (false).
+   */
+  drafterHandler:
+    | ((request: TrackerDrafterSessionRequest) =>
+        | Promise<{ mcpCalls?: Array<{ server: string; wireName: string; args?: Record<string, unknown> }>; proposals?: unknown[]; next?: (answer: unknown) => boolean; usageNano?: number; error?: string }>
+        | { mcpCalls?: Array<{ server: string; wireName: string; args?: Record<string, unknown> }>; proposals?: unknown[]; next?: (answer: unknown) => boolean; usageNano?: number; error?: string })
+    | undefined;
+  /** What the drafter's reads were refused, by wire name (the policy said no, or the tool isn't available). */
+  drafterRefused: string[] = [];
   /** Recorded Utility summary session runs (Phase 6B). */
   utilityCalls: Array<{ sessionId: string; model: string; reasoningEffort?: string; prompt: string }> = [];
   /** Optional scripted handler for `runUtilitySummary` in tests and E2E specs. */
@@ -836,6 +859,47 @@ export class FakeRuntime implements AgentRuntime {
           }
         }
       }
+      return { ok: true };
+    } finally {
+      this.deletedSessions.push(request.sessionId);
+    }
+  }
+
+  async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
+    const record = {
+      sessionId: request.sessionId,
+      model: request.model,
+      availableTools: [...request.availableTools],
+      disabledMcpServers: [...request.disabledMcpServers],
+      systemPrompt: request.systemPrompt,
+      prompt: request.prompt,
+      tools: request.tools.map((t) => t.name),
+      answers: [] as unknown[],
+    };
+    try {
+      if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      this.drafterCalls.push(record);
+      const scripted = (await this.drafterHandler?.(request)) ?? {};
+      if (scripted.usageNano) request.onUsage?.(scripted.usageNano);
+      if (scripted.error) return { ok: false, error: scripted.error };
+      for (const call of scripted.mcpCalls ?? []) {
+        if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+        const inScope = request.availableTools.includes(`mcp:${call.wireName}`);
+        const verdict = inScope ? await request.policy.decide({ kind: "mcp", server: call.server, tool: call.wireName, args: call.args ?? {} }) : { approve: false };
+        if (!verdict.approve) this.drafterRefused.push(call.wireName);
+      }
+      const propose = request.tools.find((t) => t.name === "propose_tracker_config");
+      for (const proposal of scripted.proposals ?? []) {
+        if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+        if (!propose) break;
+        const verdict = await request.policy.decide({ kind: "custom-tool", tool: propose.name });
+        if (!verdict.approve) break;
+        const parsed = propose.parameters.safeParse(proposal);
+        const answer = parsed.success ? await propose.handler(parsed.data) : { error: parsed.error.message };
+        record.answers.push(answer);
+        if (scripted.next && !scripted.next(answer)) break;
+      }
+      if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
       return { ok: true };
     } finally {
       this.deletedSessions.push(request.sessionId);

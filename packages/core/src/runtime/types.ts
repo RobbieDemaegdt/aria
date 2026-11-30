@@ -182,6 +182,14 @@ export interface TimekeeperSessionResult {
   error?: string;
 }
 
+/**
+ * The tracker drafter's session (D83): like the Timekeeper's, short-lived, with one server's read tools and one custom
+ * tool of its own (`propose_tracker_config`); `onUsage` counts what it costs toward the daily budget (D75).
+ */
+export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequest, "onMcpToolResult"> {
+  onUsage?: (nanoAiu: number) => void;
+}
+
 export interface UtilitySummaryRequest {
   sessionId: string;
   model: string;
@@ -438,6 +446,8 @@ export interface AgentRuntime {
    * read data and calls `propose_timesheet`.
    */
   runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult>;
+  /** Runs the short-lived, read-only tracker drafter session (D83) until it ends its turn, the time is up or it's cancelled. */
+  runTrackerDrafter?(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult>;
   /**
    * Runs a short-lived, tool-free Utility model session (Phase 6B, PLAN.md §4.12, §10 Phase 6B) to write a brief prose
    * summary from plain-code facts.

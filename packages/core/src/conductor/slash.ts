@@ -92,8 +92,8 @@ export const SLASH_COMMANDS: readonly SlashCommandSpec[] = [
   },
   {
     command: "/tracker",
-    usage: "/tracker [none | default | config id]",
-    description: "Show the task tracker configs and the active tracker, or switch between them",
+    usage: "/tracker [none | default | config id | new server]",
+    description: "Show the task tracker configs and the active tracker, switch between them, or draft a config from a server",
   },
   {
     command: "/setup",

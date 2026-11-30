@@ -25,6 +25,7 @@ import {
   reportText,
   startConfig,
   stepSummary,
+  tryHeadline,
   stopChoice,
 } from "../src/renderer/src/trackerSetup";
 
@@ -408,6 +409,8 @@ describe("the next step, the last read and Try it (D82)", () => {
     expect(html).toContain("Submit (not sent)");
     expect(html).toContain('data-testid="tracker-try-text"');
     expect(renderToStaticMarkup(<TryReport result={{ error: "Try it is already running." }} />)).toContain('data-state="error"');
+    // A draft is named after its server (D83): the server is named once.
+    expect(tryHeadline({ ...report, label: SERVER, state: "ok" })).toBe("ARIA read everything it tried with Acme Cloud.");
   });
 
   it("gives the report as text to pass on, with every step, sample, left-out item and field count", () => {

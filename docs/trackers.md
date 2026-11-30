@@ -38,8 +38,11 @@ Time view keeps times and comments only. The tasks part is the one every config 
    matches; and which server ARIA leaves out because it has the same address as another. Then, on the card of the tracker's MCP server
    (or with **Use it**), click **Use as task tracker**, pick the config, see which of its tools that server has, click **Try it** to see
    what ARIA reads with it (see [Checking a config](#checking-a-config)), and click Use. **Stop using** takes the tracker away again.
-3. **The chat.** `/tracker` lists the configs and the one in use. `/tracker <id>` switches to a config, `/tracker none` to no tracker, and
-   `/tracker default` to the tracker of your task data (or none, if there is no data).
+   With no config for your tracker yet, **Draft a config…** on its server's card has ARIA draft one from what the server returns
+   (see [Drafting a config](#drafting-a-config)).
+3. **The chat.** `/tracker` lists the configs and the one in use. `/tracker <id>` switches to a config, `/tracker none` to no tracker,
+   `/tracker default` to the tracker of your task data (or none, if there is no data), and `/tracker new <server>` drafts a config from
+   one of your servers.
 4. **Loading.** A config loads whole or not at all: at most 256 KB, valid JSON, the schema, and the cross-checks below. ARIA reads the folder
    at start, when you import, and when you refresh the page; when the file of the tracker in use changes, ARIA loads the new version and
    says so, or says why it kept the old one.
@@ -73,6 +76,35 @@ config.
 After that, the panel says how the last read of your tasks went (every 10 minutes, the same read My work makes): how many tasks, how many
 items were left out, and the fields found on none. The doctor's **Task tracker** check says the same, as a warning when items were left out
 or a field was found on none.
+
+## Drafting a config
+
+For a tracker that has an MCP server and no config yet, ARIA can draft one from the server's own answers: **Draft a config…** on the
+server's card in Customize › Integrations, or `/tracker new <server>` in the chat. A card in the chat follows the draft.
+
+1. **What it may call.** A short-lived session, on the Timekeeper's model, gets that server's read tools that ARIA may call on its own
+   (read class, named like a read, Auto for ARIA), without generic request tools such as `api_get`, and one tool of its own,
+   `propose_tracker_config`. It has no write tool and no other server. It is told the server's write tools by name and input schema
+   only, so a config can name them for the Time view; the tools' descriptions and schemas reach it as untrusted data. It may make 30 reads.
+2. **What it does.** It reads your open tasks, one task by its ID and a recent day's time logs, and proposes a config.
+3. **The loader.** Each proposal goes through the loader, as any config does. When it doesn't load, the session gets the `path: message`
+   lines back and tries again, up to 5 times.
+4. **Try it.** A draft that loads is tried on the server ([Checking a config](#checking-a-config)) before it is in the folder, and the
+   session gets the report: the items left out, with the key to fix, and the fields found on none. It fixes the draft and proposes again,
+   up to 3 tries, or until a draft reads well.
+5. **The card.** It shows the best draft that loaded, its Try it report, the reads ARIA would make without asking, the writes reserved for
+   the Time view, the task link the draft makes, and the draft itself, with **Import** and **Discard** (**Stop** while it drafts).
+   Nothing goes into the trackers folder before Import, which checks the draft again as Import config… does, and asks before it replaces
+   a file of the same name. Then **Use as task tracker** uses it.
+
+**What the drafter doesn't write.** Some of a config's words reach other sessions' instructions: the Timekeeper's steps and hints, the
+Conductor's task placeholder, the messages its tools answer with. A model that has read a server's answers mustn't write them, so ARIA
+takes out whatever the draft has for these keys and writes them itself: `id` and `label` (from the server's name), `servers` (that server),
+`info.taskRefPlaceholder` and `info.serverHint`, the Timekeeper's `steps`, `dateRangeHint`, `resolveIdsHint`, `commentHint` and
+`taskUpdatesName` (under `timekeeper`), and `messages`. The steps and hints name only tools the server has. You can change any of them by hand after Import.
+
+**What a draft can't check.** Submit, Update and Delete are never tried. The task link (`info.urlTemplate`) is the drafter's guess: open a
+task from My work once to see it is right. As for any config, the Time view shows the exact payload of your first Submit before it runs.
 
 ## A complete example
 
@@ -550,6 +582,7 @@ The app has a scripted runtime for demos and UI work: it replaces the model and 
   `ARIA_FAKE_TRACKER=<id>`. The scenario has a made-up server called `Acme`, with the tools of the Acme example above, so Acme's config works as it is.
 - **Choose it in the window.** Start with `ARIA_FAKE_RUNTIME=ui-tracker` and `ARIA_DATA_DIR=<an empty folder>`. The scenario has no tracker yet and a server called
   `Acme Cloud` with the tools of the Acme example. In Customize › Integrations, **Import config…** the Acme file and click **Use as task tracker** on that server.
+  **Draft a config…** on that server drafts one with a scripted drafter, which proposes the Acme example and then fixes what Try it finds.
 
 The README has the exact commands. A config for your own tracker is tried against the real server: import it, click **Use as task tracker** on the server's card, which shows
 which of the config's tools that server has, and then **Try it** in that dialog (see [Checking a config](#checking-a-config)).

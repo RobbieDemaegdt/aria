@@ -153,6 +153,7 @@ import { isNoTracker, NO_TRACKER } from "./trackers/none.ts";
 import { rankTrackerServers, readToolCandidates } from "./trackers/servers.ts";
 import { trackerReads, trackerReserved, trackerServers, trackerToolStatus } from "./trackers/setup.ts";
 import { tryTrackerReads } from "./trackers/try.ts";
+import { TrackerDrafter } from "./trackers/draft/drafter.ts";
 import { unionToolSets } from "./trackers/tool-sets.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { Watchers } from "./watchers/watchers.ts";
@@ -377,6 +378,8 @@ export class AriaEngine {
   private actions: ActionRunner | undefined;
   private collector: ActivityCollector | undefined;
   private timekeeper: TimekeeperRunner | undefined;
+  /** Drafting a tracker config from a server's own answers (D83): one at a time, on a card. */
+  private drafter: TrackerDrafter | undefined;
   private scheduler: Scheduler | undefined;
   /** D1: trims finished tasks' transcripts once a day (Customize › Data). */
   private retention: TranscriptRetentionRunner | undefined;
@@ -803,6 +806,41 @@ export class AriaEngine {
       ...(this.options.shutdownWaitMs !== undefined ? { shutdownWaitMs: this.options.shutdownWaitMs } : {}),
     });
     this.timekeeper.recover();
+    this.drafter = new TrackerDrafter({
+      runtime: this.options.runtime,
+      runtimeReady: () => this.runtimeStarted && !this.stopped,
+      model: () => {
+        const tk = this.timekeeperSettings();
+        return tk.model ? { model: tk.model, ...(tk.reasoningEffort ? { reasoningEffort: tk.reasoningEffort } : {}) } : undefined;
+      },
+      readContext: () => this.integrations.trackerContext(),
+      mcpServersForScope: (opts) => this.mcpConfigStore?.buildScopedServers(opts) ?? {},
+      pluginDirectories: () => this.mcpConfigStore?.getState().pluginDirectories ?? [],
+      takenIds: () => new Set(this.trackerListing.map((entry) => entry.id)),
+      tryReads: (tracker, server) => this.tryReadsOn(tracker, server),
+      importText: (text, replace) => {
+        const result = this.importTrackerConfig(text, { replace });
+        if (result.status === "exists") return { status: "exists", file: result.file, ...(result.existingHash ? { existingHash: result.existingHash } : {}), active: result.active };
+        if (result.status === "imported") return { status: "imported", file: result.file, replaced: result.replaced, ...(result.note ? { note: result.note } : {}) };
+        if (result.status === "invalid") return { status: "invalid", errors: result.errors };
+        if (result.status === "failed") return { status: "failed", error: result.error };
+        return { status: "failed", error: "The import was canceled." };
+      },
+      helperId: () => this.helperSessions.helperId(),
+      helperDone: (id) => this.helperSessions.helperDone(id),
+      card: (cardId) => {
+        const item = this.db.getTimelineItem(cardId);
+        return item?.kind === "card" && item.cardType === "tracker_draft" ? item : undefined;
+      },
+      cards: () => this.db.listCards("tracker_draft"),
+      saveCard: (card) => this.addToTimeline(card),
+      onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu),
+      budgetReached: () => this.dailyBudgetState().limitReached,
+      now: () => clock.now(),
+      zone: () => normalizeTimeZone(),
+      ...(this.options.shutdownWaitMs !== undefined ? { shutdownWaitMs: this.options.shutdownWaitMs } : {}),
+    });
+    this.drafter.recover();
     this.scheduler = new Scheduler({
       db: () => this.db,
       clock,
@@ -1061,6 +1099,7 @@ export class AriaEngine {
     await this.dispatches?.stop().catch(this.logFailure("Stopping workflow dispatches"));
     await this.actions?.stop().catch(this.logFailure("Stopping actions"));
     await this.timekeeper?.stop().catch(this.logFailure("Stopping the timekeeper"));
+    await this.drafter?.stop().catch(this.logFailure("Stopping the tracker drafter"));
     await this.mcpClient?.stop().catch(this.logFailure("Stopping the MCP client"));
     await this.watchers?.stop().catch(this.logFailure("Stopping the watchers"));
     // Each step is bounded (the task manager bounds its own): a session that never answers mustn't keep ARIA from
@@ -2720,7 +2759,19 @@ export class AriaEngine {
     const ctx = this.integrations.trackerContext();
     const server = input.server ?? rankTrackerServers(tracker, ctx.catalog, ctx.mcpConfig, { remembered: false })[0];
     if (!server) return { error: `No server of yours is ${tracker.label}'s. Pick one with Use as task tracker first.` };
-    const run = tryTrackerReads({
+    const run = this.tryReadsOn(tracker, server);
+    this.trackerTry = run;
+    try {
+      return await run;
+    } finally {
+      this.trackerTry = undefined;
+    }
+  }
+
+  /** Try it's reads (D82) with `tracker` on `server`: the tracker in use, a config of the folder, or a draft (D83). */
+  private tryReadsOn(tracker: TaskTracker, server: string): Promise<TrackerTryReport> {
+    const ctx = this.integrations.trackerContext();
+    return tryTrackerReads({
       tracker,
       server,
       candidates: (tools) => readToolCandidates(tracker, server, tools, ctx),
@@ -2728,12 +2779,40 @@ export class AriaEngine {
       now: (this.options.attentionClock ?? realClock).now(),
       zone: normalizeTimeZone(),
     });
-    this.trackerTry = run;
-    try {
-      return await run;
-    } finally {
-      this.trackerTry = undefined;
-    }
+  }
+
+  /** Draft a config… and `/tracker new` (D83): drafts a config from `server`'s own answers, on a card in the chat. */
+  draftTrackerConfig(input: { server: string }): { cardId: string } | { error: string } {
+    if (!this.store || !this.drafter) return { error: "ARIA is still starting." };
+    return this.drafter.start(input.server);
+  }
+
+  /** Import on a tracker draft card. */
+  importTrackerDraft(input: { cardId: string; revision: number; replace?: boolean }): void {
+    if (!this.drafter) throw new Error("ARIA is still starting.");
+    this.drafter.importDraft(input.cardId, input.revision, input.replace ?? false);
+  }
+
+  /** Discard on a tracker draft card (and Stop while it drafts). */
+  discardTrackerDraft(cardId: string): void {
+    if (!this.drafter) throw new Error("ARIA is still starting.");
+    this.drafter.discard(cardId);
+  }
+
+  /** `/tracker new <server>`: the server of your setup the words name (its exact name first, then the only one they're part of). */
+  private draftCommand(words: string): string {
+    const ctx = this.integrations.trackerContext();
+    const names = [...new Set(ctx.catalog.servers.filter((s) => isSeen(ctx.catalog, s)).map((s) => s.name))].sort((a, b) => a.localeCompare(b));
+    const list = names.length > 0 ? `Your servers: ${names.join(", ")}.` : "There are no servers in your setup yet: add one in Customize › Integrations.";
+    if (!words) return `Name the tracker's server: \`/tracker new <server>\`. ${list}`;
+    const lower = words.toLowerCase();
+    const exact = names.filter((n) => n.toLowerCase() === lower);
+    const partial = names.filter((n) => n.toLowerCase().includes(lower));
+    const server = exact[0] ?? (partial.length === 1 ? partial[0] : undefined);
+    if (!server) return partial.length > 1 ? `"${words}" is part of more than one server's name (${partial.join(", ")}). Name one of them.` : `No server of your setup is called "${words}". ${list}`;
+    const started = this.draftTrackerConfig({ server });
+    if ("error" in started) return started.error;
+    return `Drafting a task tracker config from **${server}**. It reads with ${server}'s read tools only, and the card shows the draft and what ARIA read with it. Nothing goes into the trackers folder before you click Import.`;
   }
 
   /**
@@ -2780,6 +2859,8 @@ export class AriaEngine {
   /** `/tracker`: the configs and the active tracker, or `/tracker <id>`, `/tracker none` and `/tracker default` to switch. */
   private trackerCommand(arg: string): string {
     const word = arg.trim();
+    const draft = /^new(?:\s+([\s\S]*))?$/i.exec(word);
+    if (draft) return this.draftCommand((draft[1] ?? "").trim());
     if (word) {
       const lower = word.toLowerCase();
       const result = this.setActiveTracker(lower === "default" ? {} : lower === "none" ? { config: null } : { config: word });
@@ -2789,7 +2870,10 @@ export class AriaEngine {
     const lines = ["**Task tracker**", `Active: ${describeActive(active)}`, ""];
     lines.push(...(configs.length > 0 ? ["Configs in ARIA's trackers folder:", ...describeListing(configs, active.file)] : ["No configs in ARIA's trackers folder."]));
     if (notice) lines.push("", notice);
-    lines.push("", "`/tracker <id>` switches to a config, `/tracker none` to no tracker, `/tracker default` to the tracker of your task data (or none, with no data).");
+    lines.push(
+      "",
+      "`/tracker <id>` switches to a config, `/tracker none` to no tracker, `/tracker default` to the tracker of your task data (or none, with no data). `/tracker new <server>` drafts a config from one of your servers.",
+    );
     return lines.join("\n");
   }
 

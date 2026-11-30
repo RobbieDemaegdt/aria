@@ -1,7 +1,7 @@
 # Plan: A task tracker you can set up and check
 
-> Status: phase 1 built · 2026-11-30 (the next step, Try it, the last read and the doctor's check; see
-> [What was built](#what-was-built)), as D82 in [the decisions log](../PLAN.md#03-decisions-log). Phases 2 and 3 are not built.
+> Status: phases 1 and 2 built · 2026-11-30 (the next step, Try it, the last read and the doctor's check, as D82; drafting a config, as
+> D83; see [What was built](#what-was-built)) in [the decisions log](../PLAN.md#03-decisions-log). Phase 3 is not built.
 
 ## Context
 
@@ -176,7 +176,9 @@ instructions. Import config… already says this. No change is planned beyond th
 
 ## What was built
 
-Phase 1, as planned, with these differences:
+### Phase 1
+
+The next step, Try it, the last read and the doctor's check, as planned, with these differences:
 
 - **The reads are the watcher's and the Timekeeper's.** The inspector
   ([config/inspect.ts](../packages/core/src/trackers/config/inspect.ts)) reads an answer with the same readers as `parse` (`readTrackerTask`
@@ -192,14 +194,37 @@ Phase 1, as planned, with these differences:
 - **An empty list in an envelope that arrives as text** (`{"issues": []}`, as an MCP answer does) now reads as no tasks. Before, `parse`
   read it as an answer it couldn't read, so a tracker with no open tasks for you showed as an error.
 
+### Phase 2
+
+Drafting a config, as planned ([docs/trackers.md, Drafting a config](trackers.md#drafting-a-config)), with these choices and differences.
+The code is in [trackers/draft/](../packages/core/src/trackers/draft/): `scope.ts` (what the session may call), `prompt.ts`, `own.ts` (the
+keys plain code writes) and `drafter.ts` (the session, the card, Import).
+
+- **The model is the Timekeeper's**, which already reads tracker answers (the first open question). Its cost counts toward the daily
+  budget (D75), and it doesn't start when today's budget is used up.
+- **The session picks the reads' arguments** (the fourth open question): it may call any of the server's reads that ARIA may call on its
+  own, with the arguments it chooses, at most 30 times; they are reads, and the policy refuses everything else.
+- **Plain code writes more than the plan said.** Besides the Timekeeper's steps and hints and `messages`, it writes `id` and `label` (from
+  the server's name), `servers` (that server) and `info.taskRefPlaceholder` and `info.serverHint`: the label and the placeholder reach the
+  Timekeeper's and the Conductor's instructions too. The steps name only tools the server has.
+- **One session, one turn.** The session proposes, gets the loader's errors or the Try it report as the tool's answer, and proposes again
+  in the same turn; the tool says when it's done (a draft that reads well, 5 drafts that don't load, or 3 tries), and the policy refuses
+  more reads after that. The card shows the best draft that loaded.
+- **The card opens the chat at its end**, where it keeps to the card as it grows. Draft a config… is on a server that isn't the tracker;
+  `/tracker new <server>` takes the server's exact name, or a part of it that only one server's name has.
+- **The id** is the server's name, made into an id (`acme-cloud`), and one the folder doesn't have yet. Import asks before it replaces a
+  file of the same name (when one was added since), with Replace.
+
 ## Open questions
 
 - **Which model drafts?** The Timekeeper's model (it already reads tracker answers), the Conductor's, or a slot of its own in Customize › Models.
+  Phase 2 uses the Timekeeper's.
 - **Should Try it run on its own after Use**, once, with its report in the chat? It makes the first check automatic. It costs one round of reads.
 - **Registered time on a Monday morning:** is "today, then the previous workday" right (what phase 1 does), or should it be the last day that
   has entries?
 - **Which reads may the drafter call with arguments?** The time-log read needs dates. The session would pick them, checked against the tool's
   input schema. The alternative is to call only reads that take no arguments, and then guess the time-log shape from the tool's description.
+  Phase 2 lets the session pick them, for reads only, at most 30.
 - **Import from a link**, https only, with the same checks and the hash shown, so a team can publish one file? Not planned yet.
 - **Starter configs** for common trackers in `docs/`, as well as the drafter? MCP servers for the same tracker differ, so a drafter that reads
   the real server probably does better than a starter file.

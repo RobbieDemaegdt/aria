@@ -326,3 +326,42 @@ test("With no task tracker, kept over a restart: nothing names one, and /tracker
   await expect(page.getByTestId("time-view")).toContainText("Time & Acme Tracker Registration");
   await expect(page.getByTestId("time-submit")).toBeVisible();
 });
+
+test("Draft a config…: a config drafted from the server's own answers, on a card in the chat, and Import", async () => {
+  test.setTimeout(3 * 60_000);
+  const page = await app!.firstWindow();
+
+  // /tracker new names the server to draft from.
+  await say(page, "/tracker new nothing");
+  await expect(page.getByTestId("msg-assistant").last()).toContainText('No server of your setup is called "nothing".');
+
+  // Draft a config… is on a server that isn't the tracker: it starts the draft and shows its card in the chat.
+  await integrationsPage(page);
+  await server(page, "Acme Cloud").getByTestId("tracker-stop").click();
+  await expect(server(page, "Acme Cloud").getByTestId("tracker-draft")).toBeVisible();
+  await server(page, "Acme Cloud").getByTestId("tracker-draft").click();
+  const card = page.getByTestId("card-tracker-draft").last();
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId("tracker-draft-title")).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
+
+  // Two drafts: the example, whose customer, kind and last change Try it found on none of the issues, then the one
+  // without them, which reads well. The card shows it, what ARIA would read, and what only the Time view may call.
+  await expect(card.getByTestId("tracker-draft-progress")).toContainText("2 drafts proposed, 2 loaded, 2 tried");
+  await expect(card.getByTestId("tracker-draft-file")).toContainText("acme-cloud.json");
+  await expect(card.getByTestId("tracker-try-report")).toHaveAttribute("data-state", "ok");
+  await expect(card.locator('[data-testid="tracker-try-step"][data-part="myWork"]')).toContainText("read 2 of 2 items");
+  await expect(card.getByTestId("tracker-draft-reads")).toContainText("list_my_issues");
+  await expect(card.getByTestId("tracker-draft-reserved")).toContainText("add_worklogs");
+  await expect(card.getByTestId("tracker-draft-link")).toContainText("https://acme.example/browse/{id}");
+  // The chat opened at the card, and kept to it as it grew: its Import is in view.
+  await expect(card.getByTestId("tracker-draft-import")).toBeInViewport();
+  await page.screenshot({ path: path.join(shots, "ui-tracker-6-draft.png") });
+
+  // Import writes it to the trackers folder, and the panel lists it next to the others; nothing is in use yet.
+  await card.getByTestId("tracker-draft-import").click();
+  await expect(card.getByTestId("tracker-draft-title")).toHaveAttribute("data-status", "imported");
+  await expect(card.getByTestId("tracker-draft-imported")).toContainText("Imported as acme-cloud.json.");
+  await card.getByTestId("tracker-draft-open").click();
+  await expect(configRow(page, "acme-cloud.json")).toContainText("Acme Cloud");
+  await expect(page.getByTestId("tracker-active")).toHaveAttribute("data-tracker", "");
+});
