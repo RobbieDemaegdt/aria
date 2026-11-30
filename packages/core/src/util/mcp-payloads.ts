@@ -75,7 +75,29 @@ export function resolveJsonRefs<T>(root: T): T {
 }
 
 
-/** Extracts JSON objects/arrays from an MCP tool result (`content` string, array of `{ text }` parts, or object). */
+/**
+ * The texts of a Copilot SDK tool result's own `contents` blocks (a text block's, a resource's): the tool's whole
+ * answer. The result's `content` is the model's copy, which the runtime swaps for an "Output too large… Saved to"
+ * note when the answer is big, and its `detailedContent` can be cut short too. None when there are no such texts.
+ */
+export function toolBlockTexts(raw: unknown): string[] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const contents = (raw as { contents?: unknown }).contents;
+  if (!Array.isArray(contents)) return [];
+  const texts: string[] = [];
+  for (const part of contents) {
+    if (!part || typeof part !== "object") continue;
+    const block = part as { type?: unknown; text?: unknown; resource?: { text?: unknown } };
+    const text = block.type === "text" ? block.text : block.type === "resource" ? block.resource?.text : undefined;
+    if (typeof text === "string" && text.trim()) texts.push(text);
+  }
+  return texts;
+}
+
+/**
+ * Extracts JSON objects/arrays from an MCP tool result (`content` string, array of `{ text }` parts, or object). From a
+ * Copilot SDK result, the JSON of its own `contents` blocks when they have any, else of `content` and `detailedContent`.
+ */
 export function extractJsonPayloads(raw: unknown): unknown[] {
   if (raw === null || raw === undefined) return [];
   const tryParse = (text: string): unknown[] => {
@@ -109,6 +131,8 @@ export function extractJsonPayloads(raw: unknown): unknown[] {
   if (typeof raw === "object") {
     const obj = resolveJsonRefs(raw) as Record<string, unknown>;
     const out: unknown[] = [obj];
+    const fromBlocks = toolBlockTexts(raw).flatMap(tryParse);
+    if (fromBlocks.length > 0) return [...out, ...fromBlocks];
     if (typeof obj.content === "string") out.push(...tryParse(obj.content));
     else if (Array.isArray(obj.content)) out.push(...extractJsonPayloads(obj.content));
     if (typeof obj.detailedContent === "string") out.push(...tryParse(obj.detailedContent));

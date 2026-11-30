@@ -522,7 +522,8 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
     let aborted = 0;
     let permDecisions: string[] = [];
     const deleted: string[] = [];
-    let mode: "ok" | "tamper_perm" | "tamper_hook" | "second_call_after_first" | "approved_but_incomplete" | "lie_without_call" = "ok";
+    let mode: "ok" | "too_large" | "tamper_perm" | "tamper_hook" | "second_call_after_first" | "approved_but_incomplete" | "lie_without_call" = "ok";
+    const bigAnswer = JSON.stringify([{ ID: "299001", Title: "Approved", Description: "x".repeat(40_000) }]);
 
     const fakeClient = {
       start: async () => {},
@@ -564,10 +565,16 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
             if (perm.kind !== "approve-once") return { data: { content: "DONE" } };
             cfg.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-1", toolName: "Acme-create_issues" } });
             if (mode !== "approved_but_incomplete") {
-              cfg.onEvent({
-                type: "tool.execution_complete",
-                data: { toolCallId: "call-1", success: true, result: { content: "Created task 299001" } },
-              });
+              // A big answer: the runtime's note in `content`, `detailedContent` cut, the whole answer in `contents`.
+              const result =
+                mode === "too_large"
+                  ? {
+                      content: "Output too large to read at once (40.1 KB). Saved to: C:\\Temp\\1-copilot-tool-output-abc.txt",
+                      detailedContent: bigAnswer.slice(0, 10_300),
+                      contents: [{ type: "text", text: bigAnswer }],
+                    }
+                  : { content: "Created task 299001" };
+              cfg.onEvent({ type: "tool.execution_complete", data: { toolCallId: "call-1", success: true, result } });
             }
             if (mode === "second_call_after_first") {
               const perm2 = cfg.onPermissionRequest({
@@ -602,6 +609,11 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
     const okRes = await runtime.runMcpAction(baseReq);
     expect(okRes).toEqual({ ok: true, result: "Created task 299001" });
     expect(deleted).toContain("aria-integrations-test1");
+
+    // 1b. A big answer comes back whole, from the tool's own blocks
+    mode = "too_large";
+    const bigRes = await runtime.runMcpAction({ ...baseReq, sessionId: "aria-integrations-test1b" });
+    expect(bigRes).toEqual({ ok: true, result: bigAnswer });
 
     // 2. Tampered args blocked and session aborted immediately
     mode = "tamper_perm";

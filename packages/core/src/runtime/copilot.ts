@@ -45,6 +45,7 @@ import type {
   WorkerHandle,
 } from "./types.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "../util/ignore.ts";
+import { toolBlockTexts } from "../util/mcp-payloads.ts";
 import { sanitizeSessionName } from "../util/session-name.ts";
 
 export { sanitizeSessionName };
@@ -1315,8 +1316,11 @@ export class CopilotRuntime implements AgentRuntime {
       void session?.abort().catch(ignoreCleanupFailure);
     };
 
+    /** The tool's own answer: its `contents` blocks when it has any (`content` can be a "too large" note instead). */
     const formatOutput = (raw: unknown): string => {
       if (typeof raw === "string") return raw;
+      const blocks = toolBlockTexts(raw);
+      if (blocks.length > 0) return blocks.join("\n");
       if (raw && typeof raw === "object") {
         const obj = raw as { content?: unknown; message?: unknown; detailedContent?: unknown };
         if (typeof obj.content === "string" && obj.content.trim()) return obj.content;
