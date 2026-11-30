@@ -114,6 +114,8 @@ export type CardItem =
   | (CardBase & { cardType: "morning_brief"; payload: MorningBriefCardPayload })
   /** A change on one of your task tracker's tasks (Phase 7B, PLAN.md §4.6, §5.4, §10 Phase 7B). */
   | (CardBase & { cardType: "tracker_update"; payload: TrackerUpdateCardPayload })
+  /** A task tracker config drafted from a server's own answers (D83): Import or Discard; nothing is written before Import. */
+  | (CardBase & { cardType: "tracker_draft"; payload: TrackerDraftCardPayload })
   /** An unread Outlook email that requires your attention or reply. */
   | (CardBase & { cardType: "outlook_mail"; payload: OutlookMailCardPayload })
   /** Release notes shown when an update is installed. */
@@ -129,7 +131,7 @@ export type DoctorCheckId =
   | "sandbox"
   | "github_cli"
   | "mcp_integrations"
-  /** Only with no task tracker: an `info` line saying it is optional. */
+  /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
   | "task_tracker";
 
 export interface DoctorCheck {
@@ -1111,6 +1113,8 @@ export interface MyWorkTrackerState {
   checkedAt?: number;
   message?: string;
   tasks: MyWorkTrackerTask[];
+  /** The last poll that got an answer: what was read of it (since ARIA started). */
+  read?: TrackerReadSummary;
 }
 
 export interface MyWorkOutlookMessage {
@@ -1802,14 +1806,35 @@ export {
   trackerTaskUrl,
   type TrackerChangePreview,
   type TrackerConfigListing,
+  type TrackerDraft,
+  type TrackerDraftCardPayload,
+  type TrackerDraftStatus,
   type TrackerImportResult,
   type TrackerInfo,
+  type TrackerLinkCheck,
   type TrackerPurgeCounts,
+  type TrackerReadSummary,
   type TrackerSetup,
   type TrackerToolPart,
   type TrackerToolStatus,
+  type TrackerTryDropped,
+  type TrackerTryField,
+  type TrackerTryPart,
+  type TrackerTryReport,
+  type TrackerTryResult,
+  type TrackerTryState,
+  type TrackerTryStep,
 } from "./tracker.ts";
-import type { TrackerChangePreview, TrackerImportResult, TrackerInfo, TrackerSetup } from "./tracker.ts";
+import type {
+  TrackerChangePreview,
+  TrackerDraftCardPayload,
+  TrackerImportResult,
+  TrackerInfo,
+  TrackerLinkCheck,
+  TrackerReadSummary,
+  TrackerSetup,
+  TrackerTryResult,
+} from "./tracker.ts";
 
 export interface TaskDiff {
   /** Unified diff of everything the task changed since its base, committed or not (LF line endings). */
@@ -2481,10 +2506,34 @@ export const SetActiveTrackerInput = z.object({
    * (after a backup), `false` or left out keeps it, dormant, for when you switch back.
    */
   purge: z.boolean().optional(),
+  /** Use in the dialog (D86): Try it runs once after the switch, unless you just tried that config there. */
+  tryAfter: z.boolean().optional(),
+});
+
+/** Try it (D82): a config of the trackers folder (left out: the tracker in use) on one of your servers (left out: its best). */
+export const TryTrackerInput = z.object({
+  config: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{1,31}$/)
+    .optional(),
+  server: serverName.optional(),
 });
 
 export const TestMcpServerInput = z.object({
   server: serverName,
+});
+
+/** Draft a config… (D83): a server of yours to draft a tracker config from. */
+export const DraftTrackerInput = z.object({
+  server: serverName,
+});
+
+/** From link… (D84): the link as pasted (core checks it is https). */
+export const CheckTrackerLinkInput = z.object({ url: z.string().trim().min(1).max(2048) });
+/** Import after From link…'s check: the check's token, and `replace` when the panel said a file of that name is there. */
+export const ImportTrackerLinkInput = z.object({
+  token: z.string().regex(/^[0-9a-f]{24}$/),
+  replace: z.boolean().optional(),
 });
 
 const envOrHeaderKey = z
@@ -2597,6 +2646,8 @@ export const ConfirmPrInput = z.object({
 });
 export const DismissPrInput = z.object({ cardId: itemId });
 export const CardIdInput = z.object({ cardId: itemId });
+/** Import on a tracker draft card (D83): the draft of this revision; `replace` imports it over a file of the same name. */
+export const ImportTrackerDraftInput = z.object({ cardId: itemId, revision: z.number().int().nonnegative(), replace: z.boolean().optional() });
 /**
  * Fix it on a CI card, Address comments on a PR card, Start on ARIA's proposal (item 4). The window names the card;
  * `revision` is the proposal's; `ticked`: D51's extra tick for a review from outside the repository's people.
@@ -3109,8 +3160,20 @@ export interface AriaApi {
   setActiveTracker(input: z.infer<typeof SetActiveTrackerInput>): Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   /** What choosing it would do: why it is refused, or which of its tools its servers have and what ARIA would call without asking. */
   previewTrackerChange(input: z.infer<typeof SetActiveTrackerInput>): Promise<TrackerChangePreview>;
+  /** Try it (D82): runs a config's reads once on a server, with no model and no write, and says what ARIA read. */
+  tryTracker(input: z.infer<typeof TryTrackerInput>): Promise<TrackerTryResult>;
+  /** Draft a config… (D83): drafts a config from a server's own answers, on a card in the chat; the card's id, or why it can't. */
+  draftTrackerConfig(input: z.infer<typeof DraftTrackerInput>): Promise<{ cardId: string } | { error: string }>;
+  /** Import on a tracker draft card: writes its draft to the trackers folder, as Import config… would. */
+  importTrackerDraft(input: z.infer<typeof ImportTrackerDraftInput>): Promise<void>;
+  /** Discard on a tracker draft card (and Stop while it drafts): nothing is written. */
+  discardTrackerDraft(input: z.infer<typeof CardIdInput>): Promise<void>;
   /** Picks a config file (main shows the dialog), checks it and copies it into the trackers folder, asking before it replaces one. */
   importTrackerConfig(): Promise<TrackerImportResult>;
+  /** From link… (D84): reads a config file from an https link and checks it; nothing is written. */
+  checkTrackerLink(input: z.infer<typeof CheckTrackerLinkInput>): Promise<TrackerLinkCheck>;
+  /** Import after From link…: writes the text that was checked to the trackers folder, as Import config… would. */
+  importTrackerLink(input: z.infer<typeof ImportTrackerLinkInput>): Promise<TrackerImportResult>;
   /** Opens the trackers folder in the file manager. */
   openTrackerFolder(): Promise<void>;
 

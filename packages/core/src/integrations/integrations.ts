@@ -4,9 +4,7 @@ import type { EngineOptions } from "../engine-options.ts";
 import type { HelperSessions } from "../runtime/helper-sessions.ts";
 import type { SignInStart } from "../runtime/types.ts";
 import type { Store } from "../store/store.ts";
-import type { ActiveTracker, TrackerChoice } from "../trackers/active.ts";
-import type { ConfigListing } from "../trackers/config/load.ts";
-import { buildTrackerSetup, type SetupContext } from "../trackers/setup.ts";
+import { buildTrackerSetup, type SetupContext, type SetupInput } from "../trackers/setup.ts";
 import type { TaskTracker } from "../trackers/types.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
 import { EMPTY_MCP_CONFIG, McpConfigStore, redactedServerMetadata, type McpConfigState, type McpSecretStore, type McpServerSecrets } from "./config.ts";
@@ -42,7 +40,7 @@ export interface IntegrationsDeps {
   db: () => Store;
   tracker: () => TaskTracker;
   /** The tracker in use and where it came from, the saved choice, the trackers folder as last read, and what is wrong with the setting's config. */
-  trackerState: () => { active: ActiveTracker | undefined; choice: TrackerChoice; listing: readonly ConfigListing[]; error?: string | undefined };
+  trackerState: () => Pick<SetupInput, "active" | "choice" | "listing" | "links" | "afterUse" | "error">;
   /** Reads the trackers folder again, and swaps in the active config when its file changed (Refresh). */
   relistTrackers: () => void;
   isOpen: () => boolean;

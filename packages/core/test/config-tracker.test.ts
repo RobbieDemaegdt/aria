@@ -227,9 +227,10 @@ describe("tasks", () => {
     expect(acme.tasks.parse({ issues: [one] }).map((t) => t.taskId)).toEqual(["ACME-1"]);
     expect(acme.tasks.parse(JSON.stringify(one)).map((t) => t.taskId)).toEqual(["ACME-1"]);
     expect(acme.tasks.parse({ content: [{ type: "text", text: JSON.stringify([one]) }] }).map((t) => t.taskId)).toEqual(["ACME-1"]);
-    for (const empty of ["[]", "", "  ", { issues: [] }, { content: [] }, null, undefined]) expect(acme.tasks.parse(empty)).toEqual([]);
-    // As the code adapter did, an empty envelope that arrives as text isn't recognized as empty (only an object is).
-    for (const unreadable of ["something went wrong", JSON.stringify({ error: "denied" }), JSON.stringify([{ key: "nope" }]), JSON.stringify({ issues: [] }), "No issues."]) {
+    // An empty list in an envelope is an empty answer, as an object or as text (how an MCP answer arrives): no open tasks, not an error.
+    const emptyText = { content: [{ type: "text", text: JSON.stringify({ issues: [] }) }] };
+    for (const empty of ["[]", "", "  ", { issues: [] }, JSON.stringify({ issues: [] }), emptyText, { content: [] }, null, undefined]) expect(acme.tasks.parse(empty)).toEqual([]);
+    for (const unreadable of ["something went wrong", JSON.stringify({ error: "denied" }), JSON.stringify([{ key: "nope" }]), JSON.stringify({ issues: "none" }), "No issues."]) {
       expect(() => acme.tasks.parse(unreadable)).toThrow("Unrecognized response from Acme Tracker tasks API.");
     }
   });

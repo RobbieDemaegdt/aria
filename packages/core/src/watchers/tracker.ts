@@ -18,6 +18,7 @@ import type {
   CardItem,
   MyWorkTrackerState,
   MyWorkTrackerTask,
+  TrackerReadSummary,
   TrackerTaskCacheEntry,
   TrackerUpdateCardPayload,
   TrackerUpdateEvent,
@@ -31,7 +32,9 @@ import { viewTools, type Catalog, type StoredRule } from "../integrations/rules.
 import { serverWirePrefix } from "../integrations/scope.ts";
 import type { Store } from "../store/store.ts";
 import { SETTING_TRACKER_WATCHER } from "../trackers/data-id.ts";
+import { normalizeTimeZone } from "../timekeeper/checks.ts";
 import { isAllowedByServerToolsFilter, rankTrackerServers } from "../trackers/servers.ts";
+import { readSummary } from "../trackers/try.ts";
 import type { TaskTracker, TrackerTask, TrackerTaskFields } from "../trackers/types.ts";
 import { cleanUntrustedText } from "../util/clean-text.ts";
 
@@ -402,6 +405,8 @@ export class TrackerWatcher {
   private status: MyWorkTrackerState["status"] = "off";
   private activeServer: string | undefined;
   private errorMessage: string | undefined;
+  /** What the last answer read as (D82): shown under the tracker in Customize, and checked by the doctor. */
+  private lastRead: TrackerReadSummary | undefined;
 
   constructor(private readonly deps: TrackerWatcherDeps) {}
 
@@ -593,6 +598,7 @@ export class TrackerWatcher {
     this.lastPollAt = undefined;
     this.status = "off";
     this.errorMessage = undefined;
+    this.lastRead = undefined;
     this.deps.onStateChanged?.();
     this.wake();
   }
@@ -732,6 +738,11 @@ export class TrackerWatcher {
       }
 
       const tracker = this.deps.tracker();
+      try {
+        this.lastRead = readSummary(tracker, outcome.result, now, normalizeTimeZone());
+      } catch {
+        this.lastRead = undefined;
+      }
       const parsedTasks = tracker.tasks.parse(outcome.result);
       const diff = diffTrackerTasks(tracker, this.deps.db(), parsedTasks, {
         now,
@@ -852,6 +863,7 @@ export class TrackerWatcher {
       ...(server ? { server } : {}),
       ...(checkedAt !== undefined ? { checkedAt } : {}),
       ...(message ? { message } : {}),
+      ...(this.lastRead ? { read: this.lastRead } : {}),
       tasks,
     };
   }

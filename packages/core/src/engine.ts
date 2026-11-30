@@ -3,7 +3,7 @@
  * registry, model settings, worker profiles and background tasks. The desktop app (or a test) drives it and listens
  * to events.
  */
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -65,7 +65,10 @@ import type {
   TelegramRelayStatus,
   TrackerChangePreview,
   TrackerImportResult,
+  TrackerLinkCheck,
   TrackerPurgeCounts,
+  TrackerTryReport,
+  TrackerTryResult,
   TimelineItem,
   TimeRegisteredCardPayload,
   TimeRule,
@@ -116,6 +119,7 @@ import { findGh, type GitHubAccess } from "./github/access.ts";
 import { ActionRunner, type ActionTracker } from "./integrations/actions.ts";
 import { EMPTY_MCP_CONFIG, type McpConfigStore } from "./integrations/config.ts";
 import type { McpDirectClient } from "./integrations/mcp-client.ts";
+import { normalizeTimeZone } from "./timekeeper/checks.ts";
 import { ActivityCollector } from "./timekeeper/collectors.ts";
 import { MAX_TIME_RULES, validateTimeRuleInput } from "./timekeeper/rules.ts";
 import { recordTimelineActivity } from "./timekeeper/timeline-activity.ts";
@@ -142,12 +146,16 @@ import {
   type ActiveTracker,
   type TrackerChoice,
 } from "./trackers/active.ts";
-import { listTrackerConfigs, trackersDir, type ConfigListing } from "./trackers/config/load.ts";
+import { listTrackerConfigs, parseTrackerConfig, trackersDir, type ConfigListing } from "./trackers/config/load.ts";
 import { createConfigTracker } from "./trackers/config/tracker.ts";
-import { importTrackerConfigText, type ImportExists } from "./trackers/import.ts";
+import { importTarget, importTrackerConfigText, type ImportExists } from "./trackers/import.ts";
+import { keepConfigLinks, readConfigLink, readConfigLinks, setConfigLink } from "./trackers/link.ts";
 import { windowTrackerInfo } from "./trackers/info.ts";
 import { isNoTracker, NO_TRACKER } from "./trackers/none.ts";
+import { rankTrackerServers, readToolCandidates } from "./trackers/servers.ts";
 import { trackerReads, trackerReserved, trackerServers, trackerToolStatus } from "./trackers/setup.ts";
+import { afterUseLine, tryTrackerReads } from "./trackers/try.ts";
+import { TrackerDrafter } from "./trackers/draft/drafter.ts";
 import { unionToolSets } from "./trackers/tool-sets.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { Watchers } from "./watchers/watchers.ts";
@@ -175,7 +183,7 @@ import { PolicyStore, type RuleInput, type SandboxSettings } from "./policy/sett
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
-import type { AnyAriaTool, ConductorHandle, RuntimeEvent, RuntimeModel, WorkerSandbox } from "./runtime/types.ts";
+import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, WorkerSandbox } from "./runtime/types.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
@@ -272,6 +280,11 @@ const RUNTIME_CHECK_MS = 15_000;
 const RUNTIME_RECHECK_MS = 1_000;
 /** No answer this many times in a row and it's gone: one can be the PC waking from sleep. */
 const RUNTIME_MISSES = 3;
+/** How long one read of Try it waits for the server (D82). */
+const TRY_CALL_TIMEOUT_MS = 45_000;
+/** From link…'s checks (D84): how long Import may use one, and how many are kept. */
+const CHECKED_LINK_MS = 30 * 60_000;
+const MAX_CHECKED_LINKS = 5;
 /** Your words in a digest line, quoted and kept short. */
 const quote = (text: string, max = 200) => {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -292,6 +305,10 @@ export class AriaEngine {
   private activeTracker: ActiveTracker;
   /** The trackers folder as last read: at start, on a listing, an import and Integrations' Refresh. */
   private trackerListing: ConfigListing[] = [];
+  /** The Try it that is running (D82): one at a time. */
+  private trackerTry: Promise<TrackerTryReport> | undefined;
+  /** Try it after Use (D86): for the tracker in use when it started (`key`), while it runs, then its report. */
+  private afterUse: { key: string; running: boolean; result?: TrackerTryResult } | undefined;
   /** Why the config the setting names isn't the one in use: it didn't load at start. A switch clears it. */
   private trackerError: string | undefined;
   /** The reserved and confirm tools the action checks read: the union over every config in the folder. */
@@ -368,6 +385,10 @@ export class AriaEngine {
   private actions: ActionRunner | undefined;
   private collector: ActivityCollector | undefined;
   private timekeeper: TimekeeperRunner | undefined;
+  /** Drafting a tracker config from a server's own answers (D83): one at a time, on a card. */
+  private drafter: TrackerDrafter | undefined;
+  /** From link…'s checks (D84), by token: the text Import writes, and when it was read. The last 5, for 30 minutes. */
+  private readonly checkedLinks = new Map<string, { text: string; link: string; at: number }>();
   private scheduler: Scheduler | undefined;
   /** D1: trims finished tasks' transcripts once a day (Customize › Data). */
   private retention: TranscriptRetentionRunner | undefined;
@@ -442,6 +463,10 @@ export class AriaEngine {
         active: isNoTracker(this.tracker) ? undefined : this.activeTracker,
         choice: this.store ? readTrackerChoice(this.db) : {},
         listing: this.trackerListing,
+        links: this.store ? readConfigLinks(this.db) : {},
+        ...(this.afterUse && this.afterUse.key === this.activeKey()
+          ? { afterUse: { running: this.afterUse.running, ...(this.afterUse.result ? { result: this.afterUse.result } : {}) } }
+          : {}),
         error: this.trackerProblem(),
       }),
       relistTrackers: () => {
@@ -786,27 +811,7 @@ export class AriaEngine {
       registeredCards: () => this.db.listCards("time_registered"),
       saveCard: (card) => this.addToTimeline(card),
       executeApprovedMcpCall: (input) => this.actionRunner.executeApprovedMcpCall(input),
-      callReadMcpTool: async (input) => {
-        if (!this.mcpClient) return undefined;
-        const hasRealDirect =
-          Boolean(this.options.mcpClient) ||
-          Boolean(this.options.mcpTransportFactory) ||
-          Boolean(this.mcpConfigStore?.hasDirectAuth(input.server));
-        const fakeResults = (this.options.runtime as { mcpResults?: Record<string, unknown> }).mcpResults;
-        const hasExplicitFakeResult = fakeResults !== undefined && Object.hasOwn(fakeResults, input.wireName);
-        const catServer = this.catalog.servers.find((s) => s.name === input.server);
-        const canFallbackToRuntime =
-          fakeResults === undefined &&
-          Boolean(catServer && isSeen(this.catalog, catServer) && catServer.status !== "disabled" && catServer.status !== "needs-auth");
-        if (!hasRealDirect && !hasExplicitFakeResult && !canFallbackToRuntime) return undefined;
-        return this.mcpClient.callTool({
-          server: input.server,
-          tool: input.tool,
-          wireName: input.wireName,
-          approvedArgs: input.args,
-          ...(input.signal ? { signal: input.signal } : {}),
-        });
-      },
+      callReadMcpTool: (input) => this.callTrackerRead(input),
       onTimeChanged: () => this.emit({ type: "today_time", todayTime: this.timekeeperRunner.todaySummary() }),
       saveTimeRule: (input) => this.saveTimeRule(input),
       digest: (line) => this.digest.add(line),
@@ -814,6 +819,41 @@ export class AriaEngine {
       ...(this.options.shutdownWaitMs !== undefined ? { shutdownWaitMs: this.options.shutdownWaitMs } : {}),
     });
     this.timekeeper.recover();
+    this.drafter = new TrackerDrafter({
+      runtime: this.options.runtime,
+      runtimeReady: () => this.runtimeStarted && !this.stopped,
+      model: () => {
+        const tk = this.timekeeperSettings();
+        return tk.model ? { model: tk.model, ...(tk.reasoningEffort ? { reasoningEffort: tk.reasoningEffort } : {}) } : undefined;
+      },
+      readContext: () => this.integrations.trackerContext(),
+      mcpServersForScope: (opts) => this.mcpConfigStore?.buildScopedServers(opts) ?? {},
+      pluginDirectories: () => this.mcpConfigStore?.getState().pluginDirectories ?? [],
+      takenIds: () => new Set(this.trackerListing.map((entry) => entry.id)),
+      tryReads: (tracker, server) => this.tryReadsOn(tracker, server),
+      importText: (text, replace) => {
+        const result = this.importTrackerConfig(text, { replace });
+        if (result.status === "exists") return { status: "exists", file: result.file, ...(result.existingHash ? { existingHash: result.existingHash } : {}), active: result.active };
+        if (result.status === "imported") return { status: "imported", file: result.file, replaced: result.replaced, ...(result.note ? { note: result.note } : {}) };
+        if (result.status === "invalid") return { status: "invalid", errors: result.errors };
+        if (result.status === "failed") return { status: "failed", error: result.error };
+        return { status: "failed", error: "The import was canceled." };
+      },
+      helperId: () => this.helperSessions.helperId(),
+      helperDone: (id) => this.helperSessions.helperDone(id),
+      card: (cardId) => {
+        const item = this.db.getTimelineItem(cardId);
+        return item?.kind === "card" && item.cardType === "tracker_draft" ? item : undefined;
+      },
+      cards: () => this.db.listCards("tracker_draft"),
+      saveCard: (card) => this.addToTimeline(card),
+      onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu),
+      budgetReached: () => this.dailyBudgetState().limitReached,
+      now: () => clock.now(),
+      zone: () => normalizeTimeZone(),
+      ...(this.options.shutdownWaitMs !== undefined ? { shutdownWaitMs: this.options.shutdownWaitMs } : {}),
+    });
+    this.drafter.recover();
     this.scheduler = new Scheduler({
       db: () => this.db,
       clock,
@@ -1072,6 +1112,7 @@ export class AriaEngine {
     await this.dispatches?.stop().catch(this.logFailure("Stopping workflow dispatches"));
     await this.actions?.stop().catch(this.logFailure("Stopping actions"));
     await this.timekeeper?.stop().catch(this.logFailure("Stopping the timekeeper"));
+    await this.drafter?.stop().catch(this.logFailure("Stopping the tracker drafter"));
     await this.mcpClient?.stop().catch(this.logFailure("Stopping the MCP client"));
     await this.watchers?.stop().catch(this.logFailure("Stopping the watchers"));
     // Each step is bounded (the task manager bounds its own): a session that never answers mustn't keep ARIA from
@@ -2514,6 +2555,7 @@ export class AriaEngine {
   /** Reads the trackers folder again, and with it the tool sets that are the union over its configs. */
   private readTrackerFolder(): ConfigListing[] {
     this.trackerListing = listTrackerConfigs(this.options.dataDir);
+    if (this.store) keepConfigLinks(this.db, new Set(this.trackerListing.map((entry) => entry.file)));
     this.refreshToolSets();
     return this.trackerListing;
   }
@@ -2597,7 +2639,7 @@ export class AriaEngine {
    * (`config: null`). Refused while the Timekeeper is working, since a prepare or a submit finishes with the reader it
    * started with.
    */
-  setActiveTracker(choice: TrackerChoice, options: { purge?: boolean } = {}): { ok: true; message: string } | { ok: false; error: string } {
+  setActiveTracker(choice: TrackerChoice, options: { purge?: boolean; tryAfter?: boolean } = {}): { ok: true; message: string } | { ok: false; error: string } {
     const plan = this.planTrackerChange(choice);
     if (!plan.ok) return plan;
     const { next, servers } = plan;
@@ -2624,6 +2666,8 @@ export class AriaEngine {
     this.tracker = next.tracker;
     this.activeTracker = next;
     this.trackerError = undefined;
+    // A report from Try it after an earlier Use is about that Use, even of the same config (another server).
+    this.afterUse = undefined;
     this.refreshToolSets();
     // What the Timekeeper keeps in memory is the old tracker's (its registered entries, its lookups): none has none.
     if (dataChangesHands || none) this.timekeeperRunner.forgetTrackerState();
@@ -2635,7 +2679,33 @@ export class AriaEngine {
     this.emit({ type: "time_rules", timeRules: this.db.listTimeRules(this.tracker.id) });
     const message = (none ? "No task tracker." : `Task tracker: ${describeActive(next)}.`) + (cleared && plan.purge ? ` ${describeCleared(cleared, plan.purge.fromLabel)}` : "");
     this.notice("info", message, "tracker_changed");
+    if (options.tryAfter && !none) void this.tryAfterUse(servers?.[0]);
     return { ok: true, message };
+  }
+
+  /** Which tracker is in use, as Try it after Use's report is kept for it: its id and its config's hash. */
+  private activeKey(): string {
+    return `${this.activeTracker.tracker.id}:${this.activeTracker.hash ?? ""}`;
+  }
+
+  /**
+   * Try it after Use (D86): the tracker just chosen is tried once, on the server it was chosen for. The report goes to
+   * the Task tracker panel; the chat gets a line only when something needs a look, or Try it couldn't run. A report
+   * after a Use that isn't the last one (another Use since, of any config) is dropped.
+   */
+  private async tryAfterUse(server: string | undefined): Promise<void> {
+    const key = this.activeKey();
+    const mine = { key, running: true };
+    this.afterUse = mine;
+    this.integrations.emitIntegrations();
+    // A Try it that is running (the panel's, or one after an earlier Use) finishes first.
+    await this.trackerTry?.catch(() => undefined);
+    const result = this.afterUse === mine ? await this.tryTracker(server ? { server } : {}) : undefined;
+    if (!this.store || this.afterUse !== mine || this.activeKey() !== key || !result) return;
+    this.afterUse = { key, running: false, result };
+    this.integrations.emitIntegrations();
+    const line = afterUseLine(result);
+    if (line) this.notice("warning", line, "tracker_try");
   }
 
   /**
@@ -2678,10 +2748,121 @@ export class AriaEngine {
   }
 
   /**
+   * One read of a tracker tool by ARIA's own MCP client, with no model in between: the Timekeeper's duplicate checks
+   * and lookups, and Try it. Undefined when ARIA can't call the server itself (no saved token or key, not a local
+   * server, and no connection of the runtime to fall back on).
+   */
+  private async callTrackerRead(input: {
+    server: string;
+    tool: string;
+    wireName: string;
+    args: Record<string, unknown>;
+    signal?: AbortSignal;
+  }): Promise<McpActionOutcome | undefined> {
+    if (!this.mcpClient) return undefined;
+    const hasRealDirect =
+      Boolean(this.options.mcpClient) ||
+      Boolean(this.options.mcpTransportFactory) ||
+      Boolean(this.mcpConfigStore?.hasDirectAuth(input.server));
+    const fakeResults = (this.options.runtime as { mcpResults?: Record<string, unknown> }).mcpResults;
+    const hasExplicitFakeResult = fakeResults !== undefined && Object.hasOwn(fakeResults, input.wireName);
+    const catServer = this.catalog.servers.find((s) => s.name === input.server);
+    const canFallbackToRuntime =
+      fakeResults === undefined &&
+      Boolean(catServer && isSeen(this.catalog, catServer) && catServer.status !== "disabled" && catServer.status !== "needs-auth");
+    if (!hasRealDirect && !hasExplicitFakeResult && !canFallbackToRuntime) return undefined;
+    return this.mcpClient.callTool({
+      server: input.server,
+      tool: input.tool,
+      wireName: input.wireName,
+      approvedArgs: input.args,
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+  }
+
+  /**
+   * Try it (D82, trackers/try.ts): a tracker's reads, once, on one server, and what ARIA made of each answer. The
+   * tracker in use (no `config`), or a config of the trackers folder before it is used; its best server, or the one
+   * named. Only reads ARIA already makes on its own, through the same rules and filters, and never a write. One at a time.
+   */
+  async tryTracker(input: { config?: string; server?: string } = {}): Promise<TrackerTryResult> {
+    if (!this.store) return { error: "ARIA is still starting." };
+    if (this.trackerTry) return { error: "Try it is already running." };
+    let tracker: TaskTracker;
+    if (input.config === undefined) {
+      if (isNoTracker(this.tracker)) return { error: "There is no task tracker in use to try." };
+      tracker = this.tracker;
+    } else {
+      // A config from the folder, as Use would take it: the server named is its server.
+      const chosen = chooseConfig(this.options.dataDir, input.config, input.server ? [input.server] : undefined);
+      if (!chosen.ok) return { error: chosen.error };
+      tracker = chosen.active.tracker;
+    }
+    const ctx = this.integrations.trackerContext();
+    const server = input.server ?? rankTrackerServers(tracker, ctx.catalog, ctx.mcpConfig, { remembered: false })[0];
+    if (!server) return { error: `No server of yours is ${tracker.label}'s. Pick one with Use as task tracker first.` };
+    const run = this.tryReadsOn(tracker, server);
+    this.trackerTry = run;
+    try {
+      return await run;
+    } finally {
+      this.trackerTry = undefined;
+    }
+  }
+
+  /** Try it's reads (D82) with `tracker` on `server`: the tracker in use, a config of the folder, or a draft (D83). */
+  private tryReadsOn(tracker: TaskTracker, server: string): Promise<TrackerTryReport> {
+    const ctx = this.integrations.trackerContext();
+    return tryTrackerReads({
+      tracker,
+      server,
+      candidates: (tools) => readToolCandidates(tracker, server, tools, ctx),
+      call: (call) => this.callTrackerRead({ server, ...call, signal: AbortSignal.timeout(TRY_CALL_TIMEOUT_MS) }),
+      now: (this.options.attentionClock ?? realClock).now(),
+      zone: normalizeTimeZone(),
+    });
+  }
+
+  /** Draft a config… and `/tracker new` (D83): drafts a config from `server`'s own answers, on a card in the chat. */
+  draftTrackerConfig(input: { server: string }): { cardId: string } | { error: string } {
+    if (!this.store || !this.drafter) return { error: "ARIA is still starting." };
+    return this.drafter.start(input.server);
+  }
+
+  /** Import on a tracker draft card. */
+  importTrackerDraft(input: { cardId: string; revision: number; replace?: boolean }): void {
+    if (!this.drafter) throw new Error("ARIA is still starting.");
+    this.drafter.importDraft(input.cardId, input.revision, input.replace ?? false);
+  }
+
+  /** Discard on a tracker draft card (and Stop while it drafts). */
+  discardTrackerDraft(cardId: string): void {
+    if (!this.drafter) throw new Error("ARIA is still starting.");
+    this.drafter.discard(cardId);
+  }
+
+  /** `/tracker new <server>`: the server of your setup the words name (its exact name first, then the only one they're part of). */
+  private draftCommand(words: string): string {
+    const ctx = this.integrations.trackerContext();
+    const names = [...new Set(ctx.catalog.servers.filter((s) => isSeen(ctx.catalog, s)).map((s) => s.name))].sort((a, b) => a.localeCompare(b));
+    const list = names.length > 0 ? `Your servers: ${names.join(", ")}.` : "There are no servers in your setup yet: add one in Customize › Integrations.";
+    if (!words) return `Name the tracker's server: \`/tracker new <server>\`. ${list}`;
+    const lower = words.toLowerCase();
+    const exact = names.filter((n) => n.toLowerCase() === lower);
+    const partial = names.filter((n) => n.toLowerCase().includes(lower));
+    const server = exact[0] ?? (partial.length === 1 ? partial[0] : undefined);
+    if (!server) return partial.length > 1 ? `"${words}" is part of more than one server's name (${partial.join(", ")}). Name one of them.` : `No server of your setup is called "${words}". ${list}`;
+    const started = this.draftTrackerConfig({ server });
+    if ("error" in started) return started.error;
+    return `Drafting a task tracker config from **${server}**. It reads with ${server}'s read tools only, and the card shows the draft and what ARIA read with it. Nothing goes into the trackers folder before you click Import.`;
+  }
+
+  /**
    * Imports a config file's text into the trackers folder: checked as a whole, then copied in as `<id>.json`.
    * A file of that name is replaced only with `replace` (the caller asks first); the config in use is loaded again then.
+   * `link`: the https link the text was read from (From link…), kept for Check link again; without it, the file's link is forgotten.
    */
-  importTrackerConfig(text: string, options: { replace?: boolean } = {}): TrackerImportResult | ImportExists {
+  importTrackerConfig(text: string, options: { replace?: boolean; link?: string } = {}): TrackerImportResult | ImportExists {
     const outcome = importTrackerConfigText(this.options.dataDir, text, options);
     if (outcome.status === "invalid") return { status: "invalid", errors: outcome.errors };
     if (outcome.status === "failed") return { status: "failed", error: outcome.error };
@@ -2696,6 +2877,7 @@ export class AriaEngine {
         active: this.activeTracker.source === "config" && this.activeTracker.file === outcome.file,
       };
     }
+    if (this.store) setConfigLink(this.db, outcome.file, options.link ? { url: options.link, hash: outcome.hash } : undefined);
     this.readTrackerFolder();
     const note = this.store ? this.reloadActiveConfig() : undefined;
     this.integrations.emitIntegrations();
@@ -2713,6 +2895,62 @@ export class AriaEngine {
     };
   }
 
+  /**
+   * From link… (D84): reads the config file an https link names and checks it as Import config… checks a picked file.
+   * Nothing is written: a config that loads is kept under a token for Import, which writes exactly that text.
+   */
+  async checkTrackerLink(input: { url: string }): Promise<TrackerLinkCheck> {
+    const fetch = this.options.trackerLinkFetch ?? ((url: string, init?: RequestInit) => globalThis.fetch(url, init));
+    const read = await readConfigLink(input.url, fetch);
+    if (!read.ok) return { status: "failed", error: read.error };
+    const parsed = parseTrackerConfig(read.text);
+    if (!parsed.ok) return { status: "invalid", link: read.link, url: read.url, errors: parsed.errors };
+    const { config, hash } = parsed;
+    const file = `${config.id}.json`;
+    const there = importTarget(this.options.dataDir, config.id);
+    if (there.present && there.folder) return { status: "failed", error: `${file} in the trackers folder is a folder, not a file.` };
+    const now = Date.now();
+    for (const [token, checked] of this.checkedLinks) if (now - checked.at > CHECKED_LINK_MS) this.checkedLinks.delete(token);
+    while (this.checkedLinks.size >= MAX_CHECKED_LINKS) this.checkedLinks.delete(this.checkedLinks.keys().next().value!);
+    const token = randomBytes(12).toString("hex");
+    this.checkedLinks.set(token, { text: read.text, link: read.link, at: now });
+    const tracker = createConfigTracker(config, { hash });
+    return {
+      status: "ready",
+      token,
+      link: read.link,
+      url: read.url,
+      id: config.id,
+      label: config.label,
+      file,
+      hash,
+      reads: trackerReads(tracker),
+      reserved: trackerReserved(tracker),
+      text: read.text,
+      ...(there.present
+        ? {
+            exists: {
+              ...(there.existingHash ? { existingHash: there.existingHash } : {}),
+              active: this.activeTracker.source === "config" && this.activeTracker.file === file,
+            },
+          }
+        : {}),
+    };
+  }
+
+  /** Import after From link…: the text its check read goes into the trackers folder, as Import config… would put a file. */
+  importTrackerLink(input: { token: string; replace?: boolean }): TrackerImportResult {
+    const checked = this.checkedLinks.get(input.token);
+    if (!checked || Date.now() - checked.at > CHECKED_LINK_MS) {
+      this.checkedLinks.delete(input.token);
+      return { status: "failed", error: "That check is too old, or ARIA restarted since. Check the link again." };
+    }
+    const result = this.importTrackerConfig(checked.text, { replace: input.replace ?? false, link: checked.link });
+    if (result.status === "exists") return { status: "failed", error: `${result.file} is in the trackers folder now. Check the link again to replace it.` };
+    if (result.status === "imported") this.checkedLinks.delete(input.token);
+    return result;
+  }
+
   /** The trackers folder (`<data folder>/trackers`), for the window's Open folder. */
   trackersFolder(): string {
     return trackersDir(this.options.dataDir);
@@ -2721,6 +2959,8 @@ export class AriaEngine {
   /** `/tracker`: the configs and the active tracker, or `/tracker <id>`, `/tracker none` and `/tracker default` to switch. */
   private trackerCommand(arg: string): string {
     const word = arg.trim();
+    const draft = /^new(?:\s+([\s\S]*))?$/i.exec(word);
+    if (draft) return this.draftCommand((draft[1] ?? "").trim());
     if (word) {
       const lower = word.toLowerCase();
       const result = this.setActiveTracker(lower === "default" ? {} : lower === "none" ? { config: null } : { config: word });
@@ -2730,7 +2970,10 @@ export class AriaEngine {
     const lines = ["**Task tracker**", `Active: ${describeActive(active)}`, ""];
     lines.push(...(configs.length > 0 ? ["Configs in ARIA's trackers folder:", ...describeListing(configs, active.file)] : ["No configs in ARIA's trackers folder."]));
     if (notice) lines.push("", notice);
-    lines.push("", "`/tracker <id>` switches to a config, `/tracker none` to no tracker, `/tracker default` to the tracker of your task data (or none, with no data).");
+    lines.push(
+      "",
+      "`/tracker <id>` switches to a config, `/tracker none` to no tracker, `/tracker default` to the tracker of your task data (or none, with no data). `/tracker new <server>` drafts a config from one of your servers.",
+    );
     return lines.join("\n");
   }
 
@@ -3916,6 +4159,7 @@ export class AriaEngine {
           : { ...this.sandboxSupport, enabled: true, allowedHosts: [], allowedPaths: [] },
       github: () => this.watchers?.githubState() ?? { status: "off", inbox: false },
       integrations: () => this.integrationsState(),
+      trackerRead: () => this.trackerWatcher?.view(),
       logDir: this.logDir(),
     });
     this.latestDoctorReport = report;

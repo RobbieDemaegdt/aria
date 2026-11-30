@@ -3,7 +3,7 @@
  * uses (`config/tracker.ts`), or none does (`none.ts`). Optional groups (`timeLogs`, `projects`, `tasks.byId`) are
  * skipped when a tracker has none.
  */
-import type { TimeRegisteredEntryResult, TimesheetEntry, TimesheetRegisteredEntry, TrackerInfo } from "@aria/protocol";
+import type { TimeRegisteredEntryResult, TimesheetEntry, TimesheetRegisteredEntry, TrackerInfo, TrackerTryDropped, TrackerTryField } from "@aria/protocol";
 import type { McpActionOutcome } from "../runtime/types.ts";
 import type { Store } from "../store/store.ts";
 import type { ActivityCollector } from "../timekeeper/collectors.ts";
@@ -162,6 +162,51 @@ export interface TaskTracker {
   };
   /** Config trackers: the first 8 hex digits of SHA-256 of the canonical config JSON. */
   readonly configHash?: string;
+  /** Try it and the watcher's last read (D82): what one answer gives, with the config keys that read it. */
+  readonly inspect?: TrackerInspector;
+}
+
+/** One answer as Try it sees it (`config/inspect.ts`): what was read of it, what was left out and why, and what was found. */
+export interface Inspection<T> {
+  /** Read something; said there is nothing (an empty list, or an empty answer); or neither. */
+  outcome: ReadOutcome;
+  /** The items in the answer's lists (or the answer itself, read as one item). */
+  items: number;
+  /** What was read, without repeats. */
+  read: T[];
+  dropped: TrackerTryDropped[];
+  /** The optional fields the config names, and on how many of `read` each was found. */
+  fields: TrackerTryField[];
+  /** An object answer with no list ARIA reads: its first top-level keys, as untrusted text. */
+  keys?: string[];
+}
+
+/** A registered time log as Try it shows it: on the day asked for, `start` and `end` in `HH:mm`. */
+export interface InspectedTimeLog {
+  id: string;
+  taskId: string;
+  start: string;
+  end: string;
+  taskTitle?: string;
+  comment?: string;
+}
+
+export interface InspectedProject {
+  id: string;
+  name: string;
+  customerId?: string;
+  customerName?: string;
+}
+
+export interface TrackerInspector {
+  tasks(raw: unknown, zone: string): Inspection<TrackerTask>;
+  /**
+   * `date` is the day asked for (`YYYY-MM-DD`): a log that isn't on it is left out, as the Timekeeper leaves it out.
+   * `otherDays: "skip"` (an answer for a range of days): a log ARIA reads that is on another day isn't counted at all,
+   * neither as an item nor as left out.
+   */
+  timeLogs(raw: unknown, date: string, zone: string, otherDays?: "drop" | "skip"): Inspection<InspectedTimeLog>;
+  projects(raw: unknown): Inspection<InspectedProject>;
 }
 
 /** What the Timekeeper gives a tracker's reader. */

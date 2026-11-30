@@ -11,6 +11,35 @@ export const ARIA_LATEST_RELEASE_URL = `https://api.github.com/repos/${ARIA_GITH
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.4.0",
+    date: "2026-11-30",
+    headline: "Set up your task tracker, and check what ARIA reads",
+    features: [
+      {
+        title: "Try it",
+        description:
+          "See what ARIA reads with a tracker config, before you use it and after: each read, the items it left out with the config key to check, and the fields found on none. It runs once on its own after Use. The Task tracker panel and the doctor say how the last read of your tasks went, and the panel says what to do next when no tracker is in use.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "tracker", label: "Open Task tracker" },
+      },
+      {
+        title: "Draft a Config",
+        description:
+          "No config for your tracker yet? Draft a config… on a server's card, or /tracker new <server>, has ARIA draft one from the server's own answers, try it, and offer it on a card to Import.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "tracker", label: "Open Task tracker" },
+      },
+      {
+        title: "Import a Config From a Link",
+        description:
+          "From link… checks a config file your team publishes at an https link, shows its hash and imports it on your click. Check link again on its row takes a newer version.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "tracker", label: "Open Task tracker" },
+      },
+    ],
+    fixes: [
+      "A big answer from a tracker server that ARIA reaches through a Copilot session is read whole, instead of My work saying the answer wasn't recognized.",
+      "A tracker answer with an empty list of tasks now reads as no tasks, not as an answer ARIA couldn't read.",
+    ],
+  },
+  {
     version: "0.3.1",
     date: "2026-11-30",
     headline: "Outlook in My work, and folders named through a link",

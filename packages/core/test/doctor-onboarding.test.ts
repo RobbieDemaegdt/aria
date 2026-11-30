@@ -182,10 +182,12 @@ describe("Copilot CLI & System Doctor (runDoctor)", () => {
         runtimeUp: true,
         refreshing: false,
       }),
+      trackerRead: () => ({ status: "ok", server: "Acme", tasks: [], read: { at: 4_000, items: 3, tasks: 3, dropped: 0, missing: [] } }),
       logDir: "C:\\Users\\sam\\AppData\\Roaming\\ARIA\\logs",
     });
 
     expect(report.overallStatus).toBe("ok");
+    expect(report.checks.find((c) => c.id === "task_tracker")).toMatchObject({ status: "ok", summary: "The last read from Acme got 3 tasks." });
     expect(report.cliPath).toBe(cliExe);
     expect(report.cliSource).toBe("path");
     expect(report.checks.every((c) => c.status === "ok")).toBe(true);

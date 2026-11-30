@@ -592,6 +592,61 @@ describe("Cards & Reply GUI", () => {
       expect(doneHtml).toContain("ARIA watches for the run (W-7)");
     });
 
+    it("renders a tracker draft card while it drafts, ready with its draft and report, failed and imported (D83)", () => {
+      const base = { server: "Acme Cloud", revision: 3, startedAt: 1000, attempts: { proposed: 0, loaded: 0, tried: 0 } };
+      const draftCard = (payload: Record<string, unknown>): CardItem => ({ kind: "card", id: "td-1", cardType: "tracker_draft", payload: { ...base, ...payload } as never, createdAt: 1000 });
+      const drafting = renderToStaticMarkup(<Card card={draftCard({ status: "drafting" })} />);
+      expect(drafting).toContain('data-testid="card-tracker-draft"');
+      expect(drafting).toContain("Tracker config from Acme Cloud");
+      expect(drafting).toContain("Reading Acme Cloud with its read tools…");
+      expect(drafting).toContain('data-testid="tracker-draft-discard"');
+      expect(drafting).toContain(">Stop<");
+      expect(drafting).not.toContain('data-testid="tracker-draft-import"');
+
+      const draft = {
+        text: JSON.stringify({ schema: 1, id: "acme-cloud" }, null, 2),
+        id: "acme-cloud",
+        label: "Acme Cloud",
+        file: "acme-cloud.json",
+        hash: "1a2b3c4d",
+        reads: ["list_my_issues", "get_issues"],
+        reserved: ["add_worklogs"],
+        taskLink: "https://acme.example/browse/{id}",
+      };
+      const report = { label: "Acme Cloud", server: "Acme Cloud", at: 2000, state: "ok", steps: [{ part: "myWork", state: "ok", tool: "list_my_issues", items: 2, read: 2 }] };
+      const ready = renderToStaticMarkup(<Card card={draftCard({ status: "ready", attempts: { proposed: 2, loaded: 1, tried: 1 }, draft, report })} />);
+      expect(ready).toContain("2 drafts proposed, 1 loaded, 1 tried. This is the best of them.");
+      expect(ready).toContain("acme-cloud.json");
+      expect(ready).toContain("https://acme.example/browse/{id}");
+      expect(ready).toContain("list_my_issues, get_issues");
+      expect(ready).toContain('data-testid="tracker-draft-reserved"');
+      expect(ready).toContain('data-testid="tracker-try-report"');
+      expect(ready).toContain("Submit, Update and Delete were never tried.");
+      expect(ready).toContain('data-testid="tracker-draft-text"');
+      expect(ready).toContain('data-testid="tracker-draft-import"');
+      expect(ready).toContain(">Discard<");
+
+      const exists = renderToStaticMarkup(<Card card={draftCard({ status: "ready", draft, report, exists: { file: "acme-cloud.json", active: true } })} />);
+      expect(exists).toContain("acme-cloud.json is already in the trackers folder, and it is the config in use.");
+      expect(exists).toContain('data-testid="tracker-draft-replace"');
+      expect(exists).not.toContain('data-testid="tracker-draft-import"');
+
+      const failed = renderToStaticMarkup(<Card card={draftCard({ status: "failed", attempts: { proposed: 5, loaded: 0, tried: 0 }, error: "None of the 5 drafts loaded.", errors: ["tasks.fields.title: is missing"] })} />);
+      expect(failed).toContain("None of the 5 drafts loaded.");
+      expect(failed).toContain("tasks.fields.title: is missing");
+      expect(failed).toContain("/tracker new Acme Cloud");
+      expect(failed).not.toContain('data-testid="tracker-draft-import"');
+
+      const imported = renderToStaticMarkup(<Card card={draftCard({ status: "imported", draft, report, imported: { file: "acme-cloud.json", replaced: false } })} />);
+      expect(imported).toContain("Imported as acme-cloud.json. Use it from the Task tracker panel");
+      expect(imported).toContain('data-testid="tracker-draft-open"');
+      expect(imported).not.toContain('data-testid="tracker-draft-discard"');
+
+      const discarded = renderToStaticMarkup(<Card card={draftCard({ status: "discarded", draft, report })} />);
+      expect(discarded).toContain("Discarded: nothing was written to the trackers folder.");
+      expect(discarded).not.toContain('data-testid="tracker-draft-body"');
+    });
+
     it("renders Cloud and Remote badges and Mission Control buttons on TaskCard and DoneCard (Phase 8A)", () => {
       const cloudTask = makeTask("t-cloud", "running", {
         title: "Cloud Refactor",

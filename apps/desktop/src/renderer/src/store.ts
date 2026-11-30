@@ -57,7 +57,9 @@ import type {
   TimelineItem,
   TimeRule,
   TrackerChangePreview,
+  TrackerTryResult,
   TrackerImportResult,
+  TrackerLinkCheck,
   TrackerInfo,
   TimeViewState,
   TimekeeperSettings,
@@ -454,7 +456,16 @@ interface AriaStore {
   // The task tracker
   setActiveTracker(input: z.infer<typeof SetActiveTrackerInput>): Promise<{ ok: true; message: string } | { ok: false; error: string }>;
   previewTrackerChange(input: z.infer<typeof SetActiveTrackerInput>): Promise<TrackerChangePreview | { error: string }>;
+  /** Try it (D82): a tracker's reads, once, and what ARIA made of each answer. */
+  tryTracker(input: { config?: string; server?: string }): Promise<TrackerTryResult>;
+  /** Draft a config… (D83): the draft card's id, or why it can't start. */
+  draftTrackerConfig(server: string): Promise<{ cardId: string } | { error: string }>;
+  importTrackerDraft(input: { cardId: string; revision: number; replace?: boolean }): Promise<string | null>;
+  discardTrackerDraft(cardId: string): Promise<string | null>;
   importTrackerConfig(): Promise<TrackerImportResult>;
+  /** From link… (D84): reads and checks a config file's link; nothing is written. */
+  checkTrackerLink(url: string): Promise<TrackerLinkCheck>;
+  importTrackerLink(input: { token: string; replace?: boolean }): Promise<TrackerImportResult>;
   openTrackerFolder(): Promise<void>;
   addMarketplace(source: string): Promise<{ name?: string; error?: string }>;
   removeMarketplace(name: string, force?: boolean): Promise<{ removed?: boolean; dependentPlugins?: string[]; error?: string }>;
@@ -1694,9 +1705,43 @@ export const useAria = create<AriaStore>((set, get) => {
         return { error: errorText(error) };
       }
     },
+    async tryTracker(input) {
+      try {
+        return await window.aria.tryTracker(input);
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async draftTrackerConfig(server) {
+      try {
+        return await window.aria.draftTrackerConfig({ server });
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async importTrackerDraft(input) {
+      return failure(() => window.aria.importTrackerDraft(input));
+    },
+    async discardTrackerDraft(cardId) {
+      return failure(() => window.aria.discardTrackerDraft({ cardId }));
+    },
     async importTrackerConfig() {
       try {
         return await window.aria.importTrackerConfig();
+      } catch (error) {
+        return { status: "failed", error: errorText(error) };
+      }
+    },
+    async checkTrackerLink(url) {
+      try {
+        return await window.aria.checkTrackerLink({ url });
+      } catch (error) {
+        return { status: "failed", error: errorText(error) };
+      }
+    },
+    async importTrackerLink(input) {
+      try {
+        return await window.aria.importTrackerLink(input);
       } catch (error) {
         return { status: "failed", error: errorText(error) };
       }

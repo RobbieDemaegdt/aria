@@ -255,6 +255,7 @@ export {
 } from "./github/access.ts";
 export type { FetchLike } from "./github/fetch.ts";
 export { MAX_CONFIG_BYTES } from "./trackers/config/load.ts";
+export { DRAFT_EXAMPLE } from "./trackers/draft/prompt.ts";
 export { isNoTracker, NO_TRACKER } from "./trackers/none.ts";
 export type {
   CreateTimeLogsResult,

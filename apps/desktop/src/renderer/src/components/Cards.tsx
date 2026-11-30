@@ -5,6 +5,7 @@ import { CiCard, FixProposalCard, GitHubAccountCard, OutlookMailCard, PrCard, Tr
 import { AwayCard, MorningBriefCardView, ReminderCardView } from "./CardsDaily";
 import { ActionRequestCard, WorkflowDispatchCard } from "./CardsAction";
 import { TimeRegisteredCard, TimesheetDraftCard } from "./CardsTime";
+import { TrackerDraftCard } from "./CardsTrackerDraft";
 import { BudgetCard, DoneCard, FailedCard, InterruptedCard, ProposalCard, QuestionCard, TaskCard } from "./CardsTask";
 import { WhatsNewCardView } from "./Onboarding";
 
@@ -63,6 +64,8 @@ function renderCardBody(card: CardItem) {
       return <MorningBriefCardView card={card} />;
     case "tracker_update":
       return <TrackerUpdateCard card={card} />;
+    case "tracker_draft":
+      return <TrackerDraftCard card={card} />;
     case "outlook_mail":
       return <OutlookMailCard card={card} />;
     case "whats_new":

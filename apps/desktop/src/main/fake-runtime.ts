@@ -8,7 +8,7 @@
 import childProcess from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { FakeRuntime, type AgentRuntime, type FakeReply, type FakeWorkerScript, type FakeWorkerStep, type ToolInventory } from "@aria/core";
+import { DRAFT_EXAMPLE, FakeRuntime, type AgentRuntime, type FakeReply, type FakeWorkerScript, type FakeWorkerStep, type ToolInventory } from "@aria/core";
 
 // fsmonitor off: with it on in your global config, a commit in the worktree would start a daemon holding the folder.
 const git = (cwd: string, ...args: string[]) => childProcess.execFileSync("git", ["-c", "core.fsmonitor=false", "-c", "user.name=ARIA Demo", "-c", "user.email=demo@example.invalid", ...args], { cwd, windowsHide: true });
@@ -531,7 +531,15 @@ export function fakeRuntime(scenario: string): AgentRuntime {
     streamReplies(prompt);
   runtime.inventoryResult = scenario === "ui-tracker" ? uiTrackerInventory() : structuredClone(INVENTORY);
   runtime.mcpResults = {
-    ...(scenario === "ui-tracker" ? { "Acme-Cloud-list_my_issues": ACME_ISSUES, "Acme-Cloud-get_current_user": { name: "Sam Rivera" } } : {}),
+    // Try it (D82) reads each of them once: the issues by key, and no worklogs on the day.
+    ...(scenario === "ui-tracker"
+      ? {
+          "Acme-Cloud-list_my_issues": ACME_ISSUES,
+          "Acme-Cloud-get_issues": ACME_ISSUES,
+          "Acme-Cloud-list_worklogs": { worklogs: [] },
+          "Acme-Cloud-get_current_user": { name: "Sam Rivera" },
+        }
+      : {}),
     // The tracker's issues as `list_my_issues` answers them: what My work and the poll of the watcher show, and what the
     // "what's on my plate?" read gets
     [`${TRACKER_SERVER}-list_my_issues`]: {
@@ -630,6 +638,20 @@ export function fakeRuntime(scenario: string): AgentRuntime {
       { name: "Work-IQ-Mail-SendMail", server: "Work IQ Mail", tool: "SendMail", description: "Sends a mail." },
     ],
   });
+  if (scenario === "ui-tracker") {
+    // The tracker drafter (D83): it reads the issues and proposes docs/trackers.md's example; Try it finds no customer,
+    // kind or last change on these issues, so it proposes the example again without those fields.
+    runtime.drafterHandler = () => {
+      const first = structuredClone(DRAFT_EXAMPLE) as unknown as { tasks: { fields: Record<string, unknown> } };
+      const second = structuredClone(first);
+      for (const key of ["customerId", "customerName", "taskType", "modifiedAt"]) delete second.tasks.fields[key];
+      return {
+        mcpCalls: [{ server: ACME_SERVER, wireName: "Acme-Cloud-list_my_issues" }],
+        proposals: [{ config: first }, { config: second }],
+        next: (answer) => !(answer as { done?: boolean }).done,
+      };
+    };
+  }
   // ARIA_FAKE_CONDUCTOR_DELAY_MS: opening ARIA's conversation takes this long, so a UI test can act while it's
   // starting or reopening (after an edit of its prompt).
   const delay = Number(process.env.ARIA_FAKE_CONDUCTOR_DELAY_MS ?? 0);

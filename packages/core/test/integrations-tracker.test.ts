@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EngineEvent, IntegrationsState } from "@aria/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeRuntime, AriaEngine, NO_TRACKER } from "../src/index.ts";
 import { configHash, listTrackerConfigs, parseTrackerConfig } from "../src/trackers/config/load.ts";
 import { createConfigTracker } from "../src/trackers/config/tracker.ts";
@@ -88,7 +88,7 @@ describe("the trackers folder as the Integrations view lists it", () => {
     await engine.start();
     const configs = trackerOf(engine).configs;
     expect(configs.map((c) => c.file)).toEqual(["acme.json", "broken.json", "orbit.json"]);
-    expect(configs[0]).toEqual({ id: "acme", label: "Acme Tracker", file: "acme.json", hash: configHash(ACME_TEXT), suggestedServers: [SERVER] });
+    expect(configs[0]).toEqual({ id: "acme", label: "Acme Tracker", file: "acme.json", hash: configHash(ACME_TEXT), suggestedServers: [SERVER], serverMatch: ["acme"] });
     expect(configs[2]).toMatchObject({ id: "orbit", label: "Orbit Desk", suggestedServers: ["Orbit Desk"] });
     expect(configs[1]).toMatchObject({ id: "broken", suggestedServers: [] });
     expect(configs[1]!.error).toMatch(/isn't valid JSON/);
@@ -280,7 +280,7 @@ describe("importing a config", () => {
     });
     expect(readFileSync(path.join(folder, "orbit.json"), "utf8")).toBe(text);
     expect(readdirSync(folder)).toEqual(["orbit.json"]);
-    expect(trackerOf(engine).configs).toEqual([{ id: "orbit", label: "Orbit Desk", file: "orbit.json", hash: configHash(text), suggestedServers: ["Orbit Desk"] }]);
+    expect(trackerOf(engine).configs).toEqual([{ id: "orbit", label: "Orbit Desk", file: "orbit.json", hash: configHash(text), suggestedServers: ["Orbit Desk"], serverMatch: ["orbit"] }]);
     expect(events.some((e) => e.type === "integrations")).toBe(true);
   });
 
@@ -379,5 +379,140 @@ describe("the reserved and confirm tools", () => {
     rmSync(path.join(folder, "orbit.json"));
     engine.listTrackers();
     expect(await listed()).toEqual(["amend_orbit_hours", "create_orbit_note", "file_orbit_hours"]);
+  });
+});
+
+describe("Try it and the next step (D82)", () => {
+  const issues = {
+    issues: [
+      {
+        key: "ACME-1",
+        fields: { summary: "Fix login", status: "In progress", priority: "High", issuetype: "Bug", project: { key: "WEB", name: "Website" }, account: { id: "C1", name: "Globex" }, updated: "2026-11-27T10:00:00+01:00" },
+      },
+    ],
+  };
+  const answer = (runtime: FakeRuntime) => {
+    runtime.mcpResults["Acme-Cloud-list_my_issues"] = issues;
+    runtime.mcpResults["Acme-Cloud-get_issues"] = issues;
+    runtime.mcpResults["Acme-Cloud-list_worklogs"] = { worklogs: [] };
+    runtime.mcpResults["Acme-Cloud-get_current_user"] = { name: "Sam" };
+  };
+
+  it("tries the tracker in use on its server, and calls only reads", async () => {
+    const { make, runtime } = setup();
+    answer(runtime);
+    const engine = make({ tracker: acmeTracker() });
+    await engine.start();
+    const report = await engine.tryTracker();
+    if ("error" in report) throw new Error(report.error);
+    expect(report).toMatchObject({ label: "Acme Tracker", server: SERVER, state: "ok" });
+    expect(report.steps.map((s) => s.part)).toEqual(["myWork", "taskDetails", "registered", "submit", "test"]);
+    expect(report.steps[0]).toMatchObject({ state: "ok", tool: "list_my_issues", read: 1 });
+    const called = runtime.actionCalls.map((c) => c.tool);
+    expect(called).toEqual(expect.arrayContaining(["list_my_issues", "get_issues", "list_worklogs", "get_current_user"]));
+    for (const write of ["add_worklogs", "update_worklog", "delete_worklogs"]) expect(called).not.toContain(write);
+  });
+
+  it("tries a config of the folder before it is used, on the server named, and trying isn't using", async () => {
+    const { make, runtime, write } = setup();
+    write(ACME_TEXT);
+    answer(runtime);
+    const engine = make();
+    await engine.start();
+    expect(trackerOf(engine).active).toBeUndefined();
+    const report = await engine.tryTracker({ config: ID, server: SERVER });
+    if ("error" in report) throw new Error(report.error);
+    expect(report.steps[0]).toMatchObject({ part: "myWork", state: "ok", read: 1 });
+    expect(trackerOf(engine).active).toBeUndefined();
+  });
+
+  describe("Try it after Use (D86)", () => {
+    const notices = (engine: AriaEngine) =>
+      engine
+        .getState()
+        .timeline.filter((i) => i.kind === "notice" && i.cause === "tracker_try")
+        .map((i) => (i.kind === "notice" ? i.message : ""));
+
+    it("runs once after Use, on the server chosen, shows the report in the panel, and says nothing in the chat when all is well", async () => {
+      const { make, runtime, write } = setup();
+      write(ACME_TEXT);
+      answer(runtime);
+      const engine = make();
+      await engine.start();
+      expect(engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true })).toMatchObject({ ok: true });
+      expect(trackerOf(engine).afterUse).toEqual({ running: true });
+      await vi.waitFor(() => expect(trackerOf(engine).afterUse?.running).toBe(false));
+      const result = trackerOf(engine).afterUse?.result;
+      if (!result || "error" in result) throw new Error(JSON.stringify(result));
+      expect(result).toMatchObject({ label: "Acme Tracker", server: SERVER, state: "ok" });
+      expect(runtime.actionCalls.map((c) => c.tool)).toContain("list_my_issues");
+      expect(notices(engine)).toEqual([]);
+    });
+
+    it("says in the chat when something needs a look, and names the steps", async () => {
+      const { make, runtime, write } = setup();
+      write(ACME_TEXT);
+      answer(runtime);
+      // No account on the issue: the customer's fields are found on none.
+      const bare = { issues: [{ ...issues.issues[0]!, fields: { ...issues.issues[0]!.fields, account: undefined } }] };
+      runtime.mcpResults["Acme-Cloud-list_my_issues"] = bare;
+      runtime.mcpResults["Acme-Cloud-get_issues"] = bare;
+      const engine = make();
+      await engine.start();
+      engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true });
+      await vi.waitFor(() => expect(trackerOf(engine).afterUse?.running).toBe(false));
+      expect(notices(engine)).toEqual([
+        "Try it after Use: ARIA read your tasks with Acme Tracker through Acme Cloud, but some of it needs a look (My work, Task details). The report is in Customize › Integrations, under Task tracker.",
+      ]);
+    });
+
+    it("doesn't run without being asked, and its report goes when another tracker is chosen", async () => {
+      const { make, runtime, write } = setup();
+      write(ACME_TEXT);
+      answer(runtime);
+      const engine = make();
+      await engine.start();
+      engine.setActiveTracker({ config: ID, servers: [SERVER] });
+      expect(trackerOf(engine)).not.toHaveProperty("afterUse");
+      engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true });
+      await vi.waitFor(() => expect(trackerOf(engine).afterUse?.running).toBe(false));
+      // Another Use, even of the same config, drops the report; one asked for and overtaken by another Use is dropped too.
+      engine.setActiveTracker({ config: ID, servers: [SERVER] });
+      expect(trackerOf(engine)).not.toHaveProperty("afterUse");
+      engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true });
+      engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true });
+      await vi.waitFor(() => expect(trackerOf(engine).afterUse?.running).toBe(false));
+      // Two Try it runs in all (one connection test each): the first, and the last Use's; the one overtaken never ran.
+      expect(runtime.actionCalls.filter((c) => c.tool === "get_current_user")).toHaveLength(2);
+      engine.setActiveTracker({ config: null });
+      expect(trackerOf(engine)).not.toHaveProperty("afterUse");
+      // No tracker: nothing to try, even when asked.
+      engine.setActiveTracker({ config: null }, { tryAfter: true });
+      expect(trackerOf(engine)).not.toHaveProperty("afterUse");
+    });
+  });
+
+  it("says why it can't try: no tracker in use, or a config that isn't in the folder", async () => {
+    const { make } = setup();
+    const engine = make();
+    await engine.start();
+    expect(await engine.tryTracker()).toEqual({ error: "There is no task tracker in use to try." });
+    expect(await engine.tryTracker({ config: "nothing" })).toHaveProperty("error");
+  });
+
+  it("lists what a config looks for in a server's name, and the servers it matches that ARIA leaves out as another's duplicate", async () => {
+    const { make, runtime, write } = setup();
+    write(ACME_TEXT);
+    const address = "https://acme.example/mcp";
+    runtime.inventoryResult = {
+      servers: [
+        { name: SERVER, status: "connected", source: "user", url: address },
+        { name: "Acme API", status: "connected", source: "user", url: address },
+      ] as never,
+      tools: [{ name: "view" }, ...["list_my_issues", "get_issues"].map((t) => tool(SERVER, t)), tool("Acme API", "list_my_issues")],
+    };
+    const engine = make();
+    await engine.start();
+    expect(trackerOf(engine).configs[0]).toMatchObject({ id: ID, suggestedServers: [SERVER], serverMatch: ["acme"], duplicateServers: [{ server: "Acme API", keeps: SERVER }] });
   });
 });

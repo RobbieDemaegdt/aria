@@ -37,6 +37,7 @@ import type {
   SignInStart,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
+  TrackerDrafterSessionRequest,
   ToolInventory,
   UtilitySummaryRequest,
   UtilitySummaryResult,
@@ -1485,20 +1486,27 @@ export class CopilotRuntime implements AgentRuntime {
   }
 
   async runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult> {
-    const {
-      sessionId,
-      model,
-      reasoningEffort,
-      systemPrompt,
-      prompt,
-      tools,
-      availableTools,
-      disabledMcpServers,
-      policy,
-      onMcpToolResult,
-      timeoutMs,
-      signal,
-    } = request;
+    const { onMcpToolResult } = request;
+    return this.runReadSession(request, {
+      ...(onMcpToolResult ? { onToolResult: (name: string, result: unknown) => name !== "propose_timesheet" && onMcpToolResult(name, result) } : {}),
+      timeoutMs: 180_000,
+    });
+  }
+
+  async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
+    return this.runReadSession(request, { ...(request.onUsage ? { onUsage: request.onUsage } : {}), timeoutMs: 360_000 });
+  }
+
+  /**
+   * A short-lived session with custom tools, the MCP tools `availableTools` names and a policy: the Timekeeper's and the
+   * tracker drafter's. It runs one turn (the model calls tools until it is done) and is deleted after.
+   */
+  private async runReadSession(
+    request: Omit<TimekeeperSessionRequest, "onMcpToolResult">,
+    options: { onToolResult?: (toolName: string, result: unknown) => void; onUsage?: (nanoAiu: number) => void; timeoutMs: number },
+  ): Promise<TimekeeperSessionResult> {
+    const { sessionId, model, reasoningEffort, systemPrompt, prompt, tools, availableTools, disabledMcpServers, policy, timeoutMs, signal } = request;
+    const { onToolResult, onUsage } = options;
     if (signal?.aborted) return { ok: false, error: "Cancelled." };
     let session: CopilotSession | undefined;
     let sessionError: string | undefined;
@@ -1530,9 +1538,10 @@ export class CopilotRuntime implements AgentRuntime {
             callNames.set(event.data.toolCallId, event.data.toolName);
           } else if (event.type === "tool.execution_complete") {
             const name = callNames.get(event.data.toolCallId);
-            if (name && event.data.success && onMcpToolResult && name !== "propose_timesheet") {
-              onMcpToolResult(name, event.data.result);
-            }
+            if (name && event.data.success && onToolResult) onToolResult(name, event.data.result);
+          } else if (event.type === "assistant.usage") {
+            const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
+            if (onUsage && typeof nano === "number" && nano > 0) onUsage(nano);
           } else if (event.type === "session.error") {
             sessionError ??= event.data.message;
           }
@@ -1548,7 +1557,7 @@ export class CopilotRuntime implements AgentRuntime {
           if (!servers.some((s) => !disabledSet.has(s.name) && s.status === "pending")) break;
           await sleep(250);
         }
-        await session.sendAndWait({ prompt }, timeoutMs ?? 180_000).catch((err: unknown) => {
+        await session.sendAndWait({ prompt }, timeoutMs ?? options.timeoutMs).catch((err: unknown) => {
           sessionError ??= err instanceof Error ? err.message : String(err);
         });
       } finally {
