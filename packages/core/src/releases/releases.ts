@@ -11,6 +11,16 @@ export const ARIA_LATEST_RELEASE_URL = `https://api.github.com/repos/${ARIA_GITH
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.3.1",
+    date: "2026-11-30",
+    headline: "Outlook in My work, and folders named through a link",
+    features: [],
+    fixes: [
+      "My work's Outlook check no longer fails with a reply that is too big: ARIA asks Work IQ Mail only for the fields it reads, and for fewer emails at a time when the reply is still too big.",
+      "A folder your message names through a link or a short (8.3) Windows name is now given to the task, and isn't reported as not allowed.",
+    ],
+  },
+  {
     version: "0.1.0",
     date: "2026-11-27",
     headline: "Welcome to ARIA",
