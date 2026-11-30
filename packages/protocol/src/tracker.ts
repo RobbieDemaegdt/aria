@@ -165,6 +165,8 @@ export interface TrackerSetup {
   configs: TrackerConfigListing[];
   /** Per tracker server: which of the active config's tools it has. */
   tools: TrackerToolStatus[];
+  /** Try it, run once on its own after Use (D86), for the tracker in use: while it runs, then its report. */
+  afterUse?: { running: boolean; result?: TrackerTryResult };
 }
 
 /** What another tracker's data in the store comes to: what switching to a tracker with another id would leave dormant, or clear. */

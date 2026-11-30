@@ -62,7 +62,7 @@ Never, or left out by the server's tools filter, is named, not called):
 | --- | --- | --- |
 | My work | `tasks.myTasks` | How many items the answer has and how many became tasks, the first three, and how many are closed. |
 | Task details | `tasks.byId`, with the first task's ID | Whether the answer has the task asked for. |
-| Registered time | `timeLogs.byRange`, today, or the workday before when today has nothing | The time logs on that day. |
+| Registered time | `timeLogs.byRange`, today, or the workday before when today has nothing, or the last 14 days in one read when both have nothing | The time logs on that day (after the 14-day read, the newest day that has any). |
 | Project search | `projects.search`, with the first task's project name | The projects it found. |
 | Submit (not sent) | Nothing: `timeLogs.create` is filled in for a sample row, 09:00–09:30 on the first task | The arguments Submit would send. |
 | Connection test | `tools.testConnection` | That it answered. |
@@ -73,6 +73,10 @@ config names, it counts on how many items the field was found; a field found on 
 (except `tasks.fields.dueDate`, comments and a time log's comment, which are often empty). An answer it can't read at all shows its
 top-level keys and its first 2,000 characters. **The report as text** under it is the whole report, to pass on to whoever writes the
 config.
+
+**After Use**, Try it runs once on its own, on the server you chose, unless you just tried that config in the dialog. Its report is in the
+Task tracker panel, under the tracker in use. The chat gets a line only when something needs a look (it names the steps) or Try it couldn't
+run. Another Use, of any config, takes the report away.
 
 After that, the panel says how the last read of your tasks went (every 10 minutes, the same read My work makes): how many tasks, how many
 items were left out, and the fields found on none. The doctor's **Task tracker** check says the same, as a warning when items were left out

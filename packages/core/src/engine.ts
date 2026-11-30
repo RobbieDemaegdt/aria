@@ -154,7 +154,7 @@ import { windowTrackerInfo } from "./trackers/info.ts";
 import { isNoTracker, NO_TRACKER } from "./trackers/none.ts";
 import { rankTrackerServers, readToolCandidates } from "./trackers/servers.ts";
 import { trackerReads, trackerReserved, trackerServers, trackerToolStatus } from "./trackers/setup.ts";
-import { tryTrackerReads } from "./trackers/try.ts";
+import { afterUseLine, tryTrackerReads } from "./trackers/try.ts";
 import { TrackerDrafter } from "./trackers/draft/drafter.ts";
 import { unionToolSets } from "./trackers/tool-sets.ts";
 import type { TaskTracker } from "./trackers/types.ts";
@@ -307,6 +307,8 @@ export class AriaEngine {
   private trackerListing: ConfigListing[] = [];
   /** The Try it that is running (D82): one at a time. */
   private trackerTry: Promise<TrackerTryReport> | undefined;
+  /** Try it after Use (D86): for the tracker in use when it started (`key`), while it runs, then its report. */
+  private afterUse: { key: string; running: boolean; result?: TrackerTryResult } | undefined;
   /** Why the config the setting names isn't the one in use: it didn't load at start. A switch clears it. */
   private trackerError: string | undefined;
   /** The reserved and confirm tools the action checks read: the union over every config in the folder. */
@@ -462,6 +464,9 @@ export class AriaEngine {
         choice: this.store ? readTrackerChoice(this.db) : {},
         listing: this.trackerListing,
         links: this.store ? readConfigLinks(this.db) : {},
+        ...(this.afterUse && this.afterUse.key === this.activeKey()
+          ? { afterUse: { running: this.afterUse.running, ...(this.afterUse.result ? { result: this.afterUse.result } : {}) } }
+          : {}),
         error: this.trackerProblem(),
       }),
       relistTrackers: () => {
@@ -2634,7 +2639,7 @@ export class AriaEngine {
    * (`config: null`). Refused while the Timekeeper is working, since a prepare or a submit finishes with the reader it
    * started with.
    */
-  setActiveTracker(choice: TrackerChoice, options: { purge?: boolean } = {}): { ok: true; message: string } | { ok: false; error: string } {
+  setActiveTracker(choice: TrackerChoice, options: { purge?: boolean; tryAfter?: boolean } = {}): { ok: true; message: string } | { ok: false; error: string } {
     const plan = this.planTrackerChange(choice);
     if (!plan.ok) return plan;
     const { next, servers } = plan;
@@ -2661,6 +2666,8 @@ export class AriaEngine {
     this.tracker = next.tracker;
     this.activeTracker = next;
     this.trackerError = undefined;
+    // A report from Try it after an earlier Use is about that Use, even of the same config (another server).
+    this.afterUse = undefined;
     this.refreshToolSets();
     // What the Timekeeper keeps in memory is the old tracker's (its registered entries, its lookups): none has none.
     if (dataChangesHands || none) this.timekeeperRunner.forgetTrackerState();
@@ -2672,7 +2679,33 @@ export class AriaEngine {
     this.emit({ type: "time_rules", timeRules: this.db.listTimeRules(this.tracker.id) });
     const message = (none ? "No task tracker." : `Task tracker: ${describeActive(next)}.`) + (cleared && plan.purge ? ` ${describeCleared(cleared, plan.purge.fromLabel)}` : "");
     this.notice("info", message, "tracker_changed");
+    if (options.tryAfter && !none) void this.tryAfterUse(servers?.[0]);
     return { ok: true, message };
+  }
+
+  /** Which tracker is in use, as Try it after Use's report is kept for it: its id and its config's hash. */
+  private activeKey(): string {
+    return `${this.activeTracker.tracker.id}:${this.activeTracker.hash ?? ""}`;
+  }
+
+  /**
+   * Try it after Use (D86): the tracker just chosen is tried once, on the server it was chosen for. The report goes to
+   * the Task tracker panel; the chat gets a line only when something needs a look, or Try it couldn't run. A report
+   * after a Use that isn't the last one (another Use since, of any config) is dropped.
+   */
+  private async tryAfterUse(server: string | undefined): Promise<void> {
+    const key = this.activeKey();
+    const mine = { key, running: true };
+    this.afterUse = mine;
+    this.integrations.emitIntegrations();
+    // A Try it that is running (the panel's, or one after an earlier Use) finishes first.
+    await this.trackerTry?.catch(() => undefined);
+    const result = this.afterUse === mine ? await this.tryTracker(server ? { server } : {}) : undefined;
+    if (!this.store || this.afterUse !== mine || this.activeKey() !== key || !result) return;
+    this.afterUse = { key, running: false, result };
+    this.integrations.emitIntegrations();
+    const line = afterUseLine(result);
+    if (line) this.notice("warning", line, "tracker_try");
   }
 
   /**

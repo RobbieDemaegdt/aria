@@ -14,7 +14,7 @@ import type { Catalog, StoredRule } from "../src/integrations/rules.ts";
 import { parseTrackerConfig } from "../src/trackers/config/load.ts";
 import { createConfigTracker } from "../src/trackers/config/tracker.ts";
 import { readToolCandidates } from "../src/trackers/servers.ts";
-import { previousWorkday, readSummary, tryTrackerReads, type TryReadsDeps } from "../src/trackers/try.ts";
+import { afterUseLine, previousWorkday, readSummary, RECENT_DAYS, tryTrackerReads, type TryReadsDeps } from "../src/trackers/try.ts";
 import type { TaskTracker } from "../src/trackers/types.ts";
 
 const ACME_TEXT = readFileSync(fileURLToPath(new URL("./fixtures/trackers/acme.json", import.meta.url)), "utf8");
@@ -115,6 +115,11 @@ describe("the inspector: time logs and projects", () => {
       ["have no start time ARIA can read at timeLogs.fields.start", "timeLogs.fields.start"],
       ["have no task at timeLogs.fields.taskId", "timeLogs.fields.taskId"],
     ]);
+    // An answer for a range of days: a log on another day is neither an item of the day nor left out.
+    const ranged = acme.inspect!.timeLogs(answer, "2026-11-30", ZONE, "skip");
+    expect(ranged.read.map((l) => l.id)).toEqual(["11"]);
+    expect(ranged.items).toBe(3);
+    expect(ranged.dropped.map((d) => d.key)).toEqual(["timeLogs.fields.start", "timeLogs.fields.taskId"]);
     expect(acme.inspect!.timeLogs({ worklogs: [] }, "2026-11-30", ZONE).outcome).toBe("empty");
     expect(acme.inspect!.timeLogs({ entries: [] }, "2026-11-30", ZONE)).toMatchObject({ outcome: "unreadable", keys: ["entries"] });
   });
@@ -183,6 +188,46 @@ describe("Try it", () => {
     expect(d.calls.filter((c) => c.tool === "list_worklogs").map((c) => c.args.from)).toEqual(["2026-11-30", "2026-11-27"]);
     expect(previousWorkday("2026-11-30")).toBe("2026-11-27");
     expect(previousWorkday("2026-12-01")).toBe("2026-11-30");
+  });
+
+  it("reads the last 14 days when today and the workday before have none, and shows the newest day with time logs (D86)", async () => {
+    const recent = [
+      worklog(21, "ACME-1", "2026-11-18T09:00:00+01:00", "2026-11-18T10:00:00+01:00"),
+      worklog(22, "ACME-2", "2026-11-20T13:00:00+01:00", "2026-11-20T15:30:00+01:00"),
+      worklog(23, "ACME-1", "2026-11-20T09:00:00+01:00", "2026-11-20T12:00:00+01:00"),
+    ];
+    const d = deps({ ...GOOD, list_worklogs: (args: Record<string, unknown>) => ({ worklogs: args.from === "2026-11-17" ? recent : [] }) });
+    const report = await tryTrackerReads(d);
+    expect(RECENT_DAYS).toBe(14);
+    expect(d.calls.filter((c) => c.tool === "list_worklogs").map((c) => [c.args.from, c.args.to])).toEqual([
+      ["2026-11-30", "2026-12-01"],
+      ["2026-11-27", "2026-11-28"],
+      ["2026-11-17", "2026-12-01"],
+    ]);
+    const registered = report.steps.find((s) => s.part === "registered")!;
+    expect(registered).toMatchObject({ state: "ok", date: "2026-11-20", items: 2, read: 2 });
+    expect(registered).not.toHaveProperty("dropped");
+    expect(registered.note).toBe("Nothing is registered on 2026-11-30 or 2026-11-27, so ARIA read the last 14 days: 2026-11-20 is the newest day with time logs.");
+    expect(report.state).toBe("ok");
+  });
+
+  it("says when nothing is registered in the last 14 days either, or when that read fails, and stays a read that worked", async () => {
+    const none = deps({ ...GOOD, list_worklogs: { worklogs: [] } });
+    const nothing = (await tryTrackerReads(none)).steps.find((s) => s.part === "registered")!;
+    expect(nothing).toMatchObject({ state: "ok", date: "2026-11-30", note: "Nothing is registered from 2026-11-17 to 2026-11-30." });
+    expect(none.calls.filter((c) => c.tool === "list_worklogs")).toHaveLength(3);
+
+    const capped = deps(GOOD);
+    capped.call = async ({ tool, args }) => {
+      capped.calls.push({ tool, args });
+      if (tool === "list_worklogs" && args.from === "2026-11-17") return { ok: false, error: "The range may be at most 7 days." };
+      const answer = (GOOD as Record<string, unknown>)[tool];
+      return { ok: true, result: JSON.stringify(tool === "list_worklogs" ? { worklogs: [] } : typeof answer === "function" ? (answer as (a: Record<string, unknown>) => unknown)(args) : answer) };
+    };
+    const report = await tryTrackerReads(capped);
+    const failedRange = report.steps.find((s) => s.part === "registered")!;
+    expect(failedRange).toMatchObject({ state: "ok", date: "2026-11-30" });
+    expect(failedRange.note).toMatch(/^Nothing is registered on 2026-11-30 or 2026-11-27, and the read of the last 14 days didn't answer: .*at most 7 days/);
   });
 
   it("fails when My work can't be read, shows the answer's start and keys, and skips what needs a task", async () => {
@@ -269,6 +314,22 @@ describe("the watcher's last read", () => {
     } finally {
       watcher.stop();
     }
+  });
+});
+
+describe("the chat's line after Try it ran on its own after Use (D86)", () => {
+  const step = (part: "myWork" | "taskDetails" | "registered" | "projects", state: "ok" | "warning" | "failed" | "skipped") => ({ part, state, title: part });
+  const report = (state: "ok" | "warning" | "failed", steps: ReturnType<typeof step>[], server = "Acme Cloud") => ({ label: "Acme Tracker", server, at: 0, state, steps }) as never;
+
+  it("says nothing when all is well, names the steps that need a look, and says when Try it couldn't run", () => {
+    expect(afterUseLine(report("ok", [step("myWork", "ok")]))).toBeUndefined();
+    expect(afterUseLine(report("warning", [step("myWork", "ok"), step("registered", "warning"), step("projects", "skipped")]))).toBe(
+      "Try it after Use: ARIA read your tasks with Acme Tracker through Acme Cloud, but some of it needs a look (Registered time). The report is in Customize › Integrations, under Task tracker.",
+    );
+    expect(afterUseLine(report("failed", [step("myWork", "failed"), step("taskDetails", "skipped")], "Acme Tracker"))).toBe(
+      "Try it after Use: ARIA couldn't read your tasks with Acme Tracker (My work). The report is in Customize › Integrations, under Task tracker.",
+    );
+    expect(afterUseLine({ error: "No tracker server is connected." })).toBe("Try it after Use couldn't run: No tracker server is connected.");
   });
 });
 

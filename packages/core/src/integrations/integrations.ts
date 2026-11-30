@@ -40,7 +40,7 @@ export interface IntegrationsDeps {
   db: () => Store;
   tracker: () => TaskTracker;
   /** The tracker in use and where it came from, the saved choice, the trackers folder as last read, and what is wrong with the setting's config. */
-  trackerState: () => Pick<SetupInput, "active" | "choice" | "listing" | "links" | "error">;
+  trackerState: () => Pick<SetupInput, "active" | "choice" | "listing" | "links" | "afterUse" | "error">;
   /** Reads the trackers folder again, and swaps in the active config when its file changed (Refresh). */
   relistTrackers: () => void;
   isOpen: () => boolean;

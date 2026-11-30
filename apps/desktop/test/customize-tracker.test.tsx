@@ -427,6 +427,27 @@ describe("the next step, the last read and Try it (D82)", () => {
     expect(missingFields(report.steps[0]!)).toEqual(["tasks.fields.customerName"]);
   });
 
+  it("shows Try it after Use in the panel: while it runs (Try it off), then its report; the panel's own Try it is newer", () => {
+    const html = (state: TrackerSetup, tryResult?: TrackerTryReport) =>
+      renderToStaticMarkup(
+        <TrackerPanel setup={state} importing={false} result={undefined} tryResult={tryResult} onImport={() => undefined} onOpenFolder={() => undefined} onTry={() => undefined} />,
+      );
+    const running = html(setup({ afterUse: { running: true } }));
+    expect(running).toContain('data-testid="tracker-after-use" data-state="running"');
+    expect(running).toContain("Trying it once after Use…");
+    expect(running).toMatch(/data-testid="tracker-try"[^>]*disabled=""/);
+    const done = html(setup({ afterUse: { running: false, result: report } }));
+    expect(done).toContain('data-testid="tracker-after-use" data-state="done"');
+    expect(done).toContain("ARIA tried it once after Use:");
+    expect(done).toContain('data-testid="tracker-try-report" data-state="warning"');
+    expect(done).not.toMatch(/data-testid="tracker-try"[^>]*disabled=""/);
+    const tried = html(setup({ afterUse: { running: false, result: report } }), { ...report, state: "ok" });
+    expect(tried).not.toContain('data-testid="tracker-after-use"');
+    expect(tried).toContain('data-testid="tracker-try-report" data-state="ok"');
+    // No tracker in use: no report.
+    expect(html(setup({ active: undefined, afterUse: { running: true } }))).not.toContain('data-testid="tracker-after-use"');
+  });
+
   it("puts Try it beside Use in the dialog, off while Use is, and shows its report there", () => {
     const choice = (preview: TrackerChangePreview, tryResult?: TrackerTryReport) =>
       renderToStaticMarkup(

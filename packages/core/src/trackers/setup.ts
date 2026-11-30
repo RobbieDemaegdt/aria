@@ -161,6 +161,8 @@ export interface SetupInput extends SetupContext {
   listing: readonly ConfigListing[];
   /** The links the folder's files were imported from (D85), by file. */
   links?: Readonly<Record<string, ConfigLink>>;
+  /** Try it after Use (D86), when it is about the tracker in use. */
+  afterUse?: TrackerSetup["afterUse"];
   /** Why the config named in the setting isn't the one in use (it didn't load at start), or has gone wrong since. */
   error?: string | undefined;
 }
@@ -186,5 +188,6 @@ export function buildTrackerSetup(input: SetupInput): TrackerSetup {
     ...(error ? { error } : {}),
     configs: listConfigs(listing, input, input.links),
     tools: active ? trackerToolStatus(active.tracker, servers, input) : [],
+    ...(active && input.afterUse ? { afterUse: input.afterUse } : {}),
   };
 }

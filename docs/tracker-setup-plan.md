@@ -1,8 +1,8 @@
 # Plan: A task tracker you can set up and check
 
 > Status: phases 1, 2 and 3 built · 2026-11-30 (the next step, Try it, the last read and the doctor's check, as D82; drafting a config,
-> as D83; importing from a link, as D84, with Check link again, as D85; see [What was built](#what-was-built)) in
-> [the decisions log](../PLAN.md#03-decisions-log).
+> as D83; importing from a link, as D84, with Check link again, as D85; Try it after Use and Registered time's 14-day read, as D86; see
+> [What was built](#what-was-built)) in [the decisions log](../PLAN.md#03-decisions-log).
 
 ## Context
 
@@ -59,7 +59,8 @@ reads once. It uses the built-in MCP client, the same way the watcher and the Ti
 
 - **My work:** `tasks.myTasks`.
 - **Task details:** `tasks.byId`, with the first ID that My work returned.
-- **Registered time:** `timeLogs.byRange` for today. If today is empty, it tries the previous workday.
+- **Registered time:** `timeLogs.byRange` for today. If today is empty, it tries the previous workday. If that is empty too, it reads the
+  last 14 days once and shows the newest day that has time logs (D86).
 - **Project search:** `projects.search`, with the project name of the first task that has one.
 - **Connection test:** `tools.testConnection`.
 
@@ -238,13 +239,31 @@ reads the file and checks it, and shows the config, its hash, where it was read 
   config on its own. Import config… or a draft's Import into that file forgets the link, and so does the file leaving the folder.
 - **A hash to compare** is shown, not asked for.
 
+### Try it after Use and the 14-day read (D86)
+
+Two of the open questions, decided on 2026-11-30 and built as D86:
+
+- **Try it after Use.** Use in the dialog asks the engine to try the config once after the switch, on the server it was chosen for,
+  unless Try it ran there on that config (and answered) before Use. The Task tracker panel shows "Trying it once after Use…", then the
+  report, with Try it off meanwhile; a report of the panel's own Try it is newer and takes its place. The chat gets one warning line
+  when the report isn't OK, naming the steps that need a look, or when Try it couldn't run; an OK report says nothing there. The report
+  is about that Use: another Use, even of the same config on another server, drops it, and a Try it overtaken by another Use before it
+  ran doesn't run. The chat's `/tracker <id>` doesn't try (it has no panel to show the report in).
+- **Registered time's 14-day read.** Today, then the previous workday, then, when both are empty, one read of the last 14 days (today
+  and the 13 days before it): the step shows the newest day with time logs ARIA reads, and says it read the last 14 days. Time logs on
+  the other days of that answer don't count as left out. When there are none, it says nothing is registered in those 14 days; when that
+  read fails, the step keeps today's empty answer and says why. At most 3 reads.
+
 ## Open questions
 
 - **Which model drafts?** The Timekeeper's model (it already reads tracker answers), the Conductor's, or a slot of its own in Customize › Models.
   Phase 2 uses the Timekeeper's.
 - **Should Try it run on its own after Use**, once, with its report in the chat? It makes the first check automatic. It costs one round of reads.
+  Decided (2026-11-30): yes, once after Use, unless that config was just tried in the dialog. The report goes in the Task tracker panel,
+  and a line in the chat only when it finds items left out or a field found on none. Built (D86).
 - **Registered time on a Monday morning:** is "today, then the previous workday" right (what phase 1 does), or should it be the last day that
-  has entries?
+  has entries? Decided (2026-11-30): today, then the previous workday, then, when both are empty, one read over the last 14 days, showing
+  the newest day that has entries (at most 3 reads). Built (D86).
 - **Which reads may the drafter call with arguments?** The time-log read needs dates. The session would pick them, checked against the tool's
   input schema. The alternative is to call only reads that take no arguments, and then guess the time-log shape from the tool's description.
   Phase 2 lets the session pick them, for reads only, at most 30.
@@ -252,4 +271,5 @@ reads the file and checks it, and shows the config, its hash, where it was read 
 - **Should ARIA keep a config's link** and say when a newer version is published there? It keeps it for **Check link again** (D85), on
   your click only: no check in the background.
 - **Starter configs** for common trackers in `docs/`, as well as the drafter? MCP servers for the same tracker differ, so a drafter that reads
-  the real server probably does better than a starter file.
+  the real server probably does better than a starter file. Decided (2026-11-30): no. Draft a config… reads the real server, From link…
+  shares a team's file, and the docs keep to fictional trackers.

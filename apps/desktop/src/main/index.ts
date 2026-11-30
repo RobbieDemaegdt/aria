@@ -1006,8 +1006,8 @@ function registerIpc(): void {
   handle(CHANNELS.removeAgentDirectory, (_e, arg) => engine.removeAgentDirectory(DirectoryPathInput.parse(arg)));
   // `purge` is the answer to the question a switch asks about another tracker's data, not part of the choice.
   handle(CHANNELS.setActiveTracker, (_e, arg) => {
-    const { purge, ...choice } = SetActiveTrackerInput.parse(arg);
-    return engine.setActiveTracker(choice, purge === undefined ? {} : { purge });
+    const { purge, tryAfter, ...choice } = SetActiveTrackerInput.parse(arg);
+    return engine.setActiveTracker(choice, { ...(purge === undefined ? {} : { purge }), ...(tryAfter ? { tryAfter } : {}) });
   });
   handle(CHANNELS.previewTrackerChange, (_e, arg) => {
     const { purge: _purge, ...choice } = SetActiveTrackerInput.parse(arg);

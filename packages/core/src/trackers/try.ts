@@ -20,6 +20,32 @@ export const RAW_MAX = 2_000;
 const ARGS_MAX = 1_000;
 const ERROR_MAX = 300;
 const SAMPLES = 3;
+/** Try it's steps by name, as the panel names them. */
+const STEP_NAMES: Record<TrackerTryStep["part"], string> = {
+  myWork: "My work",
+  taskDetails: "Task details",
+  registered: "Registered time",
+  projects: "Project search",
+  submit: "Submit",
+  test: "Connection test",
+};
+
+/**
+ * The chat's line after Try it ran on its own after Use (D86): only when something needs a look, or it couldn't run.
+ * The whole report is in the Task tracker panel.
+ */
+export function afterUseLine(result: TrackerTryReport | { error: string }): string | undefined {
+  if ("error" in result) return `Try it after Use couldn't run: ${result.error}`;
+  if (result.state === "ok") return undefined;
+  const on = result.label === result.server ? result.label : `${result.label} through ${result.server}`;
+  const parts = result.steps.filter((s) => s.state === "warning" || s.state === "failed").map((s) => STEP_NAMES[s.part]);
+  const which = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  const what = result.state === "failed" ? `ARIA couldn't read your tasks with ${on}${which}.` : `ARIA read your tasks with ${on}, but some of it needs a look${which}.`;
+  return `Try it after Use: ${what} The report is in Customize › Integrations, under Task tracker.`;
+}
+
+/** Registered time's last look (D86): the days read when today and the previous workday have no time logs. */
+export const RECENT_DAYS = 14;
 
 export interface TryReadsDeps {
   tracker: TaskTracker;
@@ -185,30 +211,57 @@ export async function tryTrackerReads(deps: TryReadsDeps): Promise<TrackerTryRep
     });
   }
 
-  // 3. Registered time: today's time logs, else the previous workday's.
+  // 3. Registered time: today's time logs, else the previous workday's, else (D86) the newest day with time logs of the
+  // last 14 days, so the time-log fields are checked after a holiday too. At most 3 reads.
   const timeLogs = tracker.timeLogs;
   if (timeLogs) {
     await guarded("registered", async () => {
       const today = epochToLocalWallTime(deps.now, zone).date;
-      const day = async (date: string) => {
+      const workday = previousWorkday(today);
+      type Tried = { date: string; args: Record<string, unknown>; r: Read; inspection: Inspection<InspectedTimeLog> | undefined; note?: string };
+      const day = async (date: string): Promise<Tried> => {
         const args = timeLogs.byRange.args(date, addDaysIso(date, 1));
         const r = await read(timeLogs.byRange.tools, args);
         return { date, args, r, inspection: r.ok ? inspect.timeLogs(r.result, date, zone) : undefined };
       };
+      const empty = (t: Tried) => t.r.ok && t.inspection !== undefined && t.inspection.items === 0 && t.inspection.outcome !== "unreadable";
+      const from = addDaysIso(today, -(RECENT_DAYS - 1));
+      // One read of the last 14 days: the newest day with a time log ARIA reads, else today (what it can't read is on no day).
+      const recent = async (): Promise<Tried | string> => {
+        const args = timeLogs.byRange.args(from, addDaysIso(today, 1));
+        const r = await read(timeLogs.byRange.tools, args);
+        if (!r.ok) return r.note;
+        for (let date = today; date >= from; date = addDaysIso(date, -1)) {
+          const inspection = inspect.timeLogs(r.result, date, zone, "skip");
+          if (inspection.read.length > 0) {
+            return { date, args, r, inspection, note: `Nothing is registered on ${today} or ${workday}, so ARIA read the last ${RECENT_DAYS} days: ${date} is the newest day with time logs.` };
+          }
+        }
+        return { date: today, args, r, inspection: inspect.timeLogs(r.result, today, zone, "skip") };
+      };
       let tried = await day(today);
-      if (tried.r.ok && tried.inspection && tried.inspection.items === 0 && tried.inspection.outcome !== "unreadable") {
-        const before = await day(previousWorkday(today));
+      let emptyNote = `Nothing is registered on ${today} or ${workday}.`;
+      if (empty(tried)) {
+        const before = await day(workday);
         if (!before.r.ok || (before.inspection && before.inspection.items > 0)) tried = before;
+        else if (empty(before)) {
+          const last = await recent();
+          if (typeof last === "string") emptyNote = `Nothing is registered on ${today} or ${workday}, and the read of the last ${RECENT_DAYS} days didn't answer: ${last}`;
+          else {
+            tried = last;
+            emptyNote = `Nothing is registered from ${from} to ${today}.`;
+          }
+        }
       }
-      const { date, args, r, inspection } = tried;
+      const { date, args, r, inspection, note } = tried;
       if (!r.ok) return failed("registered", r, args);
       if (!inspection) throw new Error("The time-log answer wasn't read.");
       return stepOf(
-        { part: "registered", state: "ok", tool: r.tool, args: argsText(args), date },
+        { part: "registered", state: "ok", tool: r.tool, args: argsText(args), date, ...(note ? { note } : {}) },
         inspection,
         r.result,
         logLine,
-        date === today ? `Nothing is registered on ${date} or ${previousWorkday(today)}.` : `Nothing is registered on ${date}.`,
+        date === today ? emptyNote : `Nothing is registered on ${date}.`,
       );
     });
   }

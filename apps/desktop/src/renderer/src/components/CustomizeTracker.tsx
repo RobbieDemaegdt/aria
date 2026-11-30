@@ -300,6 +300,23 @@ export function TryReport({ result }: { result: TrackerTryResult }) {
   );
 }
 
+/** Try it after Use (D86): while it runs, then its report, said to be the one ARIA made on its own. */
+function AfterUseReport({ afterUse }: { afterUse: NonNullable<TrackerSetup["afterUse"]> }) {
+  if (afterUse.running || !afterUse.result) {
+    return (
+      <div className="text-xs text-muted" data-testid="tracker-after-use" data-state="running">
+        Trying it once after Use…
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1" data-testid="tracker-after-use" data-state="done">
+      <div className="text-xs text-muted">ARIA tried it once after Use:</div>
+      <TryReport result={afterUse.result} />
+    </div>
+  );
+}
+
 /** The Try it button: the same in the panel and in the dialog. */
 function TryButton({ trying, disabled, onTry }: { trying: boolean; disabled?: boolean; onTry: () => void }) {
   return (
@@ -378,7 +395,7 @@ export function TrackerPanel({
           <div className="text-sm" data-testid="tracker-active" data-tracker={active?.id ?? ""}>
             {activeText(active)}
           </div>
-          {active && onTry && <TryButton trying={trying} disabled={active.servers.length === 0} onTry={onTry} />}
+          {active && onTry && <TryButton trying={trying || setup.afterUse?.running === true} disabled={active.servers.length === 0} onTry={onTry} />}
         </div>
       )}
       {lastRead && (
@@ -401,7 +418,7 @@ export function TrackerPanel({
           {note}
         </div>
       ))}
-      {active && tryResult && <TryReport result={tryResult} />}
+      {active && (tryResult ? <TryReport result={tryResult} /> : setup?.afterUse ? <AfterUseReport afterUse={setup.afterUse} /> : null)}
       {setup?.error && (
         <div className="space-y-0.5 text-xs text-bad" data-testid="tracker-error">
           {errorLines(setup.error).map((line) => (
@@ -470,6 +487,11 @@ export function TrackerSection({ onUse }: { onUse?: (config: string, server: str
   // A report is about the tracker it tried: another tracker, or none, clears it.
   const activeKey = setup?.active ? `${setup.active.id}:${setup.active.hash ?? ""}` : "";
   useEffect(() => setTryResult(undefined), [activeKey]);
+  // Try it after Use (D86) is newer than a report of the panel's Try it, even for the same config.
+  const afterUseRunning = setup?.afterUse?.running === true;
+  useEffect(() => {
+    if (afterUseRunning) setTryResult(undefined);
+  }, [afterUseRunning]);
   const handleImport = async () => {
     setImporting(true);
     const res = await importTrackerConfig();
@@ -733,8 +755,14 @@ export function UseAsTrackerDialog({ server, config, onClose }: { server: string
     if (configId === undefined) return;
     setUsing(true);
     setError(null);
-    // Only a switch that asked about another tracker's data carries an answer.
-    const res = await setActiveTracker({ ...choiceFor(setup, configId, server), ...(preview?.purge ? { purge: purge === "clear" } : {}) });
+    // Only a switch that asked about another tracker's data carries an answer. Try it runs once after Use (D86), unless
+    // its report for this config on this server is already here.
+    const tried = tryResult !== undefined && !("error" in tryResult);
+    const res = await setActiveTracker({
+      ...choiceFor(setup, configId, server),
+      ...(preview?.purge ? { purge: purge === "clear" } : {}),
+      ...(tried ? {} : { tryAfter: true }),
+    });
     setUsing(false);
     if (res.ok) onClose();
     else setError(res.error);

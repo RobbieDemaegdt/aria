@@ -200,8 +200,12 @@ export interface InspectedProject {
 
 export interface TrackerInspector {
   tasks(raw: unknown, zone: string): Inspection<TrackerTask>;
-  /** `date` is the day asked for (`YYYY-MM-DD`): a log that isn't on it is left out, as the Timekeeper leaves it out. */
-  timeLogs(raw: unknown, date: string, zone: string): Inspection<InspectedTimeLog>;
+  /**
+   * `date` is the day asked for (`YYYY-MM-DD`): a log that isn't on it is left out, as the Timekeeper leaves it out.
+   * `otherDays: "skip"` (an answer for a range of days): a log ARIA reads that is on another day isn't counted at all,
+   * neither as an item nor as left out.
+   */
+  timeLogs(raw: unknown, date: string, zone: string, otherDays?: "drop" | "skip"): Inspection<InspectedTimeLog>;
   projects(raw: unknown): Inspection<InspectedProject>;
 }
 

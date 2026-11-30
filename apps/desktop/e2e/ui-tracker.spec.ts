@@ -4,15 +4,17 @@
  * (ARIA_E2E_HOOKS=1: the file Import config… picks is set by the test, no dialog opens). Fictional trackers only.
  *
  * 1. Customize › Integrations: the folder's configs (one that loads, one that doesn't), "Use as task tracker" on the
- *    server (the config suggested for it, its tools found, what ARIA reads and what is reserved), My work and the new
- *    session dialog follow, Import config… (a new file, the same file again, a file that isn't a config), Stop using.
+ *    server (the config suggested for it, its tools found, what ARIA reads and what is reserved), Try it there (so it
+ *    doesn't run again after Use), My work and the new session dialog follow, Import config… (a new file, the same file
+ *    again, a file that isn't a config), Stop using.
  * 2. After a restart there is still no tracker, and the window is without one: My work, the new session dialog, the Time
  *    view (draft rows with times and comments, no Submit), the chat's questions, the setup guide and the doctor say a
  *    task tracker is optional and name none; `/tracker acme` brings it back.
  * 3. Draft a config…: a config drafted from the server's own answers (a scripted drafter), on a card in the chat, and Import.
  * 4. From link…: a link that isn't https and a web page are refused; a GitHub file page's link is read as its raw file
  *    (the test's answer, no network), checked, shown with its hash, and imported. Check link again on its row: the same
- *    config (nothing to import), then a newer version published at the link, which Replace takes.
+ *    config (nothing to import), then a newer version published at the link, which Replace takes. Then Use without Try
+ *    it: Try it runs once after Use, its report in the panel, and the chat says what needs a look.
  * Run after `npm run build`:  npx playwright test ui-tracker   (from apps/desktop)
  */
 import { createHash } from "node:crypto";
@@ -180,12 +182,15 @@ test("Customize › Integrations: configs, Use as task tracker, My work, Import 
   await expect(dialog).toBeHidden();
   await expect(active).toHaveText(/^Acme Tracker, through Acme Cloud — acme\.json \([0-9a-f]{8}\)$/);
   await expect(panel.getByTestId("tracker-next")).toHaveCount(0);
+  // Tried in the dialog just now: Try it doesn't run again after Use (D86).
+  await expect(panel.getByTestId("tracker-after-use")).toHaveCount(0);
   // The watcher's first read shows under it, and Try it is there for the tracker in use.
   await expect(panel.getByTestId("tracker-last-read")).toContainText(/Last read at .+ from Acme Cloud: 2 tasks/);
   await expect(panel.getByTestId("tracker-last-read")).toHaveAttribute("data-state", "warning");
   await panel.getByTestId("tracker-try").click();
   await expect(panel.getByTestId("tracker-try-report")).toContainText("Acme Tracker on Acme Cloud");
-  await expect(panel.locator('[data-testid="tracker-try-step"][data-part="registered"]')).toContainText("Nothing is registered on");
+  // Nothing today or on the previous workday, so the last 14 days were read too (D86): nothing there either.
+  await expect(panel.locator('[data-testid="tracker-try-step"][data-part="registered"]')).toContainText(/Nothing is registered from \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\./);
   await expect(active).toHaveAttribute("data-tracker", "acme");
   await expect(configRow(page, "acme.json")).toContainText("In use");
   await expect(server(page, "Acme Cloud").getByTestId("server-tracker-badge")).toHaveText("Task tracker");
@@ -465,4 +470,30 @@ test("From link…: a config read from an https link, checked and shown with its
   await expect(link).toHaveCount(0);
   await expect(row).toContainText(`comet.json (${newerHash})`);
   await expect(row.getByTestId("tracker-config-link")).toContainText(`From ${pageLink}`);
+
+  // Use without Try it (D86): Try it runs once after Use, on that server. Its report is in the panel, and since the
+  // fixture's issues have no account, the chat says what needs a look.
+  const active = panel.getByTestId("tracker-active");
+  await expect(active).toHaveAttribute("data-tracker", "");
+  await server(page, "Acme Cloud").getByTestId("tracker-use").click();
+  const dialog = page.getByTestId("tracker-dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId("tracker-dialog-config").selectOption("acme");
+  await expect(dialog.getByTestId("tracker-dialog-use")).toBeEnabled();
+  await dialog.getByTestId("tracker-dialog-use").click();
+  await expect(dialog).toBeHidden();
+  await expect(active).toHaveAttribute("data-tracker", "acme");
+  const afterUse = panel.getByTestId("tracker-after-use");
+  await expect(afterUse).toHaveAttribute("data-state", "done");
+  await expect(afterUse).toContainText("ARIA tried it once after Use:");
+  await expect(afterUse.getByTestId("tracker-try-report")).toContainText("Acme Tracker on Acme Cloud");
+  await expect(afterUse.locator('[data-testid="tracker-try-step"][data-part="myWork"]').getByTestId("tracker-try-missing")).toContainText("tasks.fields.customerId");
+  await expect(panel.getByTestId("tracker-try")).toBeEnabled();
+  await afterUse.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(shots, "ui-tracker-9-after-use.png") });
+  await page.getByTestId("nav-aria").click();
+  const line = page.locator('[data-testid="notice"][data-cause="tracker_try"]');
+  await expect(line).toHaveCount(1);
+  await expect(line).toContainText("Try it after Use: ARIA read your tasks with Acme Tracker through Acme Cloud, but some of it needs a look (My work");
+  await expect(line).toContainText("The report is in Customize › Integrations, under Task tracker.");
 });

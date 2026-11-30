@@ -126,7 +126,7 @@ export function createInspector(config: TrackerConfig, readers: ConfigReaders): 
     };
   };
 
-  const timeLogs = (raw: unknown, date: string, zone: string): Inspection<InspectedTimeLog> => {
+  const timeLogs = (raw: unknown, date: string, zone: string, otherDays: "drop" | "skip" = "drop"): Inspection<InspectedTimeLog> => {
     const tl = config.timeLogs?.fields;
     const byId = new Map<string, InspectedTimeLog & { projectId?: string; customerId?: string }>();
     const drops = new Drops();
@@ -171,7 +171,8 @@ export function createInspector(config: TrackerConfig, readers: ConfigReaders): 
         }
         const interval = intervalMinutesOnDate(startMs, endMs, date, zone);
         if (!interval || interval.endMinutes <= interval.startMinutes) {
-          drops.add(`aren't on ${date}`, "timeLogs.byRange.args", exampleAt(item, tl?.start));
+          if (otherDays === "skip") items--;
+          else drops.add(`aren't on ${date}`, "timeLogs.byRange.args", exampleAt(item, tl?.start));
           continue;
         }
         const taskTitle = readers.timeLogTaskTitle(item);

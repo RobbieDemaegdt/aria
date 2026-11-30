@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EngineEvent, IntegrationsState } from "@aria/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeRuntime, AriaEngine, NO_TRACKER } from "../src/index.ts";
 import { configHash, listTrackerConfigs, parseTrackerConfig } from "../src/trackers/config/load.ts";
 import { createConfigTracker } from "../src/trackers/config/tracker.ts";
@@ -424,6 +424,72 @@ describe("Try it and the next step (D82)", () => {
     if ("error" in report) throw new Error(report.error);
     expect(report.steps[0]).toMatchObject({ part: "myWork", state: "ok", read: 1 });
     expect(trackerOf(engine).active).toBeUndefined();
+  });
+
+  describe("Try it after Use (D86)", () => {
+    const notices = (engine: AriaEngine) =>
+      engine
+        .getState()
+        .timeline.filter((i) => i.kind === "notice" && i.cause === "tracker_try")
+        .map((i) => (i.kind === "notice" ? i.message : ""));
+
+    it("runs once after Use, on the server chosen, shows the report in the panel, and says nothing in the chat when all is well", async () => {
+      const { make, runtime, write } = setup();
+      write(ACME_TEXT);
+      answer(runtime);
+      const engine = make();
+      await engine.start();
+      expect(engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true })).toMatchObject({ ok: true });
+      expect(trackerOf(engine).afterUse).toEqual({ running: true });
+      await vi.waitFor(() => expect(trackerOf(engine).afterUse?.running).toBe(false));
+      const result = trackerOf(engine).afterUse?.result;
+      if (!result || "error" in result) throw new Error(JSON.stringify(result));
+      expect(result).toMatchObject({ label: "Acme Tracker", server: SERVER, state: "ok" });
+      expect(runtime.actionCalls.map((c) => c.tool)).toContain("list_my_issues");
+      expect(notices(engine)).toEqual([]);
+    });
+
+    it("says in the chat when something needs a look, and names the steps", async () => {
+      const { make, runtime, write } = setup();
+      write(ACME_TEXT);
+      answer(runtime);
+      // No account on the issue: the customer's fields are found on none.
+      const bare = { issues: [{ ...issues.issues[0]!, fields: { ...issues.issues[0]!.fields, account: undefined } }] };
+      runtime.mcpResults["Acme-Cloud-list_my_issues"] = bare;
+      runtime.mcpResults["Acme-Cloud-get_issues"] = bare;
+      const engine = make();
+      await engine.start();
+      engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true });
+      await vi.waitFor(() => expect(trackerOf(engine).afterUse?.running).toBe(false));
+      expect(notices(engine)).toEqual([
+        "Try it after Use: ARIA read your tasks with Acme Tracker through Acme Cloud, but some of it needs a look (My work, Task details). The report is in Customize › Integrations, under Task tracker.",
+      ]);
+    });
+
+    it("doesn't run without being asked, and its report goes when another tracker is chosen", async () => {
+      const { make, runtime, write } = setup();
+      write(ACME_TEXT);
+      answer(runtime);
+      const engine = make();
+      await engine.start();
+      engine.setActiveTracker({ config: ID, servers: [SERVER] });
+      expect(trackerOf(engine)).not.toHaveProperty("afterUse");
+      engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true });
+      await vi.waitFor(() => expect(trackerOf(engine).afterUse?.running).toBe(false));
+      // Another Use, even of the same config, drops the report; one asked for and overtaken by another Use is dropped too.
+      engine.setActiveTracker({ config: ID, servers: [SERVER] });
+      expect(trackerOf(engine)).not.toHaveProperty("afterUse");
+      engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true });
+      engine.setActiveTracker({ config: ID, servers: [SERVER] }, { tryAfter: true });
+      await vi.waitFor(() => expect(trackerOf(engine).afterUse?.running).toBe(false));
+      // Two Try it runs in all (one connection test each): the first, and the last Use's; the one overtaken never ran.
+      expect(runtime.actionCalls.filter((c) => c.tool === "get_current_user")).toHaveLength(2);
+      engine.setActiveTracker({ config: null });
+      expect(trackerOf(engine)).not.toHaveProperty("afterUse");
+      // No tracker: nothing to try, even when asked.
+      engine.setActiveTracker({ config: null }, { tryAfter: true });
+      expect(trackerOf(engine)).not.toHaveProperty("afterUse");
+    });
   });
 
   it("says why it can't try: no tracker in use, or a config that isn't in the folder", async () => {

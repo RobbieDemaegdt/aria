@@ -2506,6 +2506,8 @@ export const SetActiveTrackerInput = z.object({
    * (after a backup), `false` or left out keeps it, dormant, for when you switch back.
    */
   purge: z.boolean().optional(),
+  /** Use in the dialog (D86): Try it runs once after the switch, unless you just tried that config there. */
+  tryAfter: z.boolean().optional(),
 });
 
 /** Try it (D82): a config of the trackers folder (left out: the tracker in use) on one of your servers (left out: its best). */
