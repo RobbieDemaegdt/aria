@@ -330,7 +330,8 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     expect(asks[0]).toMatchObject({ kind: "shell", command: "npm install x", intention: "Add x" });
     verdict = { approve: true };
     await config().onPermissionRequest({ kind: "read", path: "C:\\Work\\notes.txt", resolvedPath: "C:\\Work\\notes.txt", requestSandboxBypass: true });
-    expect(asks[1]).toMatchObject({ kind: "read", path: "C:\\Work\\notes.txt", sandboxBlock: true });
+    // asks[0] and asks[1] are the two shell requests above.
+    expect(asks[2]).toMatchObject({ kind: "read", path: "C:\\Work\\notes.txt", sandboxBlock: true });
   });
 
   it("sanitizes session name so it does not contain double quotes or control characters", async () => {
