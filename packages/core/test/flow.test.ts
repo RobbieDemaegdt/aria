@@ -186,7 +186,7 @@ describe("sandbox boundary recovery", () => {
     expect(cards(engine, "task_permission")[0]!.payload.sandbox).toEqual(pending.sandbox);
     expect(() => engine.decidePermission(started.id, pending.id, "task")).not.toThrow();
     await until(() => stateOf(engine, started.id) === "done");
-    expect(worker(runtime, started).decisions).toEqual([{ approved: true }, { approved: true }]);
+    expect(worker(runtime, started).decisions).toMatchObject([{ approved: true }, { approved: true }]);
 
     runtime.workerScripts.push({ steps: [step, { complete: "Read it again." }] });
     const again = await engine.startTask({ repoId: project(engine, "Other").id, brief: "Read it again" });

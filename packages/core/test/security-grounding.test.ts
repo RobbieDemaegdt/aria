@@ -2,7 +2,7 @@
  * The Conductor's words grant nothing by themselves: what a task may read outside its repository (`allowedPaths`), and
  * `create_repo` / `clone_repo`, have to come from your own latest message (an injection guard).
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { CardItem } from "@aria/protocol";
@@ -125,6 +125,19 @@ describe("namesPath", () => {
     expect(namesPath(`look in ${base}`, path.join(base, "a.json"))).toBe(true);
     expect(namesPath(`look in ${base}2`, path.join(base, "a.json"))).toBe(false);
   });
+
+  it("counts the real place a link (or a short 8.3 name) the user named leads to", () => {
+    const base = tempDir();
+    const real = path.join(base, "real");
+    mkdirSync(real);
+    const file = path.join(real, "a.json");
+    writeFileSync(file, "{}\n");
+    const link = path.join(base, "link");
+    symlinkSync(real, link, "junction");
+    expect(namesPath(`look in ${link}`, realpathSync.native(file))).toBe(true);
+    expect(namesPath(`compare ${path.join(link, "a.json")}`, realpathSync.native(file))).toBe(true);
+    expect(namesPath(`look in ${path.join(base, "elsewhere")}`, realpathSync.native(file))).toBe(false);
+  });
 });
 
 describe("assertCloneGrounded", () => {
@@ -189,7 +202,7 @@ describe("a task's read access", () => {
     runtime.workerScripts.push({ steps: [{ complete: "Done." }] });
     runtime.replies.push(startTask({ brief: `Compare ${schema} with ${other}.` }));
     await chat(engine, `compare ${schema} in Moonrise`);
-    expect(engine.getState().tasks[0]!.allowedPaths).toEqual([path.resolve(schema)]);
+    expect(engine.getState().tasks[0]!.allowedPaths).toEqual([realpathSync.native(schema)]);
   });
 
   it("grants a file in a folder your message named", async () => {
@@ -197,7 +210,19 @@ describe("a task's read access", () => {
     runtime.workerScripts.push({ steps: [{ complete: "Done." }] });
     runtime.replies.push(startTask({ brief: `Compare ${schema}.` }));
     await chat(engine, `the schemas are in ${outside}`);
-    expect(engine.getState().tasks[0]!.allowedPaths).toEqual([path.resolve(schema)]);
+    expect(engine.getState().tasks[0]!.allowedPaths).toEqual([realpathSync.native(schema)]);
+  });
+
+  it("grants the real file when your message names it through a link, and doesn't call it not allowed", async () => {
+    const { engine, runtime, outside, schema } = await setup();
+    const link = path.join(path.dirname(outside), "linked");
+    symlinkSync(outside, link, "junction");
+    const viaLink = path.join(link, "schema.graphql");
+    runtime.workerScripts.push({ steps: [{ complete: "Done." }] });
+    runtime.replies.push(startTask({ brief: `Compare ${viaLink}.`, allowedPaths: [viaLink] }));
+    const reply = await chat(engine, `compare ${viaLink} in Moonrise`);
+    expect(engine.getState().tasks[0]!.allowedPaths).toEqual([realpathSync.native(schema)]);
+    expect(reply).not.toContain("pathsNotAllowed");
   });
 
   it("never grants ARIA's own data, even when your message names it", async () => {
@@ -225,7 +250,7 @@ describe("a task's read access", () => {
 
     runtime.workerScripts.push({ steps: [{ complete: "Done." }] });
     await engine.messageTask(task.id, `Read ${schema} and leave ${path.join(dataDir, "aria.db")} alone.`, false);
-    expect(engine.getState().tasks[0]!.allowedPaths).toEqual([path.resolve(schema)]);
+    expect(engine.getState().tasks[0]!.allowedPaths).toEqual([realpathSync.native(schema)]);
   });
 
   it("a task you start yourself gets the paths in your brief; a rerun only adds what you added", async () => {
@@ -247,17 +272,17 @@ describe("a task's read access", () => {
 
     runtime.workerScripts.push({ steps: [{ complete: "Done." }] });
     const edited = await engine.startTask({ repoId, brief: `Read ${schema} and ${other}.`, rerunOf: source.id });
-    expect(edited.allowedPaths).toEqual([path.resolve(other)]);
+    expect(edited.allowedPaths).toEqual([realpathSync.native(other)]);
     await until(() => engine.getState().tasks.find((t) => t.id === edited.id)!.state === "done");
 
     runtime.workerScripts.push({ steps: [{ complete: "Done." }] });
     const yours = await engine.startTask({ repoId, brief: `Read ${schema}.` });
-    expect(yours.allowedPaths).toEqual([path.resolve(schema)]);
+    expect(yours.allowedPaths).toEqual([realpathSync.native(schema)]);
     await until(() => engine.getState().tasks.find((t) => t.id === yours.id)!.state === "done");
 
     runtime.workerScripts.push({ steps: [{ complete: "Done." }] });
     const again = await engine.startTask({ repoId, brief: "Read it again.", rerunOf: yours.id });
-    expect(again.allowedPaths).toEqual([path.resolve(schema)]);
+    expect(again.allowedPaths).toEqual([realpathSync.native(schema)]);
   });
 
   it("a proposal carries what your message named to the task it starts", async () => {
@@ -266,10 +291,10 @@ describe("a task's read access", () => {
     runtime.replies.push(startTask({ brief: `Compare ${schema} with ${other}.`, profile: "Deep", reason: "Care." }));
     await chat(engine, `compare ${schema} in Moonrise`);
     const card = engine.getState().timeline.find((i): i is Extract<CardItem, { cardType: "profile_proposal" }> => i.kind === "card" && i.cardType === "profile_proposal")!;
-    expect(card.payload.allowedPaths).toEqual([path.resolve(schema)]);
+    expect(card.payload.allowedPaths).toEqual([realpathSync.native(schema)]);
     runtime.workerScripts.push({ steps: [{ complete: "Done." }] });
     const task = await engine.startProposal(card.id);
-    expect(task.allowedPaths).toEqual([path.resolve(schema)]);
+    expect(task.allowedPaths).toEqual([realpathSync.native(schema)]);
   });
 });
 

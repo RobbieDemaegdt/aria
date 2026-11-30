@@ -388,6 +388,104 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     expect(myWorkAfterDismiss.outlook?.messages.map((m) => m.messageId)).toEqual(["msg-baseline-1"]);
   });
 
+  /** An engine whose Work IQ Mail answers each poll with `reply(queryParameters)`; returns the queries it was sent. */
+  async function engineWithMail(reply: (query: string) => { text: string; isError?: boolean }) {
+    const dir = makeTempDir();
+    const clock = new ManualClock(1_700_000_000_000);
+    const queries: string[] = [];
+    const mcpServer = new Server({ name: "work-iq-mail-test", version: "1.0.0" }, { capabilities: { tools: {} } });
+    mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [
+        {
+          name: "SearchMessagesQueryParameters",
+          description: "Searches Outlook messages with OData query parameters.",
+          inputSchema: { type: "object", properties: { queryParameters: { type: "string" } } },
+        },
+      ],
+    }));
+    mcpServer.setRequestHandler(CallToolRequestSchema, async (req) => {
+      const query = String((req.params.arguments as { queryParameters?: unknown } | undefined)?.queryParameters ?? "");
+      queries.push(query);
+      const { text, isError } = reply(query);
+      return { content: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}) };
+    });
+    const runtime = new FakeRuntime();
+    runtime.inventoryResult = {
+      servers: [{ name: "Work IQ Mail", status: "connected", source: "plugin" }],
+      tools: [
+        {
+          name: "Work-IQ-Mail-SearchMessagesQueryParameters",
+          server: "Work IQ Mail",
+          tool: "SearchMessagesQueryParameters",
+          description: "Searches Outlook messages.",
+        },
+      ],
+    };
+    const engine = new AriaEngine({
+      dataDir: path.join(dir, "data"),
+      runtime,
+      projectRoots: [],
+      tracker: acmeTracker,
+      attentionClock: clock,
+      watchClock: clock,
+      watchJitter: 0,
+      mcpTransportFactory: async () => {
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        await mcpServer.connect(serverTransport);
+        return clientTransport;
+      },
+    });
+    engines.push(engine);
+    await engine.start();
+    for (let i = 0; i < 60; i++) {
+      const status = (await engine.myWork(false)).outlook?.status;
+      if (status === "ok" || status === "error") break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    return { engine, queries };
+  }
+
+  const TOO_BIG =
+    "Error executing tool: Response size (114196 bytes) exceeds the maximum allowed size of 51200 bytes. Reduce $top to return fewer messages per page, or use $select to limit which fields are returned.";
+  const oneMail = JSON.stringify({
+    value: [
+      {
+        id: "msg-small-1",
+        subject: "Can you review the release notes?",
+        from: { emailAddress: { name: "Alice", address: "alice@example.com" } },
+        toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+        receivedDateTime: new Date(1_700_000_000_000 - 60_000).toISOString(),
+        isRead: false,
+        isDraft: false,
+        importance: "normal",
+        bodyPreview: "Please review before Friday.",
+      },
+    ],
+  });
+
+  it("asks Work IQ Mail only for the fields it reads, and for fewer emails when the reply is too big", async () => {
+    const { engine, queries } = await engineWithMail((query) => (query.includes("$top=25") ? { text: TOO_BIG, isError: true } : { text: oneMail }));
+
+    expect(queries).toHaveLength(2);
+    const select = /\$select=([^&]+)/.exec(queries[0]!)?.[1]?.split(",") ?? [];
+    expect(select).toEqual(expect.arrayContaining(["id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "bodyPreview", "webLink"]));
+    expect(select).not.toContain("body");
+    expect(queries[0]).toContain("$top=25");
+    expect(queries[1]).toContain("$top=10");
+    const outlook = (await engine.myWork(false)).outlook;
+    expect(outlook?.status).toBe("ok");
+    expect(outlook?.messages.map((m) => m.messageId)).toEqual(["msg-small-1"]);
+  });
+
+  it("says so in plain words when even the smallest page is too big", async () => {
+    const { engine, queries } = await engineWithMail(() => ({ text: TOO_BIG, isError: true }));
+
+    expect(queries.map((q) => /\$top=(\d+)/.exec(q)?.[1])).toEqual(["25", "10", "5"]);
+    const outlook = (await engine.myWork(false)).outlook;
+    expect(outlook?.status).toBe("error");
+    expect(outlook?.message).toBe("Work IQ Mail's reply was too big, even for 5 emails. ARIA tries again at the next check.");
+  });
+
   it("wakes and polls Work IQ Mail when reconnected via runtime OAuth (without direct bearerToken or transportFactory, even when only write tools were initially in catalog)", async () => {
     const dir = makeTempDir();
     const clock = new ManualClock(1_700_000_000_000);

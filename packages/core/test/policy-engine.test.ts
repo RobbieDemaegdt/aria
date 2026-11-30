@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { PolicyRule, TaskGrant } from "@aria/protocol";
 import { describe, expect, it } from "vitest";
 import { ghConfigFile, gitSplit, parseGhAliases, shlexSplit } from "../src/policy/aliases.ts";
@@ -280,7 +281,8 @@ describe("decideWorker, sandboxed (D20)", () => {
     });
     const grants = grantsFor(read);
     expect(effect(read, { grants })).toBe("auto");
-    expect(effect({ ...read, path: path.resolve("README.md") }, { grants })).toBe("ask");
+    // Another file that exists (this test file): one that doesn't is refused outright, not asked about.
+    expect(effect({ ...read, path: fileURLToPath(import.meta.url) }, { grants })).toBe("ask");
 
     const url: PermissionAsk = { kind: "url", url: "https://docs.example.com/guide", sandboxBlock: true };
     expect(decideWorker(url, ctx())).toMatchObject({

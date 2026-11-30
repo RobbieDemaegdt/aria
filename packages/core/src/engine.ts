@@ -170,7 +170,7 @@ import {
 } from "./voice/voice.ts";
 import { checkRule } from "./policy/breadth.ts";
 import { applyOffer } from "./policy/offers.ts";
-import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
+import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
 import { PolicyStore, type RuleInput, type SandboxSettings } from "./policy/settings.ts";
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
@@ -2762,7 +2762,8 @@ export class AriaEngine {
           ...(input.reason ? { reason: input.reason } : {}),
         });
         const allowedPaths = this.groundedPaths([...(input.allowedPaths ?? []), ...extractBriefPaths(input.brief)]);
-        const refused = (input.allowedPaths ?? []).filter((p) => !allowedPaths.some((allowed) => samePath(allowed, p)));
+        // A grant holds the real path, so a path asked for through a link or a short (8.3) name is compared as one too.
+        const refused = (input.allowedPaths ?? []).filter((p) => !allowedPaths.some((allowed) => samePath(allowed, p) || samePath(allowed, realPath(p))));
         const notAllowed = refused.length ? { pathsNotAllowed: refused } : {};
         // Profile policy "ask" (§4.12): a proposal card, and nothing runs until you press Start.
         if (this.profiles.policy() === "ask") return { proposal: this.taskStarts.propose(project, { ...input, allowedPaths }, profile), ...notAllowed };

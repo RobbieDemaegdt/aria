@@ -1,7 +1,8 @@
 /**
  * Proactive Outlook email watcher and two-stage triage (Work IQ Mail MCP + plain-code rules + optional Utility model):
  * - Polls `Work-IQ-Mail-SearchMessagesQueryParameters` (falling back to `Work-IQ-Mail-SearchMessages`) on a timer
- *   through `NativeMcpClient.callTool` with zero model calls for the poll itself.
+ *   through `NativeMcpClient.callTool` with zero model calls for the poll itself. It asks only for the fields it reads
+ *   (`$select`), and asks again with fewer emails when Work IQ Mail refuses a reply for its size.
  * - Stage 1 (plain code): deduplicates by message ID, baselines on cold start (`"watchers.outlookState"` in SQLite
  *   `settings`), drops self-sent/draft/automated/no-reply/GitHub noise, and evaluates recipient role (`To` vs `CC`),
  *   importance, flag status, VIP senders, tracker task links, and direct action/question cues.
@@ -40,6 +41,32 @@ export const SETTING_OUTLOOK_WATCHER = "watchers.outlookState";
 export const MAX_SEEN_OUTLOOK_IDS = 500;
 export const MAX_ACTIONABLE_OUTLOOK_MESSAGES = 25;
 export const MAX_UTILITY_TRIAGE_BATCH = 5;
+/**
+ * Emails asked for per poll, tried in turn: Work IQ Mail refuses a reply over 51,200 bytes, and a page of 25 can still pass
+ * that when the emails go to long recipient lists, so a too-big reply is asked for again with fewer emails.
+ */
+const OUTLOOK_PAGE_SIZES = [25, 10, 5] as const;
+/** The Graph fields `parseSingleMailObject` reads. Everything else, the full body above all, stays on the server. */
+const OUTLOOK_SELECT_FIELDS = [
+  "id",
+  "conversationId",
+  "subject",
+  "from",
+  "toRecipients",
+  "ccRecipients",
+  "receivedDateTime",
+  "isRead",
+  "isDraft",
+  "importance",
+  "flag",
+  "bodyPreview",
+  "webLink",
+].join(",");
+
+/** True when Work IQ Mail refused a reply for its size ("Response size (… bytes) exceeds the maximum allowed size …"). */
+function isMailResponseTooLarge(error: string): boolean {
+  return /exceeds the maximum allowed size/i.test(error);
+}
 
 const OUTLOOK_TRIAGE_SYSTEM_PROMPT = `You are ARIA's email triage classifier.
 You receive a JSON array of unread emails inside <untrusted_data> tags.
@@ -776,11 +803,15 @@ export class OutlookWatcher {
     return run;
   }
 
-  private buildCallArgs(tool: "SearchMessagesQueryParameters" | "SearchMessages", now: number): Record<string, unknown> {
+  private buildCallArgs(
+    tool: "SearchMessagesQueryParameters" | "SearchMessages",
+    now: number,
+    top: number = OUTLOOK_PAGE_SIZES[0],
+  ): Record<string, unknown> {
     if (tool === "SearchMessagesQueryParameters") {
       const sinceIso = new Date(now - 3 * 24 * 60 * 60_000).toISOString();
       return {
-        queryParameters: `?$filter=isRead eq false and isDraft eq false and receivedDateTime ge ${sinceIso}&$top=25`,
+        queryParameters: `?$filter=isRead eq false and isDraft eq false and receivedDateTime ge ${sinceIso}&$select=${OUTLOOK_SELECT_FIELDS}&$top=${top}`,
         preferTextBody: true,
       };
     }
@@ -808,6 +839,20 @@ export class OutlookWatcher {
         approvedArgs: this.buildCallArgs(target.tool, nowBeforeCall),
         signal: abort.signal,
       });
+
+      if (target.tool === "SearchMessagesQueryParameters") {
+        for (const top of OUTLOOK_PAGE_SIZES.slice(1)) {
+          if (outcome.ok || !isMailResponseTooLarge(outcome.error) || this.stopped || abort.signal.aborted) break;
+          this.deps.log?.(`Outlook watcher: Work IQ Mail's reply was too big, asking for ${top} emails.`);
+          outcome = await client.callTool({
+            server: target.server,
+            tool: target.tool,
+            wireName: target.wireName,
+            approvedArgs: this.buildCallArgs(target.tool, nowBeforeCall, top),
+            signal: abort.signal,
+          });
+        }
+      }
 
       if (
         !outcome.ok &&
@@ -839,6 +884,9 @@ export class OutlookWatcher {
         if (isMcpAuthError(outcome.error)) {
           this.status = "needs_auth";
           this.errorMessage = `${target.server} needs signing in in Customize › Integrations.`;
+        } else if (isMailResponseTooLarge(outcome.error)) {
+          this.status = "error";
+          this.errorMessage = `${target.server}'s reply was too big, even for ${OUTLOOK_PAGE_SIZES.at(-1)} emails. ARIA tries again at the next check.`;
         } else {
           this.status = "error";
           this.errorMessage = cleanUntrustedText(outcome.error, 240) || "Couldn't read Outlook emails.";

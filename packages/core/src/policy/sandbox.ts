@@ -205,12 +205,25 @@ export function grantablePaths(paths: readonly string[], protectedDirs: readonly
     });
 }
 
-/** Whether these words name this path, or a folder it's in. Slashes and letter case don't count; a longer name isn't it. */
+/** Where a path really is: through a link or a short (8.3) name, the place it leads to; as written when it isn't there. */
+export function realPath(target: string): string {
+  try {
+    return realpathSync.native(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+/**
+ * Whether these words name this path, or a folder it's in. Slashes and letter case don't count; a longer name isn't it.
+ * A link or a short (8.3) name in the words names the place it leads to, as `grantablePaths` grants the real path.
+ */
 export function namesPath(words: string, target: string): boolean {
   const spelled = (text: string) => text.replaceAll("\\", "/").toLowerCase();
   const escaped = spelled(path.resolve(target)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (new RegExp(`(?<![\\w./-])${escaped}(?![\\w/-]|\\.\\w)`).test(spelled(words))) return true;
-  return sanitizeAllowedPaths(extractBriefPaths(words)).some((dir) => insideDir(target, dir));
+  const real = realPath(target);
+  return sanitizeAllowedPaths(extractBriefPaths(words)).some((dir) => insideDir(target, dir) || insideDir(real, realPath(dir)));
 }
 
 const TOOLCHAIN_VARIABLES =["DOTNET_ROOT", "JAVA_HOME", "GOROOT", "VIRTUAL_ENV", "CONDA_PREFIX", "NVM_HOME", "NVM_SYMLINK", "PNPM_HOME", "VOLTA_HOME", "PYTHONHOME", "RUSTUP_HOME"];
