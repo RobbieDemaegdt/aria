@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { FakeRuntime } from "../src/runtime/fake.ts";
-import { modelRuntime, nativeSwitch, RoutingRuntime, SESSION_KINDS, type SessionKind } from "../src/runtime/routing.ts";
+import { modelRuntime, nativeSwitch, RoutingRuntime, sameModelOn, SESSION_KINDS, type SessionKind } from "../src/runtime/routing.ts";
 import type { AgentRuntime, ConductorConfig, WorkerConfig, WorkerSandbox } from "../src/runtime/types.ts";
 
 const NATIVE_MODEL = "anthropic/claude-test";
@@ -52,6 +52,15 @@ describe("models say their runtime", () => {
   it("runs a model with a native provider's prefix on ARIA's own runtime, and any other on Copilot's", () => {
     for (const id of ["anthropic/claude-x", "openai/gpt-x", "ollama/qwen3:8b", "ollama/hf.co/org/model", "copilot/gpt-x"]) expect(modelRuntime(id)).toBe("native");
     for (const id of ["gpt-6.1-terra", "claude-haiku-5.5", "fake-light", "someone/model", "/anthropic", "anthropic"]) expect(modelRuntime(id)).toBe("copilot");
+  });
+
+  it("finds the same model on the other runtime, for a session that borrows another's", () => {
+    const models = [{ id: "claude-sonnet-5.5" }, { id: "gpt-6.1-terra" }, { id: "anthropic/claude-sonnet-5-5" }, { id: "anthropic/claude-haiku-5-5" }];
+    expect(sameModelOn("claude-sonnet-5.5", "native", models)).toBe("anthropic/claude-sonnet-5-5");
+    expect(sameModelOn("anthropic/claude-sonnet-5-5", "copilot", models)).toBe("claude-sonnet-5.5");
+    expect(sameModelOn("claude-sonnet-5.5", "copilot", models)).toBe("claude-sonnet-5.5");
+    expect(sameModelOn("gpt-6.1-terra", "native", models)).toBeUndefined();
+    expect(sameModelOn("anthropic/claude-haiku-5-5", "copilot", models)).toBeUndefined();
   });
 });
 

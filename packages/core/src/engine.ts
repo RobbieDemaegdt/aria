@@ -183,7 +183,7 @@ import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSett
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
-import { modelRuntime, SESSION_KINDS, type SessionKind } from "./runtime/routing.ts";
+import { modelRuntime, sameModelOn, SESSION_KINDS, type SessionKind } from "./runtime/routing.ts";
 import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
@@ -828,12 +828,10 @@ export class AriaEngine {
     this.drafter = new TrackerDrafter({
       runtime: this.options.runtime,
       runtimeReady: () => this.runtimeStarted && !this.stopped,
-      model: () => {
-        const tk = this.timekeeperSettings();
-        return tk.model ? { model: tk.model, ...(tk.reasoningEffort ? { reasoningEffort: tk.reasoningEffort } : {}) } : undefined;
-      },
+      model: () => this.drafterModel(),
       readContext: () => this.integrations.trackerContext(),
-      mcpServersForScope: (opts) => this.mcpConfigStore?.buildScopedServers(opts) ?? {},
+      // On Copilot's runtime the servers of Copilot's own config come by themselves; ARIA's own runtime has to be given them.
+      mcpServersForScope: (opts) => this.mcpConfigStore?.buildScopedServers({ ...opts, includeCliServers: this.options.runtime.nameFor?.("drafter") === "native" }) ?? {},
       pluginDirectories: () => this.mcpConfigStore?.getState().pluginDirectories ?? [],
       takenIds: () => new Set(this.trackerListing.map((entry) => entry.id)),
       tryReads: (tracker, server) => this.tryReadsOn(tracker, server),
@@ -2079,6 +2077,24 @@ export class AriaEngine {
   private modelsFor(kind: SessionKind): RuntimeModel[] {
     const runtime = this.options.runtime.nameFor?.(kind);
     return runtime ? this.models.filter((m) => modelRuntime(m.id) === runtime) : this.models;
+  }
+
+  /**
+   * The tracker drafter's model: the Timekeeper's, on the drafter's runtime (D92). When the two run on different runtimes,
+   * the same model on the drafter's, with the Timekeeper's effort if it has it.
+   */
+  private drafterModel(): { model: string; reasoningEffort?: string } | { error: string } | undefined {
+    const tk = this.timekeeperSettings();
+    if (!tk.model) return undefined;
+    const runtime = this.options.runtime.nameFor?.("drafter");
+    const model = runtime ? sameModelOn(tk.model, runtime, this.models) : tk.model;
+    if (!model) {
+      const where = runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime";
+      return { error: `The drafter uses the Timekeeper's model, ${tk.model}, and ${where}, where the drafter runs, doesn't have it. Pick a model both runtimes have (such as a Claude model) for the Timekeeper in Customize › Models, then draft again.` };
+    }
+    const efforts = this.models.find((m) => m.id === model)?.efforts;
+    const effort = tk.reasoningEffort && (model === tk.model || !efforts || efforts.includes(tk.reasoningEffort)) ? tk.reasoningEffort : undefined;
+    return { model, ...(effort ? { reasoningEffort: effort } : {}) };
   }
 
   /** The catalog for the pickers, each model with the kinds of session it's for when not every kind can run on it. */

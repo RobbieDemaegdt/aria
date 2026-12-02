@@ -53,6 +53,17 @@ export function modelMismatch(model: string, runtime: RuntimeName): string | und
 }
 
 /**
+ * The same model on `runtime`, from `models`: Copilot's `claude-sonnet-5.5` is ARIA's own `anthropic/claude-sonnet-5-5`.
+ * For a session that borrows another's model (the tracker drafter, the Timekeeper's) and may run on the other runtime.
+ * The model itself when it runs there already; undefined when that runtime has no such model.
+ */
+export function sameModelOn(model: string, runtime: RuntimeName, models: readonly { id: string }[]): string | undefined {
+  if (modelRuntime(model) === runtime) return model;
+  const bare = (id: string) => (modelRuntime(id) === "native" ? id.slice(id.indexOf("/") + 1) : id).replace(/./g, "-");
+  return models.find((m) => modelRuntime(m.id) === runtime && bare(m.id) === bare(model))?.id;
+}
+
+/**
  * The switch (`ARIA_NATIVE_RUNTIME=utility,conductor`): the kinds of session it moves to the native runtime, and what
  * to warn about. A name it doesn't know is left out, and so is a kind the native runtime can't run yet (`supported`);
  * those stay on Copilot's.

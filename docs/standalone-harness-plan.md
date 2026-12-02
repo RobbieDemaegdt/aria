@@ -95,7 +95,7 @@ directly. It moves one kind of session at a time, and some things stay on Copilo
   `setModel` all refuse a model of the other runtime, with a message that says so.
 - **A switch per kind of session.** At first a development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`; dropped in a
   packaged build like every `ARIA_` switch), later a choice in Customize › Models & budget. It moves only the kinds the native
-  runtime runs (`NATIVE_KINDS`: `utility` since Phase 1) and warns about the rest, which stay on Copilot's.
+  runtime runs (`NATIVE_KINDS`: `utility` since Phase 1, `drafter` since Phase 2) and warns about the rest, which stay on Copilot's.
 - **A contract suite** ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)): start and stop, the model
   list, creating and resuming a session, a message and its history, ARIA's own tools and the policy, deleting a session, and the
   Utility summary. It runs on `FakeRuntime`, `CopilotRuntime` on a stand-in SDK client that plays a scripted model, and
@@ -142,7 +142,7 @@ In [runtime/native/](../packages/core/src/runtime/native/):
 - **`scripted.ts`**: a scripted model for tests. Tests stay offline ([no-network.ts](../packages/core/test/no-network.ts)).
 - **`NativeRuntime`** ([runtime.ts](../packages/core/src/runtime/native/runtime.ts)) runs `runUtilitySummary`: no tools, no
   session left behind, 60 seconds unless the caller says otherwise. Its Conductor sessions live in memory, so the contract suite
-  runs the loop through them, but the switch moves only `utility` until Phase 3 gives them a store. Everything else says it runs
+  runs the loop through them, but the switch doesn't move `conductor` until Phase 3 gives them a store. Everything else says it runs
   on Copilot's. The desktop app builds it only when `ARIA_NATIVE_RUNTIME` names a kind it runs; a scripted run
   (`ARIA_FAKE_RUNTIME`) keeps every session on its script.
 
@@ -151,14 +151,47 @@ tested offline ([native-runtime.test.ts](../packages/core/test/native-runtime.te
 [native-engine.test.ts](../packages/core/test/native-engine.test.ts), and the contract suite); not yet run against Anthropic's
 API with a real key.
 
-## Phase 2: MCP in native sessions, and the helper sessions (M)
+## Phase 2: MCP in native sessions, and the helper sessions (M) — in progress
 
-- **MCP tools in the loop** through `NativeMcpClient`, with the same wire names (`<server>-<tool>`) and scopes, so the rules, the
-  inspector and the `mcp` permission asks stay as they are.
+Built first: what doesn't wait on Work IQ.
+
+- **MCP tools in the loop** ([mcp.ts](../packages/core/src/runtime/native/mcp.ts)). A native session connects to the servers in
+  its config (`mcpServers`): the ones ARIA reaches itself, a command it starts, or an `https://` address (`http://` only on this
+  PC) with the headers ARIA holds for it. Only a server whose tools the scope names is started. The model gets the tools the
+  scope names (`mcp:<server>-<tool>`, or a pattern ending in `*`) that the server's own tools filter lets through, each by its
+  wire name, so the rules, the inspector and the `mcp` permission asks stay as they are: the policy gets
+  `{ kind: "mcp", server, tool: <wire name>, args }`, as from Copilot's runtime, and the transcript shows `<server>/<tool>`. An
+  input is checked against the tool's schema before the policy is asked. A server that can't be reached is left out and said
+  (a warning in a conversation, the log for a helper session); the session goes on with the others. A result over 100,000
+  characters is cut. It doesn't go through `NativeMcpClient`, which is built around ARIA's stored configs and the checks of an
+  approved write; it shares that client's helpers (the address check, how a result reads, a 401, the SSE fallback).
+- **Draft a config… natively** (`runTrackerDrafter`, and `drafter` in what `ARIA_NATIVE_RUNTIME` can move). The drafter uses
+  the Timekeeper's model. While the Timekeeper stays on Copilot's runtime, a native drafter takes the same model on ARIA's own
+  (Copilot's `claude-sonnet-5.5` is `anthropic/claude-sonnet-5-5`, `sameModelOn`), with the Timekeeper's effort when that model
+  has it; when there's no such model, Draft says so. On Copilot's runtime, the servers of your Copilot CLI setup come by
+  themselves; a native drafter gets them in its config. A server that needs a sign-in ARIA doesn't hold yet isn't reachable
+  natively.
+- **The setup checks stay on Copilot's runtime** for now. The `helper` kind covers `inventory`, `signIn` and
+  `testMcpServerDirect` together, and `signIn` is Work IQ's question. ARIA's own MCP client already tests and lists the servers it
+  reaches itself; `testMcpServerDirect` is only the fallback for the servers only the runtime reaches.
+- Tested offline with in-memory MCP servers ([native-mcp.test.ts](../packages/core/test/native-mcp.test.ts),
+  [native-engine.test.ts](../packages/core/test/native-engine.test.ts)).
+
+Next:
+
 - **Sign-in of ARIA's own** for HTTP servers (the MCP SDK's OAuth client), with tokens in the keychain. **Work IQ is the risk:**
-  today it signs in with the Copilot CLI's Entra client ID. ARIA would need an app registration of its own, and Work IQ has to
-  accept it. Spike this before anything else in the phase.
-- Then **`runTrackerDrafter`**, **`runTimekeeper`**, and `inventory`, `signIn` and `testMcpServerDirect` for native sessions.
+  today it signs in with the Copilot CLI's Entra client ID, and ARIA won't present another client's identity (D92). Not everyone
+  can register an Entra app, so the first thing to find out is whether Work IQ's authorization server lets a client register
+  itself. [Spike 18](../spike/src/18-native-signin.ts), run on your PC from `spike/` (no model calls, no Copilot runtime; tokens
+  stay in memory, and the run log in `spike/.out/` is redacted):
+  1. `npx tsx src/18-native-signin.ts --list`: the HTTP servers of your Copilot CLI setup and its plugins, with their addresses.
+  2. `npx tsx src/18-native-signin.ts --url <Work IQ's address>`: what the server asks for, and whether its authorization
+     server offers dynamic client registration, the device code flow, or client ID metadata documents. No sign-in.
+  3. If it offers dynamic registration: `… --url <address> --sign-in` signs in as ARIA in your browser and lists the tools.
+     Anyone with an app of their own adds `--client-id <id>` (and `--device` for a code instead of a browser redirect).
+
+  If none of those works, the Timekeeper stays on Copilot (see [Risks](#risks)).
+- Then **`runTimekeeper`**, and `inventory`, `signIn` and `testMcpServerDirect` for native sessions.
 - **`runMcpAction`** can then retire: once ARIA holds every server's tokens, approved writes always go direct, with no model in
   between.
 

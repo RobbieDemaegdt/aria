@@ -48,8 +48,11 @@ export type DraftImportOutcome =
 export interface TrackerDrafterDeps {
   runtime: AgentRuntime;
   runtimeReady(): boolean;
-  /** The model that drafts: the Timekeeper's, which already reads tracker answers. */
-  model(): { model: string; reasoningEffort?: string } | undefined;
+  /**
+   * The model that drafts: the Timekeeper's, which already reads tracker answers (on the drafter's runtime, the same
+   * model there). An error when that runtime has no such model.
+   */
+  model(): { model: string; reasoningEffort?: string } | { error: string } | undefined;
   readContext(): ReadToolContext;
   mcpServersForScope?(options: { disabledMcpServers: readonly string[]; allowedWireTools: readonly string[] }): Record<string, RuntimeMcpServerConfig>;
   pluginDirectories?(): readonly string[];
@@ -163,6 +166,7 @@ export class TrackerDrafter {
     if (!run) return { error: "This runtime can't draft configs." };
     const model = this.deps.model();
     if (!model) return { error: "The drafter uses the Timekeeper's model, and none is picked. Pick one in Customize › Models, then draft again." };
+    if ("error" in model) return { error: model.error };
     if (this.deps.budgetReached?.()) return { error: "Today's AI credit budget is used up, so ARIA won't start a drafting session. Raise it with /budget daily, or draft tomorrow." };
     const ctx = this.deps.readContext();
     const scoped = drafterScope(server, ctx.catalog, ctx.toolRules, ctx.mcpConfig);

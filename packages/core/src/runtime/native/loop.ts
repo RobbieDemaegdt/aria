@@ -8,8 +8,9 @@
  * didn't run still gets a result, so the history stays one the provider accepts.
  */
 import type { TranscriptEntry } from "@aria/protocol";
-import type { AnyAriaTool, PermissionVerdict, PolicyDecider, RuntimeEvent } from "../types.ts";
-import type { ModelAnswer, ModelMessage, ModelPart, ModelProvider, ModelToolCall } from "./model.ts";
+import type { AnyAriaTool, PermissionAsk, PermissionVerdict, PolicyDecider, RuntimeEvent } from "../types.ts";
+import type { McpTool } from "./mcp.ts";
+import type { ModelAnswer, ModelMessage, ModelPart, ModelProvider, ModelToolCall, ModelToolSpec } from "./model.ts";
 import { parseInput, resultText, toolSpec } from "./tools.ts";
 
 /** Where a tool's arguments, result and error are cut in the transcript (as the Copilot adapter cuts them). */
@@ -26,7 +27,12 @@ export interface TurnOptions {
   /** The conversation so far; the turn's messages are added to it. */
   history: ModelMessage[];
   tools: readonly AnyAriaTool[];
-  /** Asked before a tool that changes something runs (a read-only one runs without asking). */
+  /** The MCP servers' tools in the session's scope; an ARIA tool of the same name wins. */
+  mcpTools?: readonly McpTool[];
+  /**
+   * Asked before a tool that changes something runs (a read-only one runs without asking), and before every MCP call,
+   * as Copilot's runtime asks: `{ kind: "mcp", server, tool: <wire name>, args }`.
+   */
   policy?: PolicyDecider;
   maxModelCalls?: number;
   timeoutMs?: number;
@@ -61,7 +67,9 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
   const onAbort = () => deadline.abort();
   options.signal?.addEventListener("abort", onAbort, { once: true });
   if (options.signal?.aborted) deadline.abort();
-  const specs = options.tools.map(toolSpec);
+  const ariaNames = new Set(options.tools.map((t) => t.name));
+  const mcpTools = (options.mcpTools ?? []).filter((t) => !ariaNames.has(t.name));
+  const specs: ModelToolSpec[] = [...options.tools.map(toolSpec), ...mcpTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))];
 
   const fail = (error: string): TurnResult => {
     record({ kind: "info", id: newId("error"), at: Date.now(), level: "error", text: error });
@@ -116,7 +124,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
 
       const results: ModelPart[] = [];
       for (const toolCall of answer.toolCalls) {
-        results.push(await runTool(toolCall, options));
+        results.push(await runTool(toolCall, options, mcpTools, deadline.signal));
       }
       addUser(history, results);
     }
@@ -128,28 +136,48 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
   }
 }
 
-/** One tool call: the schema check, the policy (for a tool that changes something), then the tool. */
-async function runTool(call: ModelToolCall, options: TurnOptions): Promise<ModelPart> {
+/**
+ * One tool call: the schema check, the policy (for a tool that changes something, and for every MCP call), then the
+ * tool. An MCP tool shows as `<server>/<tool>` in the transcript, as on Copilot's runtime.
+ */
+async function runTool(call: ModelToolCall, options: TurnOptions, mcpTools: readonly McpTool[], signal: AbortSignal): Promise<ModelPart> {
   const { emit, record } = options;
+  const tool = options.tools.find((t) => t.name === call.name);
+  const mcp = tool ? undefined : mcpTools.find((t) => t.name === call.name);
   const at = Date.now();
-  const step: TranscriptEntry = { kind: "tool", id: call.id, at, name: call.name, ...cut("args", JSON.stringify(call.input ?? null, null, 1)) };
+  const step: TranscriptEntry = { kind: "tool", id: call.id, at, name: mcp ? `${mcp.server}/${mcp.tool}` : call.name, ...cut("args", JSON.stringify(call.input ?? null, null, 1)) };
   record(step);
-  emit({ type: "tool_start", toolCallId: call.id, toolName: call.name });
+  emit({ type: "tool_start", toolCallId: call.id, toolName: mcp?.wireName ?? call.name });
 
   const finish = (success: boolean, text: string): ModelPart => {
     record({ ...step, success, ms: Date.now() - at, ...cut(success ? "result" : "error", text) } as TranscriptEntry);
     emit({ type: "tool_end", toolCallId: call.id, success });
     return { type: "tool_result", callId: call.id, content: text, ...(success ? {} : { isError: true }) };
   };
+  /** Asks the policy, and says in the transcript what it said: undefined when it may run, else why not. */
+  const refusal = async (ask: PermissionAsk, detail: string): Promise<string | undefined> => {
+    const verdict: PermissionVerdict = options.policy ? await options.policy.decide(ask) : { approve: false, reason: "Nothing can approve it here." };
+    record({ kind: "permission", id: `permission-${call.id}`, at: Date.now(), detail, approved: verdict.approve, ...(verdict.approve ? {} : { reason: verdict.reason }), toolCallId: call.id });
+    if (verdict.approve) return undefined;
+    return verdict.unavailable ? "The user isn't available to approve it." : `Not allowed: ${verdict.reason}`;
+  };
 
-  const tool = options.tools.find((t) => t.name === call.name);
+  if (mcp) {
+    const problem = mcp.check(call.input);
+    if (problem) return finish(false, problem);
+    const args = call.input as Record<string, unknown>;
+    const refused = await refusal({ kind: "mcp", server: mcp.server, tool: mcp.wireName, args }, `Use ${mcp.wireName}`);
+    if (refused) return finish(false, refused);
+    const result = await mcp.call(args, signal);
+    return finish(!result.isError, result.text);
+  }
+
   if (!tool) return finish(false, `There's no tool named ${call.name}.`);
   const input = parseInput(tool, call.input);
   if (!input.ok) return finish(false, input.error);
   if (!tool.readOnly) {
-    const verdict: PermissionVerdict = options.policy ? await options.policy.decide({ kind: "custom-tool", tool: tool.name }) : { approve: false, reason: "Nothing can approve it here." };
-    record({ kind: "permission", id: `permission-${call.id}`, at: Date.now(), detail: `Use ${tool.name}`, approved: verdict.approve, ...(verdict.approve ? {} : { reason: verdict.reason }), toolCallId: call.id });
-    if (!verdict.approve) return finish(false, verdict.unavailable ? "The user isn't available to approve it." : `Not allowed: ${verdict.reason}`);
+    const refused = await refusal({ kind: "custom-tool", tool: tool.name }, `Use ${tool.name}`);
+    if (refused) return finish(false, refused);
   }
   try {
     return finish(true, resultText(await tool.handler(input.args)));
