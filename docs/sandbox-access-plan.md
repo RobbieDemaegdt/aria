@@ -1,7 +1,7 @@
 # Plan: Tasks that can reach what they need
 
 > Status: Phase A built · 2026-12-02, as D87 in [the decisions log](../PLAN.md#03-decisions-log) (see [What was built](#what-was-built)).
-> Phases B and C need the choices under [Decisions to make](#decisions-to-make) first.
+> [Decisions](#decisions) made · 2026-12-02. Phase B is ready to build. Phase C's local connections wait for the spike (C4).
 
 ## Context
 
@@ -57,7 +57,7 @@ how the task is told about all three:
 
 | Lane | What it covers | Who does it | What the sandbox gives up |
 | --- | --- | --- | --- |
-| **Brokered** | GitHub content (PRs, comments, reviews, issues, files, CI logs) and git refs (branches, PR heads) | ARIA, outside the sandbox, as you, through a fixed set of read-only operations | Nothing: no token or git credential enters the sandbox, and results come back as text marked untrusted |
+| **Brokered** | GitHub content (PRs, comments, reviews, issues, files, CI logs) and git refs (branches, PR heads) | Outside the sandbox, as you, read-only: GitHub's MCP server in the runtime for content (D35), ARIA for refs (Phase B) | Nothing: no token or git credential enters the sandbox |
 | **Granted** | Exact paths and hosts | The sandbox, after a card (Phase 10), now also per project | The one path or host you approved |
 | **Trusted project** | Loopback for tests and dev servers, or no runtime sandbox at all | You, per project, with a confirmation | What that project's profile says. ARIA's rules and the hard rules still apply |
 
@@ -91,20 +91,16 @@ This phase adds no new trust boundary. It covers most of the two reported cases 
   tools; `start_task` from Chats with a repository URL goes to the project, or answers with the clone hint; the init script has
   `GH_CONFIG_DIR` pointing at a read-only folder.
 
-## Phase B: ARIA as the broker (M)
+## Phase B: ARIA fetches refs (M)
 
-- **B1. `read_github`, a worker tool.** It is a custom tool that runs in the engine through `GitHubClient`
-  ([client.ts](../packages/core/src/github/client.ts)), so the token stays in [access.ts](../packages/core/src/github/access.ts)'s memory.
-  - Input: a github.com URL (a pull request, `#issuecomment-…`, `#discussion_r…`, `#pullrequestreview-…`, an issue, a commit, a compare,
-    `tree/<ref>`, `blob/<ref>/<path>`, an Actions run or job) or the same as fields (`owner`, `repo`, `kind`, `number`, `id`, `ref`, `path`).
-  - Output: the text that matters, size-capped and wrapped in the untrusted markers ([untrusted.ts](../packages/core/src/tasks/untrusted.ts)).
-    For a comment, that is author, date, body, and for a review comment the file, the line and its thread. A job log comes through
-    [logs.ts](../packages/core/src/github/logs.ts).
-  - Only GET, only `api.github.com`, with the client's existing offline, rate-limit and account-switch handling.
-  - Scope (decision 1): reads are automatic for the project's own repository, its fork parent, and repositories your own message to ARIA
-    named (the same grounding as `groundedPaths`). Any other repository gets a card: once, or for this task.
-  - Why a tool when GitHub's MCP server is already there: it fills gaps (one comment by its id, a review thread with its file and line,
-    job logs), it works when you've set the MCP tools to Never for tasks, and it lets ARIA apply the narrower scope above.
+GitHub's MCP server, which comes with the runtime, already gives tasks what ARIA would otherwise broker for GitHub content: pull requests
+with their reviews and review comments (`pull_request_read`), issues with their comments (`issue_read`), files at any ref
+(`get_file_contents`), commits, branches and CI job logs (`get_job_logs`). Phase A points tasks at them, and they stay as D35 has them
+(decisions 1 and 2). What no tool does is put a ref into the task's repository, so that is what this phase builds.
+
+- **B1. `read_github`: not built** (decision 1). If a real gap shows up (a task that can't get what it needs with the MCP reads), a narrow
+  read is added then: automatic for the project's own repository, its fork parent and repositories your own message to ARIA named (the
+  same grounding as `groundedPaths`), with a card for any other. See [Considered and not chosen](#considered-and-not-chosen).
 - **B2. `fetch_ref`, a worker tool.** ARIA runs `git fetch --no-tags --no-recurse-submodules <remote> <ref>` in the project's repository,
   outside the sandbox, with your git credentials.
   - Allowed remotes: the project's own remotes, or its fork parent.
@@ -114,30 +110,43 @@ This phase adds no new trust boundary. It covers most of the two reported cases 
     `-c protocol.file.allow=never` and `-c protocol.ext.allow=never`.
   - Result: the commit SHA and how to read it (`git log`, `git diff`, `git show <ref>`). The objects land in the shared object store the
     task can already read.
-- **B3. Fetch before the start.** When your message has GitHub links, ARIA resolves them before the task's first turn. A comment, pull
-  request or issue goes into the brief's Extra context, quoted, untrusted, with its URL. A `tree/<branch>` or pull request link is fetched
-  (B2) and becomes the base. `start_task`'s `base` then also takes `origin/<branch>`, `pr:<n>` or a URL. A review-only task can start
-  detached on that ref.
-- **B4. `request_access`, a worker tool.** It gives a task one structured way to say what it needs: `{ kind: github | ref | path | host,
-  target, why }`. ARIA serves it itself (B1, B2), or turns it into the Phase 10 card (a path or host: once, for the task, always). This
-  replaces an `ask_user` asking you to paste something or make a checkout. A fixed refusal (credentials, protected `.git` files, too
-  broad) comes back with its reason and what to do instead.
-- **Tests.** Built on the existing ones: the mocked client ([mock-github.ts](../packages/core/test/mock-github.ts)), injection cases like
-  [github-injection.test.ts](../packages/core/test/github-injection.test.ts), fetches into temporary repositories like
-  [worktrees.test.ts](../packages/core/test/worktrees.test.ts), scope (own repo, fork parent, named, other → card), and refusals (a ref
-  outside the namespace, a `file://` or `ext::` remote, a hooks path). [no-network.test.ts](../packages/core/test/no-network.test.ts)
-  stays green.
+- **B3. Fetch before the start.** When your message links a branch (`tree/<branch>`) or a pull request, ARIA fetches it (B2) before the
+  task's first turn, and it becomes the base. `start_task`'s `base` then also takes `origin/<branch>`, `pr:<n>` or a URL. A review-only
+  task can start detached on that ref. A comment, pull request or issue isn't copied into the brief: the task reads it with the GitHub
+  tools, as its brief tells it to.
+- **B4. `request_access`, a worker tool.** It gives a task one structured way to say what it needs: `{ kind: ref | path | host, target,
+  why }`. ARIA fetches a ref itself (B2), and turns a path or host into the Phase 10 card (once, for the task, always). This replaces an
+  `ask_user` asking you to paste something or make a checkout. A fixed refusal (credentials, protected `.git` files, too broad) comes back
+  with its reason and what to do instead; for a github.com host, that is to use the GitHub tools.
+- **B5. Drop the GitHub hosts from the defaults** (decision 5). Once B2 is built, `github.com` and `api.github.com` leave
+  `DEFAULT_ALLOWED_HOSTS` ([defaults.ts](../packages/core/src/policy/defaults.ts)). Nothing in the sandbox can sign in to them (gh isn't
+  signed in since A2, and git has no credentials there), so they only widen where a task can send data.
+  - A stored host list that is still exactly the shipped defaults loses them on upgrade, the way `LEGACY_DEFAULT_HOSTS` was upgraded
+    ([settings.ts](../packages/core/src/policy/settings.ts)).
+  - A list you've changed keeps them, since the stored list doesn't say who added a host. Customize › Permissions then says they're no
+    longer needed, with a button to remove them.
+  - Hosts you allowed on a card stay. The `gh workflow run` and `gh run rerun` rules stay for unsandboxed tasks, and the comment on
+    `DEFAULT_ALLOWED_HOSTS` stops saying gh commands need these hosts.
+- **Tests.** Fetches into temporary repositories like [worktrees.test.ts](../packages/core/test/worktrees.test.ts); refusals (a ref outside
+  the namespace, a `file://` or `ext::` remote, a hooks path); `request_access` for each kind and its fixed refusals; the hosts upgrade (the
+  shipped list loses both, a changed list keeps them). [no-network.test.ts](../packages/core/test/no-network.test.ts) stays green.
 
 ## Phase C: A sandbox profile per project (M)
 
 - **C1. Task sandbox, per project.** There are three profiles:
   - **Strict**, today's sandbox and the default.
-  - **Strict + local connections**: loopback, for `dotnet test`, dev servers and Playwright.
-  - **Off**, for a trusted project: no runtime sandbox, ARIA's rules decide each command, and the hard rules hold.
+  - **Strict + local connections**: loopback, for `dotnet test`, dev servers and Playwright. Offered only once the spike says exactly
+    what it opens (decision 4).
+  - **Off**, for a trusted project (decision 3). Only the runtime sandbox goes, the fence around files and network. ARIA's rules still
+    decide each command, the approve-as-you-go model of Claude Code and Copilot CLI, the same as the global switch gives today:
+    - tests, builds, git basics and read-only commands in the worktree run on their own;
+    - other commands, and anything outside the worktree or on the network, ask with a card (once, for this task, or always);
+    - destructive commands ask every time;
+    - pushing to a default branch, merging and deleting remote branches stay refused (the hard rules).
 
-  The global switch in Customize › Permissions becomes the default for new projects. The task card and session header show the profile.
-  A looser profile needs a confirmation that says what it opens. The code notes that Windows needs local-network access to allow
-  loopback, so on Windows this profile may also open the LAN; the spike checks this.
+  The global switch in Customize › Permissions becomes the default for new projects. The task card and session header show the profile,
+  and Off shows as a badge. A looser profile needs a confirmation that says what it opens. The code notes that Windows needs local-network
+  access to allow loopback, so on Windows the local-connections profile may also open the LAN; the spike checks this.
 - **C2. Hosts and read paths per project.** Phase 10's persistent exceptions get an optional project scope, for example one org's private
   package feed for that org's repositories only.
 - **C3. The runtime's own tools work in the sandbox, or aren't offered.** A spike finds why `glob` and `grep` return nothing in a sandboxed
@@ -159,19 +168,26 @@ This phase adds no new trust boundary. It covers most of the two reported cases 
 - Update §4.8, §5.4, the README's safety paragraph, and add the decisions to §0.3. Each phase gets a switch while it rolls out. Turning
   it off brings back the behaviour before that phase, without touching your rules or sandbox settings.
 
-## Decisions to make
+## Decisions
 
-1. **Broker scope.** Automatic for related and named repositories, with a card for any other (recommended). Or every repository your
-   account can see, as GitHub's MCP reads do today (D35).
-2. **GitHub's MCP reads for tasks.** Keep D35 as it is (recommended for now), or narrow it to the same scope as `read_github` once B1 is
-   built.
-3. **Sandbox Off per project.** Allowed, with a confirmation and a visible badge (recommended), or only the global switch.
-4. **Local connections.** Offered per project after the spike says exactly what it opens (recommended), or not at all.
-5. **Default hosts.** Drop `github.com` and `api.github.com` from the sandbox's default hosts once the broker is there. Nothing in the
-   sandbox can sign in to them, so they only widen where a task can send data (recommended).
+Made 2026-12-02.
+
+1. **No broker for GitHub content.** GitHub's MCP server already reads it for tasks, so ARIA's own `read_github` (B1) isn't built. If a
+   gap shows up, a narrow read is added then, with the related-and-named scope (automatic for the project's own repository, its fork
+   parent and repositories you named, a card for any other).
+2. **GitHub's MCP reads for tasks stay as D35 has them:** every repository your account can see, under your rules for Tasks in
+   Customize › Integrations.
+3. **Sandbox Off per project: yes,** with a confirmation and a visible badge (C1). Off removes the runtime sandbox only: ARIA's rules and
+   the hard rules still decide each command.
+4. **Local connections: per project,** offered once the spike says exactly what they open (C1, C4).
+5. **`github.com` and `api.github.com` leave the default hosts** once ARIA fetches refs for tasks (B5).
 
 ## Considered and not chosen
 
+- **ARIA's own GitHub reader for tasks** (`read_github`, through `GitHubClient`, with its own scope and the untrusted markers). It would
+  have filled small gaps (one comment by its id, a review thread with its file and line) and worked when you set GitHub's MCP tools to
+  Never for tasks. GitHub's MCP server already covers what the two reported tasks needed, so it waits for a gap that shows up in use
+  (decision 1).
 - **Give the sandbox gh's sign-in** (`hosts.yml`, Credential Manager) **or a `GH_TOKEN`.** Your token can push and merge, so "a sandboxed
   task doesn't push" and "no merging" would rest on the model behaving, and a token inside the sandbox can be sent to any allowed host.
   A fine-grained read-only token is narrower. But ARIA can't create one, you'd rotate it by hand, and it still leaks if a task sends it
