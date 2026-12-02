@@ -12,8 +12,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@github/copilot-sdk": "1.0.22",
+    "@anthropic-ai/sdk": "1.16.0",
     "@aria/protocol": "0.1.0",
+    "@github/copilot-sdk": "1.0.22",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@octokit/core": "7.0.8",
     "@octokit/plugin-retry": "8.1.1",

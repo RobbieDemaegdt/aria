@@ -886,6 +886,11 @@ export interface ModelOption {
   /** Supported reasoning-effort levels, e.g. ["low", "medium", "high"]. Empty when the model has no effort setting. */
   efforts: string[];
   enabled: boolean;
+  /**
+   * The kinds of session that can run on it (conductor, worker, timekeeper, utility, …) when they run on different
+   * runtimes (D92): a picker offers it only to these. Unset: every kind.
+   */
+  kinds?: string[];
 }
 
 export interface Project {

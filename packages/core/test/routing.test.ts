@@ -57,16 +57,19 @@ describe("models say their runtime", () => {
 
 describe("the switch (ARIA_NATIVE_RUNTIME)", () => {
   it("reads the kinds it moves, and warns about a name it doesn't know", () => {
-    expect(nativeSwitch(" Utility, conductor,utility ,", true)).toEqual({ kinds: ["utility", "conductor"], warnings: [] });
-    const odd = nativeSwitch("utility,summaries", true);
+    expect(nativeSwitch(" Utility, conductor,utility ,", SESSION_KINDS)).toEqual({ kinds: ["utility", "conductor"], warnings: [] });
+    const odd = nativeSwitch("utility,summaries", SESSION_KINDS);
     expect(odd.kinds).toEqual(["utility"]);
     expect(odd.warnings).toEqual([expect.stringContaining("summaries, which isn't a kind of session")]);
-    expect(nativeSwitch(undefined, true)).toEqual({ kinds: [], warnings: [] });
+    expect(nativeSwitch(undefined, SESSION_KINDS)).toEqual({ kinds: [], warnings: [] });
   });
 
-  it("moves nothing without a native runtime, and says so", () => {
-    expect(nativeSwitch("utility", false)).toEqual({ kinds: [], warnings: [expect.stringContaining("isn't built yet")] });
-    expect(nativeSwitch("", false)).toEqual({ kinds: [], warnings: [] });
+  it("moves only the kinds the native runtime runs so far, and says which stay on Copilot's", () => {
+    const some = nativeSwitch("utility,conductor", ["utility"]);
+    expect(some.kinds).toEqual(["utility"]);
+    expect(some.warnings).toEqual([expect.stringMatching(/moves conductor .* can't run it yet \(it runs utility so far\): it stays on Copilot's/)]);
+    expect(nativeSwitch("utility", [])).toEqual({ kinds: [], warnings: [expect.stringContaining("it runs none yet")] });
+    expect(nativeSwitch("", [])).toEqual({ kinds: [], warnings: [] });
     expect(() => new RoutingRuntime({ copilot: new FakeRuntime(), nativeKinds: ["utility"] })).toThrow(/No native runtime/);
   });
 });
