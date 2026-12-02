@@ -1,8 +1,8 @@
 # Plan: Tasks that can reach what they need
 
 > Status: Phases A to D built · 2026-12-02, as D87 to D90 in [the decisions log](../PLAN.md#03-decisions-log) (see
-> [What was built](#what-was-built)). [Decisions](#decisions) made · 2026-12-02. Left: the real-runtime probe's comment half, which
-> needs a pull request comment to read, and taking the rollout switches out once the new behaviour has held up in use.
+> [What was built](#what-was-built)). [Decisions](#decisions) made · 2026-12-02. Left: taking the rollout switches out once the new
+> behaviour has held up in use.
 
 ## Context
 
@@ -317,13 +317,15 @@ Built as planned, with these differences:
 - **Found on the way:** **Save for {project}** on a Chats task's card stored the exception under Chats, which isn't a
   project, so it was dropped. Chats' cards now offer **Save for every project** only, and the engine refuses a project
   exception for a task without one.
-- **The probe, run 2026-12-02** (bundled runtime 1.0.98, tasks on gpt-6.1-terra · low): the branch half passed. Asked
-  in the chat to summarize the latest commit behind a link to this repository's `main` on GitHub, ARIA started the
-  task in the project, not in Chats; ARIA fetched `main` and the worktree started on GitHub's head of it (550cd59); the
-  task finished on its own with a correct summary, and no question card came up. The comment half didn't run: this
-  repository's pull requests have no comment to point `ARIA_PROBE_COMMENT` at. Not checked with real tasks beyond
-  that: the comment case, `request_access`, the cards and the per-project sandbox, which the scripted spec and the
-  unit tests cover.
+- **The probe, run 2026-12-02** (bundled runtime 1.0.98, tasks on gpt-6.1-terra · low): both halves passed.
+  - The comment: asked in the chat what a maintainer's comment on cli/go-gh pull request 281 asks for, ARIA started
+    the task in the project, which read the comment with `pull_request_read` (seven calls) and answered correctly,
+    with no question or permission card.
+  - The branch: asked to summarize the latest commit behind a link to this repository's `main` on GitHub, ARIA
+    started the task in the project, not in Chats; ARIA fetched `main` and the worktree started on GitHub's head of
+    it (550cd59); the task finished on its own with a correct summary, and no question card came up.
+  - Not checked with real tasks: `request_access`, the cards and the per-project sandbox, which the scripted spec and
+    the unit tests cover.
 - **Found by the probe, not part of this plan:** the Quick profile ARIA makes on a first start takes the runtime's
   cheapest light model (gemini-3.8-flash here), and the bundled runtime refuses it to an SDK app: "400 The requested
   model is not available for integrator "copilot-sdk"". The first run's task failed on that, after its fetch had
