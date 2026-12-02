@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Profile, ProfilePolicy, TaskMode } from "@aria/protocol";
+import { cheapestUsable, effortFor, modelName, usable, usableByPrice } from "../runtime/models.ts";
 import type { RuntimeModel } from "../runtime/types.ts";
 import type { Store, StoredProfile } from "../store/store.ts";
 
@@ -20,12 +21,35 @@ export interface ProfileInput {
   budgetCredits?: number | null | undefined;
 }
 
-const byPrice = (a: RuntimeModel, b: RuntimeModel) =>
-  (a.inputPrice ?? 1e9) + (a.outputPrice ?? 1e9) - ((b.inputPrice ?? 1e9) + (b.outputPrice ?? 1e9)) || a.id.localeCompare(b.id);
-const realEfforts = (m: RuntimeModel) => m.efforts.filter((e) => e !== "none");
-
 /** A budget that fits the model: about two million input tokens' worth, at least 5 credits. Pausing is harmless. */
 const seedBudget = (m: RuntimeModel) => Math.max(5, Math.round((m.inputPrice ?? 10) * 2));
+
+const runsOn = (id: string, models: readonly RuntimeModel[]) => models.some((m) => m.id === id && usable(m));
+const joinNames = (names: readonly string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`);
+
+/**
+ * Why a task can't start on this profile, or undefined when it can. A profile stored with a model that isn't available
+ * to ARIA (one ARIA seeded before 2026-12-02, or one the runtime stopped offering) would fail at Copilot with a bare 400.
+ * Undefined too before the catalog is loaded.
+ */
+export function profileModelProblem(profile: Pick<Profile, "name" | "model">, models: readonly RuntimeModel[]): string | undefined {
+  if (models.length === 0 || runsOn(profile.model, models)) return undefined;
+  return `${profile.name} uses ${modelName(profile.model, models)}, which isn't available to ARIA. Pick another model for ${profile.name} in Customize › Models, or start the task with another profile.`;
+}
+
+/** What to say at startup about profiles stored with a model that isn't available to ARIA, or undefined when there are none. */
+export function unavailableProfilesNotice(profiles: ReadonlyArray<Pick<Profile, "name" | "model">>, models: readonly RuntimeModel[]): string | undefined {
+  if (models.length === 0) return undefined;
+  const stuck = profiles.filter((p) => !runsOn(p.model, models));
+  if (stuck.length === 0) return undefined;
+  if (stuck.length === 1) {
+    const { name, model } = stuck[0]!;
+    return `${name} uses ${modelName(model, models)}, which isn't available to ARIA, so ${name}'s tasks can't start. Pick another model for ${name} in Customize › Models.`;
+  }
+  const names = joinNames(stuck.map((p) => p.name));
+  const used = [...new Set(stuck.map((p) => modelName(p.model, models)))].join(", ");
+  return `${names} use models that aren't available to ARIA (${used}), so their tasks can't start. Pick other models for them in Customize › Models.`;
+}
 
 /** Whole-word, case-insensitive: does your message name this profile? */
 export function mentions(text: string, name: string): boolean {
@@ -523,39 +547,35 @@ export class Profiles {
   seedIfEmpty(): boolean {
     const db = this.deps.db();
     if (db.listProfiles().length > 0) return false;
-    const enabled = this.deps.models().filter((m) => m.enabled).sort(byPrice);
-    if (enabled.length === 0) return false;
-    const inCategory = (category: string) => enabled.filter((m) => m.category === category);
-    const pick = (model: RuntimeModel, prefer: string[], fallback: "low" | "high") => {
-      const efforts = realEfforts(model);
-      return prefer.find((e) => efforts.includes(e)) ?? (fallback === "low" ? efforts[0] : efforts.at(-1));
-    };
-    const everyday = inCategory("versatile")[0] ?? enabled[0]!;
-    const quick = inCategory("lightweight")[0] ?? enabled[0]!;
-    const deep = inCategory("powerful")[0] ?? enabled.at(-1)!;
+    const models = this.deps.models();
+    // Only models a task can run on (runtime/models.ts): the cheapest "lightweight" one was a model Copilot refuses
+    // for apps on the Copilot SDK, and every Quick task failed with a 400.
+    const usableModels = usableByPrice(models);
+    if (usableModels.length === 0) return false;
+    const everyday = cheapestUsable(models, "versatile")!;
+    const quick = cheapestUsable(models, "lightweight")!;
+    const deep = usableModels.find((m) => m.category === "powerful") ?? usableModels.at(-1)!;
     const seeds: Array<{ name: string; description: string; model: RuntimeModel; effort: string | undefined }> = [
-      { name: "Default", description: "Everyday tasks.", model: everyday, effort: pick(everyday, ["medium"], "low") },
-      { name: "Quick", description: "Small fixes, docs and renames.", model: quick, effort: pick(quick, ["low"], "low") },
-      { name: "Deep", description: "Features and refactors that need more thought. Costs more.", model: deep, effort: pick(deep, ["high"], "high") },
+      { name: "Default", description: "Everyday tasks.", model: everyday, effort: effortFor(everyday, ["medium"]) },
+      { name: "Quick", description: "Small fixes, docs and renames.", model: quick, effort: effortFor(quick, ["low"]) },
+      { name: "Deep", description: "Features and refactors that need more thought. Costs more.", model: deep, effort: effortFor(deep, ["high"], "high") },
       // D47: new installs only (an existing setup gets no profile by itself); Fix it's new tasks use it.
-      { name: "CI fix", description: "Fix it's new tasks: a red CI run's fix on a branch it takes over, or on a new branch from the default branch.", model: everyday, effort: pick(everyday, ["medium"], "low") },
+      { name: "CI fix", description: "Fix it's new tasks: a red CI run's fix on a branch it takes over, or on a new branch from the default branch.", model: everyday, effort: effortFor(everyday, ["medium"]) },
     ];
-    seeds.forEach((seed, index) => {
-      db.saveProfile(
-        {
-          id: randomUUID(),
-          name: seed.name,
-          description: seed.description,
-          model: seed.model.id,
-          ...(seed.effort ? { reasoningEffort: seed.effort } : {}),
-          mode: "autopilot",
-          budgetCredits: seedBudget(seed.model),
-        },
-        index,
-      );
-    });
-    db.setSetting("profiles.defaultId", db.listProfiles().find((p) => p.name === "Default")!.id);
-    db.setSetting("profiles.ciFixId", db.listProfiles().find((p) => p.name === "CI fix")!.id);
+    // Saved through save(), so a seeded profile passes the same checks as one you save: a model a task can run on and
+    // an effort that model accepts (a model with efforts refuses a save without one).
+    const [defaultProfile, , , ciFix] = seeds.map((seed) =>
+      this.save({
+        name: seed.name,
+        description: seed.description,
+        model: seed.model.id,
+        reasoningEffort: seed.effort,
+        mode: "autopilot",
+        budgetCredits: seedBudget(seed.model),
+      }),
+    );
+    db.setSetting("profiles.defaultId", defaultProfile!.id);
+    db.setSetting("profiles.ciFixId", ciFix!.id);
     return true;
   }
 

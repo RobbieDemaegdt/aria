@@ -34,7 +34,7 @@ Before upgrading `@github/copilot-sdk`, verify that every class, method, RPC nam
 ### 2.2 Client RPC Endpoints (`client.rpc.*`)
 - `client.rpc.sandbox.getHostSupport()` → `{ supported: boolean; reason?: string; capabilities: Array<{ name: "shell" | "network_filtering"; supported: boolean; reason?: string }> }`
 - `client.rpc.models.list({})` → raw model catalog including `billing.tokenPrices.{inputPrice, outputPrice}`, `modelPickerCategory`, and `modelPickerPriceCategory`.
-- `client.rpc.models.getBuiltInCatalog({})` → built-in model catalog IDs (used to surface catalog-only models such as Gemini).
+- `client.rpc.models.getBuiltInCatalog({})` → built-in model catalog IDs. Not an entitlement: a model only this names is listed as not available, because Copilot refuses it for SDK apps (`400 … not available for integrator "copilot-sdk"`, D91). Check that `models.list` still decides availability.
 - `client.rpc.mcp.config.list({})` and `client.rpc.plugins.list({})` → Copilot CLI MCP server and plugin directory discovery.
 
 ### 2.3 Session Methods (`CopilotSession`)
@@ -91,7 +91,7 @@ When testing a candidate SDK upgrade, check each of these 14 areas explicitly:
 10. **Cloud session `session.start` gate & `name` / `resumeSession` constraints**:
     - Cloud `createSession` rejects `name`, drops the first `send()` if sent before `session.start` (`producer === "copilot-agent"`), and `resumeSession` rejects `cloud`.
 11. **Primary client `models.list` caching bug**:
-    - Calling `listModels()` on the primary `CopilotClient` caches the server-side list and causes `createSession` to reject catalog-only models (such as Gemini); `CopilotRuntime.listModels()` must use a separate short-lived probe client.
+    - Calling `listModels()` on the primary `CopilotClient` caches the server-side list and causes `createSession` to reject catalog-only models (such as Gemini); `CopilotRuntime.listModels()` must use a separate short-lived probe client. Copilot's server refuses those models anyway (D91), so this probe may no longer be needed.
 12. **Sub-agent event filtering (`event.agentId`)**:
     - Root transcript and turn state ignore events where `event.agentId` is set, **except** `assistant.usage` (which counts sub-agent `totalNanoAiu` toward the task's budget).
 13. **Sandbox `allowedHosts: []` semantics**:

@@ -703,7 +703,7 @@ function ModelSwitcher({ task }: { task: Task }) {
         <AgentSelectOptions agents={agents} currentAgent={agent} />
       </select>
       <select aria-label="Model" data-testid="task-model" className={select} value={model} onChange={(e) => setModel(e.target.value)}>
-        {!models.some((m) => m.id === task.model) && <option value={task.model}>{task.model}</option>}
+        {!models.some((m) => m.id === task.model && m.enabled) && <option value={task.model}>{models.find((m) => m.id === task.model)?.name ?? task.model}</option>}
         {models
           .filter((m) => m.enabled)
           .map((m) => (

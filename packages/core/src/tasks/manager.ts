@@ -53,8 +53,10 @@ import { insideDir } from "../conductor/policy.ts";
 import { grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
 import { decideWorker, type PolicyDecision, type PermissionRequestDetails, type WorkerPolicyContext } from "../policy/worker.ts";
 import { commandParts, insideWorktree } from "./policy.ts";
+import { profileModelProblem } from "./profiles.ts";
 import { fetchRef, isRefLike, resolveStart, type RefFetchOptions, type StartPoint } from "./refs.ts";
 import { hostName, refusedHost, workerTools } from "./worker-tools.ts";
+import { isIntegratorRefusal, modelName } from "../runtime/models.ts";
 import type {
   AgentRuntime,
   AnyAriaTool,
@@ -755,6 +757,9 @@ export class TaskManager {
 
   async start(options: StartTaskOptions): Promise<Task> {
     if (this.stopped) throw new Error("ARIA is shutting down.");
+    // A profile stored with a model that isn't available to ARIA: say so now, not as Copilot's bare 400 once it runs.
+    const modelProblem = profileModelProblem(options.profile, this.deps.models());
+    if (modelProblem) throw new Error(modelProblem);
     // D46: a task that takes over another's branch (Fix it, when that one can't continue): the same branch, base and PR.
     const from = options.adopt ? this.record(options.adopt) : undefined;
     if (from && (!from.branch?.startsWith("aria/") || !from.baseCommit)) throw new Error("That task has no branch of its own to take over.");
@@ -1776,7 +1781,8 @@ export class TaskManager {
     this.pump();
   }
 
-  private fail(id: string, error: string): void {
+  private fail(id: string, reason: string): void {
+    const error = this.explainFailure(id, reason);
     const live = this.liveOf(id);
     // The run in progress stops sending: what's left in the outbox waits for Retry.
     live.run++;
@@ -1790,6 +1796,19 @@ export class TaskManager {
     this.deps.attention({ kind: "failed", title: `${record.title} failed`, body: error, task: this.taskRef(record), cardId });
     this.deps.digest(`[failed] "${record.title}" (${record.repoName}): ${clip(error, 300)}`);
     this.pump();
+  }
+
+  /**
+   * Copilot's refusal of a model it doesn't offer to apps on the Copilot SDK ("Execution failed: 400 The requested model
+   * is not available for integrator "copilot-sdk""), in words that say what to do. Any other reason as it is.
+   */
+  private explainFailure(id: string, reason: string): string {
+    if (!isIntegratorRefusal(reason)) return reason;
+    const record = this.record(id);
+    this.deps.log?.(`Task "${record.title}": ${clip(reason, 300)}`);
+    const name = modelName(record.model, this.deps.models());
+    const profile = record.profileName ? `, or pick another model for ${record.profileName} in Customize › Models` : "";
+    return `Copilot doesn't let ARIA use ${name}. Switch this task to another model in its session view and retry it${profile}.`;
   }
 
   // ── what a task waits for: questions (D17), permission requests and plans ──────────────────────────────────────

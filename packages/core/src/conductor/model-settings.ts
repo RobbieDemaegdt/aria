@@ -3,6 +3,7 @@
  * and what the runtime offers, and what a change to them comes to. The engine reads, saves and announces the settings.
  */
 import type { ConductorSettings, TimekeeperSettings, UtilitySettings } from "@aria/protocol";
+import { cheapestUsable, usable } from "../runtime/models.ts";
 import type { RuntimeModel } from "../runtime/types.ts";
 import { hhmmToMinutes } from "../timekeeper/checks.ts";
 import { DEFAULT_TIMEKEEPER_SETTINGS } from "../timekeeper/session.ts";
@@ -12,8 +13,8 @@ const defaultEffort = (model: RuntimeModel) => model.efforts.find((e) => e !== "
 
 /**
  * The Conductor's model and effort: the stored choice if the runtime still offers it (an unsupported effort falls back
- * to the model's default), else the configured default, else the cheapest enabled lightweight model at its lowest
- * effort. Before the catalog is loaded, the stored choice as is.
+ * to the model's default), else the configured default, else the cheapest usable versatile (then lightweight) model at
+ * its lowest effort. Before the catalog is loaded, the stored choice as is.
  */
 export function conductorSettingsFrom(stored: ConductorSettings | undefined, models: readonly RuntimeModel[], defaultModel: string | undefined): ConductorSettings {
   if (models.length === 0) return stored?.model ? stored : {};
@@ -23,29 +24,19 @@ export function conductorSettingsFrom(stored: ConductorSettings | undefined, mod
   return { model: model.id, ...(effort ? { reasoningEffort: effort } : {}) };
 }
 
+/** The configured default if a session can run on it, else the cheapest usable model of the first category that has one. */
+const defaultOr = (models: readonly RuntimeModel[], defaultModel: string | undefined, ...categories: string[]) =>
+  models.find((m) => m.id === defaultModel && usable(m)) ?? cheapestUsable(models, ...categories);
+
 function defaultSettings(models: readonly RuntimeModel[], defaultModel: string | undefined): ConductorSettings {
-  const enabled = models.filter((m) => m.enabled);
-  const byPrice = (a: RuntimeModel, b: RuntimeModel) => (a.inputPrice ?? 1e9) + (a.outputPrice ?? 1e9) - ((b.inputPrice ?? 1e9) + (b.outputPrice ?? 1e9)) || a.id.localeCompare(b.id);
-  const pick =
-    enabled.find((m) => m.id === defaultModel) ??
-    [...enabled].filter((m) => m.category === "versatile").sort(byPrice)[0] ??
-    [...enabled].filter((m) => m.category === "lightweight").sort(byPrice)[0] ??
-    [...enabled].sort(byPrice)[0];
+  const pick = defaultOr(models, defaultModel, "versatile", "lightweight");
   if (!pick) return {};
   const effort = defaultEffort(pick);
   return { model: pick.id, ...(effort ? { reasoningEffort: effort } : {}) };
 }
 
 function defaultTimekeeperModel(models: readonly RuntimeModel[], defaultModel: string | undefined): { model?: string; reasoningEffort?: string } {
-  const enabled = models.filter((m) => m.enabled);
-  const byPrice = (a: RuntimeModel, b: RuntimeModel) =>
-    (a.inputPrice ?? 1e9) + (a.outputPrice ?? 1e9) - ((b.inputPrice ?? 1e9) + (b.outputPrice ?? 1e9)) ||
-    a.id.localeCompare(b.id);
-  const pick =
-    enabled.find((m) => m.id === defaultModel) ??
-    [...enabled].filter((m) => m.category === "versatile").sort(byPrice)[0] ??
-    [...enabled].filter((m) => m.category === "lightweight").sort(byPrice)[0] ??
-    [...enabled].sort(byPrice)[0];
+  const pick = defaultOr(models, defaultModel, "versatile", "lightweight");
   if (!pick) return {};
   const effort = pick.efforts.includes("medium")
     ? "medium"
@@ -155,14 +146,7 @@ export function patchedTimekeeperSettings(current: TimekeeperSettings, patch: Pa
 }
 
 function defaultUtilityModel(models: readonly RuntimeModel[], defaultModel: string | undefined): { model?: string; reasoningEffort?: string } {
-  const enabled = models.filter((m) => m.enabled);
-  const byPrice = (a: RuntimeModel, b: RuntimeModel) =>
-    (a.inputPrice ?? 1e9) + (a.outputPrice ?? 1e9) - ((b.inputPrice ?? 1e9) + (b.outputPrice ?? 1e9)) ||
-    a.id.localeCompare(b.id);
-  const pick =
-    enabled.find((m) => m.id === defaultModel) ??
-    [...enabled].filter((m) => m.category === "lightweight").sort(byPrice)[0] ??
-    [...enabled].sort(byPrice)[0];
+  const pick = defaultOr(models, defaultModel, "lightweight");
   if (!pick) return {};
   const effort = pick.efforts.includes("low") ? "low" : defaultEffort(pick);
   return { model: pick.id, ...(effort ? { reasoningEffort: effort } : {}) };
