@@ -255,7 +255,7 @@ describe("a task with ARIA's tools (B2, B4)", () => {
     const started = await engine.startTask({ repoId: project().id, brief: "Restore." });
     await until(() => (task(started.id)?.permissions?.length ?? 0) > 0);
     const results = worker(started).customResults.map((r) => r.result);
-    expect(results[0]).toMatch(/^Not allowed: Local connections aren't open to sandboxed tasks/);
+    expect(results[0]).toMatch(/^Not allowed: Local connections aren't open to this project's tasks/);
     expect(results[1]).toMatch(/^Not allowed: Opening GitHub to the sandbox wouldn't help/);
     expect(results[2]).toMatch(/^Not allowed: ARIA never opens/);
     const pending = task(started.id)!.permissions![0]!;

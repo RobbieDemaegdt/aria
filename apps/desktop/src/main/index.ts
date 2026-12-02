@@ -63,6 +63,7 @@ import {
   ImportTrackerDraftInput,
   SetAttentionInput,
   SetSandboxInput,
+  SetProjectSandboxInput,
   SetTaskAgentInput,
   SetTaskModelInput,
   StartTaskInput,
@@ -945,7 +946,7 @@ function registerIpc(): void {
 
   handle(CHANNELS.decidePermission, (_e, arg) => {
     const input = DecidePermissionInput.parse(arg);
-    engine.decidePermission(input.taskId, input.permissionId, input.decision, input.note);
+    engine.decidePermission(input.taskId, input.permissionId, input.decision, input.note, input.project ? { project: true } : undefined);
   });
   handle(CHANNELS.reviewPlan, (_e, arg) => {
     const input = ReviewPlanInput.parse(arg);
@@ -966,6 +967,7 @@ function registerIpc(): void {
   handle(CHANNELS.savePolicyRules, (_e, arg) => engine.savePolicyRules(SavePolicyRulesInput.parse(arg).rules));
   handle(CHANNELS.resetPolicyRules, () => engine.resetPolicyRules());
   handle(CHANNELS.setSandbox, (_e, arg) => engine.setSandbox(SetSandboxInput.parse(arg)));
+  handle(CHANNELS.setProjectSandbox, (_e, arg) => engine.setProjectSandbox(SetProjectSandboxInput.parse(arg)));
   handle(CHANNELS.checkRule, (_e, arg) => engine.checkRule(CheckRuleInput.parse(arg)));
   handle(CHANNELS.ruleOffers, (_e, arg) => engine.ruleOffers(taskIdOf(arg)));
   handle(CHANNELS.acceptOffer, (_e, arg) => engine.acceptOffer(AcceptOfferInput.parse(arg)));

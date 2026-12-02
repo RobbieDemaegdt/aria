@@ -88,7 +88,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { encodingDamageText, transcriptPage } from "@aria/protocol";
+import { encodingDamageText, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, transcriptPage, type SandboxProfile } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -179,7 +179,7 @@ import {
 import { checkRule } from "./policy/breadth.ts";
 import { applyOffer } from "./policy/offers.ts";
 import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
-import { PolicyStore, type RuleInput, type SandboxSettings } from "./policy/settings.ts";
+import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSettings } from "./policy/settings.ts";
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
@@ -740,12 +740,13 @@ export class AriaEngine {
       },
       policyRules: () => this.policyStore.rules(),
       sandboxFor: (task) => this.sandboxFor(task),
+      sandboxProfile: (repoId) => this.policyStore.profileFor(repoId),
       sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
-      allowedSandboxPaths: () => this.policyStore.sandbox().allowedPaths,
-      allowedSandboxHosts: () => this.policyStore.sandbox().allowedHosts,
+      allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...((repoId !== undefined && this.policyStore.projectSandbox(repoId)?.allowedPaths) || [])],
+      allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...((repoId !== undefined && this.policyStore.projectSandbox(repoId)?.allowedHosts) || [])],
       refFetch: () => ({ hooksPath: this.noHooksDir(), ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}) }),
       protectedSandboxPaths: () => [this.options.dataDir],
-      persistSandboxException: (exception) => this.persistSandboxException(exception),
+      persistSandboxException: (exception, repoId) => this.persistSandboxException(exception, repoId),
       briefTemplate: () => this.prompts.active("brief"),
       memoryFor: (repoId) => memoryBlock(briefNotes(this.db.listMemories(), repoId).shown),
       digest: (line) => this.digest.add(line),
@@ -3412,12 +3413,13 @@ export class AriaEngine {
     if (task) this.digest.add(`You answered ${shortId} from "${task.title}" on its card: ${quote(answer)}`);
   }
 
-  decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string): void {
+  decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string, options?: { project?: boolean }): void {
     const task = this.tasks.get(taskId);
     const pending = task?.permissions?.find((p) => p.id === permissionId);
-    this.tasks.decidePermission(taskId, permissionId, decision, note);
+    this.tasks.decidePermission(taskId, permissionId, decision, note, options);
     if (task && pending) {
-      const verb = decision === "reject" ? "rejected" : decision === "task" ? "approved for the rest of the task" : decision === "always" ? "saved as an exact sandbox exception" : "approved";
+      const always = options?.project ? "saved as an exact sandbox exception for its project" : "saved as an exact sandbox exception";
+      const verb = decision === "reject" ? "rejected" : decision === "task" ? "approved for the rest of the task" : decision === "always" ? always : "approved";
       this.digest.add(`You ${verb} ${pending.shortId} from "${task.title}" (${quote(pending.what)})${note?.trim() ? `, saying ${quote(note)}` : ""}.`);
     }
   }
@@ -3562,10 +3564,6 @@ export class AriaEngine {
 
   // ── permissions and the sandbox (Customize › Permissions; PLAN.md §4.8, D20) ───────────────────────────────
 
-  /**
-   * The sandbox for a task's session: none when this PC can't run it or you turned it off; an error (so the task doesn't
-   * run unconfined) when it should be sandboxed and ARIA can't set it up.
-   */
   private extensionReadableRoots(): string[] {
     const mcpState = this.mcpConfigStore?.getState() ?? EMPTY_MCP_CONFIG;
     const extra = [
@@ -3586,9 +3584,26 @@ export class AriaEngine {
     return dir;
   }
 
-  private async sandboxFor(task: { repoPath: string; worktreePath: string; sessionDir?: string; allowedPaths?: string[]; allowedHosts?: string[]; nonGit?: boolean }): Promise<WorkerSandbox | undefined> {
+  /**
+   * The sandbox for a task's session: none when this PC can't run it or its project's setting is Off (C1 in
+   * docs/sandbox-access-plan.md; the switch in Customize › Permissions when the project has none); an error (so the
+   * task doesn't run unconfined) when it should be sandboxed and ARIA can't set it up. The project's own hosts and
+   * paths (C2) come on top of everyone's.
+   */
+  private async sandboxFor(task: {
+    repoPath: string;
+    worktreePath: string;
+    repoId?: number;
+    profile?: SandboxProfile;
+    sessionDir?: string;
+    allowedPaths?: string[];
+    allowedHosts?: string[];
+    nonGit?: boolean;
+  }): Promise<WorkerSandbox | undefined> {
     const settings = this.policyStore.sandbox();
-    if (!settings.enabled || !this.sandboxSupport.supported) return undefined;
+    const profile = task.profile ?? this.policyStore.profileFor(task.repoId);
+    if (profile === "off" || !this.sandboxSupport.supported) return undefined;
+    const project = task.repoId !== undefined ? this.policyStore.projectSandbox(task.repoId) : undefined;
     if (!this.dirs) throw new Error(`ARIA's folder for tasks couldn't be set up${this.dirsError ? ` (${this.dirsError})` : ""}, so the task can't be sandboxed`);
     // The shell script points at the caches; written again in case your NuGet folder moved.
     prepareAriaDirs(this.dirs);
@@ -3596,8 +3611,9 @@ export class AriaEngine {
       repoPath: task.repoPath,
       worktree: task.worktreePath,
       dirs: this.dirs,
-      allowedHosts: [...new Set([...settings.allowedHosts, ...(task.allowedHosts ?? [])])],
-      allowedPaths: [...settings.allowedPaths, ...(task.allowedPaths ?? [])],
+      allowedHosts: [...new Set([...settings.allowedHosts, ...(project?.allowedHosts ?? []), ...(task.allowedHosts ?? [])])],
+      allowedPaths: [...settings.allowedPaths, ...(project?.allowedPaths ?? []), ...(task.allowedPaths ?? [])],
+      ...(profile === "local" ? { localConnections: true } : {}),
       ...(task.sessionDir ? { sessionDir: task.sessionDir } : {}),
       ...(task.nonGit ? { nonGit: true } : {}),
       extraReadonly: this.extensionReadableRoots(),
@@ -3605,21 +3621,25 @@ export class AriaEngine {
     });
   }
 
-  private persistSandboxException(exception: SandboxPermission): void {
+  /** "Always allow this" on a sandbox card: for every project, or only for `repoId`'s (C2). */
+  private persistSandboxException(exception: SandboxPermission, repoId?: number): void {
     if (!exception.persistent) throw new Error("That sandbox block cannot be saved safely.");
     const settings = this.policyStore.sandbox();
+    const project = repoId !== undefined ? (this.policyStore.projectSandbox(repoId) ?? { repoId, allowedHosts: [], allowedPaths: [] }) : undefined;
     if (exception.persistent === "path") {
       if (exception.access !== "read") throw new Error("Only read-only sandbox paths can be saved.");
       const safe = grantablePaths([exception.target], [this.options.dataDir]);
       if (safe.length !== 1) throw new Error("That path is too broad or reaches protected data, so it cannot be saved.");
-      this.policyStore.setSandbox({ allowedPaths: [...settings.allowedPaths, safe[0]!] });
+      if (project) this.policyStore.setProjectSandbox(project.repoId, { allowedPaths: [...project.allowedPaths, safe[0]!] });
+      else this.policyStore.setSandbox({ allowedPaths: [...settings.allowedPaths, safe[0]!] });
     } else {
       if (exception.access !== "network") throw new Error("Only exact sandbox hosts can be saved.");
       const host = exception.target.trim().toLowerCase();
       if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host) || host.includes("..") || host === "localhost" || host === "127.0.0.1") {
         throw new Error("That host cannot be saved as an exact sandbox exception.");
       }
-      this.policyStore.setSandbox({ allowedHosts: [...settings.allowedHosts, host] });
+      if (project) this.policyStore.setProjectSandbox(project.repoId, { allowedHosts: [...project.allowedHosts, host] });
+      else this.policyStore.setSandbox({ allowedHosts: [...settings.allowedHosts, host] });
     }
     this.emitPolicy();
   }
@@ -3635,6 +3655,7 @@ export class AriaEngine {
         enabled: settings.enabled,
         allowedHosts: settings.allowedHosts,
         allowedPaths: settings.allowedPaths,
+        projects: this.policyStore.projectSandboxes(),
       },
     };
   }
@@ -3761,6 +3782,29 @@ export class AriaEngine {
 
   setSandbox(patch: Partial<SandboxSettings>): PolicySettings {
     this.policyStore.setSandbox(patch);
+    return this.emitPolicy();
+  }
+
+  /**
+   * A project's sandbox setting and exceptions (C1, C2). A looser setting than the one its tasks get now needs
+   * `confirm`, which the window asks you for with what it opens. It applies to the project's tasks that start or
+   * continue from now on; a running session keeps the sandbox it opened with.
+   */
+  setProjectSandbox(input: ProjectSandboxPatch & { repoId: number; confirm?: boolean | undefined }): PolicySettings {
+    const project = this.db.getRepo(input.repoId);
+    if (!project) throw new Error("That project isn't in ARIA any more.");
+    if (input.profile !== undefined) {
+      const before = this.policyStore.profileFor(input.repoId);
+      const after = input.profile ?? (this.policyStore.sandbox().enabled ? "strict" : "off");
+      if (SANDBOX_PROFILES.indexOf(after) > SANDBOX_PROFILES.indexOf(before) && !input.confirm) {
+        throw new Error(`${SANDBOX_PROFILE_LABELS[after]} for ${project.name} needs your confirmation: ${SANDBOX_PROFILE_OPENS[after]}`);
+      }
+    }
+    const { repoId, confirm: _confirm, ...patch } = input;
+    const before = this.policyStore.profileFor(repoId);
+    this.policyStore.setProjectSandbox(repoId, patch);
+    const after = this.policyStore.profileFor(repoId);
+    if (after !== before) this.digest.add(`You set the sandbox for ${project.name} to ${SANDBOX_PROFILE_LABELS[after]}.`);
     return this.emitPolicy();
   }
 

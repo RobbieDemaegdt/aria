@@ -1,8 +1,8 @@
 # Plan: Tasks that can reach what they need
 
-> Status: Phases A and B built · 2026-12-02, as D87 and D88 in [the decisions log](../PLAN.md#03-decisions-log), and C3 and C4 done the
-> same day (see [What was built](#what-was-built)). [Decisions](#decisions) made · 2026-12-02. The rest of Phase C is still to build, and
-> C4 changes what its local connections can offer.
+> Status: Phases A, B and C built · 2026-12-02, as D87, D88 and D89 in [the decisions log](../PLAN.md#03-decisions-log) (see
+> [What was built](#what-was-built)). [Decisions](#decisions) made · 2026-12-02. Phase D, checking with real tasks and rolling out, is
+> left.
 
 ## Context
 
@@ -180,7 +180,8 @@ Made 2026-12-02.
    Customize › Integrations.
 3. **Sandbox Off per project: yes,** with a confirmation and a visible badge (C1). Off removes the runtime sandbox only: ARIA's rules and
    the hard rules still decide each command.
-4. **Local connections: per project,** offered once the spike says exactly what they open (C1, C4).
+4. **Local connections: per project,** offered once the spike says exactly what they open (C1, C4). After the spike: **loopback only**.
+   A task reaches this PC's services; `dotnet test` and a dev server the task starts itself need Off.
 5. **`github.com` and `api.github.com` leave the default hosts** once ARIA fetches refs for tasks (B5).
 
 ## Considered and not chosen
@@ -254,6 +255,34 @@ Built as planned, with these differences:
   repositories that stand in for GitHub (a fork with an upstream and a pull request ref), and checks that a repository's hook doesn't
   run. The scripted runtime plays the tool calls and the cards. No real Copilot session ran. `updateSandbox` calls the runtime's
   `options.update` mid-turn, the same call that sets the sandbox when a session opens; no spike checked it mid-turn.
+
+### Phase C: C1 and C2
+
+Built as planned, with these differences:
+
+- **Where you set it.** Customize › Permissions has a new section, **Sandbox per project**: pick a project, then Default, Strict,
+  Strict + local connections or Off, and hosts and paths for its tasks only. The settings live in ARIA's settings (`sandbox.projects`,
+  [settings.ts](../packages/core/src/policy/settings.ts)), not on the project, so a project ARIA scans again keeps them. A project
+  without its own setting follows **Run tasks in the sandbox**, new or not: Default shows which one that is (Strict or Off).
+- **Local connections are loopback only** (decision 4, after C4). `sandboxSpec` stops blocking `localhost`, `127.0.0.1` and `::1`
+  (`localConnections`, [sandbox.ts](../packages/core/src/policy/sandbox.ts)); the allowed hosts stay a filter, so the LAN stays
+  blocked, and with no allowed hosts there's still no network at all. So C1's worry about Windows opening the LAN doesn't apply. The
+  brief tells the task what's open and that processes it starts in the sandbox can't connect to each other. `request_access` for
+  loopback says it's open already, or that you can allow it for the project.
+- **Looser asks first.** Strict → Strict + local connections → Off. The engine refuses a looser setting without `confirm`, and the
+  window asks with what it opens (`SANDBOX_PROFILE_OPENS`, one text for both). Going back to Default can be looser too: with the switch
+  off, Default is Off. Each change goes in the digest.
+- **Shown where you look.** A task records the setting its session opened with (`Task.sandboxProfile`). Its card shows **Sandbox off**
+  or **Local connections**; the session header shows **Sandbox off** or **Sandboxed + local connections**. A project whose own setting
+  is Off has a shield icon in the sidebar. Strict shows nothing new.
+- **A running session keeps its sandbox.** A changed setting applies when a task starts or continues. A path or host you allow through
+  `request_access` widens the sandbox the session opened with, not the project's new one.
+- **C2 on the card too.** The sandbox card's **Always allow this…** saves for the task's project (the first choice) or for every
+  project. The project's own hosts and paths come on top of everyone's, for its tasks only.
+- **Not checked with a real task.** [sandbox-profiles.test.ts](../packages/core/test/sandbox-profiles.test.ts) and
+  [project-sandbox.test.tsx](../apps/desktop/test/project-sandbox.test.tsx) cover the stored setting, the spec, the tasks' sandboxes,
+  the confirmation, the briefs and the window. The local-connections sandbox is spike 17's "loopback not blocked" row, but no real
+  Copilot session ran with it from ARIA.
 
 ### C4: the spike
 

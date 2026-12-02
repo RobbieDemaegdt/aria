@@ -33,6 +33,7 @@ import type {
   Project,
   RuleOffer,
   SandboxPermission,
+  SandboxProfile,
   Task,
   TaskDiff,
   TaskFile,
@@ -228,16 +229,22 @@ export interface TaskManagerDeps {
   /** Your permission rules (Customize › Permissions). */
   policyRules: () => readonly PolicyRule[];
   /** The sandbox for a task's session (D20), or undefined when it runs without one; throws when it should and can't. */
-  sandboxFor: (task: { repoPath: string; worktreePath: string; sessionDir?: string; allowedPaths?: string[]; allowedHosts?: string[]; nonGit?: boolean }) => Promise<WorkerSandbox | undefined>;
+  /**
+   * The sandbox for a task's session, or none (D20). `profile`: the project's setting the session runs with
+   * (docs/sandbox-access-plan.md, C1); unset, the engine reads the project's (`repoId`).
+   */
+  sandboxFor: (task: { repoPath: string; worktreePath: string; repoId?: number; profile?: SandboxProfile; sessionDir?: string; allowedPaths?: string[]; allowedHosts?: string[]; nonGit?: boolean }) => Promise<WorkerSandbox | undefined>;
+  /** The sandbox setting a project's tasks get: its own, else the switch's (C1). Unset: not recorded on tasks. */
+  sandboxProfile?: (repoId: number) => SandboxProfile;
   /**
    * Whether `glob` and `grep` work in a task's sandbox: ARIA found the runtime's search program to grant. Without it a
    * sandboxed task doesn't get them, and its brief names the shell's search commands (C3). Unset: they do.
    */
   sandboxSearchTools?: () => boolean;
-  /** Global allowed paths configured in sandbox settings. */
-  allowedSandboxPaths?: () => readonly string[];
-  /** Global allowed hosts configured in sandbox settings. */
-  allowedSandboxHosts?: () => readonly string[];
+  /** Allowed paths configured in sandbox settings: everyone's, and the project's own (C2). */
+  allowedSandboxPaths?: (repoId?: number) => readonly string[];
+  /** Allowed hosts configured in sandbox settings: everyone's, and the project's own (C2). */
+  allowedSandboxHosts?: (repoId?: number) => readonly string[];
   /**
    * How ARIA fetches a branch or a pull request for a task (docs/sandbox-access-plan.md, B2 and B3): its empty hooks
    * folder. Without it, tasks get no `fetch_ref` and a base that isn't here isn't fetched.
@@ -245,8 +252,8 @@ export interface TaskManagerDeps {
   refFetch?: () => RefFetchOptions;
   /** Local roots that sandbox cards must never make readable. */
   protectedSandboxPaths?: () => readonly string[];
-  /** Saves a narrow, user-confirmed sandbox path or host exception. */
-  persistSandboxException?: (exception: SandboxPermission) => void;
+  /** Saves a narrow, user-confirmed sandbox path or host exception: for every project, or for `repoId`'s only (C2). */
+  persistSandboxException?: (exception: SandboxPermission, repoId?: number) => void;
   /** The brief template (Customize › Prompts). */
   briefTemplate: () => string;
   /** The {{memory}} block for a project's briefs: your notes for it and the global ones (D23). */
@@ -1223,16 +1230,24 @@ export class TaskManager {
     }
     const sessionId = record.sessionId ?? `aria-task-${record.id}`;
     const sessionDir = path.join(os.homedir(), ".copilot", "session-state", sessionId);
-    // The sandbox (D20) is decided per opening: a task that should be sandboxed and can't be doesn't open.
+    // The sandbox (D20) is decided per opening, with the project's setting then (C1): a task that should be sandboxed
+    // and can't be doesn't open.
+    const profile = this.deps.sandboxProfile?.(record.repoId);
     const sandbox = await this.deps.sandboxFor({
       repoPath: record.repoPath,
       worktreePath: wtPath!,
+      repoId: record.repoId,
+      ...(profile ? { profile } : {}),
       sessionDir,
       allowedPaths: record.allowedPaths,
       ...(record.allowedHosts?.length ? { allowedHosts: record.allowedHosts } : {}),
       ...(isNonGit ? { nonGit: true } : {}),
     });
-    if (record.sandboxed !== (sandbox !== undefined)) record = this.update(id, { sandboxed: sandbox !== undefined });
+    // "off" only when the setting turned it off; unset when this PC can't run it.
+    const ranWith = sandbox ? profile : profile === "off" ? "off" : undefined;
+    if (record.sandboxed !== (sandbox !== undefined) || record.sandboxProfile !== ranWith) {
+      record = this.update(id, { sandboxed: sandbox !== undefined, sandboxProfile: ranWith });
+    }
     const policy = this.policyFor(id, wtPath!, sandbox !== undefined, new Set(scope.readTools), false, sessionDir);
     const tools = this.workerToolsFor(id, { repoPath: record.repoPath, worktree: wtPath!, sessionDir, sandboxed: sandbox !== undefined, nonGit: isNonGit, policy });
     const handle = await this.deps.runtime.openWorker({
@@ -1331,7 +1346,7 @@ export class TaskManager {
         if (after) return after;
         const record = this.record(id);
         const currentScope = this.deps.workerScope();
-        const configuredSandboxPaths = this.deps.allowedSandboxPaths?.() ?? [];
+        const configuredSandboxPaths = this.deps.allowedSandboxPaths?.(record.repoId) ?? [];
         const taskPaths = record.allowedPaths ?? [];
         const combinedReadonlyRoots = sanitizeAllowedPaths([
           ...(currentScope.readonlyRoots ?? []),
@@ -1362,10 +1377,10 @@ export class TaskManager {
   }
 
   /** Which of ARIA's own tools a task's session gets, for its brief (as `workerToolsFor` gives them). */
-  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean } {
+  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; localConnections: boolean } {
     const local = record.where !== "cloud";
     const nonGit = record.kind === "chat" || record.kind === "folder";
-    return { fetchRef: local && !nonGit && this.deps.refFetch !== undefined, requestAccess: local && record.sandboxed === true };
+    return { fetchRef: local && !nonGit && this.deps.refFetch !== undefined, requestAccess: local && record.sandboxed === true, localConnections: record.sandboxed === true && record.sandboxProfile === "local" };
   }
 
   /** ARIA's own tools for a local task's session (docs/sandbox-access-plan.md, Phase B). */
@@ -1394,7 +1409,7 @@ export class TaskManager {
       return `Not allowed: ARIA never opens ${requested} to a task (a credential folder, ARIA's own data, a drive root or the whole user folder, or it doesn't exist). Carry on without it, and say in your summary what you couldn't read.`;
     }
     const allowed = canonicalPath(safe, at.worktree);
-    const open = [...(this.deps.allowedSandboxPaths?.() ?? []), ...(this.record(id).allowedPaths ?? [])];
+    const open = [...(this.deps.allowedSandboxPaths?.(this.record(id).repoId) ?? []), ...(this.record(id).allowedPaths ?? [])];
     if (open.some((p) => insideDir(allowed, canonicalPath(p, p)))) return `${allowed} is already open to this task: read it.`;
     const verdict = await at.policy.decide({ kind: "read", path: requested, intention: why, sandboxBlock: true }, { standing: true });
     if (!verdict.approve) return `${verdict.reason} Say in your summary what you couldn't read.`;
@@ -1406,9 +1421,9 @@ export class TaskManager {
   private async requestHost(id: string, at: AccessContext, target: string, why: string): Promise<string> {
     const host = hostName(target);
     if (!host) return `${target} isn't a host name: give one like pkgs.example.com.`;
-    const refused = refusedHost(host);
+    const refused = refusedHost(host, this.record(id).sandboxProfile === "local");
     if (refused) return `Not allowed: ${refused}`;
-    const open = [...(this.deps.allowedSandboxHosts?.() ?? []), ...(this.record(id).allowedHosts ?? [])].map((h) => h.toLowerCase());
+    const open = [...(this.deps.allowedSandboxHosts?.(this.record(id).repoId) ?? []), ...(this.record(id).allowedHosts ?? [])].map((h) => h.toLowerCase());
     if (open.some((h) => h === host || (h.startsWith("*.") && host.endsWith(h.slice(1))))) return `${host} is already open to this task's sandbox.`;
     const verdict = await at.policy.decide({ kind: "url", url: `https://${host}/`, intention: why, sandboxBlock: true }, { standing: true });
     if (!verdict.approve) return `${verdict.reason} Say in your summary what you couldn't reach.`;
@@ -1421,9 +1436,12 @@ export class TaskManager {
     const record = this.record(id);
     const handle = this.liveOf(id).handle;
     try {
+      // The setting the session opened with: a change to the project's waits for the task's next opening.
       const sandbox = await this.deps.sandboxFor({
         repoPath: record.repoPath,
         worktreePath: at.worktree,
+        repoId: record.repoId,
+        ...(record.sandboxProfile ? { profile: record.sandboxProfile } : {}),
         sessionDir: at.sessionDir,
         ...(record.allowedPaths?.length ? { allowedPaths: record.allowedPaths } : {}),
         ...(record.allowedHosts?.length ? { allowedHosts: record.allowedHosts } : {}),
@@ -1910,7 +1928,7 @@ export class TaskManager {
    * Your decision on a permission request. "task" also remembers the operation and its target for the rest of the task
    * (D21), which lets other requests waiting for the same thing through as well.
    */
-  decidePermission(id: string, permissionId: string, decision: PermissionDecision, note?: string): void {
+  decidePermission(id: string, permissionId: string, decision: PermissionDecision, note?: string, options?: { project?: boolean }): void {
     const live = this.live.get(id);
     const open = live?.permissions.get(permissionId);
     if (!live || !open) throw new Error("That request was already decided, or the task stopped waiting for it.");
@@ -1922,7 +1940,7 @@ export class TaskManager {
     }
     if (decision === "always") {
       if (!open.pending.sandbox?.persistent || !this.deps.persistSandboxException) throw new Error(`${open.pending.shortId} cannot be saved as an exact sandbox exception.`);
-      this.deps.persistSandboxException(open.pending.sandbox);
+      this.deps.persistSandboxException(open.pending.sandbox, options?.project ? this.record(id).repoId : undefined);
     }
     const record = this.record(id);
     let grants = record.grants ?? [];

@@ -49,6 +49,7 @@ import type {
   SetBudgetSettingsInput,
   SetTranscriptRetentionInput,
   SetPhonePushSecretsInput,
+  SetProjectSandboxInput,
   SetTimekeeperSettingsInput,
   SetUtilitySettingsInput,
   StartTaskInput,
@@ -416,7 +417,8 @@ interface AriaStore {
   setReplyTo(target: ReplyTarget | null): void;
   /** Sends text to the reply target; the target stays until it went, so a failed send can be tried again. */
   sendReply(text: string): Promise<boolean>;
-  decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string): Promise<boolean>;
+  /** `project`: with "always", save the sandbox exception for the task's project only (C2). */
+  decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string, project?: boolean): Promise<boolean>;
   reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string): Promise<boolean>;
   revokeGrant(taskId: string, grantId: string): Promise<boolean>;
   startProposal(cardId: string, profileId?: string, agent?: string | null): Promise<boolean>;
@@ -425,6 +427,8 @@ interface AriaStore {
   savePolicyRules(rules: Array<Omit<PolicyRule, "id"> & { id?: string }>): Promise<boolean>;
   resetPolicyRules(): Promise<boolean>;
   setSandbox(patch: { enabled?: boolean; allowedHosts?: string[]; allowedPaths?: string[] }): Promise<boolean>;
+  /** A project's sandbox setting and exceptions (C1, C2); a looser setting needs `confirm`. */
+  setProjectSandbox(input: z.infer<typeof SetProjectSandboxInput>): Promise<boolean>;
   setAttention(patch: Partial<AttentionSettings>): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<boolean>;
@@ -1534,8 +1538,8 @@ export const useAria = create<AriaStore>((set, get) => {
       if (sent && get().yours[target.taskId]) void get().loadYourWords(target.taskId);
       return sent;
     },
-    async decidePermission(taskId, permissionId, decision, note) {
-      return ok(() => window.aria.decidePermission({ taskId, permissionId, decision, ...(note?.trim() ? { note: note.trim() } : {}) }));
+    async decidePermission(taskId, permissionId, decision, note, project) {
+      return ok(() => window.aria.decidePermission({ taskId, permissionId, decision, ...(note?.trim() ? { note: note.trim() } : {}), ...(project ? { project: true } : {}) }));
     },
     async reviewPlan(taskId, planId, decision, feedback) {
       return ok(() => window.aria.reviewPlan({ taskId, planId, decision, ...(feedback?.trim() ? { feedback: feedback.trim() } : {}) }));
@@ -1592,6 +1596,9 @@ export const useAria = create<AriaStore>((set, get) => {
     },
     async setSandbox(patch) {
       return ok(() => window.aria.setSandbox(patch));
+    },
+    async setProjectSandbox(input) {
+      return ok(() => window.aria.setProjectSandbox(input));
     },
 
     async checkRule(input) {

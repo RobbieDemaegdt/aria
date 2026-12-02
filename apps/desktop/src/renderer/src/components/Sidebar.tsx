@@ -21,6 +21,7 @@ import {
   ScanSearch,
   Search,
   Settings,
+  ShieldOff,
   Square,
   Trash2,
   X,
@@ -474,6 +475,8 @@ function ProjectRow({ project }: { project: Project }) {
   const allWatches = useAria((s) => s.watches);
   const setPrefill = useAria((s) => s.setPrefill);
   const openNewSession = useAria((s) => s.openNewSession);
+  // Its own setting only: with the switch off, every project would show it (C1 in docs/sandbox-access-plan.md).
+  const sandboxOff = useAria((s) => s.policy.sandbox.projects?.some((p) => p.repoId === project.id && p.profile === "off") === true);
   const now = Date.now();
   const tasks = allTasks.filter((t) => t.repoId === project.id).sort(byAttention);
   const watches = projectWatches(allWatches, project.id, now);
@@ -514,6 +517,7 @@ function ProjectRow({ project }: { project: Project }) {
           {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
           <Folder className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{project.name}</span>
+          {sandboxOff && <ShieldOff className="ml-1 h-3 w-3 shrink-0 text-warn" aria-label="sandbox off" data-testid="project-sandbox-off" />}
           {marks.needsYou && <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-bad" aria-label="needs you" data-testid="project-needs-you" />}
           {/* A red watch isn't "needs you" (D36): a quiet ✗ when the project is collapsed, and its row when it isn't. */}
           {!expanded && marks.red && <CircleX className="ml-1 h-3 w-3 shrink-0 text-bad/70" aria-label="CI failing" data-testid="project-ci-red" />}

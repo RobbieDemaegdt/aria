@@ -86,10 +86,15 @@ export function hostName(target: string): string | undefined {
   return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(host) || host === "localhost" ? host : undefined;
 }
 
-/** Hosts a task never gets through `request_access`, and why (B4). */
-export function refusedHost(host: string): string | undefined {
+/**
+ * Hosts a task never gets through `request_access`, and why (B4). Loopback is the project's setting (C1):
+ * `localOpen` when it allows local connections.
+ */
+export function refusedHost(host: string, localOpen = false): string | undefined {
   if (host === "localhost" || /^127\./.test(host) || host === "::1" || host.endsWith(".localhost")) {
-    return "Local connections aren't open to sandboxed tasks (a per-project setting for them is planned). Carry on without it, and say in your summary what you couldn't run.";
+    return localOpen
+      ? "Local connections are already open for this project: services running on this PC answer at 127.0.0.1 or localhost through the sandbox's proxy. Processes you start in the sandbox can't connect to each other, and no request changes that. Carry on without it, and say in your summary what you couldn't run."
+      : "Local connections aren't open to this project's tasks: the user can allow them for the project in Customize › Permissions. Carry on without it, and say in your summary what you couldn't run and that it needs local connections.";
   }
   if (host === "github.com" || host === "api.github.com") {
     return "Opening GitHub to the sandbox wouldn't help: nothing in it is signed in to GitHub. Read pull requests, issues, comments and files with the GitHub tools, and fetch a branch or a pull request with fetch_ref.";

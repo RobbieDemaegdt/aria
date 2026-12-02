@@ -371,6 +371,9 @@ function bundledGitDirs(): string[] {
 /** What the runtime gets for one task's session (types.ts `WorkerSandbox`). */
 export type SandboxSpec = WorkerSandbox;
 
+/** The loopback names the sandbox blocks unless the project allows local connections. */
+const LOOPBACK = ["localhost", "127.0.0.1", "::1"] as const;
+
 /**
  * The sandbox for a task's session. Read-write: its worktree, ARIA's caches, and only the parts of the repository's
  * .git a commit needs (objects, its own worktree folder, the aria/ branches and their reflogs). Read-only: the rest
@@ -379,7 +382,8 @@ export type SandboxSpec = WorkerSandbox;
  * when ARIA's git looks at the worktree), the user's git identity, the toolchains, the user's tool settings and the
  * runtime's own programs its built-in tools run in the sandbox (`runtimeTools`). No automatic dev-tool grants.
  * Network: the allowed hosts only; loopback blocked (Windows filtering needs local-network access, which lets the
- * sandbox's proxy reach this PC's loopback services; docs/spike-notes.md, "Sandbox access (17)").
+ * sandbox's proxy reach this PC's loopback services; docs/spike-notes.md, "Sandbox access (17)"), unless the project
+ * allows local connections (`localConnections`, C1 in docs/sandbox-access-plan.md).
  */
 export async function sandboxSpec(options: {
   repoPath: string;
@@ -395,8 +399,15 @@ export async function sandboxSpec(options: {
    */
   runtimeTools?: readonly string[];
   nonGit?: boolean;
+  /**
+   * The project allows local connections (C1): loopback isn't blocked, so a task reaches this PC's services through the
+   * sandbox's proxy. With allowed hosts the LAN stays blocked, and processes in the sandbox still can't connect to each
+   * other (spike 17). With no allowed hosts there's no network at all (`applySandbox`), loopback included.
+   */
+  localConnections?: boolean;
 }): Promise<SandboxSpec> {
   const { worktree, dirs, sessionDir, extraReadonly, allowedPaths } = options;
+  const blockedHosts = options.localConnections ? [] : [...LOOPBACK];
   const runtimeTools = sanitizeAllowedPaths(options.runtimeTools ?? []);
   const gitconfig = path.join(os.homedir(), ".gitconfig");
   if (options.nonGit) {
@@ -417,7 +428,7 @@ export async function sandboxSpec(options: {
         ...sanitizeAllowedPaths(allowedPaths ?? []),
       ],
       allowedHosts: options.allowedHosts,
-      blockedHosts: ["localhost", "127.0.0.1", "::1"],
+      blockedHosts,
       initScript: dirs.initScript,
       processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
     };
@@ -457,7 +468,7 @@ export async function sandboxSpec(options: {
       ...sanitizeAllowedPaths(allowedPaths ?? []),
     ],
     allowedHosts: options.allowedHosts,
-    blockedHosts: ["localhost", "127.0.0.1", "::1"],
+    blockedHosts,
     initScript: dirs.initScript,
     processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
   };

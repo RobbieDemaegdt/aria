@@ -3,6 +3,7 @@ import { Folder, FolderPlus, Plus, RefreshCw, ShieldCheck, ShieldOff, Trash } fr
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { RuleCheckLines, useRuleChecks } from "./Flow";
+import { ProjectSandboxSettings } from "./ProjectSandboxSettings";
 import { SettingsSection, SettingsStatus } from "./Settings";
 
 type DraftRule = Omit<PolicyRule, "exact" | "scope"> & { exact?: boolean | undefined; scope?: RuleScope | undefined; fresh?: boolean };
@@ -264,6 +265,8 @@ export function CustomizePermissions() {
               </button>
             </div>
           </SettingsSection>
+
+          <ProjectSandboxSettings busy={busy} run={run} />
 
           <SettingsSection id="commands" testId="policy-rules" className="space-y-3">
             <div>

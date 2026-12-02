@@ -1368,6 +1368,12 @@ export interface Task {
   cloudRepo?: CloudRepo;
   /** Whether its session runs in the runtime's sandbox (D20); unset until it opened. */
   sandboxed?: boolean;
+  /**
+   * Its project's sandbox setting when its session opened (docs/sandbox-access-plan.md, C1): "strict" or "local" when
+   * sandboxed, "off" when the project (or the switch in Customize › Permissions) has the sandbox off. Unset when the PC
+   * can't run the sandbox, and for a cloud task.
+   */
+  sandboxProfile?: SandboxProfile;
   commits?: number;
   filesChanged?: number;
   additions?: number;
@@ -1710,6 +1716,43 @@ export interface SandboxStatus {
   /** Hosts sandboxed tasks may reach (package registries by default). */
   allowedHosts: string[];
   /** Local directories or files sandboxed tasks may read outside their worktrees. */
+  allowedPaths: string[];
+  /** Projects with a sandbox setting or exceptions of their own (C1, C2); the others follow the settings above. */
+  projects?: ProjectSandbox[];
+}
+
+/**
+ * A project's sandbox (docs/sandbox-access-plan.md, C1). "strict": the sandbox as the settings above make it. "local":
+ * the same, and its tasks may also reach services on this PC (loopback) through the sandbox's proxy. "off": its tasks
+ * run without the runtime's sandbox; your rules and the hard rules still decide each command.
+ */
+export type SandboxProfile = "strict" | "local" | "off";
+
+/** Looser to the right: a step to the right needs your confirmation. */
+export const SANDBOX_PROFILES: readonly SandboxProfile[] = ["strict", "local", "off"];
+
+export const SANDBOX_PROFILE_LABELS: Record<SandboxProfile, string> = {
+  strict: "Strict",
+  local: "Strict + local connections",
+  off: "Off",
+};
+
+/** What a profile opens beyond Strict, in the words its confirmation uses. */
+export const SANDBOX_PROFILE_OPENS: Record<SandboxProfile, string> = {
+  strict: "Tasks can only change their worktree, and their network only reaches the allowed hosts.",
+  local:
+    "Tasks can also reach services on this PC (anything listening on 127.0.0.1 or ::1, on any port: dev servers, local databases, other apps' local APIs) through the sandbox. Not the LAN. Processes inside the sandbox still can't connect to each other, so `dotnet test` and a dev server the task starts itself don't run there: those need Off.",
+  off: "Tasks run without the sandbox: they can change files outside their worktree and reach any host, with your access to this PC. Your rules still decide each command: anything outside the worktree or on the network asks you first, and the hard rules (no pushing to a default branch, no merging) still hold.",
+};
+
+/** One project's own sandbox (C1, C2). */
+export interface ProjectSandbox {
+  repoId: number;
+  /** Unset: follows "Run tasks in the sandbox" (Strict when it's on, Off when it's off). */
+  profile?: SandboxProfile;
+  /** Hosts this project's sandboxed tasks may reach, on top of everyone's (C2). */
+  allowedHosts: string[];
+  /** Local folders or files this project's sandboxed tasks may read, on top of everyone's (C2). */
   allowedPaths: string[];
 }
 
@@ -2378,6 +2421,8 @@ export const DecidePermissionInput = z.object({
   permissionId: itemId,
   decision: z.enum(["once", "task", "always", "reject"]),
   note: z.string().trim().max(2_000).optional(),
+  /** With "always": save the sandbox exception for the task's project only (C2), not for every project. */
+  project: z.boolean().optional(),
 });
 export const ReviewPlanInput = z.object({
   taskId,
@@ -2650,6 +2695,17 @@ export const SetSandboxInput = z.object({
   enabled: z.boolean().optional(),
   allowedHosts: z.array(host).max(100).optional(),
   allowedPaths: z.array(z.string().trim().max(1_000)).max(100).optional(),
+});
+/**
+ * A project's sandbox (C1, C2). `profile: null` makes it follow the switch again. A looser setting than the one it has
+ * needs `confirm`: the window asks you first, with what it opens (`SANDBOX_PROFILE_OPENS`).
+ */
+export const SetProjectSandboxInput = z.object({
+  repoId: z.number().int().positive(),
+  profile: z.enum(["strict", "local", "off"]).nullable().optional(),
+  allowedHosts: z.array(host).max(100).optional(),
+  allowedPaths: z.array(z.string().trim().max(1_000)).max(100).optional(),
+  confirm: z.boolean().optional(),
 });
 export const WatchIdInput = z.object({ watchId: z.number().int().positive() });
 export const SetInboxWatchInput = z.object({ on: z.boolean() });
@@ -3136,6 +3192,7 @@ export interface AriaApi {
   acceptOffer(input: z.infer<typeof AcceptOfferInput>): Promise<PolicySettings>;
   resetPolicyRules(): Promise<PolicySettings>;
   setSandbox(input: z.infer<typeof SetSandboxInput>): Promise<PolicySettings>;
+  setProjectSandbox(input: z.infer<typeof SetProjectSandboxInput>): Promise<PolicySettings>;
 
   // Focus mode and the away card (Customize › Notifications, the chat header)
   setAttention(input: z.infer<typeof SetAttentionInput>): Promise<AttentionSettings>;
