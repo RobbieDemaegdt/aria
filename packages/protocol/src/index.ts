@@ -1258,6 +1258,11 @@ export interface PendingPermission {
   sandbox?: SandboxPermission;
   /** A destructive command: it asks every time, so "Approve for this task" isn't offered (D29). */
   everyTime?: boolean;
+  /**
+   * The task asked ahead for a path or a host (`request_access`, docs/sandbox-access-plan.md B4): there's no single
+   * action to approve once, so it's for this task or always.
+   */
+  standing?: boolean;
   askedAt: number;
 }
 
@@ -2301,6 +2306,23 @@ const branchName = z
   .max(200)
   .regex(/^(?!-)(?!.*\.\.)(?!.*\/\/)[\w./-]+(?<![./])$/, "Not a valid branch name");
 
+/**
+ * A task's base as New session takes it: a branch name (also `<remote>/<branch>`), or what ARIA fetches first
+ * (docs/sandbox-access-plan.md, B3): a github.com link to a branch or a pull request, or `pr:<number>`.
+ */
+const baseRef = z.union([
+  branchName,
+  z
+    .string()
+    .trim()
+    .max(500)
+    .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:tree|blob|commits|pull)\/[^\s]+$/i, "Not a link to a branch or a pull request"),
+  z
+    .string()
+    .trim()
+    .regex(/^pr:(?:[\w.-]+\/)?\d{1,9}$/i, "Not a pull request (pr:<number>)"),
+]);
+
 export const TaskIdInput = z.object({ taskId });
 export const TaskFileInput = z.object({
   taskId,
@@ -2313,7 +2335,7 @@ export const StartTaskInput = z.object({
   profileId: z.string().min(1).max(100).optional(),
   agent: z.string().trim().min(1).max(200).optional(),
   mode: taskMode.optional(),
-  baseBranch: branchName.optional(),
+  baseBranch: baseRef.optional(),
   trackerTaskId: z.string().trim().max(300).optional(),
   rerunOf: taskId.optional(),
   where: z.enum(["local", "cloud"]).optional(),

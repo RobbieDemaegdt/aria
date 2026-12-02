@@ -4,15 +4,21 @@ import type { PolicyRule, RuleEffect, RuleScope } from "@aria/protocol";
 import type { Store } from "../store/store.ts";
 import { checkRule } from "./breadth.ts";
 import { ruleShape } from "./command.ts";
-import { DEFAULT_ALLOWED_HOSTS, DEFAULT_RULES } from "./defaults.ts";
+import { DEFAULT_ALLOWED_HOSTS, DEFAULT_RULES, GITHUB_HOSTS } from "./defaults.ts";
 
 const RULES_KEY = "policy.rules";
 const SANDBOX_KEY = "sandbox.settings";
-const LEGACY_DEFAULT_HOSTS = ["registry.npmjs.org", "registry.yarnpkg.com", "repo.yarnpkg.com", "api.nuget.org", "*.nuget.org"];
+/**
+ * Host lists ARIA shipped as its defaults: a stored list that is still one of them is the defaults, and follows them.
+ * The first had only the package registries; the second added GitHub's hosts, which B5 took out again
+ * (docs/sandbox-access-plan.md). A list you changed keeps what you saved.
+ */
+const SHIPPED_HOST_LISTS: readonly (readonly string[])[] = [DEFAULT_ALLOWED_HOSTS, [...DEFAULT_ALLOWED_HOSTS, ...GITHUB_HOSTS]];
 
-function isLegacyDefaultHosts(hosts: readonly string[] | undefined): boolean {
-  if (!hosts || hosts.length !== LEGACY_DEFAULT_HOSTS.length) return false;
-  return LEGACY_DEFAULT_HOSTS.every((h) => hosts.includes(h));
+function isShippedHosts(hosts: readonly string[] | undefined): boolean {
+  if (!hosts) return false;
+  const stored = new Set(hosts.map((h) => h.trim().toLowerCase()));
+  return SHIPPED_HOST_LISTS.some((list) => list.length === stored.size && list.every((h) => stored.has(h)));
 }
 
 export interface SandboxSettings {
@@ -98,7 +104,7 @@ export class PolicyStore {
 
   sandbox(): SandboxSettings {
     const stored = this.deps.db().getSetting<Partial<SandboxSettings>>(SANDBOX_KEY) ?? {};
-    const allowedHosts = !stored.allowedHosts || isLegacyDefaultHosts(stored.allowedHosts) ? [...DEFAULT_ALLOWED_HOSTS] : stored.allowedHosts;
+    const allowedHosts = !stored.allowedHosts || isShippedHosts(stored.allowedHosts) ? [...DEFAULT_ALLOWED_HOSTS] : stored.allowedHosts;
     const allowedPaths = Array.isArray(stored.allowedPaths) ? stored.allowedPaths.map((p) => p.trim()).filter(Boolean) : [];
     return { enabled: stored.enabled ?? true, allowedHosts, allowedPaths };
   }

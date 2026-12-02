@@ -32,12 +32,21 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
   return (
     <div className="mt-2 space-y-1.5">
       <div className="flex flex-wrap gap-1.5">
-        <Button testId="permission-once" primary disabled={busy} title="It may do this now, and asks again next time" onClick={() => void act("once")}>
-          Approve once
-        </Button>
+        {/* Asked ahead through request_access (B4): nothing to approve once, it's for the task. */}
+        {!pending.standing && (
+          <Button testId="permission-once" primary disabled={busy} title="It may do this now, and asks again next time" onClick={() => void act("once")}>
+            Approve once
+          </Button>
+        )}
         {/* A destructive command asks every time (D29): there's nothing to approve for the task. */}
         {!pending.everyTime && (
-          <Button testId="permission-task" disabled={busy} title={`It may ${pending.scope} again without asking, until the task ends`} onClick={() => void act("task")}>
+          <Button
+            testId="permission-task"
+            primary={pending.standing === true}
+            disabled={busy}
+            title={pending.standing ? "It's open to the task until the task ends" : `It may ${pending.scope} again without asking, until the task ends`}
+            onClick={() => void act("task")}
+          >
             Approve for this task
           </Button>
         )}

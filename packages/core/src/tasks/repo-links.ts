@@ -79,14 +79,15 @@ export function chatsRefusal(brief: string, projects: readonly Project[], who: "
       return `Not started: the brief links ${name}, which is the project "${match.project.name}", and a task in Chats starts in an empty folder without its code. Start it in that project (repo: "${match.project.name}")${link.ref ? `, with base: "${link.ref}"` : ""}.`;
     }
     if (match) {
-      // The fork's worktrees start from its own branches and origin's: upstream's branch isn't one until it's fetched.
-      return `Not started: the brief links ${name}, which is the upstream of the project "${match.project.name}" (a fork), and a task in Chats starts in an empty folder without its code. Start it in that project (repo: "${match.project.name}")${link.ref ? `. The branch "${link.ref}" is upstream's: it can be the base only once the user has fetched it into that project` : ""}.`;
+      // The fork's worktrees start from upstream's branch once ARIA fetches it (B3): base "upstream/<ref>".
+      return `Not started: the brief links ${name}, which is the upstream of the project "${match.project.name}" (a fork), and a task in Chats starts in an empty folder without its code. Start it in that project (repo: "${match.project.name}")${link.ref ? `, with base: "upstream/${link.ref}" (ARIA fetches it)` : ""}.`;
     }
     return `Not started: the brief links ${name}, which isn't one of the user's projects, and a task in Chats starts in an empty folder without its code. Clone it with clone_repo (the user's own message has to name it), then start the task in that project${link.ref ? ` with base: "${link.ref}"` : ""}. A task in Chats can still read a pull request, an issue or a comment with its GitHub tools: link that page instead of the code.`;
   }
   if (match) {
     const what = match.via === "origin" ? `your project ${match.project.name}` : `the upstream of your project ${match.project.name}`;
-    return `This links ${name}, which is ${what}: start the task there${link.ref ? ` with base ${link.ref}` : ""}. In Chats it would start in an empty folder without the code.`;
+    const base = link.ref ? (match.via === "origin" ? link.ref : `upstream/${link.ref}`) : undefined;
+    return `This links ${name}, which is ${what}: start the task there${base ? ` with base ${base}` : ""}. In Chats it would start in an empty folder without the code.`;
   }
   return `This links ${name}, which isn't one of your projects, and a task in Chats starts in an empty folder without its code. Add it first (Add project › Repository URL…), then start the task in that project.`;
 }

@@ -582,7 +582,13 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
       .enum(["autopilot", "interactive", "plan"])
       .optional()
       .describe("autopilot keeps working until done (usual); interactive stops after each reply; plan writes a plan first and waits for the user's approval. Default: the profile's mode"),
-    base: z.string().max(200).optional().describe("Branch to start from. Default: the project's default branch"),
+    base: z
+      .string()
+      .max(500)
+      .optional()
+      .describe(
+        "Branch to start from. Default: the project's default branch. Also a github.com link to a branch or a pull request, <remote>/<branch> (e.g. upstream/main) or pr:<number>: ARIA fetches it first from the project's own remotes, and a task on a pull request starts from its head",
+      ),
     trackerTaskId: z.string().max(300).optional().describe(`Optional ${label} task ID or task URL to link this task to for time tracking (${refExample})`),
     where: z
       .enum(["local", "cloud"])

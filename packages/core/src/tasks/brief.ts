@@ -61,6 +61,10 @@ export interface EnvironmentFacts {
   githubTools?: readonly string[] | undefined;
   /** A Chats or folder task: it works in a folder, not in a worktree of a repository. */
   nonGit?: boolean | undefined;
+  /** The task has `fetch_ref`: ARIA fetches a branch or a pull request for it (docs/sandbox-access-plan.md, B2). */
+  fetchRef?: boolean | undefined;
+  /** The task has `request_access`: it asks ARIA for what it can't reach (B4). */
+  requestAccess?: boolean | undefined;
 }
 
 /**
@@ -69,7 +73,7 @@ export interface EnvironmentFacts {
  * worker told otherwise asks the user to paste what it could read itself (docs/sandbox-access-plan.md, A1 and A4).
  */
 export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {}): string {
-  const { allowedPaths, githubTools, nonGit } = facts;
+  const { allowedPaths, githubTools, nonGit, fetchRef, requestAccess } = facts;
   const place = nonGit ? "folder" : "worktree";
   const pathsNote = allowedPaths && allowedPaths.length > 0
     ? `\n- You may also read files from these allowed external paths: ${allowedPaths.map((p) => `\`${p}\``).join(", ")}.`
@@ -79,17 +83,21 @@ export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {
     : githubTools.length > 0
       ? `- GitHub: read pull requests with their comments and reviews, issues, commits and files of any repository the user can see with the GitHub tools (${namedGithubTools(githubTools)}). Use them for every github.com link in this task.${sandboxed ? " They aren't a way around the sandbox: ARIA gives them to you for this." : ""}`
       : `- GitHub: this task has no GitHub tools (the user turned them off for tasks, or GitHub's MCP server isn't set up)${sandboxed ? ", so you can't read github.com" : ""}.`;
+  const fetchLine = "For a branch or a pull request that isn't here, use `fetch_ref`: ARIA fetches it into this repository for you to read with git.";
   if (!sandboxed) {
     return [
       `- Commands other than tests, builds, lockfile installs, git basics and read-only ones, and anything outside this ${place} or on the network, wait for the user's approval.${pathsNote}`,
       ...(github ? [github] : []),
+      ...(fetchRef ? [`- ${fetchLine}`] : []),
     ].join("\n");
   }
   return [
     `- You work in a sandbox: only this ${place} can be changed, and the shell's network only reaches package registries, so you can't push.${pathsNote}`,
     ...(github ? [github] : []),
-    "- In the shell, `gh` isn't signed in and `git fetch` can't reach GitHub. Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.",
-    `- If you need something you can't reach (a file outside this ${place}, a branch that isn't here, another host), don't ask the user to paste it or make a checkout for you: finish what you can, and say in your summary what you couldn't reach and why it mattered.`,
+    `- In the shell, \`gh\` isn't signed in and \`git fetch\` can't reach GitHub.${fetchRef ? ` ${fetchLine}` : ""} Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.`,
+    requestAccess
+      ? `- If you need something you can't reach (a file outside this ${place}, a branch that isn't here, another host), ask for it with \`request_access\`: ARIA fetches a branch itself, and the user decides on a path or a host. Don't ask the user to paste it or make a checkout for you. If you still can't get it, finish what you can, and say in your summary what you couldn't reach and why it mattered.`
+      : `- If you need something you can't reach (a file outside this ${place}, a branch that isn't here, another host), don't ask the user to paste it or make a checkout for you: finish what you can, and say in your summary what you couldn't reach and why it mattered.`,
     "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
     SANDBOX_FILE_RULE,
   ].join("\n");
@@ -99,17 +107,27 @@ export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {
  * The brief's {{workspace}}: where the task works. A Chats task gets a scratch folder of its own and a folder project
  * its folder; neither is a repository, and a brief that says "a worktree on branch (new)" sends the worker looking for one.
  */
-export function workspaceLine(task: Pick<TaskRecord, "kind" | "branch" | "baseBranch">): string {
+export function workspaceLine(task: Pick<TaskRecord, "kind" | "branch" | "baseBranch" | "startRef">): string {
   if (task.kind === "chat") return "working in a scratch folder of its own: it isn't a git repository, and no repository is checked out here";
   if (task.kind === "folder") return "working directly in the project's folder, which isn't a git repository";
-  return `working in a dedicated worktree on branch ${task.branch ?? "(new)"} (base: ${task.baseBranch ?? "default"})`;
+  // B3: a task can start from what ARIA fetched for it (a fork's upstream branch, a pull request's head).
+  const from = task.startRef ? `; it starts from ${task.startRef}, which ARIA fetched` : "";
+  return `working in a dedicated worktree on branch ${task.branch ?? "(new)"} (base: ${task.baseBranch ?? "default"}${from})`;
 }
 
 /**
  * `memory`: the {{memory}} block of your notes for the task's project (memory/memories.ts), empty without any.
- * `githubTools`: the GitHub read tools the task's session gets (see `EnvironmentFacts`).
+ * `githubTools`: the GitHub read tools the task's session gets (see `EnvironmentFacts`). `ariaTools`: which of ARIA's
+ * own tools it gets (Phase B).
  */
-export function renderBrief(task: TaskRecord, profileInstructions?: string, template: string = DEFAULT_BRIEF_TEMPLATE, memory = "", githubTools?: readonly string[]): string {
+export function renderBrief(
+  task: TaskRecord,
+  profileInstructions?: string,
+  template: string = DEFAULT_BRIEF_TEMPLATE,
+  memory = "",
+  githubTools?: readonly string[],
+  ariaTools: { fetchRef?: boolean; requestAccess?: boolean } = {},
+): string {
   const extraContextText = task.extraContext?.trim() ?? "";
   const filesText = task.files && task.files.length > 0 ? task.files.map((f) => `- ${f}`).join("\n") : "";
   const nonGit = task.kind === "chat" || task.kind === "folder";
@@ -126,7 +144,7 @@ export function renderBrief(task: TaskRecord, profileInstructions?: string, temp
     files: filesText ? `Provided files\n${filesText}` : "",
     memory,
     profileInstructions: profileInstructions?.trim() ?? "",
-    environment: environmentRules(task.sandboxed === true, { allowedPaths: task.allowedPaths, githubTools, nonGit }),
+    environment: environmentRules(task.sandboxed === true, { allowedPaths: task.allowedPaths, githubTools, nonGit, ...ariaTools }),
   });
 
   const additions: string[] = [];

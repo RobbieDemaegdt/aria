@@ -43,6 +43,7 @@ import type {
   UtilitySummaryResult,
   WorkerConfig,
   WorkerHandle,
+  WorkerSandbox,
 } from "./types.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "../util/ignore.ts";
 import { toolBlockTexts } from "../util/mcp-payloads.ts";
@@ -1776,6 +1777,7 @@ export class CopilotRuntime implements AgentRuntime {
       ...(!isCloud && config.workingDirectory ? { workingDirectory: config.workingDirectory } : {}),
       ...(!isCloud ? (config.remote ? { remote: true, remoteSession: "on" as const } : { remoteSession: "off" as const }) : {}),
       infiniteSessions: { enabled: true },
+      ...(!isCloud && config.tools?.length ? { tools: config.tools.map(toSdkTool) } : {}),
       availableTools: config.availableTools,
       disabledMcpServers: config.disabledMcpServers,
       ...(config.mcpServers && Object.keys(config.mcpServers).length
@@ -1912,6 +1914,7 @@ export class CopilotRuntime implements AgentRuntime {
     return {
       sessionId: live.sessionId,
       resumed,
+      ...(!isCloud ? { updateSandbox: (sandbox: WorkerSandbox) => applySandbox(live, sandbox) } : {}),
       send: async (text, options) => {
         if (isCloud && !resumed && !cloudStartReady) {
           await scanExistingEvents();

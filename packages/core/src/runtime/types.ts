@@ -277,6 +277,11 @@ export interface WorkerConfig {
   agentDirectories?: string[];
   disabledSkills?: string[];
   policy: PolicyDecider;
+  /**
+   * ARIA's own tools for the worker (docs/sandbox-access-plan.md, Phase B: `fetch_ref`, `request_access`). They run in
+   * ARIA's process, outside the sandbox; `availableTools` has to name each one (`custom:<name>`). Local tasks only.
+   */
+  tools?: AnyAriaTool[];
   /** Runs the session in the runtime's sandbox (local tasks only); opening fails if that can't be set. */
   sandbox?: WorkerSandbox;
   /** A question from the worker (`ask_user`); resolves when you answer (D17). */
@@ -322,6 +327,8 @@ export interface WorkerHandle {
   setMode?(mode: TaskMode): Promise<void>;
   /** Reads the session's current `plan.md` content when available. */
   readPlan?(): Promise<string | undefined>;
+  /** Puts a new sandbox on the open session: a path or host you allowed through `request_access` (Phase B, B4). */
+  updateSandbox?(sandbox: WorkerSandbox): Promise<void>;
   abort(): Promise<void>;
   /** Everything the session did so far (messages, tool calls with arguments and results, permissions). */
   getTranscript(): Promise<TranscriptEntry[]>;

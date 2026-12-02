@@ -1,7 +1,7 @@
 # Plan: Tasks that can reach what they need
 
-> Status: Phase A built · 2026-12-02, as D87 in [the decisions log](../PLAN.md#03-decisions-log) (see [What was built](#what-was-built)).
-> [Decisions](#decisions) made · 2026-12-02. Phase B is ready to build. Phase C's local connections wait for the spike (C4).
+> Status: Phases A and B built · 2026-12-02, as D87 and D88 in [the decisions log](../PLAN.md#03-decisions-log) (see
+> [What was built](#what-was-built)). [Decisions](#decisions) made · 2026-12-02. Phase C's local connections wait for the spike (C4).
 
 ## Context
 
@@ -221,10 +221,35 @@ Built as planned, with these differences:
   brief, the init script, the links, the refusals and the doctor's check. The scripted runtime has no GitHub server, and no real Copilot
   session ran.
 
-## Until Phase B
+### Phase B
 
-A task still can't fetch a branch itself. For a branch that isn't in the project yet:
+Built as planned, with these differences:
 
-1. Ask ARIA to clone the repository (`clone_repo`), if it isn't a project.
-2. Fetch the branch in a terminal (`git fetch origin <branch>`).
-3. Start the task in that project with the branch name as its base. Once the branch is fetched, ARIA finds it as `origin/<branch>`.
+- **The worker gets tools of ARIA's for the first time.** `WorkerConfig.tools` carries them, and the session's `availableTools` names
+  them (`custom:fetch_ref`, `custom:request_access`). They run in ARIA's process, outside the sandbox. A local task in a git project gets
+  `fetch_ref`, sandboxed or not, and a sandboxed local task (in Chats too) gets `request_access`. Cloud tasks get neither. The brief names
+  only the tools the task has ([brief.ts](../packages/core/src/tasks/brief.ts)).
+- **B2 lives in [refs.ts](../packages/core/src/tasks/refs.ts)** and takes a github.com link (`tree`, `blob`, `commits`, `pull`),
+  `<remote>/<branch>`, a branch name (origin's) or `pr:<n>` / `pr:<remote>/<n>`. A link's repository has to be one of the project's
+  remotes. A remote has to be https or ssh, and the fetch runs with `protocol.file.allow=never`, `protocol.ext.allow=never`, an empty
+  `core.hooksPath` in ARIA's data, fsmonitor and auto-gc off, and no sign-in prompt (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`).
+  A pull request head goes to `refs/aria/pull/<remote>/<n>`, so two remotes' pull requests don't collide. A branch called `HEAD` is
+  refused.
+- **B3 fetches when the task starts, not when a message has a link.** Only a base that isn't here is fetched: a branch name that is local
+  or origin's starts as before, without network. One that isn't is fetched from origin, else from upstream. A task on a pull request
+  has the project's default branch as its base (so its own pull request targets that) and starts from the head. There's no detached
+  start: the task's `aria/` branch starts at the head, which reads the same for a review. New session takes the same forms as
+  `start_task`. A cloud task's base stays a branch name. The A3 refusal for a fork now says `base: "upstream/<branch>"`.
+- **B4 asks ahead, for the task.** `request_access` for a path or a host raises the sandbox's card through the task's policy, marked as
+  asked ahead (`standing`). There's nothing to approve once, so the card offers this task or always. Once you approve, the path goes into
+  the task's `allowedPaths`, or the host into its new `allowedHosts`, and ARIA puts the widened sandbox on the running session
+  (`WorkerHandle.updateSandbox`). Loopback and GitHub's hosts are refused with what to do instead, and so are credential folders, ARIA's
+  data and too-broad paths. A refusal that used to say "allow this path in Customize › Permissions" now says to use `request_access`.
+- **B5 as planned.** A stored host list that is still one of the shipped default lists (with or without GitHub's hosts) follows the
+  defaults. Customize › Permissions shows a note with **Remove them** when a list you changed still has them.
+- **No rollout switch.** Phase D asks for one per phase. Phase B has none yet: turning it off would bring back tasks asking you for
+  checkouts.
+- **Not checked with a real task.** [sandbox-broker.test.ts](../packages/core/test/sandbox-broker.test.ts) fetches from local
+  repositories that stand in for GitHub (a fork with an upstream and a pull request ref), and checks that a repository's hook doesn't
+  run. The scripted runtime plays the tool calls and the cards. No real Copilot session ran. `updateSandbox` calls the runtime's
+  `options.update` mid-turn, the same call that sets the sandbox when a session opens; no spike checked it mid-turn.

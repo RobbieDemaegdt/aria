@@ -584,8 +584,8 @@ describe("prompts (Customize › Prompts)", () => {
         "- You work in a sandbox: only this worktree can be changed, and the shell's network only reaches package registries, so you can't push.",
         // The fake runtime's setup has no GitHub server: the brief says so, rather than nothing about GitHub.
         "- GitHub: this task has no GitHub tools (the user turned them off for tasks, or GitHub's MCP server isn't set up), so you can't read github.com.",
-        "- In the shell, `gh` isn't signed in and `git fetch` can't reach GitHub. Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.",
-        "- If you need something you can't reach (a file outside this worktree, a branch that isn't here, another host), don't ask the user to paste it or make a checkout for you: finish what you can, and say in your summary what you couldn't reach and why it mattered.",
+        "- In the shell, `gh` isn't signed in and `git fetch` can't reach GitHub. For a branch or a pull request that isn't here, use `fetch_ref`: ARIA fetches it into this repository for you to read with git. Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.",
+        "- If you need something you can't reach (a file outside this worktree, a branch that isn't here, another host), ask for it with `request_access`: ARIA fetches a branch itself, and the user decides on a path or a host. Don't ask the user to paste it or make a checkout for you. If you still can't get it, finish what you can, and say in your summary what you couldn't reach and why it mattered.",
         "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
         SANDBOX_FILE_RULE,
       ].join("\n"),

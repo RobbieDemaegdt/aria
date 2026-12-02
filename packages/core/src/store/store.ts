@@ -130,6 +130,13 @@ export interface TaskRecord extends Omit<Task, "slug" | "question" | "permission
   untrustedBrief?: string;
   /** Item 4: the commit a new worktree starts from (a red CI run's), instead of the base branch's tip. */
   startFrom?: string;
+  /**
+   * What ARIA fetched for it to start from, when that isn't its base branch (docs/sandbox-access-plan.md, B3):
+   * `upstream/BDK_Init`, `pull request #318 of upstream`. The brief says so.
+   */
+  startRef?: string;
+  /** Hosts you allowed this task to reach through `request_access` (B4), besides the sandbox's own list. */
+  allowedHosts?: string[];
   /** D46: the existing branch its worktree goes on (it took over another task's). */
   adoptBranch?: string;
   /** "Always allow this" offers worked out when its commands were decided (the last 30; not in `Task` events). */

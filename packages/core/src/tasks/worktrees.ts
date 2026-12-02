@@ -96,7 +96,7 @@ export async function createWorktree(options: {
     throw new Error(
       options.baseCommit !== undefined
         ? `The commit ${options.baseCommit.slice(0, 7)} isn't in ${repoPath}.`
-        : `There's no branch ${base} in ${repoPath}, nor origin/${base}. ARIA doesn't fetch it: if it's on GitHub, fetch it there first (\`git fetch origin ${base}\`, or from the remote that has it), then start the task again.`,
+        : `There's no branch ${base} in ${repoPath}, nor origin/${base}. Start the task again: ARIA fetches a branch that isn't here when a task starts (from origin, else upstream), or give the base as a link to the branch or as <remote>/<branch>.`,
     );
   }
 
@@ -141,7 +141,8 @@ export async function adoptWorktree(options: { repoPath: string; root: string; r
 
 const repoLocks = new Map<string, Promise<unknown>>();
 
-async function oneAtATime<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
+/** Git work on a repository's worktrees and refs, one at a time per repository (two at once would race for names and locks). */
+export async function oneAtATime<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
   const key = pathKey(repoPath);
   const result = (repoLocks.get(key) ?? Promise.resolve()).then(work);
   const settled = result.catch(onlyWaitedFor);

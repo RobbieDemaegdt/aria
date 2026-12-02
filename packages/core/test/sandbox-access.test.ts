@@ -135,7 +135,7 @@ describe("links to a repository's code (A3)", () => {
     );
     expect(chatsRefusal("Summarize https://github.com/acme/rocket", [own], "aria")).toMatch(/isn't one of the user's projects.*Clone it with clone_repo/);
     const fork = { ...own, owner: "me", upstream: "acme/moonrise" };
-    expect(chatsRefusal("Review https://github.com/acme/moonrise/tree/BDK_Init", [fork], "aria")).toMatch(/upstream of the project "Moonrise" \(a fork\).*The branch "BDK_Init" is upstream's/);
+    expect(chatsRefusal("Review https://github.com/acme/moonrise/tree/BDK_Init", [fork], "aria")).toMatch(/upstream of the project "Moonrise" \(a fork\).*with base: "upstream\/BDK_Init" \(ARIA fetches it\)\.$/);
     expect(chatsRefusal("Resolve https://github.com/acme/moonrise/pull/318#issuecomment-7261136950", [own], "aria")).toBeUndefined();
     expect(chatsRefusal("Explain ValueTask vs Task in C#", [own], "you")).toBeUndefined();
   });
@@ -183,12 +183,12 @@ describe("starting in Chats from New session (A3)", () => {
   });
 });
 
-describe("a base branch that isn't fetched (A3)", () => {
-  it("says to fetch it, since ARIA doesn't", async () => {
+describe("a base branch that isn't here (A3, B3)", () => {
+  it("says ARIA fetches it when a task starts, or how to name it", async () => {
     const repo = makeRepo(tempDir(), "Moonrise");
     commitFile(repo, "README.md", "# Moonrise\n", "Initial commit");
     await expect(createWorktree({ repoPath: repo, root: tempDir(), repoName: "Moonrise", slug: "x", base: "BDK_Init" })).rejects.toThrow(
-      /There's no branch BDK_Init in .*, nor origin\/BDK_Init\. ARIA doesn't fetch it: if it's on GitHub, fetch it there first \(`git fetch origin BDK_Init`/,
+      /There's no branch BDK_Init in .*, nor origin\/BDK_Init\. Start the task again: ARIA fetches a branch that isn't here when a task starts/,
     );
   });
 });

@@ -5,7 +5,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -741,6 +741,8 @@ export class AriaEngine {
       policyRules: () => this.policyStore.rules(),
       sandboxFor: (task) => this.sandboxFor(task),
       allowedSandboxPaths: () => this.policyStore.sandbox().allowedPaths,
+      allowedSandboxHosts: () => this.policyStore.sandbox().allowedHosts,
+      refFetch: () => ({ hooksPath: this.noHooksDir(), ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}) }),
       protectedSandboxPaths: () => [this.options.dataDir],
       persistSandboxException: (exception) => this.persistSandboxException(exception),
       briefTemplate: () => this.prompts.active("brief"),
@@ -3573,7 +3575,17 @@ export class AriaEngine {
     return copilotExtensionReadonlyPaths(extra);
   }
 
-  private async sandboxFor(task: { repoPath: string; worktreePath: string; sessionDir?: string; allowedPaths?: string[]; nonGit?: boolean }): Promise<WorkerSandbox | undefined> {
+  /**
+   * An empty folder in ARIA's data for `core.hooksPath` while ARIA fetches for a task (docs/sandbox-access-plan.md, B2):
+   * no hook of the repository's runs. Tasks can't write in ARIA's data (it's never granted).
+   */
+  private noHooksDir(): string {
+    const dir = path.join(this.options.dataDir, "git-no-hooks");
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  private async sandboxFor(task: { repoPath: string; worktreePath: string; sessionDir?: string; allowedPaths?: string[]; allowedHosts?: string[]; nonGit?: boolean }): Promise<WorkerSandbox | undefined> {
     const settings = this.policyStore.sandbox();
     if (!settings.enabled || !this.sandboxSupport.supported) return undefined;
     if (!this.dirs) throw new Error(`ARIA's folder for tasks couldn't be set up${this.dirsError ? ` (${this.dirsError})` : ""}, so the task can't be sandboxed`);
@@ -3583,7 +3595,7 @@ export class AriaEngine {
       repoPath: task.repoPath,
       worktree: task.worktreePath,
       dirs: this.dirs,
-      allowedHosts: settings.allowedHosts,
+      allowedHosts: [...new Set([...settings.allowedHosts, ...(task.allowedHosts ?? [])])],
       allowedPaths: [...settings.allowedPaths, ...(task.allowedPaths ?? [])],
       ...(task.sessionDir ? { sessionDir: task.sessionDir } : {}),
       ...(task.nonGit ? { nonGit: true } : {}),

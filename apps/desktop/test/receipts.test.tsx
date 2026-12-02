@@ -109,6 +109,13 @@ describe("one-line receipts for handled cards (option 1)", () => {
     expect(html).toContain('data-testid="permission-once"');
   });
 
+  it("offers no Approve once for access a task asked for ahead (request_access): it's for the task", () => {
+    useAria.setState({ tasks: [makeTask("t1", "waiting_permission", { permissions: [{ id: "p1", shortId: "P-1", standing: true }] } as Partial<Task>)] });
+    const html = renderToStaticMarkup(<Card card={permission({ kind: "read", what: "C:\\schemas", standing: true })} />);
+    expect(html).not.toContain('data-testid="permission-once"');
+    expect(html).toContain('data-testid="permission-task"');
+  });
+
   it("folds a reviewed plan into its decision and summary", () => {
     useAria.setState({ tasks: [makeTask("t1", "running")] });
     const html = renderToStaticMarkup(<Card card={plan("autopilot")} />);
