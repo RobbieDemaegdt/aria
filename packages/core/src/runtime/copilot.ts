@@ -3,7 +3,7 @@
  * Behavior notes come from the Phase 0 spike (docs/spike-notes.md).
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -248,6 +248,49 @@ function bundledRuntimeIn(nodeModules: string, platform: NodeJS.Platform, arch: 
   const p = platform === "win32" ? path.win32 : path.posix;
   const platArch = `${platform}-${arch}`;
   return p.join(nodeModules, `@github/copilot-sdk-${platArch}`, "prebuilds", platArch, platform === "win32" ? "copilot-runtime.exe" : "copilot-runtime");
+}
+
+/**
+ * The folders of the search program (ripgrep) that the runtime's `grep` and `glob` run inside a task's sandbox, for the
+ * sandbox to grant read-only. Without that grant both tools find nothing in the worktree and report it as an empty
+ * result (docs/spike-notes.md, "Sandbox access (17)"). `program` is the runtime ARIA runs:
+ * - the bundled one, `<package>/prebuilds/<platform>/copilot-runtime`, keeps it in `<package>/ripgrep` (packaged ARIA,
+ *   a checkout, and the SDK's own default, which runs the same package);
+ * - a Copilot CLI install unpacks itself, ripgrep too, into a folder per version under
+ *   `%LOCALAPPDATA%\copilot\pkg\<platform>` (seen on disk; ARIA's SDK can't run one yet, see the spike notes).
+ * Only folders that are there; empty when none is.
+ */
+export function runtimeSearchDirs(
+  program: string | undefined,
+  options: {
+    exists?: (p: string) => boolean;
+    versions?: (dir: string) => string[];
+    localAppData?: string | undefined;
+    platform?: NodeJS.Platform;
+    arch?: string;
+  } = {},
+): string[] {
+  if (!program) return [];
+  const exists = options.exists ?? existsSync;
+  const platform = options.platform ?? process.platform;
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const platArch = `${platform}-${options.arch ?? process.arch}`;
+  const folder = p.dirname(p.resolve(program));
+  if (/^copilot-runtime(\.exe)?$/i.test(p.basename(program)) && p.basename(folder).toLowerCase() === platArch && p.basename(p.dirname(folder)).toLowerCase() === "prebuilds") {
+    const ripgrep = p.join(folder, "..", "..", "ripgrep");
+    return exists(ripgrep) ? [ripgrep] : [];
+  }
+  const localAppData = "localAppData" in options ? options.localAppData : process.env.LOCALAPPDATA;
+  if (platform !== "win32" || !localAppData) return [];
+  const unpacked = p.join(localAppData, "copilot", "pkg", platArch);
+  const versions = options.versions ?? ((dir: string) => readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name));
+  let found: string[];
+  try {
+    found = versions(unpacked);
+  } catch {
+    return [];
+  }
+  return found.map((version) => p.join(unpacked, version, "ripgrep")).filter((dir) => exists(dir));
 }
 
 /** The folders Node looks in for packages from here (inside a packaged app, those are in app.asar). */
@@ -919,6 +962,11 @@ export class CopilotRuntime implements AgentRuntime {
 
   async sessionExists(sessionId: string): Promise<boolean> {
     return (await this.c.getSessionMetadata(sessionId)) !== undefined;
+  }
+
+  sandboxToolPaths(): string[] {
+    // No program of ARIA's: the SDK runs its own, the package findBundled finds.
+    return runtimeSearchDirs(this.cliPath ?? this.findBundled());
   }
 
   async sandboxSupport(): Promise<{ supported: boolean; reason?: string }> {

@@ -72,6 +72,7 @@ import type {
 import type { AttentionEvent, WaitingItem } from "../attention/attention.ts";
 import type { RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { McpRule } from "../integrations/rules.ts";
+import { withoutSandboxSearch } from "../integrations/scope.ts";
 import { isPrunedStep, type Store, type TaskRecord } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
 import { renderBrief, titleFrom } from "./brief.ts";
@@ -228,6 +229,11 @@ export interface TaskManagerDeps {
   policyRules: () => readonly PolicyRule[];
   /** The sandbox for a task's session (D20), or undefined when it runs without one; throws when it should and can't. */
   sandboxFor: (task: { repoPath: string; worktreePath: string; sessionDir?: string; allowedPaths?: string[]; allowedHosts?: string[]; nonGit?: boolean }) => Promise<WorkerSandbox | undefined>;
+  /**
+   * Whether `glob` and `grep` work in a task's sandbox: ARIA found the runtime's search program to grant. Without it a
+   * sandboxed task doesn't get them, and its brief names the shell's search commands (C3). Unset: they do.
+   */
+  sandboxSearchTools?: () => boolean;
   /** Global allowed paths configured in sandbox settings. */
   allowedSandboxPaths?: () => readonly string[];
   /** Global allowed hosts configured in sandbox settings. */
@@ -972,7 +978,7 @@ export class TaskManager {
       // The brief once ever; again only when the session it went to is gone (deleted, or lost by the runtime), since
       // a fresh session knows nothing of the task.
       if (!before.briefSent || !live.history) {
-        const rendered = renderBrief(record, this.deps.profileInstructions(record.profileId), this.deps.briefTemplate(), this.deps.memoryFor?.(record.repoId) ?? "", this.deps.workerScope().githubTools, this.ariaToolsOf(record));
+        const rendered = this.briefFor(record);
         // Someone else's text (item 4) comes after everything of yours and ARIA's, between its markers.
         const brief = record.untrustedBrief ? `${rendered}\n\n${record.untrustedBrief}` : rendered;
         await send(before.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief);
@@ -1240,7 +1246,8 @@ export class TaskManager {
       ...(record.remote ? { remote: true } : {}),
       ...(record.budgetCredits !== undefined ? { budgetCredits: record.budgetCredits } : {}),
       getBudgetCredits: () => this.deps.db().getTask(id)?.budgetCredits,
-      availableTools: [...scope.availableTools, ...tools.map((t) => `custom:${t.name}`)],
+      // glob and grep find nothing in a sandbox that can't run the runtime's search program: not offered there (C3).
+      availableTools: [...(sandbox && !this.searchToolsInSandbox() ? withoutSandboxSearch(scope.availableTools) : scope.availableTools), ...tools.map((t) => `custom:${t.name}`)],
       ...(tools.length ? { tools } : {}),
       disabledMcpServers: scope.disabledMcpServers,
       ...(scope.mcpServers && Object.keys(scope.mcpServers).length ? { mcpServers: scope.mcpServers } : {}),
@@ -1255,6 +1262,23 @@ export class TaskManager {
       onEvent: (event) => this.onWorkerEvent(id, event),
     });
     return this.opened(id, handle, record);
+  }
+
+  /** Whether `glob` and `grep` work in a task's sandbox (`TaskManagerDeps.sandboxSearchTools`). */
+  private searchToolsInSandbox(): boolean {
+    return this.deps.sandboxSearchTools?.() ?? true;
+  }
+
+  /** The task's brief, as its session gets it the first time (or again after the session was lost). */
+  private briefFor(record: TaskRecord): string {
+    return renderBrief(
+      record,
+      this.deps.profileInstructions(record.profileId),
+      this.deps.briefTemplate(),
+      this.deps.memoryFor?.(record.repoId) ?? "",
+      this.deps.workerScope().githubTools,
+      { ...this.ariaToolsOf(record), searchTools: this.searchToolsInSandbox() },
+    );
   }
 
   /**
@@ -2649,7 +2673,7 @@ export class TaskManager {
         }
         await this.settle(id, false);
       } else if (!handle.resumed || !current.briefSent) {
-        const rendered = renderBrief(current, this.deps.profileInstructions(current.profileId), this.deps.briefTemplate(), this.deps.memoryFor?.(current.repoId) ?? "", this.deps.workerScope().githubTools, this.ariaToolsOf(current));
+        const rendered = this.briefFor(current);
         const brief = current.untrustedBrief ? `${rendered}\n\n${current.untrustedBrief}` : rendered;
         await handle.send(current.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief);
         live.history = true;

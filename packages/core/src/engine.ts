@@ -740,6 +740,7 @@ export class AriaEngine {
       },
       policyRules: () => this.policyStore.rules(),
       sandboxFor: (task) => this.sandboxFor(task),
+      sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
       allowedSandboxPaths: () => this.policyStore.sandbox().allowedPaths,
       allowedSandboxHosts: () => this.policyStore.sandbox().allowedHosts,
       refFetch: () => ({ hooksPath: this.noHooksDir(), ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}) }),
@@ -3600,6 +3601,7 @@ export class AriaEngine {
       ...(task.sessionDir ? { sessionDir: task.sessionDir } : {}),
       ...(task.nonGit ? { nonGit: true } : {}),
       extraReadonly: this.extensionReadableRoots(),
+      runtimeTools: this.options.runtime.sandboxToolPaths(),
     });
   }
 

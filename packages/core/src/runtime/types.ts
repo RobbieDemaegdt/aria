@@ -438,6 +438,12 @@ export interface AgentRuntime {
   ): Promise<DirectMcpTestResult | undefined>;
   /** Whether this PC can run the runtime's sandbox (D20). */
   sandboxSupport(): Promise<{ supported: boolean; reason?: string }>;
+  /**
+   * The runtime's own programs that its built-in tools run inside a task's sandbox (`grep` and `glob` run its
+   * ripgrep), for the sandbox to grant read-only. Known once it has started; empty when they aren't found, and then
+   * those tools find nothing in a sandbox.
+   */
+  sandboxToolPaths(): string[];
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;

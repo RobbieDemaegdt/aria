@@ -7,6 +7,8 @@ import type {
   MarketplaceCatalogPlugin,
   TranscriptEntry,
 } from "@aria/protocol";
+import os from "node:os";
+import path from "node:path";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
@@ -71,6 +73,11 @@ export class FakeRuntime implements AgentRuntime {
   startOptions: { tempDir?: string } | undefined;
   /** Whether the fake PC can run the sandbox (D20); like this PC, it can unless a test says otherwise. */
   sandboxSupported = true;
+  /**
+   * The runtime's search program folders (`sandboxToolPaths`): like a real one, it has them unless a test says
+   * otherwise. This one isn't on disk, so the sandbox leaves it out; a test that wants it granted names a real folder.
+   */
+  sandboxToolDirs: string[] = [path.join(os.tmpdir(), "aria-fake-runtime", "ripgrep")];
   readonly sessions = new Map<string, FakeSession>();
   models: RuntimeModel[] = [
     { id: "fake-light", name: "Fake Light", category: "lightweight", priceCategory: "low", inputPrice: 10, outputPrice: 50, efforts: ["low", "medium", "high"], enabled: true },
@@ -382,6 +389,10 @@ export class FakeRuntime implements AgentRuntime {
 
   async sandboxSupport(): Promise<{ supported: boolean; reason?: string }> {
     return this.sandboxSupported ? { supported: true } : { supported: false, reason: "fake: this PC has no sandbox" };
+  }
+
+  sandboxToolPaths(): string[] {
+    return [...this.sandboxToolDirs];
   }
 
   async listModels(): Promise<RuntimeModel[]> {

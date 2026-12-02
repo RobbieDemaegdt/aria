@@ -1,17 +1,19 @@
 /**
  * Phase A of docs/sandbox-access-plan.md: a task is told the truth about what it can reach, gh in the sandbox says it
  * isn't signed in rather than "Access is denied", and a task about a repository's code doesn't start in Chats' empty folder.
+ * C3: the runtime's `glob` and `grep` work in the sandbox, or a sandboxed task doesn't get them.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Project } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { AriaEngine } from "../src/engine.ts";
-import { ariaDirs, prepareAriaDirs } from "../src/policy/sandbox.ts";
+import { ariaDirs, prepareAriaDirs, sandboxSpec } from "../src/policy/sandbox.ts";
+import { runtimeSearchDirs } from "../src/runtime/copilot.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import type { TaskRecord } from "../src/store/store.ts";
-import { environmentRules, renderBrief, workspaceLine } from "../src/tasks/brief.ts";
+import { environmentRules, renderBrief, SHELL_SEARCH_RULE, workspaceLine } from "../src/tasks/brief.ts";
 import { chatsRefusal, codeLinks, projectForLink } from "../src/tasks/repo-links.ts";
 import { createWorktree } from "../src/tasks/worktrees.ts";
 import { commitFile, git, makeRepo, waitMs } from "./helpers.ts";
@@ -190,5 +192,127 @@ describe("a base branch that isn't here (A3, B3)", () => {
     await expect(createWorktree({ repoPath: repo, root: tempDir(), repoName: "Moonrise", slug: "x", base: "BDK_Init" })).rejects.toThrow(
       /There's no branch BDK_Init in .*, nor origin\/BDK_Init\. Start the task again: ARIA fetches a branch that isn't here when a task starts/,
     );
+  });
+});
+
+describe("the runtime's glob and grep in the sandbox (C3)", () => {
+  const platArch = `${process.platform}-${process.arch}`;
+
+  /** A runtime package as the SDK ships it: its program in prebuilds/<platform>, ripgrep beside prebuilds. */
+  function runtimePackage(withRipgrep = true): { program: string; ripgrep: string } {
+    const root = path.join(tempDir(), "node_modules", "@github", `copilot-sdk-${platArch}`);
+    const program = path.join(root, "prebuilds", platArch, process.platform === "win32" ? "copilot-runtime.exe" : "copilot-runtime");
+    const ripgrep = path.join(root, "ripgrep");
+    mkdirSync(path.dirname(program), { recursive: true });
+    writeFileSync(program, "");
+    if (withRipgrep) {
+      mkdirSync(path.join(ripgrep, "bin", platArch), { recursive: true });
+      writeFileSync(path.join(ripgrep, "bin", platArch, "rg.exe"), "");
+    }
+    return { program, ripgrep };
+  }
+
+  it("finds the bundled runtime's ripgrep two folders above its program, and nothing when it isn't there", () => {
+    const { program, ripgrep } = runtimePackage();
+    expect(runtimeSearchDirs(program, { localAppData: undefined })).toEqual([ripgrep]);
+    expect(runtimeSearchDirs(runtimePackage(false).program, { localAppData: undefined })).toEqual([]);
+    expect(runtimeSearchDirs(undefined)).toEqual([]);
+  });
+
+  it("finds a Copilot CLI install's ripgrep in each version it unpacked, on Windows only", () => {
+    const local = String.raw`C:\Users\me\AppData\Local`;
+    const unpacked = String.raw`C:\Users\me\AppData\Local\copilot\pkg\win32-x64`;
+    const there = [String.raw`${unpacked}\1.0.115\ripgrep`, String.raw`${unpacked}\1.0.116\ripgrep`];
+    const options = {
+      platform: "win32" as const,
+      arch: "x64",
+      localAppData: local,
+      exists: (p: string) => there.includes(p),
+      versions: (dir: string) => (dir === unpacked ? ["1.0.115", "1.0.116", "tmp"] : []),
+    };
+    expect(runtimeSearchDirs(String.raw`C:\Users\me\AppData\Local\GitHubCopilotCLI\copilot.exe`, options)).toEqual(there);
+    expect(runtimeSearchDirs("/usr/local/bin/copilot", { ...options, platform: "linux" })).toEqual([]);
+    const unreadable = () => {
+      throw new Error("no such folder");
+    };
+    expect(runtimeSearchDirs(String.raw`C:\tools\copilot.exe`, { ...options, versions: unreadable })).toEqual([]);
+  });
+
+  it("grants the runtime's search program read-only, never writable, and drops one that isn't there", async () => {
+    const { ripgrep } = runtimePackage();
+    const missing = path.join(tempDir(), "missing");
+    const dirs = ariaDirs(tempDir());
+    prepareAriaDirs(dirs);
+    const folder = path.join(tempDir(), "Notes");
+    mkdirSync(folder);
+    const spec = await sandboxSpec({ repoPath: folder, worktree: folder, dirs, allowedHosts: ["registry.npmjs.org"], nonGit: true, runtimeTools: [ripgrep, missing] });
+    expect(spec.readonly).toContain(ripgrep);
+    expect(spec.readonly).not.toContain(missing);
+    expect(spec.readwrite).not.toContain(ripgrep);
+
+    const repo = makeRepo(tempDir(), "Moonrise");
+    commitFile(repo, "README.md", "# Moonrise\n", "Initial commit");
+    const worktree = await createWorktree({ repoPath: repo, root: tempDir(), repoName: "Moonrise", slug: "search", base: git(repo, "rev-parse", "--abbrev-ref", "HEAD") });
+    const gitSpec = await sandboxSpec({ repoPath: repo, worktree: worktree.path, dirs, allowedHosts: ["registry.npmjs.org"], runtimeTools: [ripgrep] });
+    expect(gitSpec.readonly).toContain(ripgrep);
+    expect(gitSpec.readwrite).not.toContain(ripgrep);
+  });
+
+  function setup() {
+    const base = tempDir();
+    const projects = path.join(base, "GitHub");
+    const repo = makeRepo(projects, "Moonrise");
+    commitFile(repo, "README.md", "# Moonrise\n", "Initial commit");
+    const runtime = new FakeRuntime();
+    const engine = new AriaEngine({ dataDir: path.join(base, "data"), runtime, projectRoots: [projects], worktreeRoot: path.join(base, "wt"), resumeSettleMs: 10, taskSettleMs: 20 });
+    engines.push(engine);
+    return { engine, runtime };
+  }
+
+  const projectId = (engine: AriaEngine) => engine.getState().projects.find((p) => p.name === "Moonrise")!.id;
+  const briefOf = (runtime: FakeRuntime, id: string) => runtime.workers.get(`aria-task-${id}`)?.prompts[0];
+
+  it("gives a sandboxed task the runtime's ripgrep to read, and glob and grep with it", async () => {
+    const { engine, runtime } = setup();
+    const { ripgrep } = runtimePackage();
+    runtime.sandboxToolDirs = [ripgrep];
+    runtime.workerScripts.push({ steps: [{ complete: "ok" }] });
+    await engine.start();
+    const started = await engine.startTask({ repoId: projectId(engine), brief: "Find the login page." });
+    await until(() => briefOf(runtime, started.id) !== undefined);
+    const config = runtime.lastWorkerConfig!;
+    expect(config.sandbox!.readonly).toContain(ripgrep);
+    expect(config.sandbox!.readwrite).not.toContain(ripgrep);
+    expect(config.availableTools).toEqual(expect.arrayContaining(["builtin:glob", "builtin:grep"]));
+    expect(briefOf(runtime, started.id)).not.toContain(SHELL_SEARCH_RULE);
+  });
+
+  it("without the runtime's ripgrep, a sandboxed task gets neither glob nor grep, and its brief names the shell's search", async () => {
+    const { engine, runtime } = setup();
+    runtime.sandboxToolDirs = [];
+    runtime.workerScripts.push({ steps: [{ complete: "ok" }] }, { steps: [{ complete: "ok" }] });
+    await engine.start();
+    const boxed = await engine.startTask({ repoId: projectId(engine), brief: "Find the login page." });
+    await until(() => briefOf(runtime, boxed.id) !== undefined);
+    expect(runtime.lastWorkerConfig!.sandbox).toBeDefined();
+    expect(runtime.lastWorkerConfig!.availableTools).not.toContain("builtin:glob");
+    expect(runtime.lastWorkerConfig!.availableTools).not.toContain("builtin:grep");
+    expect(runtime.lastWorkerConfig!.availableTools).toContain("builtin:view");
+    expect(briefOf(runtime, boxed.id)).toContain(SHELL_SEARCH_RULE);
+
+    // Without the sandbox they run outside it, where they work.
+    engine.setSandbox({ enabled: false });
+    const free = await engine.startTask({ repoId: projectId(engine), brief: "Find the sign-up page." });
+    await until(() => briefOf(runtime, free.id) !== undefined);
+    expect(runtime.lastWorkerConfig!.sandbox).toBeUndefined();
+    expect(runtime.lastWorkerConfig!.availableTools).toEqual(expect.arrayContaining(["builtin:glob", "builtin:grep"]));
+    expect(briefOf(runtime, free.id)).not.toContain(SHELL_SEARCH_RULE);
+  });
+
+  it("the brief names the shell's search only for a sandboxed task without glob and grep", () => {
+    expect(environmentRules(true, { searchTools: false })).toContain(SHELL_SEARCH_RULE);
+    expect(environmentRules(true, { searchTools: true })).not.toContain(SHELL_SEARCH_RULE);
+    expect(environmentRules(true)).not.toContain(SHELL_SEARCH_RULE);
+    expect(environmentRules(false, { searchTools: false })).not.toContain(SHELL_SEARCH_RULE);
   });
 });
