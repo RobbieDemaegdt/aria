@@ -74,22 +74,33 @@ directly. It moves one kind of session at a time, and some things stay on Copilo
 
 **Recommended: D.** If the only goal is to pay a provider directly, A does that for a fraction of the work.
 
-## Phase 0: Decisions and the routing runtime (S)
+## Phase 0: Decisions and the routing runtime (S) — built
 
 - ~~Settle the [open decisions](#open-decisions), at least the provider and the cost unit.~~ Done in D92, except plugin
   marketplaces.
-- **`RoutingRuntime`** (`packages/core/src/runtime/routing.ts`) implements `AgentRuntime`. It holds a `CopilotRuntime` and a
-  `NativeRuntime` and sends each method to the runtime set for that kind of session. `start`, `stop` and `isAlive` go to both, and
-  `listModels` merges both lists. It's built where `new CopilotRuntime()` is today.
-- **A session stays where it started.** A resumed session must open on the runtime that created it, so ARIA records the runtime
-  with every session id it stores: the Conductor's, each task's and the helpers'.
-- **Model ids say their runtime.** Native models get a prefix (`<provider>/<model>`: `anthropic/…`, `openai/…`, `ollama/…`), so
-  a profile can't send a Copilot model to the native runtime, or the other way round. Copilot's models keep their bare ids while
-  they run on Copilot's runtime.
-- **A switch per kind of session.** At first a development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`), later a choice in
-  Customize › Models & budget.
-- **A contract suite.** One set of tests that `FakeRuntime`, `NativeRuntime` (with a scripted model) and `CopilotRuntime` (with the
-  stand-in SDK client from [runtime.test.ts](../packages/core/test/runtime.test.ts)) all pass.
+- **`RoutingRuntime`** ([routing.ts](../packages/core/src/runtime/routing.ts)) implements `AgentRuntime`. It holds Copilot's
+  runtime and, once there is one, the native runtime, and sends each method to the runtime set for its kind of session
+  (`SESSION_KINDS`: utility, drafter, timekeeper, helper, action, conductor, worker). `start`, `stop` and `isAlive` go to both,
+  and `listModels` merges both lists. Sandbox checks, plugins, marketplaces and the CLI's fallback stay Copilot's. An optional
+  method is only there when the runtime behind it has it, because callers check for them. The desktop app builds it where
+  `new CopilotRuntime()` was, around the scripted runtime too, so the UI tests run through it.
+- **A session stays where it started.** Each runtime answers for its own sessions (`sessionExists`), so the routing asks the
+  native runtime first and then Copilot's. A stored id resumes where it was created, whatever the switch says now, and only a
+  new session goes where the switch sends its kind. This replaces recording the runtime next to every stored id: nothing in
+  ARIA's store changes, and every existing id stays on Copilot. A worker in the sandbox, in the cloud or shared to GitHub always
+  starts on Copilot's (D92). Phase 3 uses `nameFor("conductor")` and `sessionRuntime(id)` to start a fresh native Conductor
+  when the stored one is Copilot's.
+- **Model ids say their runtime** (`modelRuntime`). Native models get a prefix (`<provider>/<model>`: `anthropic/…`,
+  `openai/…`, `ollama/…`, `copilot/…`), and Copilot's keep their bare ids. Opening a session, a one-shot session and a handle's
+  `setModel` all refuse a model of the other runtime, with a message that says so.
+- **A switch per kind of session.** At first a development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`; dropped in a
+  packaged build like every `ARIA_` switch), later a choice in Customize › Models & budget. Until Phase 1 there is no native
+  runtime, so it only warns.
+- **A contract suite** ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)): start and stop, the model
+  list, creating and resuming a session, a message and its history, ARIA's own tools and the policy, deleting a session, and the
+  Utility summary. It runs on `FakeRuntime`, `CopilotRuntime` on a stand-in SDK client that plays a scripted model, and
+  `RoutingRuntime` with every session on Copilot's or every one on a native runtime. `NativeRuntime` joins it in Phase 1, and
+  workers join it with Phase 4. [routing.test.ts](../packages/core/test/routing.test.ts) covers the routing itself.
 
 Done when ARIA runs exactly as today through `RoutingRuntime`, with every kind of session set to Copilot.
 
@@ -102,6 +113,10 @@ In `packages/core/src/runtime/native/`:
   cover it; check tool calls on the local models before relying on that.
 - **Cost**: tokens × the model's prices (a price table of ARIA's own), converted to AI credits at the rate set in Customize ›
   Models & budget. A local model costs nothing.
+- **Model picks by runtime.** Once the native runtime lists models, `listModels` mixes both runtimes' models. ARIA's own picks
+  ([models.ts](../packages/core/src/runtime/models.ts): seeded profiles, the Conductor, the Timekeeper, the Utility model) and
+  the pickers in Customize › Models must offer each kind only its runtime's models (`modelRuntime`). The routing refuses the
+  others, but a pick shouldn't land on one.
 - **`loop.ts`**: a turn calls the model, runs each tool call through the policy and then the tool, sends the results back, and
   repeats until the model stops, a turn limit or the timeout is reached, or the turn is aborted. It emits `RuntimeEvent`s and
   `TranscriptEntry`s, so the window and the inspector don't change.
