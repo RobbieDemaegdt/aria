@@ -114,9 +114,12 @@ under Task tracker, then use **Use as task tracker** on the server's card. The c
 ## Safety in one paragraph
 
 ARIA asks before it writes anywhere that matters. Every task runs in its own worktree and, where the PC can run it, in a sandbox
-that confines the commands to that worktree and its network to package registries. When the sandbox is the only blocker,
-ARIA offers a card to allow that exact resource once, for the task, or (after confirmation) as a narrow persistent read-path
-or host exception. These choices do not disable the sandbox or override a fixed refusal. A few rules hold whatever you approve or
+that confines the commands to that worktree and its network to package registries. A task reads GitHub with GitHub's read
+tools, and ARIA fetches a branch or a pull request for it, so no sign-in enters the sandbox. When the sandbox is the only
+blocker, ARIA offers a card to allow that exact resource once, for the task, or (after confirmation) as a narrow persistent
+read-path or host exception, for one project or all. These choices do not disable the sandbox or override a fixed refusal. You
+can turn the sandbox off for a project you trust, after a confirmation that says what that opens; ARIA's rules still decide
+each command there. A few rules hold whatever you approve or
 set: no push to a default branch, no merging a pull request, no deleting, mirroring or pruning remote branches, and a sandboxed
 task doesn't push at all. Destructive commands (a recursive delete, `git reset --hard`, a force push and the like) ask every
 time. Secrets live in the operating system's keychain, never in a plain-text config. The rules are written in
@@ -131,7 +134,8 @@ npm run e2e                           # the scripted UI specs (ui-*): they start
 ```
 
 `npm run e2e:real` runs the specs that use the real Copilot runtime (`phase1`, `phase2` and `perf-*`). **They spend your AI
-credits**, so run them on purpose, not by habit.
+credits**, so run them on purpose, not by habit. The sandbox access probe (`probe-sandbox-access`) also uses the real runtime and
+reads GitHub, so not even `e2e:real` runs it: run it by name, as below, and see its first lines for what it needs.
 
 To run one scripted spec, run Playwright from the desktop app's folder:
 

@@ -4,7 +4,7 @@
  * question, report usage, finish or fail. No Copilot runtime, no model calls.
  */
 import type { TaskMode, TranscriptEntry } from "@aria/protocol";
-import type { PermissionAsk, WorkerConfig, WorkerEvent, WorkerHandle, WorkerPlanDecision } from "./types.ts";
+import type { PermissionAsk, WorkerConfig, WorkerEvent, WorkerHandle, WorkerPlanDecision, WorkerSandbox } from "./types.ts";
 
 export type FakeWorkerToolStep = { tool: string; args?: Record<string, unknown>; ask?: PermissionAsk | ((cwd: string) => PermissionAsk); run?: (cwd: string) => unknown | Promise<unknown> };
 
@@ -14,6 +14,11 @@ export type FakeWorkerStep =
   | FakeWorkerToolStep
   /** Tool calls the model makes at once: their permission requests are open at the same time. */
   | { parallel: FakeWorkerToolStep[] }
+  /**
+   * A call of one of ARIA's own tools for the worker (`WorkerConfig.tools`), as the runtime makes it: a tool that isn't
+   * read-only asks the policy first. The result (or the error) goes in the transcript and in `customResults`.
+   */
+  | { custom: string; args?: Record<string, unknown> }
   | { question: string; choices?: string[]; allowFreeform?: boolean }
   /** exit_plan_mode: waits for your decision; approving with a mode switches the session to it (as the runtime does). */
   | { plan: string; summary: string }
@@ -48,6 +53,10 @@ export interface FakeWorkerSession {
   transcript: Map<string, TranscriptEntry>;
   /** What the policy decided, in order (for tests). */
   decisions: Array<{ ask: PermissionAsk; approved: boolean; reason?: string; unavailable?: boolean }>;
+  /** What each `custom` step's tool returned (or threw), in order. */
+  customResults: Array<{ tool: string; result?: string; error?: string }>;
+  /** Each sandbox the session was given after it opened (`updateSandbox`), in order. */
+  sandboxUpdates: WorkerSandbox[];
   /** Your decisions on its plans, in order. */
   planDecisions: WorkerPlanDecision[];
   /** The session's mode now (a plan approval switches it). */
@@ -102,6 +111,8 @@ export function openFakeWorker(options: {
     aborted: false,
     transcript: existing?.transcript ?? new Map(),
     decisions: existing?.decisions ?? [],
+    customResults: existing?.customResults ?? [],
+    sandboxUpdates: existing?.sandboxUpdates ?? [],
     planDecisions: existing?.planDecisions ?? [],
     mode: config.mode,
     inject: (event) => emit(event),
@@ -144,6 +155,35 @@ export function openFakeWorker(options: {
     entry({ kind: "tool", id, at, name: step.tool, ...(step.args ? { args: JSON.stringify(step.args) } : {}), success: !error, ms: Date.now() - at, ...(error ? { error } : { result: result ?? "ok" }) });
   };
 
+  const runCustom = async (step: { custom: string; args?: Record<string, unknown> }) => {
+    emit({ type: "activity" });
+    const id = nextId("tool");
+    const at = Date.now();
+    const args = step.args ?? {};
+    entry({ kind: "tool", id, at, name: step.custom, args: JSON.stringify(args) });
+    const tool = config.tools?.find((t) => t.name === step.custom);
+    let error: string | undefined;
+    let result: string | undefined;
+    if (!tool) error = `no such tool: ${step.custom}`;
+    else if (!tool.readOnly) {
+      const ask: PermissionAsk = { kind: "custom-tool", tool: tool.name };
+      const verdict = await config.policy.decide(ask);
+      session.decisions.push({ ask, approved: verdict.approve, ...(verdict.approve ? {} : { reason: verdict.reason }) });
+      if (!verdict.approve) error = verdict.reason;
+    }
+    if (tool && !error) {
+      try {
+        const parsed = tool.parameters.parse(args);
+        const value = await tool.handler(parsed);
+        result = typeof value === "string" ? value : JSON.stringify(value);
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause);
+      }
+    }
+    session.customResults.push({ tool: step.custom, ...(error !== undefined ? { error } : { result: result ?? "" }) });
+    entry({ kind: "tool", id, at, name: step.custom, args: JSON.stringify(args), success: !error, ms: Date.now() - at, ...(error ? { error } : { result: result ?? "" }) });
+  };
+
   const play = async (prompt: string) => {
     session.aborted = false;
     entry({ kind: "user", id: nextId("user"), at: Date.now(), text: prompt });
@@ -159,6 +199,8 @@ export function openFakeWorker(options: {
         await runTool(step);
       } else if ("parallel" in step) {
         await Promise.all(step.parallel.map(runTool));
+      } else if ("custom" in step) {
+        await runCustom(step);
       } else if ("question" in step) {
         emit({ type: "activity" });
         const id = nextId("question");
@@ -271,6 +313,13 @@ export function openFakeWorker(options: {
       session.mode = mode;
     },
     readPlan: async () => session.planFile,
+    ...(isCloud
+      ? {}
+      : {
+          updateSandbox: async (sandbox: WorkerSandbox) => {
+            session.sandboxUpdates.push(sandbox);
+          },
+        }),
     abort: async () => {
       await options.beforeAbort?.();
       session.aborted = true;

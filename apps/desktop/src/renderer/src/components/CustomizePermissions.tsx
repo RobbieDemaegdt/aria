@@ -3,6 +3,8 @@ import { Folder, FolderPlus, Plus, RefreshCw, ShieldCheck, ShieldOff, Trash } fr
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { RuleCheckLines, useRuleChecks } from "./Flow";
+import { ProjectSandboxSettings } from "./ProjectSandboxSettings";
+import { SandboxRolloutSettings } from "./SandboxRolloutSettings";
 import { SettingsSection, SettingsStatus } from "./Settings";
 
 type DraftRule = Omit<PolicyRule, "exact" | "scope"> & { exact?: boolean | undefined; scope?: RuleScope | undefined; fresh?: boolean };
@@ -12,6 +14,9 @@ const EFFECTS: Array<{ value: RuleEffect; label: string }> = [
   { value: "ask", label: "Asks you" },
   { value: "never", label: "Never" },
 ];
+
+/** GitHub's hosts: defaults until tasks stopped needing them (docs/sandbox-access-plan.md, B5). */
+const GITHUB_HOSTS = ["api.github.com", "github.com"];
 
 /** Customize › Permissions (PLAN.md §4.8, D20): the sandbox for tasks, and rules for the commands they run. */
 export function CustomizePermissions() {
@@ -56,6 +61,8 @@ export function CustomizePermissions() {
     .map((p) => p.trim())
     .filter(Boolean);
   const hostsChanged = hostList.join("\n") !== sandbox.allowedHosts.join("\n");
+  // Saved hosts that were defaults until tasks stopped needing them (docs/sandbox-access-plan.md, B5).
+  const savedGithub = sandbox.allowedHosts.filter((h) => GITHUB_HOSTS.includes(h));
   const pathsChanged = pathList.join("\n") !== (sandbox.allowedPaths ?? []).join("\n");
   const rulesChanged = JSON.stringify(rules.map(({ fresh: _f, ...r }) => r)) !== JSON.stringify(policy.rules);
   const blank = rules.some((r) => !r.match.trim());
@@ -206,6 +213,26 @@ export function CustomizePermissions() {
                   commands they can read; without GitHub here, the sandbox stops every push.
                 </span>
               )}
+              {savedGithub.length > 0 && (
+                <span className="block text-xs text-muted" data-testid="sandbox-hosts-github-unneeded">
+                  Tasks don't need {savedGithub.join(" or ")} here any more: they read GitHub with the GitHub tools
+                  {sandbox.rollout?.fetchForTasks === false ? ", and nothing in the sandbox can sign in to GitHub" : ", and ARIA fetches branches and pull requests for them"}. These were
+                  defaults before, so your changed list kept them.{" "}
+                  <button
+                    data-testid="sandbox-hosts-github-remove"
+                    disabled={busy}
+                    className="text-accent underline disabled:opacity-40"
+                    onClick={() =>
+                      void run(
+                        () => setSandbox({ allowedHosts: sandbox.allowedHosts.filter((h) => !GITHUB_HOSTS.includes(h)) }),
+                        "Removed GitHub's hosts. Applies to tasks that start or continue from now on.",
+                      )
+                    }
+                  >
+                    Remove them
+                  </button>
+                </span>
+              )}
             </label>
             <label className="block space-y-1">
               <span className="text-xs text-muted">Local folders or files sandboxed tasks may read (one per line, e.g. C:\Users\sam\Downloads)</span>
@@ -240,6 +267,8 @@ export function CustomizePermissions() {
               </button>
             </div>
           </SettingsSection>
+
+          <ProjectSandboxSettings busy={busy} run={run} />
 
           <SettingsSection id="commands" testId="policy-rules" className="space-y-3">
             <div>
@@ -376,6 +405,8 @@ export function CustomizePermissions() {
               )}
             </div>
           </SettingsSection>
+
+          <SandboxRolloutSettings busy={busy} run={run} />
         </SettingsStatus>
       </div>
     </div>

@@ -9,8 +9,9 @@ part of the app and not a workspace: this folder has its own `package.json` and 
   who is signed in to the Copilot CLI, and reads that CLI's configuration (MCP servers, plugins). Without a signed-in
   CLI they stop at the first call.
 - **Some spend AI credits.** `02`, `05`, `06`, `07`, `08`, `11` and `12` make model calls, and so do `10` (unless run
-  with `--no-model`), `13` (with `--with-message`) and `15`. `00`, `01`, `03`, `14` and `16` make none (`16` needs a
-  sign-in in the browser). They default to the cheapest model (`--model` and `--effort` change it); `docs/spike-notes.md`
+  with `--no-model`), `13` (with `--with-message`) and `15`. `00`, `01`, `03`, `14`, `16` and `17` make none (`16`
+  needs a sign-in in the browser; `17` runs from the repository root, since it uses ARIA's own sandbox code, and needs
+  curl, node and the .NET SDK). They default to the cheapest model (`--model` and `--effort` change it); `docs/spike-notes.md`
   says what the runs cost.
 - **`00-selftest.ts` is offline.** It replays known cases through the spike's permission policy, the "settled" rule and
   the redaction, and needs no runtime.

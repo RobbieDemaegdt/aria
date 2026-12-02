@@ -703,7 +703,7 @@ function ModelSwitcher({ task }: { task: Task }) {
         <AgentSelectOptions agents={agents} currentAgent={agent} />
       </select>
       <select aria-label="Model" data-testid="task-model" className={select} value={model} onChange={(e) => setModel(e.target.value)}>
-        {!models.some((m) => m.id === task.model) && <option value={task.model}>{task.model}</option>}
+        {!models.some((m) => m.id === task.model && m.enabled) && <option value={task.model}>{models.find((m) => m.id === task.model)?.name ?? task.model}</option>}
         {models
           .filter((m) => m.enabled)
           .map((m) => (
@@ -1065,11 +1065,28 @@ function SafetyLine({ task }: { task: Task }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" data-testid="session-safety">
       {task.sandboxed === true && (
-        <span className="inline-flex items-center gap-1 text-ok" data-testid="session-sandboxed" title="It can only change its worktree, and only reach package registries">
-          <ShieldCheck className="h-3 w-3" /> Sandboxed
+        <span
+          className="inline-flex items-center gap-1 text-ok"
+          data-testid="session-sandboxed"
+          title={
+            task.sandboxProfile === "local"
+              ? "It can only change its worktree, and reach the allowed hosts and services on this PC (its project allows local connections)"
+              : "It can only change its worktree, and only reach package registries"
+          }
+        >
+          <ShieldCheck className="h-3 w-3" /> {task.sandboxProfile === "local" ? "Sandboxed + local connections" : "Sandboxed"}
         </span>
       )}
-      {task.sandboxed === false && (
+      {task.sandboxed === false && task.sandboxProfile === "off" && (
+        <span
+          className="inline-flex items-center gap-1 rounded bg-warn/15 px-1.5 py-px font-medium text-warn"
+          data-testid="session-sandbox-off"
+          title="The sandbox is off for this project (Customize › Permissions): your rules still decide each command, and anything outside the safe list asks you first"
+        >
+          <ShieldOff className="h-3 w-3" /> Sandbox off
+        </span>
+      )}
+      {task.sandboxed === false && task.sandboxProfile !== "off" && (
         <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title="This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first">
           <ShieldOff className="h-3 w-3" /> Not sandboxed
         </span>

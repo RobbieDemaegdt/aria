@@ -130,6 +130,8 @@ export type DoctorCheckId =
   | "git_worktree"
   | "sandbox"
   | "github_cli"
+  /** Whether tasks have GitHub's read tools: in the sandbox, they're how a task reads github.com (docs/sandbox-access-plan.md, A5). */
+  | "task_github"
   | "mcp_integrations"
   /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
   | "task_tracker";
@@ -1256,6 +1258,11 @@ export interface PendingPermission {
   sandbox?: SandboxPermission;
   /** A destructive command: it asks every time, so "Approve for this task" isn't offered (D29). */
   everyTime?: boolean;
+  /**
+   * The task asked ahead for a path or a host (`request_access`, docs/sandbox-access-plan.md B4): there's no single
+   * action to approve once, so it's for this task or always.
+   */
+  standing?: boolean;
   askedAt: number;
 }
 
@@ -1361,6 +1368,12 @@ export interface Task {
   cloudRepo?: CloudRepo;
   /** Whether its session runs in the runtime's sandbox (D20); unset until it opened. */
   sandboxed?: boolean;
+  /**
+   * Its project's sandbox setting when its session opened (docs/sandbox-access-plan.md, C1): "strict" or "local" when
+   * sandboxed, "off" when the project (or the switch in Customize › Permissions) has the sandbox off. Unset when the PC
+   * can't run the sandbox, and for a cloud task.
+   */
+  sandboxProfile?: SandboxProfile;
   commits?: number;
   filesChanged?: number;
   additions?: number;
@@ -1703,6 +1716,78 @@ export interface SandboxStatus {
   /** Hosts sandboxed tasks may reach (package registries by default). */
   allowedHosts: string[];
   /** Local directories or files sandboxed tasks may read outside their worktrees. */
+  allowedPaths: string[];
+  /** Projects with a sandbox setting or exceptions of their own (C1, C2); the others follow the settings above. */
+  projects?: ProjectSandbox[];
+  /** The new behaviours of docs/sandbox-access-plan.md, each with a switch while it rolls out (Phase D). Unset: all on. */
+  rollout?: SandboxRollout;
+}
+
+/**
+ * docs/sandbox-access-plan.md's new behaviours, each with a switch while it rolls out (Phase D). Off brings back how
+ * ARIA worked before, without changing your rules or sandbox settings. The fixes stay on whatever these say (the
+ * brief's GitHub lines, gh's empty config, the default hosts without GitHub's, `glob` and `grep` in the sandbox): no
+ * switch brings back a known fault, or GitHub's hosts in the sandbox.
+ */
+export interface SandboxRollout {
+  /** A3: a Chats task whose brief links a repository's code starts in its project, or after a clone. */
+  codeLinks: boolean;
+  /** B2–B4: ARIA fetches branches and pull requests for tasks (`fetch_ref`, and a base that isn't here), and tasks ask through `request_access`. */
+  fetchForTasks: boolean;
+  /** C1, C2: a project's own sandbox setting, hosts and paths. Off: every project follows "Run tasks in the sandbox". */
+  projectSandbox: boolean;
+}
+
+export const SANDBOX_ROLLOUT_DEFAULTS: SandboxRollout = { codeLinks: true, fetchForTasks: true, projectSandbox: true };
+
+/** Each switch's name, and what turning it off brings back. */
+export const SANDBOX_ROLLOUT_LABELS: Record<keyof SandboxRollout, { label: string; off: string }> = {
+  codeLinks: {
+    label: "Start tasks that link code in their project",
+    off: "A task in Chats starts there even when its brief links a repository's code, in an empty folder without that code.",
+  },
+  fetchForTasks: {
+    label: "Fetch branches and pull requests for tasks",
+    off: "Tasks get no fetch_ref or request_access, and a base branch that isn't here isn't fetched: the task can't start from it.",
+  },
+  projectSandbox: {
+    label: "Sandbox per project",
+    off: "Every project follows Run tasks in the sandbox, also one you set to Strict or Off. What you set per project is kept, and comes back when you turn this on.",
+  },
+};
+
+/**
+ * A project's sandbox (docs/sandbox-access-plan.md, C1). "strict": the sandbox as the settings above make it. "local":
+ * the same, and its tasks may also reach services on this PC (loopback) through the sandbox's proxy. "off": its tasks
+ * run without the runtime's sandbox; your rules and the hard rules still decide each command.
+ */
+export type SandboxProfile = "strict" | "local" | "off";
+
+/** Looser to the right: a step to the right needs your confirmation. */
+export const SANDBOX_PROFILES: readonly SandboxProfile[] = ["strict", "local", "off"];
+
+export const SANDBOX_PROFILE_LABELS: Record<SandboxProfile, string> = {
+  strict: "Strict",
+  local: "Strict + local connections",
+  off: "Off",
+};
+
+/** What a profile opens beyond Strict, in the words its confirmation uses. */
+export const SANDBOX_PROFILE_OPENS: Record<SandboxProfile, string> = {
+  strict: "Tasks can only change their worktree, and their network only reaches the allowed hosts.",
+  local:
+    "Tasks can also reach services on this PC (anything listening on 127.0.0.1 or ::1, on any port: dev servers, local databases, other apps' local APIs) through the sandbox. Not the LAN. Processes inside the sandbox still can't connect to each other, so `dotnet test` and a dev server the task starts itself don't run there: those need Off.",
+  off: "Tasks run without the sandbox: they can change files outside their worktree and reach any host, with your access to this PC. Your rules still decide each command: anything outside the worktree or on the network asks you first, and the hard rules (no pushing to a default branch, no merging) still hold.",
+};
+
+/** One project's own sandbox (C1, C2). */
+export interface ProjectSandbox {
+  repoId: number;
+  /** Unset: follows "Run tasks in the sandbox" (Strict when it's on, Off when it's off). */
+  profile?: SandboxProfile;
+  /** Hosts this project's sandboxed tasks may reach, on top of everyone's (C2). */
+  allowedHosts: string[];
+  /** Local folders or files this project's sandboxed tasks may read, on top of everyone's (C2). */
   allowedPaths: string[];
 }
 
@@ -2299,6 +2384,23 @@ const branchName = z
   .max(200)
   .regex(/^(?!-)(?!.*\.\.)(?!.*\/\/)[\w./-]+(?<![./])$/, "Not a valid branch name");
 
+/**
+ * A task's base as New session takes it: a branch name (also `<remote>/<branch>`), or what ARIA fetches first
+ * (docs/sandbox-access-plan.md, B3): a github.com link to a branch or a pull request, or `pr:<number>`.
+ */
+const baseRef = z.union([
+  branchName,
+  z
+    .string()
+    .trim()
+    .max(500)
+    .regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:tree|blob|commits|pull)\/[^\s]+$/i, "Not a link to a branch or a pull request"),
+  z
+    .string()
+    .trim()
+    .regex(/^pr:(?:[\w.-]+\/)?\d{1,9}$/i, "Not a pull request (pr:<number>)"),
+]);
+
 export const TaskIdInput = z.object({ taskId });
 export const TaskFileInput = z.object({
   taskId,
@@ -2311,7 +2413,7 @@ export const StartTaskInput = z.object({
   profileId: z.string().min(1).max(100).optional(),
   agent: z.string().trim().min(1).max(200).optional(),
   mode: taskMode.optional(),
-  baseBranch: branchName.optional(),
+  baseBranch: baseRef.optional(),
   trackerTaskId: z.string().trim().max(300).optional(),
   rerunOf: taskId.optional(),
   where: z.enum(["local", "cloud"]).optional(),
@@ -2354,6 +2456,8 @@ export const DecidePermissionInput = z.object({
   permissionId: itemId,
   decision: z.enum(["once", "task", "always", "reject"]),
   note: z.string().trim().max(2_000).optional(),
+  /** With "always": save the sandbox exception for the task's project only (C2), not for every project. */
+  project: z.boolean().optional(),
 });
 export const ReviewPlanInput = z.object({
   taskId,
@@ -2626,6 +2730,23 @@ export const SetSandboxInput = z.object({
   enabled: z.boolean().optional(),
   allowedHosts: z.array(host).max(100).optional(),
   allowedPaths: z.array(z.string().trim().max(1_000)).max(100).optional(),
+});
+/**
+ * A project's sandbox (C1, C2). `profile: null` makes it follow the switch again. A looser setting than the one it has
+ * needs `confirm`: the window asks you first, with what it opens (`SANDBOX_PROFILE_OPENS`).
+ */
+export const SetProjectSandboxInput = z.object({
+  repoId: z.number().int().positive(),
+  profile: z.enum(["strict", "local", "off"]).nullable().optional(),
+  allowedHosts: z.array(host).max(100).optional(),
+  allowedPaths: z.array(z.string().trim().max(1_000)).max(100).optional(),
+  confirm: z.boolean().optional(),
+});
+/** The rollout switches of docs/sandbox-access-plan.md (Phase D): the ones given change. */
+export const SetSandboxRolloutInput = z.object({
+  codeLinks: z.boolean().optional(),
+  fetchForTasks: z.boolean().optional(),
+  projectSandbox: z.boolean().optional(),
 });
 export const WatchIdInput = z.object({ watchId: z.number().int().positive() });
 export const SetInboxWatchInput = z.object({ on: z.boolean() });
@@ -3112,6 +3233,8 @@ export interface AriaApi {
   acceptOffer(input: z.infer<typeof AcceptOfferInput>): Promise<PolicySettings>;
   resetPolicyRules(): Promise<PolicySettings>;
   setSandbox(input: z.infer<typeof SetSandboxInput>): Promise<PolicySettings>;
+  setProjectSandbox(input: z.infer<typeof SetProjectSandboxInput>): Promise<PolicySettings>;
+  setSandboxRollout(input: z.infer<typeof SetSandboxRolloutInput>): Promise<PolicySettings>;
 
   // Focus mode and the away card (Customize › Notifications, the chat header)
   setAttention(input: z.infer<typeof SetAttentionInput>): Promise<AttentionSettings>;

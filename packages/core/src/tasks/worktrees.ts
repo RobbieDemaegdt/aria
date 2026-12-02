@@ -87,12 +87,22 @@ export async function createWorktree(options: {
   claim?: (name: string) => boolean;
   /** Start from this commit instead of the branch's tip (item 4: the commit a red CI run ran on). */
   baseCommit?: string;
+  /** false: ARIA doesn't fetch a base for a task (Phase D's switch for B3 is off), so a missing one says to fetch it yourself. */
+  fetches?: boolean;
 }): Promise<Worktree> {
   const { repoPath, root, base } = options;
   if (!SAFE_REF.test(base)) throw new Error(`${base} isn't a branch name ARIA can use.`);
   const resolve = (ref: string) => git(repoPath, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then((sha) => sha.trim(), () => "");
   const baseCommit = options.baseCommit !== undefined ? (/^[0-9a-f]{40,64}$/.test(options.baseCommit) ? await resolve(options.baseCommit) : "") : (await resolve(`refs/heads/${base}`)) || (await resolve(`refs/remotes/origin/${base}`));
-  if (!/^[0-9a-f]{40,64}$/.test(baseCommit)) throw new Error(options.baseCommit !== undefined ? `The commit ${options.baseCommit.slice(0, 7)} isn't in ${repoPath}.` : `There's no branch ${base} in ${repoPath}.`);
+  if (!/^[0-9a-f]{40,64}$/.test(baseCommit)) {
+    throw new Error(
+      options.baseCommit !== undefined
+        ? `The commit ${options.baseCommit.slice(0, 7)} isn't in ${repoPath}.`
+        : options.fetches === false
+          ? `There's no branch ${base} in ${repoPath}, nor origin/${base}. Fetch it there first (git fetch origin ${base}), then start the task again.`
+          : `There's no branch ${base} in ${repoPath}, nor origin/${base}. Start the task again: ARIA fetches a branch that isn't here when a task starts (from origin, else upstream), or give the base as a link to the branch or as <remote>/<branch>.`,
+    );
+  }
 
   // One at a time per repository: two tasks with the same title would otherwise both pick the same free name.
   return oneAtATime(repoPath, async () => {
@@ -135,7 +145,8 @@ export async function adoptWorktree(options: { repoPath: string; root: string; r
 
 const repoLocks = new Map<string, Promise<unknown>>();
 
-async function oneAtATime<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
+/** Git work on a repository's worktrees and refs, one at a time per repository (two at once would race for names and locks). */
+export async function oneAtATime<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
   const key = pathKey(repoPath);
   const result = (repoLocks.get(key) ?? Promise.resolve()).then(work);
   const settled = result.catch(onlyWaitedFor);

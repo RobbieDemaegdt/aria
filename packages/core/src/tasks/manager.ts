@@ -33,6 +33,7 @@ import type {
   Project,
   RuleOffer,
   SandboxPermission,
+  SandboxProfile,
   Task,
   TaskDiff,
   TaskFile,
@@ -46,13 +47,19 @@ import type {
 } from "@aria/protocol";
 import { encodingDamageText } from "@aria/protocol";
 import { GIT_COMMANDS, readGhAliases } from "../policy/aliases.ts";
-import { parseCommand } from "../policy/command.ts";
+import { canonicalPath, parseCommand } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
-import { sanitizeAllowedPaths } from "../policy/sandbox.ts";
+import { insideDir } from "../conductor/policy.ts";
+import { grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
 import { decideWorker, type PolicyDecision, type PermissionRequestDetails, type WorkerPolicyContext } from "../policy/worker.ts";
-import { commandParts } from "./policy.ts";
+import { commandParts, insideWorktree } from "./policy.ts";
+import { profileModelProblem } from "./profiles.ts";
+import { fetchRef, isRefLike, resolveStart, type RefFetchOptions, type StartPoint } from "./refs.ts";
+import { hostName, refusedHost, workerTools } from "./worker-tools.ts";
+import { isIntegratorRefusal, modelName } from "../runtime/models.ts";
 import type {
   AgentRuntime,
+  AnyAriaTool,
   PermissionAsk,
   PermissionVerdict,
   PolicyDecider,
@@ -68,6 +75,7 @@ import type {
 import type { AttentionEvent, WaitingItem } from "../attention/attention.ts";
 import type { RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { McpRule } from "../integrations/rules.ts";
+import { withoutSandboxSearch } from "../integrations/scope.ts";
 import { isPrunedStep, type Store, type TaskRecord } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
 import { renderBrief, titleFrom } from "./brief.ts";
@@ -210,6 +218,8 @@ export interface TaskManagerDeps {
     availableTools: string[];
     disabledMcpServers: string[];
     readTools: string[];
+    /** The wire names of GitHub's read tools among them (Auto or Ask): the brief names them (docs/sandbox-access-plan.md, A1). */
+    githubTools?: string[];
     mcpServers?: Record<string, RuntimeMcpServerConfig>;
     pluginDirectories?: string[];
     skillDirectories?: string[];
@@ -221,13 +231,36 @@ export interface TaskManagerDeps {
   /** Your permission rules (Customize › Permissions). */
   policyRules: () => readonly PolicyRule[];
   /** The sandbox for a task's session (D20), or undefined when it runs without one; throws when it should and can't. */
-  sandboxFor: (task: { repoPath: string; worktreePath: string; sessionDir?: string; allowedPaths?: string[]; nonGit?: boolean }) => Promise<WorkerSandbox | undefined>;
-  /** Global allowed paths configured in sandbox settings. */
-  allowedSandboxPaths?: () => readonly string[];
+  /**
+   * The sandbox for a task's session, or none (D20). `profile`: the project's setting the session runs with
+   * (docs/sandbox-access-plan.md, C1); unset, the engine reads the project's (`repoId`).
+   */
+  sandboxFor: (task: { repoPath: string; worktreePath: string; repoId?: number; profile?: SandboxProfile; sessionDir?: string; allowedPaths?: string[]; allowedHosts?: string[]; nonGit?: boolean }) => Promise<WorkerSandbox | undefined>;
+  /** The sandbox setting a project's tasks get: its own, else the switch's (C1). Unset: not recorded on tasks. */
+  sandboxProfile?: (repoId: number) => SandboxProfile;
+  /**
+   * Whether `glob` and `grep` work in a task's sandbox: ARIA found the runtime's search program to grant. Without it a
+   * sandboxed task doesn't get them, and its brief names the shell's search commands (C3). Unset: they do.
+   */
+  sandboxSearchTools?: () => boolean;
+  /** Allowed paths configured in sandbox settings: everyone's, and the project's own (C2). */
+  allowedSandboxPaths?: (repoId?: number) => readonly string[];
+  /** Allowed hosts configured in sandbox settings: everyone's, and the project's own (C2). */
+  allowedSandboxHosts?: (repoId?: number) => readonly string[];
+  /**
+   * How ARIA fetches a branch or a pull request for a task (docs/sandbox-access-plan.md, B2 and B3): its empty hooks
+   * folder. Without it, tasks get no `fetch_ref` and a base that isn't here isn't fetched.
+   */
+  refFetch?: () => RefFetchOptions;
+  /**
+   * Phase D's switch for B2–B4 (docs/sandbox-access-plan.md): off, tasks get neither `fetch_ref` nor `request_access`,
+   * and a base that isn't here isn't fetched. Unset: on.
+   */
+  fetchForTasks?: () => boolean;
   /** Local roots that sandbox cards must never make readable. */
   protectedSandboxPaths?: () => readonly string[];
-  /** Saves a narrow, user-confirmed sandbox path or host exception. */
-  persistSandboxException?: (exception: SandboxPermission) => void;
+  /** Saves a narrow, user-confirmed sandbox path or host exception: for every project, or for `repoId`'s only (C2). */
+  persistSandboxException?: (exception: SandboxPermission, repoId?: number) => void;
   /** The brief template (Customize › Prompts). */
   briefTemplate: () => string;
   /** The {{memory}} block for a project's briefs: your notes for it and the global ones (D23). */
@@ -308,6 +341,19 @@ interface OpenPermission {
   /** Its "Always allow this" offer, if there is one. */
   offerId?: string;
   resolve: (verdict: PermissionVerdict) => void;
+}
+
+/** A task's permission checks; `standing` marks a request asked ahead through `request_access` (B4). */
+type TaskPolicy = PolicyDecider & { decide(ask: PermissionAsk, options?: { standing?: boolean }): Promise<PermissionVerdict> };
+
+/** Where a local task's session runs, for the tools ARIA gives it (Phase B). */
+interface AccessContext {
+  repoPath: string;
+  worktree: string;
+  sessionDir: string;
+  sandboxed: boolean;
+  nonGit: boolean;
+  policy: TaskPolicy;
 }
 
 interface Live {
@@ -576,6 +622,8 @@ export class TaskManager {
       archived: _archived,
       untrustedBrief: _untrusted,
       startFrom: _from,
+      startRef: _startRef,
+      allowedHosts: _hosts,
       adoptBranch: _adopt,
       ...task
     } = record;
@@ -709,6 +757,9 @@ export class TaskManager {
 
   async start(options: StartTaskOptions): Promise<Task> {
     if (this.stopped) throw new Error("ARIA is shutting down.");
+    // A profile stored with a model that isn't available to ARIA: say so now, not as Copilot's bare 400 once it runs.
+    const modelProblem = profileModelProblem(options.profile, this.deps.models());
+    if (modelProblem) throw new Error(modelProblem);
     // D46: a task that takes over another's branch (Fix it, when that one can't continue): the same branch, base and PR.
     const from = options.adopt ? this.record(options.adopt) : undefined;
     if (from && (!from.branch?.startsWith("aria/") || !from.baseCommit)) throw new Error("That task has no branch of its own to take over.");
@@ -739,10 +790,20 @@ export class TaskManager {
         throw new Error(`${project.name} has no GitHub repository (owner/repo), so it can't run in the cloud.`);
       }
     }
-    const baseBranch = isNonGit
+    let baseBranch = isNonGit
       ? undefined
       : (from?.baseBranch ?? options.baseBranch ?? project.defaultBranch ?? (where === "cloud" ? "main" : await currentBranch(project.path)));
     if (!isNonGit && !baseBranch) throw new Error(`Couldn't tell which branch to start from in ${project.name}.`);
+    if (where === "cloud" && baseBranch && isRefLike(baseBranch)) throw new Error("A cloud task starts from a branch on GitHub: give the branch's name as its base.");
+    // B3 (docs/sandbox-access-plan.md): a base that isn't here yet is fetched now, before the task's first turn: a branch
+    // on origin or upstream, a link to a branch or a pull request, `<remote>/<branch>`, `pr:<n>`.
+    let start: StartPoint | undefined;
+    const fetchOptions = this.fetchesForTasks() ? this.deps.refFetch?.() : undefined;
+    if (!isNonGit && where === "local" && !from && options.baseBranch?.trim() && !options.baseCommit && fetchOptions) {
+      const defaultBranch = project.defaultBranch ?? (await currentBranch(project.path));
+      start = await resolveStart({ repoPath: project.path, base: options.baseBranch.trim(), ...(defaultBranch ? { defaultBranch } : {}), fetch: fetchOptions });
+      baseBranch = start.baseBranch;
+    }
     const title = options.title?.trim() || titleFrom(options.brief);
     let trackerTaskId: string | undefined;
     let trackerTaskManual: boolean | undefined;
@@ -805,7 +866,8 @@ export class TaskManager {
       updatedAt: now,
       costNano: 0,
       archived: false,
-      ...(options.baseCommit ? { startFrom: options.baseCommit } : {}),
+      ...(options.baseCommit ? { startFrom: options.baseCommit } : start?.startFrom ? { startFrom: start.startFrom } : {}),
+      ...(start?.startRef ? { startRef: start.startRef } : {}),
       ...(options.rerunOf ? { rerunOf: options.rerunOf } : {}),
       ...(options.untrusted ? { untrustedBrief: options.untrusted } : {}),
       ...(options.fromText ? { fromText: options.fromText } : {}),
@@ -933,7 +995,7 @@ export class TaskManager {
       // The brief once ever; again only when the session it went to is gone (deleted, or lost by the runtime), since
       // a fresh session knows nothing of the task.
       if (!before.briefSent || !live.history) {
-        const rendered = renderBrief(record, this.deps.profileInstructions(record.profileId), this.deps.briefTemplate(), this.deps.memoryFor?.(record.repoId) ?? "");
+        const rendered = this.briefFor(record);
         // Someone else's text (item 4) comes after everything of yours and ARIA's, between its markers.
         const brief = record.untrustedBrief ? `${rendered}\n\n${record.untrustedBrief}` : rendered;
         await send(before.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief);
@@ -1151,6 +1213,7 @@ export class TaskManager {
           slug: slugify(record.title),
           base: record.baseBranch!,
           ...(record.startFrom ? { baseCommit: record.startFrom } : {}),
+          ...(this.fetchesForTasks() ? {} : { fetches: false }),
           claim: (name) => {
             if (!this.claimSlug(id, name)) return false;
             claimed = name.toLowerCase();
@@ -1178,15 +1241,26 @@ export class TaskManager {
     }
     const sessionId = record.sessionId ?? `aria-task-${record.id}`;
     const sessionDir = path.join(os.homedir(), ".copilot", "session-state", sessionId);
-    // The sandbox (D20) is decided per opening: a task that should be sandboxed and can't be doesn't open.
+    // The sandbox (D20) is decided per opening, with the project's setting then (C1): a task that should be sandboxed
+    // and can't be doesn't open.
+    const profile = this.deps.sandboxProfile?.(record.repoId);
     const sandbox = await this.deps.sandboxFor({
       repoPath: record.repoPath,
       worktreePath: wtPath!,
+      repoId: record.repoId,
+      ...(profile ? { profile } : {}),
       sessionDir,
       allowedPaths: record.allowedPaths,
+      ...(record.allowedHosts?.length ? { allowedHosts: record.allowedHosts } : {}),
       ...(isNonGit ? { nonGit: true } : {}),
     });
-    if (record.sandboxed !== (sandbox !== undefined)) record = this.update(id, { sandboxed: sandbox !== undefined });
+    // "off" only when the setting turned it off; unset when this PC can't run it.
+    const ranWith = sandbox ? profile : profile === "off" ? "off" : undefined;
+    if (record.sandboxed !== (sandbox !== undefined) || record.sandboxProfile !== ranWith) {
+      record = this.update(id, { sandboxed: sandbox !== undefined, sandboxProfile: ranWith });
+    }
+    const policy = this.policyFor(id, wtPath!, sandbox !== undefined, new Set(scope.readTools), false, sessionDir);
+    const tools = this.workerToolsFor(id, { repoPath: record.repoPath, worktree: wtPath!, sessionDir, sandboxed: sandbox !== undefined, nonGit: isNonGit, policy });
     const handle = await this.deps.runtime.openWorker({
       sessionId,
       name: sanitizeSessionName(`ARIA · ${record.title}`),
@@ -1198,20 +1272,39 @@ export class TaskManager {
       ...(record.remote ? { remote: true } : {}),
       ...(record.budgetCredits !== undefined ? { budgetCredits: record.budgetCredits } : {}),
       getBudgetCredits: () => this.deps.db().getTask(id)?.budgetCredits,
-      availableTools: scope.availableTools,
+      // glob and grep find nothing in a sandbox that can't run the runtime's search program: not offered there (C3).
+      availableTools: [...(sandbox && !this.searchToolsInSandbox() ? withoutSandboxSearch(scope.availableTools) : scope.availableTools), ...tools.map((t) => `custom:${t.name}`)],
+      ...(tools.length ? { tools } : {}),
       disabledMcpServers: scope.disabledMcpServers,
       ...(scope.mcpServers && Object.keys(scope.mcpServers).length ? { mcpServers: scope.mcpServers } : {}),
       ...(scope.pluginDirectories?.length ? { pluginDirectories: scope.pluginDirectories } : {}),
       ...(scope.skillDirectories?.length ? { skillDirectories: scope.skillDirectories } : {}),
       ...(scope.agentDirectories?.length ? { agentDirectories: scope.agentDirectories } : {}),
       ...(scope.disabledSkills?.length ? { disabledSkills: scope.disabledSkills } : {}),
-      policy: this.policyFor(id, wtPath!, sandbox !== undefined, new Set(scope.readTools), false, sessionDir),
+      policy,
       ...(sandbox ? { sandbox } : {}),
       onQuestion: (question) => this.ask(id, question),
       onPlan: (plan) => this.planReady(id, plan),
       onEvent: (event) => this.onWorkerEvent(id, event),
     });
     return this.opened(id, handle, record);
+  }
+
+  /** Whether `glob` and `grep` work in a task's sandbox (`TaskManagerDeps.sandboxSearchTools`). */
+  private searchToolsInSandbox(): boolean {
+    return this.deps.sandboxSearchTools?.() ?? true;
+  }
+
+  /** The task's brief, as its session gets it the first time (or again after the session was lost). */
+  private briefFor(record: TaskRecord): string {
+    return renderBrief(
+      record,
+      this.deps.profileInstructions(record.profileId),
+      this.deps.briefTemplate(),
+      this.deps.memoryFor?.(record.repoId) ?? "",
+      this.deps.workerScope().githubTools,
+      { ...this.ariaToolsOf(record), searchTools: this.searchToolsInSandbox() },
+    );
   }
 
   /**
@@ -1229,7 +1322,7 @@ export class TaskManager {
    * The task's permission handler (PLAN.md §4.8): the policy engine decides, and what it can't decide on its own waits
    * for you on a permission card.
    */
-  private policyFor(id: string, worktree: string, sandboxed: boolean, readTools: ReadonlySet<string>, isCloud = false, sessionDir?: string): PolicyDecider {
+  private policyFor(id: string, worktree: string, sandboxed: boolean, readTools: ReadonlySet<string>, isCloud = false, sessionDir?: string): TaskPolicy {
     const refusal = (run: number): PermissionVerdict | undefined => {
       const record = this.deps.db().getTask(id);
       if (!record || record.archived) return { approve: false, reason: STOPPED_ANSWER };
@@ -1241,7 +1334,7 @@ export class TaskManager {
       return refused ? { approve: false, reason: refused } : undefined;
     };
     return {
-      decide: async (ask: PermissionAsk) => {
+      decide: async (ask: PermissionAsk, options?: { standing?: boolean }) => {
         const run = this.liveOf(id).run;
         const before = refusal(run);
         if (before) return before;
@@ -1264,7 +1357,7 @@ export class TaskManager {
         if (after) return after;
         const record = this.record(id);
         const currentScope = this.deps.workerScope();
-        const configuredSandboxPaths = this.deps.allowedSandboxPaths?.() ?? [];
+        const configuredSandboxPaths = this.deps.allowedSandboxPaths?.(record.repoId) ?? [];
         const taskPaths = record.allowedPaths ?? [];
         const combinedReadonlyRoots = sanitizeAllowedPaths([
           ...(currentScope.readonlyRoots ?? []),
@@ -1274,6 +1367,7 @@ export class TaskManager {
         const context: WorkerPolicyContext = {
           worktree,
           sandboxed,
+          ...(sandboxed && !this.fetchesForTasks() ? { requestAccess: false } : {}),
           ...(sessionDir ? { sessionDir } : {}),
           ...(this.deps.protectedSandboxPaths ? { protectedDirs: this.deps.protectedSandboxPaths() } : {}),
           ...(combinedReadonlyRoots.length ? { readonlyRoots: combinedReadonlyRoots } : {}),
@@ -1289,9 +1383,97 @@ export class TaskManager {
         if (decision.effect === "auto") return { approve: true };
         const offerId = this.storeOffer(id, effectiveAsk, context, decision);
         if (decision.effect === "never") return { approve: false, reason: `Not allowed: ${period(decision.reason)} Carry on without it.` };
-        return this.requestPermission(id, decision.request, offerId);
+        return this.requestPermission(id, options?.standing ? { ...decision.request, standing: true } : decision.request, offerId);
       },
     };
+  }
+
+  /** Which of ARIA's own tools a task's session gets, for its brief (as `workerToolsFor` gives them). */
+  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; localConnections: boolean } {
+    const local = record.where !== "cloud";
+    const nonGit = record.kind === "chat" || record.kind === "folder";
+    const on = this.fetchesForTasks();
+    return { fetchRef: on && local && !nonGit && this.deps.refFetch !== undefined, requestAccess: on && local && record.sandboxed === true, localConnections: record.sandboxed === true && record.sandboxProfile === "local" };
+  }
+
+  /** Phase D's switch for what ARIA fetches and asks for tasks (B2–B4): on unless you turned it off. */
+  private fetchesForTasks(): boolean {
+    return this.deps.fetchForTasks?.() !== false;
+  }
+
+  /** ARIA's own tools for a local task's session (docs/sandbox-access-plan.md, Phase B). */
+  private workerToolsFor(id: string, at: AccessContext): AnyAriaTool[] {
+    if (!this.fetchesForTasks()) return [];
+    const fetchOptions = this.deps.refFetch?.();
+    return workerTools({
+      ...(!at.nonGit && fetchOptions ? { fetchRef: (target: string) => fetchRef(at.repoPath, target, fetchOptions) } : {}),
+      ...(at.sandboxed
+        ? {
+            requestPath: (target: string, why: string) => this.requestPath(id, at, target, why),
+            requestHost: (target: string, why: string) => this.requestHost(id, at, target, why),
+          }
+        : {}),
+    });
+  }
+
+  /**
+   * `request_access` for a path (B4): the sandbox's card, asked ahead (for this task or always), then the path opens in
+   * the running session and stays open for the task. Credential folders, ARIA's data and too-broad paths never do.
+   */
+  private async requestPath(id: string, at: AccessContext, target: string, why: string): Promise<string> {
+    const requested = path.resolve(at.worktree, target.trim());
+    if (insideWorktree(requested, at.worktree)) return `${requested} is in this task's own folder: you can already read it.`;
+    const safe = grantablePaths([requested], this.deps.protectedSandboxPaths?.() ?? [])[0];
+    if (!safe) {
+      return `Not allowed: ARIA never opens ${requested} to a task (a credential folder, ARIA's own data, a drive root or the whole user folder, or it doesn't exist). Carry on without it, and say in your summary what you couldn't read.`;
+    }
+    const allowed = canonicalPath(safe, at.worktree);
+    const open = [...(this.deps.allowedSandboxPaths?.(this.record(id).repoId) ?? []), ...(this.record(id).allowedPaths ?? [])];
+    if (open.some((p) => insideDir(allowed, canonicalPath(p, p)))) return `${allowed} is already open to this task: read it.`;
+    const verdict = await at.policy.decide({ kind: "read", path: requested, intention: why, sandboxBlock: true }, { standing: true });
+    if (!verdict.approve) return `${verdict.reason} Say in your summary what you couldn't read.`;
+    this.update(id, { allowedPaths: sanitizeAllowedPaths([...(this.record(id).allowedPaths ?? []), allowed]) });
+    return this.reopenSandbox(id, at, `You can read ${allowed} now, for the rest of this task.`);
+  }
+
+  /** `request_access` for a host (B4): the sandbox's card, asked ahead, then the host opens for the rest of the task. */
+  private async requestHost(id: string, at: AccessContext, target: string, why: string): Promise<string> {
+    const host = hostName(target);
+    if (!host) return `${target} isn't a host name: give one like pkgs.example.com.`;
+    const refused = refusedHost(host, this.record(id).sandboxProfile === "local");
+    if (refused) return `Not allowed: ${refused}`;
+    const open = [...(this.deps.allowedSandboxHosts?.(this.record(id).repoId) ?? []), ...(this.record(id).allowedHosts ?? [])].map((h) => h.toLowerCase());
+    if (open.some((h) => h === host || (h.startsWith("*.") && host.endsWith(h.slice(1))))) return `${host} is already open to this task's sandbox.`;
+    const verdict = await at.policy.decide({ kind: "url", url: `https://${host}/`, intention: why, sandboxBlock: true }, { standing: true });
+    if (!verdict.approve) return `${verdict.reason} Say in your summary what you couldn't reach.`;
+    this.update(id, { allowedHosts: [...new Set([...(this.record(id).allowedHosts ?? []), host])] });
+    return this.reopenSandbox(id, at, `${host} is open to this task now, for the rest of it.`);
+  }
+
+  /** Puts the task's sandbox, with what you just allowed, on its running session. */
+  private async reopenSandbox(id: string, at: AccessContext, done: string): Promise<string> {
+    const record = this.record(id);
+    const handle = this.liveOf(id).handle;
+    try {
+      // The setting the session opened with: a change to the project's waits for the task's next opening.
+      const sandbox = await this.deps.sandboxFor({
+        repoPath: record.repoPath,
+        worktreePath: at.worktree,
+        repoId: record.repoId,
+        ...(record.sandboxProfile ? { profile: record.sandboxProfile } : {}),
+        sessionDir: at.sessionDir,
+        ...(record.allowedPaths?.length ? { allowedPaths: record.allowedPaths } : {}),
+        ...(record.allowedHosts?.length ? { allowedHosts: record.allowedHosts } : {}),
+        ...(at.nonGit ? { nonGit: true } : {}),
+      });
+      if (sandbox && handle?.updateSandbox) {
+        await handle.updateSandbox(sandbox);
+        return done;
+      }
+    } catch (error) {
+      this.deps.log?.(`task ${id}: couldn't update the sandbox of its session: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return `The user allowed it, but ARIA couldn't open it in your running session: it opens when the task continues. Carry on with what you can, and say so in your summary.`;
   }
 
   /**
@@ -1599,7 +1781,8 @@ export class TaskManager {
     this.pump();
   }
 
-  private fail(id: string, error: string): void {
+  private fail(id: string, reason: string): void {
+    const error = this.explainFailure(id, reason);
     const live = this.liveOf(id);
     // The run in progress stops sending: what's left in the outbox waits for Retry.
     live.run++;
@@ -1613,6 +1796,19 @@ export class TaskManager {
     this.deps.attention({ kind: "failed", title: `${record.title} failed`, body: error, task: this.taskRef(record), cardId });
     this.deps.digest(`[failed] "${record.title}" (${record.repoName}): ${clip(error, 300)}`);
     this.pump();
+  }
+
+  /**
+   * Copilot's refusal of a model it doesn't offer to apps on the Copilot SDK ("Execution failed: 400 The requested model
+   * is not available for integrator "copilot-sdk""), in words that say what to do. Any other reason as it is.
+   */
+  private explainFailure(id: string, reason: string): string {
+    if (!isIntegratorRefusal(reason)) return reason;
+    const record = this.record(id);
+    this.deps.log?.(`Task "${record.title}": ${clip(reason, 300)}`);
+    const name = modelName(record.model, this.deps.models());
+    const profile = record.profileName ? `, or pick another model for ${record.profileName} in Customize › Models` : "";
+    return `Copilot doesn't let ARIA use ${name}. Switch this task to another model in its session view and retry it${profile}.`;
   }
 
   // ── what a task waits for: questions (D17), permission requests and plans ──────────────────────────────────────
@@ -1765,10 +1961,11 @@ export class TaskManager {
    * Your decision on a permission request. "task" also remembers the operation and its target for the rest of the task
    * (D21), which lets other requests waiting for the same thing through as well.
    */
-  decidePermission(id: string, permissionId: string, decision: PermissionDecision, note?: string): void {
+  decidePermission(id: string, permissionId: string, decision: PermissionDecision, note?: string, options?: { project?: boolean }): void {
     const live = this.live.get(id);
     const open = live?.permissions.get(permissionId);
     if (!live || !open) throw new Error("That request was already decided, or the task stopped waiting for it.");
+    if (decision === "once" && open.request.standing) throw new Error(`${open.pending.shortId} asks ahead for access, so there's nothing to approve once: approve it for this task, or reject it.`);
     // D29: a destructive command asks every time; there's nothing to approve for the rest of the task.
     if ((decision === "task" || decision === "always") && open.request.everyTime) {
       const why = open.pending.sandbox ? "can't be matched to a stable sandbox resource" : open.request.kind === "mcp" ? "changes things" : "is destructive";
@@ -1776,7 +1973,7 @@ export class TaskManager {
     }
     if (decision === "always") {
       if (!open.pending.sandbox?.persistent || !this.deps.persistSandboxException) throw new Error(`${open.pending.shortId} cannot be saved as an exact sandbox exception.`);
-      this.deps.persistSandboxException(open.pending.sandbox);
+      this.deps.persistSandboxException(open.pending.sandbox, options?.project ? this.record(id).repoId : undefined);
     }
     const record = this.record(id);
     let grants = record.grants ?? [];
@@ -2527,7 +2724,7 @@ export class TaskManager {
         }
         await this.settle(id, false);
       } else if (!handle.resumed || !current.briefSent) {
-        const rendered = renderBrief(current, this.deps.profileInstructions(current.profileId), this.deps.briefTemplate(), this.deps.memoryFor?.(current.repoId) ?? "");
+        const rendered = this.briefFor(current);
         const brief = current.untrustedBrief ? `${rendered}\n\n${current.untrustedBrief}` : rendered;
         await handle.send(current.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief);
         live.history = true;

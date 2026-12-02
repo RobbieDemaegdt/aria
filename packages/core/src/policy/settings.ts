@@ -1,18 +1,29 @@
 /** Your worker permission rules and sandbox settings (Customize › Permissions; PLAN.md §4.8, D20, D26, D27). */
 import { randomUUID } from "node:crypto";
-import type { PolicyRule, RuleEffect, RuleScope } from "@aria/protocol";
+import type { PolicyRule, ProjectSandbox, RuleEffect, RuleScope, SandboxProfile, SandboxRollout } from "@aria/protocol";
 import type { Store } from "../store/store.ts";
 import { checkRule } from "./breadth.ts";
 import { ruleShape } from "./command.ts";
-import { DEFAULT_ALLOWED_HOSTS, DEFAULT_RULES } from "./defaults.ts";
+import { DEFAULT_ALLOWED_HOSTS, DEFAULT_RULES, GITHUB_HOSTS } from "./defaults.ts";
 
 const RULES_KEY = "policy.rules";
 const SANDBOX_KEY = "sandbox.settings";
-const LEGACY_DEFAULT_HOSTS = ["registry.npmjs.org", "registry.yarnpkg.com", "repo.yarnpkg.com", "api.nuget.org", "*.nuget.org"];
+/** Each project's own sandbox setting and exceptions (docs/sandbox-access-plan.md, C1, C2), by project id. */
+const PROJECT_SANDBOX_KEY = "sandbox.projects";
+/** docs/sandbox-access-plan.md's rollout switches (Phase D): only the ones turned off are stored as false. */
+const ROLLOUT_KEY = "sandbox.rollout";
+const PROFILES: readonly SandboxProfile[] = ["strict", "local", "off"];
+/**
+ * Host lists ARIA shipped as its defaults: a stored list that is still one of them is the defaults, and follows them.
+ * The first had only the package registries; the second added GitHub's hosts, which B5 took out again
+ * (docs/sandbox-access-plan.md). A list you changed keeps what you saved.
+ */
+const SHIPPED_HOST_LISTS: readonly (readonly string[])[] = [DEFAULT_ALLOWED_HOSTS, [...DEFAULT_ALLOWED_HOSTS, ...GITHUB_HOSTS]];
 
-function isLegacyDefaultHosts(hosts: readonly string[] | undefined): boolean {
-  if (!hosts || hosts.length !== LEGACY_DEFAULT_HOSTS.length) return false;
-  return LEGACY_DEFAULT_HOSTS.every((h) => hosts.includes(h));
+function isShippedHosts(hosts: readonly string[] | undefined): boolean {
+  if (!hosts) return false;
+  const stored = new Set(hosts.map((h) => h.trim().toLowerCase()));
+  return SHIPPED_HOST_LISTS.some((list) => list.length === stored.size && list.every((h) => stored.has(h)));
 }
 
 export interface SandboxSettings {
@@ -32,6 +43,18 @@ export interface RuleInput {
   exact?: boolean | undefined;
   scope?: RuleScope | undefined;
 }
+
+/** A project's change: `profile: null` follows the switch again. */
+export interface ProjectSandboxPatch {
+  profile?: SandboxProfile | null | undefined;
+  allowedHosts?: string[] | undefined;
+  allowedPaths?: string[] | undefined;
+}
+
+type StoredProjects = Record<string, { profile?: string; allowedHosts?: string[]; allowedPaths?: string[] }>;
+
+const cleanHosts = (hosts: readonly string[]) => [...new Set(hosts.map((h) => h.trim().toLowerCase()).filter(Boolean))];
+const cleanPaths = (paths: readonly string[]) => [...new Set(paths.map((p) => p.trim()).filter(Boolean))];
 
 const collapse = (match: string) => match.trim().replace(/\s+/g, " ");
 
@@ -98,7 +121,7 @@ export class PolicyStore {
 
   sandbox(): SandboxSettings {
     const stored = this.deps.db().getSetting<Partial<SandboxSettings>>(SANDBOX_KEY) ?? {};
-    const allowedHosts = !stored.allowedHosts || isLegacyDefaultHosts(stored.allowedHosts) ? [...DEFAULT_ALLOWED_HOSTS] : stored.allowedHosts;
+    const allowedHosts = !stored.allowedHosts || isShippedHosts(stored.allowedHosts) ? [...DEFAULT_ALLOWED_HOSTS] : stored.allowedHosts;
     const allowedPaths = Array.isArray(stored.allowedPaths) ? stored.allowedPaths.map((p) => p.trim()).filter(Boolean) : [];
     return { enabled: stored.enabled ?? true, allowedHosts, allowedPaths };
   }
@@ -114,5 +137,76 @@ export class PolicyStore {
     };
     this.deps.db().setSetting(SANDBOX_KEY, next);
     return next;
+  }
+
+  /** Projects with a sandbox setting or exceptions of their own; a stored value ARIA doesn't know is left out. */
+  projectSandboxes(): ProjectSandbox[] {
+    const stored = this.deps.db().getSetting<StoredProjects>(PROJECT_SANDBOX_KEY) ?? {};
+    return Object.entries(stored).flatMap(([key, value]): ProjectSandbox[] => {
+      const repoId = Number(key);
+      if (!Number.isInteger(repoId) || repoId <= 0 || !value || typeof value !== "object") return [];
+      const profile = PROFILES.find((p) => p === value.profile);
+      const allowedHosts = Array.isArray(value.allowedHosts) ? cleanHosts(value.allowedHosts) : [];
+      const allowedPaths = Array.isArray(value.allowedPaths) ? cleanPaths(value.allowedPaths) : [];
+      if (!profile && !allowedHosts.length && !allowedPaths.length) return [];
+      return [{ repoId, ...(profile ? { profile } : {}), allowedHosts, allowedPaths }];
+    });
+  }
+
+  projectSandbox(repoId: number): ProjectSandbox | undefined {
+    return this.projectSandboxes().find((p) => p.repoId === repoId);
+  }
+
+  /**
+   * The sandbox a project's tasks get: its own setting, else the switch's (Strict when it's on, Off when it's off).
+   * Whether this PC can run the sandbox is the engine's to add.
+   */
+  profileFor(repoId: number | undefined): SandboxProfile {
+    const own = repoId !== undefined ? this.projectSandbox(repoId)?.profile : undefined;
+    return own ?? (this.sandbox().enabled ? "strict" : "off");
+  }
+
+  setProjectSandbox(repoId: number, patch: ProjectSandboxPatch): ProjectSandbox | undefined {
+    const current = this.projectSandbox(repoId) ?? { repoId, allowedHosts: [], allowedPaths: [] };
+    const profile = patch.profile === null ? undefined : (patch.profile ?? current.profile);
+    const next: ProjectSandbox = {
+      repoId,
+      ...(profile ? { profile } : {}),
+      allowedHosts: patch.allowedHosts ? cleanHosts(patch.allowedHosts) : current.allowedHosts,
+      allowedPaths: patch.allowedPaths ? cleanPaths(patch.allowedPaths) : current.allowedPaths,
+    };
+    const all = this.projectSandboxes().filter((p) => p.repoId !== repoId);
+    const keep = next.profile || next.allowedHosts.length || next.allowedPaths.length;
+    const stored: StoredProjects = {};
+    for (const p of keep ? [...all, next] : all) {
+      stored[String(p.repoId)] = { ...(p.profile ? { profile: p.profile } : {}), allowedHosts: p.allowedHosts, allowedPaths: p.allowedPaths };
+    }
+    this.deps.db().setSetting(PROJECT_SANDBOX_KEY, stored);
+    return keep ? next : undefined;
+  }
+
+  /** The rollout switches (Phase D): each on unless you turned it off. */
+  rollout(): SandboxRollout {
+    const stored = this.deps.db().getSetting<Partial<Record<keyof SandboxRollout, unknown>>>(ROLLOUT_KEY) ?? {};
+    return { codeLinks: stored.codeLinks !== false, fetchForTasks: stored.fetchForTasks !== false, projectSandbox: stored.projectSandbox !== false };
+  }
+
+  setRollout(patch: Partial<SandboxRollout>): SandboxRollout {
+    const next: SandboxRollout = { ...this.rollout() };
+    for (const key of ["codeLinks", "fetchForTasks", "projectSandbox"] as const) {
+      if (typeof patch[key] === "boolean") next[key] = patch[key];
+    }
+    this.deps.db().setSetting(ROLLOUT_KEY, next);
+    return next;
+  }
+
+  /** A project's own sandbox as its tasks get it: none while "Sandbox per project" is off (Phase D). */
+  activeProjectSandbox(repoId: number | undefined): ProjectSandbox | undefined {
+    return repoId !== undefined && this.rollout().projectSandbox ? this.projectSandbox(repoId) : undefined;
+  }
+
+  /** The sandbox a project's tasks get: `profileFor`, or the switch's for every project while "Sandbox per project" is off. */
+  taskProfile(repoId: number | undefined): SandboxProfile {
+    return this.profileFor(this.rollout().projectSandbox ? repoId : undefined);
   }
 }

@@ -13,11 +13,13 @@ import {
   GitPullRequest,
   UserRoundCog,
   MessageSquareReply,
+  Plug,
   Reply,
   RotateCcw,
   Sparkles,
   Square,
   TimerReset,
+  ShieldOff,
   Trash,
   TriangleAlert,
 } from "lucide-react";
@@ -226,6 +228,24 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
             title="Running in the cloud on GitHub Mission Control"
           >
             <Cloud className="h-3 w-3" /> Cloud
+          </span>
+        )}
+        {task.sandboxProfile === "off" && task.sandboxed === false && (
+          <span
+            data-testid="task-sandbox-off"
+            className="inline-flex items-center gap-1 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] font-medium text-warn"
+            title="The sandbox is off for this project: your rules still decide each command"
+          >
+            <ShieldOff className="h-3 w-3" /> Sandbox off
+          </span>
+        )}
+        {task.sandboxProfile === "local" && task.sandboxed === true && (
+          <span
+            data-testid="task-local-connections"
+            className="inline-flex items-center gap-1 rounded bg-raised px-1.5 py-0.5 text-[11px] font-medium text-muted"
+            title="Sandboxed, and its project allows local connections: it can reach services on this PC"
+          >
+            <Plug className="h-3 w-3" /> Local connections
           </span>
         )}
         {task.where !== "cloud" && task.remote && (

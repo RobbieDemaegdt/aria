@@ -47,6 +47,8 @@ export const CHANNELS = {
   savePolicyRules: "aria:save-policy-rules",
   resetPolicyRules: "aria:reset-policy-rules",
   setSandbox: "aria:set-sandbox",
+  setProjectSandbox: "aria:set-project-sandbox",
+  setSandboxRollout: "aria:set-sandbox-rollout",
   checkRule: "aria:check-rule",
   ruleOffers: "aria:rule-offers",
   acceptOffer: "aria:accept-offer",

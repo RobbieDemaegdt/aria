@@ -298,8 +298,8 @@ describe("your own words (§5.3, concern 8)", () => {
     expect(names.filter((name) => /memor|remember|forget|note/i.test(name))).toEqual(["remember", "forget"]);
     const started = await engine.startTask({ repoId: project(engine, "Moonrise").id, brief: "Nothing" });
     await until(() => stateOf(engine, started.id) === "done");
-    // Workers get the runtime's own tools only, no handlers of ARIA's.
-    expect(runtime.lastWorkerConfig).not.toHaveProperty("tools");
+    // Of ARIA's own tools, workers get only fetch_ref and request_access (docs/sandbox-access-plan.md, Phase B).
+    expect((runtime.lastWorkerConfig?.tools ?? []).map((t) => t.name)).toEqual(["fetch_ref", "request_access"]);
   });
 });
 

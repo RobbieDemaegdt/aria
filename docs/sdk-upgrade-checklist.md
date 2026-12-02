@@ -34,7 +34,7 @@ Before upgrading `@github/copilot-sdk`, verify that every class, method, RPC nam
 ### 2.2 Client RPC Endpoints (`client.rpc.*`)
 - `client.rpc.sandbox.getHostSupport()` → `{ supported: boolean; reason?: string; capabilities: Array<{ name: "shell" | "network_filtering"; supported: boolean; reason?: string }> }`
 - `client.rpc.models.list({})` → raw model catalog including `billing.tokenPrices.{inputPrice, outputPrice}`, `modelPickerCategory`, and `modelPickerPriceCategory`.
-- `client.rpc.models.getBuiltInCatalog({})` → built-in model catalog IDs (used to surface catalog-only models such as Gemini).
+- `client.rpc.models.getBuiltInCatalog({})` → built-in model catalog IDs. Not an entitlement: a model only this names is listed as not available, because Copilot refuses it for SDK apps (`400 … not available for integrator "copilot-sdk"`, D91). Check that `models.list` still decides availability.
 - `client.rpc.mcp.config.list({})` and `client.rpc.plugins.list({})` → Copilot CLI MCP server and plugin directory discovery.
 
 ### 2.3 Session Methods (`CopilotSession`)
@@ -91,7 +91,7 @@ When testing a candidate SDK upgrade, check each of these 14 areas explicitly:
 10. **Cloud session `session.start` gate & `name` / `resumeSession` constraints**:
     - Cloud `createSession` rejects `name`, drops the first `send()` if sent before `session.start` (`producer === "copilot-agent"`), and `resumeSession` rejects `cloud`.
 11. **Primary client `models.list` caching bug**:
-    - Calling `listModels()` on the primary `CopilotClient` caches the server-side list and causes `createSession` to reject catalog-only models (such as Gemini); `CopilotRuntime.listModels()` must use a separate short-lived probe client.
+    - Calling `listModels()` on the primary `CopilotClient` caches the server-side list and causes `createSession` to reject catalog-only models (such as Gemini); `CopilotRuntime.listModels()` must use a separate short-lived probe client. Copilot's server refuses those models anyway (D91), so this probe may no longer be needed.
 12. **Sub-agent event filtering (`event.agentId`)**:
     - Root transcript and turn state ignore events where `event.agentId` is set, **except** `assistant.usage` (which counts sub-agent `totalNanoAiu` toward the task's budget).
 13. **Sandbox `allowedHosts: []` semantics**:
@@ -122,6 +122,7 @@ Run all 5 stages in order before merging any `@github/copilot-sdk` version bump:
 1. Run `cd spike && npx tsx src/01-inventory.ts` (verifies `listModels`, `sandbox.getHostSupport`, and MCP discovery).
 2. Run `cd spike && npx tsx src/02-session-basics.ts` (verifies `createSession`, `resumeSession`, `setModel`, and `defineTool`).
 3. Run `cd spike && npx tsx src/10-sandbox.ts --no-model` (verifies Windows AppContainer / sandbox enforcement).
+   Then, from the repository root, `npx tsx spike/src/17-sandbox-access.ts --only host,search` (no model calls; verifies `glob` and `grep` still find files in a sandboxed worktree, which breaks if the runtime package moves its `ripgrep` folder: `runtimeSearchDirs` in `copilot.ts`).
 4. Run `cd spike && npx tsx src/15-transcript.ts` (verifies `getEvents()` transcript parity and re-captures `spike15-events.json` if event schemas changed).
 5. Run `npm run e2e:real` in `apps/desktop` (`phase1.spec.ts`, `phase2.spec.ts` and the `perf-` specs; they use the real runtime).
 

@@ -153,6 +153,43 @@ export function trackerCheck(label: string, setupError: string | undefined, watc
  * Runs deterministic, zero-cost checks across Copilot CLI, the SDK runtime, environment variables,
  * git worktrees, the Windows sandbox, GitHub CLI, and MCP integrations.
  */
+/**
+ * Whether tasks can read github.com (docs/sandbox-access-plan.md, A5): GitHub's read tools from the latest check of your
+ * setup, on a server that isn't turned off, whose rule for Tasks isn't Never. In the sandbox they're the only way a task
+ * reads a pull request, a comment or a file there: gh isn't signed in and git can't fetch.
+ */
+export function taskGithubCheck(integrations: IntegrationsState): DoctorCheck {
+  const check = { id: "task_github", title: "GitHub for tasks", category: "recommended", action: "open_integrations" } as const;
+  const off = new Set(integrations.servers.filter((s) => s.status === "disabled").map((s) => s.name));
+  const reads = integrations.tools.filter((t) => t.seen && t.github && t.cls === "read" && !off.has(t.server));
+  const usable = reads.filter((t) => t.rules.tasks.effect !== "never");
+  if (usable.length > 0) {
+    const servers = [...new Set(usable.map((t) => t.server))].join(", ");
+    return {
+      ...check,
+      status: "ok",
+      summary: `Tasks read pull requests, comments, issues and files on GitHub with ${usable.length} tool${usable.length === 1 ? "" : "s"} of ${servers}, also in the sandbox.`,
+    };
+  }
+  if (reads.length > 0) {
+    return {
+      ...check,
+      status: "warning",
+      summary: "GitHub's read tools are set to Never for Tasks, so tasks can't read pull requests, comments or files on github.com.",
+      remediation: "Open Customize › Integrations and set GitHub's read tools to Auto or Ask for Tasks.",
+    };
+  }
+  if (!integrations.runtimeUp && integrations.tools.length === 0) {
+    return { ...check, status: "info", summary: "Not checked yet: ARIA lists the tools tasks get once the Copilot runtime runs." };
+  }
+  return {
+    ...check,
+    status: "warning",
+    summary: "Tasks have no GitHub read tools, so they can't read pull requests, comments or files on github.com.",
+    remediation: "Open Customize › Integrations and press Refresh: GitHub's MCP server comes with the Copilot runtime. If it's turned off there, turn it on.",
+  };
+}
+
 export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
   const now = deps.now ? deps.now() : Date.now();
   const env = deps.env ?? process.env;
@@ -398,6 +435,9 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       action: "open_gh_login",
     });
   }
+
+  // 6b. GitHub for tasks: their reads of github.com go through GitHub's MCP tools, since gh isn't signed in in the sandbox
+  checks.push(taskGithubCheck(integrations));
 
   // 7. MCP Integrations (the task tracker & Work IQ); with no tracker, Work IQ's, and a line that the tracker is optional
   const noTracker = isNoTracker(deps.tracker());

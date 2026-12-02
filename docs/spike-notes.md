@@ -30,6 +30,7 @@ npx tsx src/13-integrations.ts         # Part B checks: tool metadata, GitHub se
 npx tsx src/14-oauth-expiry.ts         # Part B checks: an expired sign-in, against a local mock OAuth server (no model calls)
 npx tsx src/15-transcript.ts           # Part B checks: compaction, ask_user results, toolCallId, resume (about 0.27 AI credits)
 npx tsx src/16-signin.ts --server workiq   # Part B checks: Sign in and where the token reaches (your sign-in in the browser)
+cd ..; npx tsx spike/src/17-sandbox-access.ts --lan <LAN address>   # Sandbox access, from the repo root (no model calls)
 ```
 
 Model for every spike session: the cheapest one (`claude-haiku-5.5`, effort `low`), unless `--model` / `--effort`
@@ -484,6 +485,149 @@ showed 72,200 used before and after, so its cost isn't known from it (Phase 0's 
   signing in lists no tools" (PLAN.md, Part B known limits) holds only for one that never connected.
 - `workiq` was `connected` in one check and `needs-auth` in a check 90 s later, with nothing in between. Seen once;
   not explained.
+
+## Sandbox access (17)
+
+The checks for [sandbox-access-plan.md](sandbox-access-plan.md) Phase C (C4), on 2026-12-02 with the same SDK and
+runtime (1.0.22 / 1.0.98, protocol 3). **No model calls, no AI credits:** the script calls the runtime's tools itself
+(`session.rpc.tools.initializeAndValidate()`, then `session.rpc.tools.execute`). It works in a throwaway repo under
+`C:\wt\_aria-access-probe`, in a task worktree, with the sandbox built by ARIA's own `sandboxSpec` and sent as
+`applySandbox` sends it. The permission handler approved every request except a sandbox bypass, so only the sandbox
+decided. Every session was deleted and the repo removed at the end.
+
+- **Which runtime.** The Copilot CLI on PATH is 1.0.115 and speaks protocol 4, which this SDK refuses ("SDK supports
+  versions 3-3"). ARIA then runs the runtime the SDK bundles (`findBundledCopilotRuntime`), and so did the spike.
+- **Host checks.** `getHostSupport`: supported, with all five capabilities. `checkPlatformSupport`: true.
+  `checkWindowsHostLoopbackSupport` ("the sandbox on this host can reach host loopback directly"): true. That last
+  one is what Windows allows, not what a policy with host rules lets through (see "Loopback and the LAN").
+
+### `glob` and `grep`
+
+- **Why they found nothing.** The runtime's `glob` and `grep` run its own ripgrep:
+  `<runtime package>\ripgrep\bin\win32-x64\rg.exe`, next to `prebuilds\` in `@github/copilot-sdk-win32-x64`.
+  - The sandbox didn't grant that folder. Run from the sandboxed shell, `rg.exe` gave "Access is denied".
+  - The tools reported the failure as an empty result with status `success`: "No files matched the pattern." and
+    "No matches found."
+  - `view`, `Get-ChildItem` and `Select-String` found the same files.
+- **The fix.** Granting `<runtime package>\ripgrep` read-only is enough:
+  - `glob` found `src\alpha.ts` and `src\beta.ts`;
+  - `grep` found the search text in both files, with the matching lines;
+  - ARIA's spec with the fix (built by `sandboxSpec` with `runtimeTools`) gave the same results.
+- **Indexed search (`tgrep`)** isn't the cause and isn't needed.
+  - Granting only `<runtime package>\tgrep` changed nothing. Granting both gave the same results as ripgrep alone.
+  - The index didn't start for a 6-file repo (`session.indexed_search`: `skipped_below_threshold`).
+  - Forced on (`USE_TGREP=true`, `TGREP_FILE_COUNT_THRESHOLD=0`), the index started and was ready. `glob` and `grep`
+    still found nothing without the ripgrep folder.
+- **Where ripgrep is.**
+  - Installed ARIA: `resources\app.asar.unpacked\node_modules\@github\copilot-sdk-win32-x64\ripgrep`, seen in the
+    installed app.
+  - A checkout, and the SDK's own default: the same package in `node_modules`.
+  - A Copilot CLI install unpacks itself into `%LOCALAPPDATA%\copilot\pkg\win32-x64\<version>\`, ripgrep included.
+    This PC has six versions there. That layout was seen on disk but not run, since this SDK can't talk to that CLI.
+
+### Loopback and the LAN
+
+The probe ran two servers outside the sandbox:
+- one on 127.0.0.1;
+- one on all interfaces, reached through the PC's Wi-Fi address (a private 10.x address). The first run used
+  VirtualBox's host-only address instead and gave the same results.
+
+Both answered from outside the sandbox. From the sandboxed shell, the probes used curl directly (`--noproxy '*'`) and
+through the sandbox's proxy (its `HTTP_PROXY`). A node server and client both inside the sandbox tested loopback
+between sandboxed processes. The allowed host was registry.npmjs.org and the other host example.com. All rule sets
+have `allowOutbound: true`; ARIA's are `allowLocalNetwork: true`, `allowedHosts` and `blockedHosts: ["localhost",
+"127.0.0.1", "::1"]`.
+
+| Rules | Host loopback, direct | Host loopback, proxy (`127.0.0.1`, `localhost`) | LAN address, direct | LAN address, proxy | Between two sandboxed processes | Allowed / other host |
+|---|---|---|---|---|---|---|
+| ARIA's | refused | blocked | refused | blocked | EACCES | 200 / blocked |
+| Loopback not blocked (`blockedHosts: []`) | refused | **200** | refused | blocked | EACCES | 200 / blocked |
+| The LAN address added to `blockedHosts` | refused | blocked | refused | blocked | EACCES | 200 / blocked |
+| A deny list only (no `allowedHosts`; `blockedHosts`: example.com and the LAN address) | refused | 200 | refused | blocked | EACCES | 200 / blocked |
+| No host rules (no `allowedHosts`, `blockedHosts: []`) | 200 | 200 | 200 | 200 | connects | 200 / 200 |
+| `allowLocalNetwork: false` | every command refused to start (below) | | | | | |
+
+"Refused": curl couldn't connect, and the server saw nothing. "Blocked": the proxy refused, and the runtime asked for
+a sandbox bypass (`requestSandboxBypass`), which the probe denied.
+
+**Other spellings of loopback** (third run):
+- Under ARIA's rules, all of these were blocked through the proxy: `127.0.0.2`, `127.1`, `[::ffff:127.0.0.1]`,
+  `0.0.0.0`, `aria.localhost` and `localhost.`.
+- With loopback not blocked:
+  - `127.1`, `[::ffff:127.0.0.1]` and `localhost.` reached the loopback server, so the proxy treats them as
+    127.0.0.1 and localhost;
+  - `127.0.0.2`, `0.0.0.0` and `aria.localhost` stayed blocked.
+
+**What allowing loopback opens** (decision 4 in the plan; nothing was changed):
+
+- **This PC's loopback services, through the proxy.** Taking loopback out of `blockedHosts` lets a task reach
+  anything listening on 127.0.0.1 or ::1, on any port: dev servers, local databases, other apps' local APIs. Only
+  plain HTTP through the proxy was tried. CONNECT (HTTPS) wasn't, but spike 10 saw the proxy apply the same host
+  rules to it.
+- **Not the LAN.** With `allowedHosts` set, a LAN address stays blocked, both directly and through the proxy. So C1's
+  worry that loopback "may also open the LAN" on Windows doesn't hold while there are host rules.
+  - This differs from spike 10's "other LAN addresses stay reachable": with this runtime and ARIA's rules they
+    weren't, by either route.
+  - Only an address not on the allow list was tried. An allowed host that resolves to a LAN address wasn't tried.
+- **Not loopback between sandboxed processes.** With any host rules, direct connections are refused. That includes a
+  client in the sandbox connecting to a server in the same sandbox on 127.0.0.1 or ::1 (EACCES). Most tools that
+  need loopback (`dotnet test`, a task's own dev server and its tests) need exactly this.
+  - Not tried: whether the proxy reaches a server listening inside the sandbox.
+- **`allowLocalNetwork: false` isn't an option on Windows while there are host rules.** Every command failed with
+  "Sandboxing is enabled but this policy is not supported on this host: Windows sandbox proxying for host rules,
+  credential masking, and authentication needs local network access". The message adds that the container reaches the
+  proxy over host loopback, which Windows grants only together with private-network access.
+- **The only rules under which sandboxed processes reach each other are no host rules at all.** Those also open the
+  LAN and every internet host, directly.
+
+### `dotnet test`
+
+The probe used an xUnit project with one test in the worktree. It ran `dotnet restore`, then `dotnet test
+--no-restore` with `VSTEST_CONNECTION_TIMEOUT=30`. Two runs, the same results:
+
+- **ARIA's rules:** the test project built, then "vstest.console process failed to connect to testhost process after
+  30 seconds … Test Run Aborted."
+- **Loopback not blocked:** the same.
+- **No host rules:** "Passed! - Failed: 0, Passed: 1", in 5 s.
+
+So `dotnet test` doesn't pass with loopback allowed. vstest.console and the testhost it starts talk over a loopback
+socket, and both run in the sandbox.
+
+Not tried: running a test executable directly, for example xUnit v3, or MSTest on Microsoft.Testing.Platform, without
+vstest.
+
+**Restore** (a side finding):
+- The first restore with ARIA's empty package cache asked for a sandbox bypass: "The sandbox blocked network access to
+  nuget.pkg.github.com:443. This command already ran under the sandbox and failed partway through." That host is the
+  user's private feed, in their NuGet config.
+- This happens even though ARIA's init script sets `RestoreIgnoreFailedSources`. In ARIA that request becomes a
+  sandbox permission card.
+- Later restores in the same run, with the cache filled, didn't ask. They only warned NU1900: the vulnerability data
+  from that feed couldn't be read.
+
+### Resume
+
+The probe created a sandboxed session and checked it after each change below. To show whether the sandbox applied, it
+used four signs:
+- `grep` (this group ran the spec without the ripgrep grant, so `grep` finding nothing means "sandboxed");
+- loopback through the proxy;
+- reading a file outside the worktree;
+- `HTTP_PROXY`.
+
+Results:
+
+- **The runtime doesn't keep sandbox settings with the session.** The session was resumed on a new client **without**
+  `options.update`. It then ran unsandboxed: `grep` found the files, loopback answered, the outside file was readable,
+  and there was no `HTTP_PROXY`.
+- **Settings sent on resume apply from the next command.**
+  - Looser (loopback not blocked): loopback answered, and the outside file was still denied.
+  - Strict again: loopback blocked, and `grep` back to nothing.
+  - `enabled: false`: unsandboxed.
+- **`options.update` on a live session also applies from the next command.**
+- **What this means for ARIA.** ARIA already sends the sandbox settings every time it opens a task's session, created
+  or resumed, or turns the sandbox off explicitly (`applySandbox`, [copilot.ts](../packages/core/src/runtime/copilot.ts)).
+  So a project's profile reaches a resumed task as long as it's read when the task is reopened, which `sandboxFor`
+  does.
 
 ## Open items (later phases)
 

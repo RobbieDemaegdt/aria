@@ -47,6 +47,11 @@ export interface EngineOptions {
   runtimeCheckMs?: number;
   /** Tests: how long a task's session steps wait for each other and for one session call (default 60 s and 10 s). */
   sessionWaitMs?: number;
+  /**
+   * Tests only: ARIA may fetch a branch for a task from a remote that is a local folder (docs/sandbox-access-plan.md,
+   * B2). Otherwise it fetches only over https or ssh, with `protocol.file.allow=never`.
+   */
+  fetchFromLocalRemotes?: boolean;
   /** Where ARIA notes something only a developer needs to see (default: the console). */
   log?: (message: string) => void;
   /** Tests: how many of your messages the inspector keeps (default and most: CONDUCTOR_TRANSCRIPT_MAX_TURNS). */

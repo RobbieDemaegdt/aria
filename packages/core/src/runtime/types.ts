@@ -277,6 +277,11 @@ export interface WorkerConfig {
   agentDirectories?: string[];
   disabledSkills?: string[];
   policy: PolicyDecider;
+  /**
+   * ARIA's own tools for the worker (docs/sandbox-access-plan.md, Phase B: `fetch_ref`, `request_access`). They run in
+   * ARIA's process, outside the sandbox; `availableTools` has to name each one (`custom:<name>`). Local tasks only.
+   */
+  tools?: AnyAriaTool[];
   /** Runs the session in the runtime's sandbox (local tasks only); opening fails if that can't be set. */
   sandbox?: WorkerSandbox;
   /** A question from the worker (`ask_user`); resolves when you answer (D17). */
@@ -322,6 +327,8 @@ export interface WorkerHandle {
   setMode?(mode: TaskMode): Promise<void>;
   /** Reads the session's current `plan.md` content when available. */
   readPlan?(): Promise<string | undefined>;
+  /** Puts a new sandbox on the open session: a path or host you allowed through `request_access` (Phase B, B4). */
+  updateSandbox?(sandbox: WorkerSandbox): Promise<void>;
   abort(): Promise<void>;
   /** Everything the session did so far (messages, tool calls with arguments and results, permissions). */
   getTranscript(): Promise<TranscriptEntry[]>;
@@ -431,6 +438,12 @@ export interface AgentRuntime {
   ): Promise<DirectMcpTestResult | undefined>;
   /** Whether this PC can run the runtime's sandbox (D20). */
   sandboxSupport(): Promise<{ supported: boolean; reason?: string }>;
+  /**
+   * The runtime's own programs that its built-in tools run inside a task's sandbox (`grep` and `glob` run its
+   * ripgrep), for the sandbox to grant read-only. Known once it has started; empty when they aren't found, and then
+   * those tools find nothing in a sandbox.
+   */
+  sandboxToolPaths(): string[];
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;

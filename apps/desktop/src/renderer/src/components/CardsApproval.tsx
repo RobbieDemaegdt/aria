@@ -18,26 +18,37 @@ const PERMISSION_DECIDED: Record<PermissionDecision | "expired", string> = {
 /** Approve once, for the task, a persistent sandbox resource, or reject with a note. */
 export function PermissionActions({ task, pending }: { task: Task; pending: PendingPermission }) {
   const decide = useAria((s) => s.decidePermission);
+  // Chats isn't a project, and while "Sandbox per project" is off (Rolling out) an exception is for every project.
+  const projectName = useAria((s) => (s.policy.sandbox.rollout?.projectSandbox === false ? undefined : s.projects.find((p) => p.id === task.repoId && p.id > 0)?.name));
   const [rejecting, setRejecting] = useState(false);
   const [confirmingAlways, setConfirmingAlways] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const act = async (decision: PermissionDecision) => {
+  const act = async (decision: PermissionDecision, project?: boolean) => {
     if (busy) return;
     setBusy(true);
     // On success the request goes away (and these buttons with it).
-    await decide(task.id, pending.id, decision, decision === "reject" ? note : undefined);
+    await decide(task.id, pending.id, decision, decision === "reject" ? note : undefined, project);
     setBusy(false);
   };
   return (
     <div className="mt-2 space-y-1.5">
       <div className="flex flex-wrap gap-1.5">
-        <Button testId="permission-once" primary disabled={busy} title="It may do this now, and asks again next time" onClick={() => void act("once")}>
-          Approve once
-        </Button>
+        {/* Asked ahead through request_access (B4): nothing to approve once, it's for the task. */}
+        {!pending.standing && (
+          <Button testId="permission-once" primary disabled={busy} title="It may do this now, and asks again next time" onClick={() => void act("once")}>
+            Approve once
+          </Button>
+        )}
         {/* A destructive command asks every time (D29): there's nothing to approve for the task. */}
         {!pending.everyTime && (
-          <Button testId="permission-task" disabled={busy} title={`It may ${pending.scope} again without asking, until the task ends`} onClick={() => void act("task")}>
+          <Button
+            testId="permission-task"
+            primary={pending.standing === true}
+            disabled={busy}
+            title={pending.standing ? "It's open to the task until the task ends" : `It may ${pending.scope} again without asking, until the task ends`}
+            onClick={() => void act("task")}
+          >
             Approve for this task
           </Button>
         )}
@@ -54,9 +65,17 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
       </div>
       {confirmingAlways && pending.sandbox && (
         <div className="rounded-md border border-warn/40 bg-canvas p-2 text-xs text-muted" data-testid="permission-always-confirm">
-          Save an exact exception for <span className="break-all font-mono text-fg">{pending.sandbox.target}</span>? This applies to future sandboxed tasks and can be removed in Customize › Permissions.
+          Save an exact exception for <span className="break-all font-mono text-fg">{pending.sandbox.target}</span>? It applies to future sandboxed tasks
+          {projectName ? `, in ${projectName} only or in every project,` : " in every project,"} and can be removed in Customize › Permissions.
           <div className="mt-2 flex gap-1.5">
-            <Button testId="permission-always-confirm-button" primary disabled={busy} onClick={() => void act("always")}>Save and allow</Button>
+            {projectName && (
+              <Button testId="permission-always-project" primary disabled={busy} onClick={() => void act("always", true)}>
+                Save for {projectName}
+              </Button>
+            )}
+            <Button testId="permission-always-confirm-button" primary={!projectName} disabled={busy} onClick={() => void act("always")}>
+              Save for every project
+            </Button>
             <Button onClick={() => setConfirmingAlways(false)}>Back</Button>
           </div>
         </div>

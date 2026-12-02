@@ -86,7 +86,7 @@ How you talk
 {{memory}}`;
 
 export const DEFAULT_BRIEF_TEMPLATE = `Task: {{title}}
-Repo: {{repo}} · working in a dedicated worktree on branch {{branch}} (base: {{base}})
+Repo: {{repo}} · {{workspace}}
 
 Goal
 {{brief}}
@@ -123,7 +123,7 @@ export const PROMPT_SPECS: Record<"conductor" | "brief", PromptSpec> = {
   conductor: { label: "ARIA (system prompt)", placeholders: ["projectRoots", "memory"], required: [], defaultText: DEFAULT_CONDUCTOR_PROMPT },
   brief: {
     label: "Worker brief",
-    placeholders: ["title", "repo", "branch", "base", "brief", "extraContext", "files", "memory", "profileInstructions", "environment"],
+    placeholders: ["title", "repo", "workspace", "branch", "base", "brief", "extraContext", "files", "memory", "profileInstructions", "environment"],
     required: ["brief"],
     defaultText: DEFAULT_BRIEF_TEMPLATE,
   },

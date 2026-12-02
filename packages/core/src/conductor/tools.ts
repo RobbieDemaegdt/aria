@@ -566,7 +566,13 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
   const names = deps.profiles().map((p) => p.name);
   const profileParam = (names.length ? z.enum(names as [string, ...string[]]) : z.string().max(40)).optional().describe("One of the user's worker profiles");
   const startArgsFull = z.object({
-    repo: z.string().min(1).max(500).describe("The project: its name from list_repos, or its folder path"),
+    repo: z
+      .string()
+      .min(1)
+      .max(500)
+      .describe(
+        "The project: its name from list_repos, or its folder path. \"Chats\" is an empty folder with no repository: for a repository's code (a link to it, a branch, a file), use its project, after clone_repo when it isn't one",
+      ),
     title: z.string().min(1).max(80).describe("A short title for the task, e.g. \"Dark mode toggle\""),
     brief: z.string().min(1).max(20_000).describe("Everything the worker needs: what to do, where, constraints, and what done means"),
     profile: profileParam,
@@ -576,7 +582,13 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
       .enum(["autopilot", "interactive", "plan"])
       .optional()
       .describe("autopilot keeps working until done (usual); interactive stops after each reply; plan writes a plan first and waits for the user's approval. Default: the profile's mode"),
-    base: z.string().max(200).optional().describe("Branch to start from. Default: the project's default branch"),
+    base: z
+      .string()
+      .max(500)
+      .optional()
+      .describe(
+        "Branch to start from. Default: the project's default branch. Also a github.com link to a branch or a pull request, <remote>/<branch> (e.g. upstream/main) or pr:<number>: ARIA fetches it first from the project's own remotes, and a task on a pull request starts from its head",
+      ),
     trackerTaskId: z.string().max(300).optional().describe(`Optional ${label} task ID or task URL to link this task to for time tracking (${refExample})`),
     where: z
       .enum(["local", "cloud"])

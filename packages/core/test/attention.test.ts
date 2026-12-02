@@ -9,6 +9,7 @@ import path from "node:path";
 import type { CardItem, ChatItem, EngineEvent, Task } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { AriaEngine, type EngineOptions } from "../src/engine.ts";
+import { ghConfigFile } from "../src/policy/aliases.ts";
 import { DEFAULT_RULES } from "../src/policy/defaults.ts";
 import { toolchainPaths } from "../src/policy/sandbox.ts";
 import { DEFAULT_BRIEF_TEMPLATE } from "../src/prompts/templates.ts";
@@ -578,7 +579,16 @@ describe("prompts (Customize › Prompts)", () => {
     const started = await engine.startTask({ repoId: repoId(engine), title: "Short", brief: "Add a test." });
     await until(() => stateOf(engine, started.id) === "done");
     expect(worker(runtime, started).prompts[0]).toBe(
-      `Do this: Add a test.\nOn aria/short.\n\n- You work in a sandbox: only this worktree can be changed, and the network only reaches package registries (so there's no GitHub access, and you can't push).\n- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as \`&&\`, \`||\`, \`? :\` and \`??\`.\n${SANDBOX_FILE_RULE}`,
+      [
+        "Do this: Add a test.\nOn aria/short.\n",
+        "- You work in a sandbox: only this worktree can be changed, and the shell's network only reaches package registries, so you can't push.",
+        // The fake runtime's setup has no GitHub server: the brief says so, rather than nothing about GitHub.
+        "- GitHub: this task has no GitHub tools (the user turned them off for tasks, or GitHub's MCP server isn't set up), so you can't read github.com.",
+        "- In the shell, `gh` isn't signed in and `git fetch` can't reach GitHub. For a branch or a pull request that isn't here, use `fetch_ref`: ARIA fetches it into this repository for you to read with git. Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.",
+        "- If you need something you can't reach (a file outside this worktree, a branch that isn't here, another host), ask for it with `request_access`: ARIA fetches a branch itself, and the user decides on a path or a host. Don't ask the user to paste it or make a checkout for you. If you still can't get it, finish what you can, and say in your summary what you couldn't reach and why it mattered.",
+        "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
+        SANDBOX_FILE_RULE,
+      ].join("\n"),
     );
 
     expect(engine.resetPrompt("brief")).toMatchObject({ version: 2, text: DEFAULT_BRIEF_TEMPLATE });
@@ -690,12 +700,16 @@ describe("the sandbox (D20)", () => {
     // Worktree config is read with extensions.worktreeConfig: there's a file for the read-only rule to hold.
     expect(existsSync(path.join(common, "worktrees", "boxed", "config.worktree"))).toBe(true);
     expect(sandbox.readonly).not.toContain(os.homedir());
+    // gh reads ARIA's empty config folder, in the read-only sandbox folder, not yours (docs/sandbox-access-plan.md, A2).
+    expect(sandbox.readonly).toContain(path.join(worktreeRoot, ".aria", "sandbox"));
+    expect(sandbox.readonly).not.toContain(ghConfigFile());
     expect(sandbox.allowedHosts).toContain("registry.npmjs.org");
     expect(sandbox.blockedHosts).toEqual(["localhost", "127.0.0.1", "::1"]);
     const init = readFileSync(sandbox.initScript, "utf8");
     expect(init).toContain(`$env:npm_config_cache = '${path.join(worktreeRoot, ".aria", "cache", "npm")}'`);
     expect(init).toContain(`$env:DOTNET_CLI_HOME = '${path.join(worktreeRoot, ".aria", "cache", "dotnet")}'`);
     expect(init).toContain(`$env:CARGO_HOME = '${path.join(worktreeRoot, ".aria", "cache", "cargo")}'`);
+    expect(init).toContain(`$env:GH_CONFIG_DIR = '${path.join(worktreeRoot, ".aria", "sandbox", "gh")}'`);
     // R1: Windows PowerShell 5.1 reads files and command output as UTF-8 (encoding-r1.test.ts runs it).
     expect(init).toContain("$global:PSDefaultParameterValues['Get-Content:Encoding'] = 'UTF8'");
     expect(task(engine, started.id)!.sandboxed).toBe(true);

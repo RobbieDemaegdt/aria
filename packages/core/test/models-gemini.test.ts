@@ -225,17 +225,25 @@ describe("CopilotRuntime Gemini models support", () => {
     expect(cli?.replace(/\//g, "\\")).toBe(unpackedPath.replace(/\//g, "\\"));
   });
 
-  it("lists Gemini models from catalog alongside server models", async () => {
+  it("lists the built-in catalog's models the account's list leaves out as unavailable, and keeps the ones it lists", async () => {
+    // As on runtime 1.0.98 (2026-12-02): models.list offers gemini-4-argon but not gemini-3.8-flash, which only the
+    // built-in catalog names, and Copilot refuses a task on it ("not available for integrator "copilot-sdk"").
     const mockClient = {
       start: vi.fn(async () => {}),
       stop: vi.fn(async () => []),
       forceStop: vi.fn(async () => {}),
       listModels: vi.fn(async () => [
         { id: "claude-sonnet-5.5", name: "Claude Sonnet 5.5", supportedReasoningEfforts: ["low", "medium", "high"] },
+        { id: "gemini-4-argon", name: "Gemini 4 Argon", supportedReasoningEfforts: ["low", "medium", "high"], policy: { state: "enabled", terms: "" } },
       ]),
       rpc: {
         models: {
-          list: vi.fn(async () => ({ models: [{ id: "claude-sonnet-5.5", modelPickerCategory: "versatile" }] })),
+          list: vi.fn(async () => ({
+            models: [
+              { id: "claude-sonnet-5.5", modelPickerCategory: "versatile" },
+              { id: "gemini-4-argon", modelPickerCategory: "powerful", billing: { tokenPrices: { inputPrice: 400, outputPrice: 2000 } } },
+            ],
+          })),
           getBuiltInCatalog: vi.fn(async () => ({
             models: [{ id: "claude-sonnet-5.5" }, { id: "gemini-3.8-flash" }, { id: "gemini-4-argon" }],
           })),
@@ -245,20 +253,19 @@ describe("CopilotRuntime Gemini models support", () => {
     const runtime = new CopilotRuntime(() => mockClient as unknown as CopilotClient);
     await runtime.start();
     const models = await runtime.listModels();
-    const ids = models.map((m) => m.id);
-    expect(ids).toContain("gemini-3.8-flash");
-    expect(ids).toContain("gemini-4-argon");
-    expect(ids).toContain("claude-sonnet-5.5");
+    expect(models.map((m) => [m.id, m.enabled])).toEqual([
+      ["claude-sonnet-5.5", true],
+      ["gemini-4-argon", true],
+      ["gemini-3.8-flash", false],
+    ]);
 
+    // Named, so a profile stored with it shows what it is; never available, so nothing picks it or saves it.
     const geminiFlash = models.find((m) => m.id === "gemini-3.8-flash")!;
-    expect(geminiFlash.name).toBe("Gemini 3.8 Flash");
-    expect(geminiFlash.category).toBe("lightweight");
-    expect(geminiFlash.efforts).toEqual(["low", "medium", "high"]);
+    expect(geminiFlash).toMatchObject({ name: "Gemini 3.8 Flash", category: "lightweight", efforts: ["low", "medium", "high"], enabled: false });
 
+    // The account's own list wins for a model it offers: its prices, not ARIA's built-in guess.
     const geminiArgon = models.find((m) => m.id === "gemini-4-argon")!;
-    expect(geminiArgon.name).toBe("Gemini 4 Argon");
-    expect(geminiArgon.category).toBe("powerful");
-    expect(geminiArgon.efforts).toEqual(["low", "medium", "high"]);
+    expect(geminiArgon).toMatchObject({ name: "Gemini 4 Argon", category: "powerful", inputPrice: 400, outputPrice: 2000, enabled: true });
 
     await runtime.stop();
   });

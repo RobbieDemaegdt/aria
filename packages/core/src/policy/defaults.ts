@@ -20,13 +20,11 @@ export const DEFAULT_RULES: readonly PolicyRule[] = [
   { id: "remove-recurse", match: "Remove-Item -Recurse", effect: "ask", note: "Deletes a folder and everything in it (also rm -r, del -Recurse)." },
 ];
 
-/** Package registries and GitHub CLI API: lockfile installs (D18) and approved gh commands need them, nothing else does. */
-export const DEFAULT_ALLOWED_HOSTS: readonly string[] = [
-  "registry.npmjs.org",
-  "registry.yarnpkg.com",
-  "repo.yarnpkg.com",
-  "api.nuget.org",
-  "*.nuget.org",
-  "api.github.com",
-  "github.com",
-];
+/**
+ * Package registries: lockfile installs (D18) need them, nothing else does. Not GitHub (docs/sandbox-access-plan.md,
+ * B5): nothing in the sandbox can sign in to it, tasks read it with the GitHub tools, and ARIA fetches their branches.
+ */
+export const DEFAULT_ALLOWED_HOSTS: readonly string[] = ["registry.npmjs.org", "registry.yarnpkg.com", "repo.yarnpkg.com", "api.nuget.org", "*.nuget.org"];
+
+/** GitHub's hosts, which the defaults had until B5: a list you changed may still have them (Customize › Permissions says so). */
+export const GITHUB_HOSTS: readonly string[] = ["api.github.com", "github.com"];

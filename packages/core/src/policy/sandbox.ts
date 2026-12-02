@@ -23,12 +23,20 @@ export interface AriaDirs {
   /** The shell init script (read-only in the sandbox). */
   sandbox: string;
   initScript: string;
+  /**
+   * gh's config folder in the sandbox (`GH_CONFIG_DIR`): empty, and read-only since it's in `sandbox`. gh reads its
+   * sign-in (`hosts.yml`) from its config folder when it starts, and the user's is a credential location the sandbox
+   * never opens: pointed there, gh stopped with "Access is denied" and the task asked the user to change the sandbox.
+   * Here gh starts and says it isn't signed in (docs/sandbox-access-plan.md, A2). Read-only, so a task can't leave
+   * aliases or a sign-in in it for the next task.
+   */
+  ghConfig: string;
 }
 
 export function ariaDirs(worktreeRoot: string): AriaDirs {
   const base = path.join(worktreeRoot, ".aria");
   const sandbox = path.join(base, "sandbox");
-  return { base, cache: path.join(base, "cache"), tmp: path.join(base, "tmp"), sandbox, initScript: path.join(sandbox, "aria-env.ps1") };
+  return { base, cache: path.join(base, "cache"), tmp: path.join(base, "tmp"), sandbox, initScript: path.join(sandbox, "aria-env.ps1"), ghConfig: path.join(sandbox, "gh") };
 }
 
 const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
@@ -38,11 +46,17 @@ function userNugetPackages(): string {
   return process.env.NUGET_PACKAGES || path.join(os.homedir(), ".nuget", "packages");
 }
 
-/** The shell lines that point each tool's caches and per-user state at ARIA's folder (not the user's own). */
-export function sandboxEnvLines(cache: string): string[] {
+/**
+ * The shell lines that point each tool's caches and per-user state at ARIA's folder (not the user's own), and gh at
+ * its empty config folder (`AriaDirs.ghConfig`) when one is given.
+ */
+export function sandboxEnvLines(cache: string, ghConfig?: string): string[] {
   const nuget = userNugetPackages();
   const set = (name: string, value: string) => `$env:${name} = ${psQuote(value)}`;
   return [
+    ...(ghConfig
+      ? [set("GH_CONFIG_DIR", ghConfig), "$env:GH_PROMPT_DISABLED = '1'", "$env:GH_NO_UPDATE_NOTIFIER = '1'", "$env:GH_SPINNER_DISABLED = '1'"]
+      : []),
     set("npm_config_cache", path.join(cache, "npm")),
     set("npm_config_store_dir", path.join(cache, "pnpm")),
     set("YARN_CACHE_FOLDER", path.join(cache, "yarn")),
@@ -87,8 +101,8 @@ export function sandboxEncodingLines(): string[] {
  * variables as properties), and the shell reads files and command output as UTF-8.
  */
 export function prepareAriaDirs(dirs: AriaDirs): void {
-  for (const dir of [dirs.cache, dirs.tmp, dirs.sandbox]) mkdirSync(dir, { recursive: true });
-  const lines = ["# Written by ARIA for sandboxed tasks (D20). Changes are overwritten.", ...sandboxEnvLines(dirs.cache), ...sandboxEncodingLines(), ""];
+  for (const dir of [dirs.cache, dirs.tmp, dirs.sandbox, dirs.ghConfig]) mkdirSync(dir, { recursive: true });
+  const lines = ["# Written by ARIA for sandboxed tasks (D20). Changes are overwritten.", ...sandboxEnvLines(dirs.cache, dirs.ghConfig), ...sandboxEncodingLines(), ""];
   const text = lines.join("\r\n");
   if (!existsSync(dirs.initScript) || readFileSync(dirs.initScript, "utf8") !== text) writeFileSync(dirs.initScript, text);
 }
@@ -252,16 +266,16 @@ export function toolchainPaths(env: NodeJS.ProcessEnv = process.env): string[] {
   return [...found.values()];
 }
 
-/** The user's package caches and tool settings a task may read but never change (a restore's fallback, feeds, gh config.yml). */
+/**
+ * The user's package caches and tool settings a task may read but never change (a restore's fallback, feeds). Not gh's
+ * config: the sandbox's gh reads ARIA's empty one (`AriaDirs.ghConfig`).
+ */
 function userToolSettings(): string[] {
   const appData = process.env.APPDATA;
-  const ghConfig = ghConfigFile();
-  const safeGhConfig = !tooBroad(path.dirname(ghConfig)) ? [ghConfig] : [];
   return [
     userNugetPackages(),
     ...(appData ? [path.join(appData, "NuGet")] : []),
     path.join(os.homedir(), ".npmrc"),
-    ...safeGhConfig,
   ].filter((p) => existsSync(p));
 }
 
@@ -357,14 +371,19 @@ function bundledGitDirs(): string[] {
 /** What the runtime gets for one task's session (types.ts `WorkerSandbox`). */
 export type SandboxSpec = WorkerSandbox;
 
+/** The loopback names the sandbox blocks unless the project allows local connections. */
+const LOOPBACK = ["localhost", "127.0.0.1", "::1"] as const;
+
 /**
  * The sandbox for a task's session. Read-write: its worktree, ARIA's caches, and only the parts of the repository's
  * .git a commit needs (objects, its own worktree folder, the aria/ branches and their reflogs). Read-only: the rest
  * of .git (hooks and config would run code on the PC the next time anyone uses git there; commondir, gitdir and the
  * worktree's .git link would point git at another folder), its own worktree config (core.fsmonitor there would run
- * when ARIA's git looks at the worktree), the user's git identity, the toolchains and the user's tool settings. No
- * automatic dev-tool grants. Network: the allowed hosts only; loopback blocked (Windows filtering needs local-network
- * access, which opens it).
+ * when ARIA's git looks at the worktree), the user's git identity, the toolchains, the user's tool settings and the
+ * runtime's own programs its built-in tools run in the sandbox (`runtimeTools`). No automatic dev-tool grants.
+ * Network: the allowed hosts only; loopback blocked (Windows filtering needs local-network access, which lets the
+ * sandbox's proxy reach this PC's loopback services; docs/spike-notes.md, "Sandbox access (17)"), unless the project
+ * allows local connections (`localConnections`, C1 in docs/sandbox-access-plan.md).
  */
 export async function sandboxSpec(options: {
   repoPath: string;
@@ -374,9 +393,22 @@ export async function sandboxSpec(options: {
   sessionDir?: string;
   extraReadonly?: readonly string[];
   allowedPaths?: readonly string[];
+  /**
+   * The runtime's own programs its built-in tools run inside the sandbox (`AgentRuntime.sandboxToolPaths`): `grep`
+   * and `glob` run its ripgrep, and find nothing when they can't (C3 in docs/sandbox-access-plan.md).
+   */
+  runtimeTools?: readonly string[];
   nonGit?: boolean;
+  /**
+   * The project allows local connections (C1): loopback isn't blocked, so a task reaches this PC's services through the
+   * sandbox's proxy. With allowed hosts the LAN stays blocked, and processes in the sandbox still can't connect to each
+   * other (spike 17). With no allowed hosts there's no network at all (`applySandbox`), loopback included.
+   */
+  localConnections?: boolean;
 }): Promise<SandboxSpec> {
   const { worktree, dirs, sessionDir, extraReadonly, allowedPaths } = options;
+  const blockedHosts = options.localConnections ? [] : [...LOOPBACK];
+  const runtimeTools = sanitizeAllowedPaths(options.runtimeTools ?? []);
   const gitconfig = path.join(os.homedir(), ".gitconfig");
   if (options.nonGit) {
     return {
@@ -392,10 +424,11 @@ export async function sandboxSpec(options: {
         ...toolchainPaths(),
         ...userToolSettings(),
         ...copilotExtensionReadonlyPaths(extraReadonly),
+        ...runtimeTools,
         ...sanitizeAllowedPaths(allowedPaths ?? []),
       ],
       allowedHosts: options.allowedHosts,
-      blockedHosts: ["localhost", "127.0.0.1", "::1"],
+      blockedHosts,
       initScript: dirs.initScript,
       processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
     };
@@ -431,10 +464,11 @@ export async function sandboxSpec(options: {
       ...toolchainPaths(),
       ...userToolSettings(),
       ...copilotExtensionReadonlyPaths(extraReadonly),
+      ...runtimeTools,
       ...sanitizeAllowedPaths(allowedPaths ?? []),
     ],
     allowedHosts: options.allowedHosts,
-    blockedHosts: ["localhost", "127.0.0.1", "::1"],
+    blockedHosts,
     initScript: dirs.initScript,
     processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
   };

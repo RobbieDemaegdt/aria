@@ -3,7 +3,7 @@
  * Behavior notes come from the Phase 0 spike (docs/spike-notes.md).
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -43,6 +43,7 @@ import type {
   UtilitySummaryResult,
   WorkerConfig,
   WorkerHandle,
+  WorkerSandbox,
 } from "./types.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "../util/ignore.ts";
 import { toolBlockTexts } from "../util/mcp-payloads.ts";
@@ -249,6 +250,49 @@ function bundledRuntimeIn(nodeModules: string, platform: NodeJS.Platform, arch: 
   return p.join(nodeModules, `@github/copilot-sdk-${platArch}`, "prebuilds", platArch, platform === "win32" ? "copilot-runtime.exe" : "copilot-runtime");
 }
 
+/**
+ * The folders of the search program (ripgrep) that the runtime's `grep` and `glob` run inside a task's sandbox, for the
+ * sandbox to grant read-only. Without that grant both tools find nothing in the worktree and report it as an empty
+ * result (docs/spike-notes.md, "Sandbox access (17)"). `program` is the runtime ARIA runs:
+ * - the bundled one, `<package>/prebuilds/<platform>/copilot-runtime`, keeps it in `<package>/ripgrep` (packaged ARIA,
+ *   a checkout, and the SDK's own default, which runs the same package);
+ * - a Copilot CLI install unpacks itself, ripgrep too, into a folder per version under
+ *   `%LOCALAPPDATA%\copilot\pkg\<platform>` (seen on disk; ARIA's SDK can't run one yet, see the spike notes).
+ * Only folders that are there; empty when none is.
+ */
+export function runtimeSearchDirs(
+  program: string | undefined,
+  options: {
+    exists?: (p: string) => boolean;
+    versions?: (dir: string) => string[];
+    localAppData?: string | undefined;
+    platform?: NodeJS.Platform;
+    arch?: string;
+  } = {},
+): string[] {
+  if (!program) return [];
+  const exists = options.exists ?? existsSync;
+  const platform = options.platform ?? process.platform;
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const platArch = `${platform}-${options.arch ?? process.arch}`;
+  const folder = p.dirname(p.resolve(program));
+  if (/^copilot-runtime(\.exe)?$/i.test(p.basename(program)) && p.basename(folder).toLowerCase() === platArch && p.basename(p.dirname(folder)).toLowerCase() === "prebuilds") {
+    const ripgrep = p.join(folder, "..", "..", "ripgrep");
+    return exists(ripgrep) ? [ripgrep] : [];
+  }
+  const localAppData = "localAppData" in options ? options.localAppData : process.env.LOCALAPPDATA;
+  if (platform !== "win32" || !localAppData) return [];
+  const unpacked = p.join(localAppData, "copilot", "pkg", platArch);
+  const versions = options.versions ?? ((dir: string) => readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name));
+  let found: string[];
+  try {
+    found = versions(unpacked);
+  } catch {
+    return [];
+  }
+  return found.map((version) => p.join(unpacked, version, "ripgrep")).filter((dir) => exists(dir));
+}
+
 /** The folders Node looks in for packages from here (inside a packaged app, those are in app.asar). */
 function packageSearchPaths(): string[] {
   try {
@@ -377,8 +421,13 @@ export function configureEntraClient(client: CopilotClient, entraClientId: strin
   return client;
 }
 
-/** Built-in models supported by the Copilot runtime that may not appear in the server-side models.list endpoint. */
-const KNOWN_BUILTIN_MODELS: Record<string, Partial<RuntimeModel>> = {
+/**
+ * Models the runtime's built-in catalog names that the account's models.list may leave out. Listed with their names so a
+ * profile or setting stored with one shows what it is, but never available: the built-in catalog "does not indicate CAPI
+ * entitlement" (SDK 1.0.22), and Copilot refuses a model models.list leaves out ("400 The requested model is not
+ * available for integrator "copilot-sdk"", gemini-3.8-flash on runtime 1.0.98, 2026-12-02).
+ */
+const KNOWN_BUILTIN_MODELS: Record<string, Omit<Partial<RuntimeModel>, "enabled">> = {
   "gemini-3.8-flash": {
     name: "Gemini 3.8 Flash",
     category: "lightweight",
@@ -386,7 +435,6 @@ const KNOWN_BUILTIN_MODELS: Record<string, Partial<RuntimeModel>> = {
     inputPrice: 10,
     outputPrice: 50,
     efforts: ["low", "medium", "high"],
-    enabled: true,
   },
   "gemini-4-argon": {
     name: "Gemini 4 Argon",
@@ -395,7 +443,6 @@ const KNOWN_BUILTIN_MODELS: Record<string, Partial<RuntimeModel>> = {
     inputPrice: 200,
     outputPrice: 1000,
     efforts: ["low", "medium", "high"],
-    enabled: true,
   },
 };
 
@@ -549,6 +596,7 @@ export class CopilotRuntime implements AgentRuntime {
     // Querying models.list on the primary client process causes the Copilot CLI runtime to cache
     // the server-side model list in-memory and subsequently reject session.create for models
     // not present in that server response (such as Gemini models). Use a separate probe client.
+    // (Copilot's server refuses those models anyway, so they're listed as unavailable below.)
     const probe = this.isCustomFactory ? this.c : this.createClient({}, this.cliPath);
     if (!this.isCustomFactory) await probe.start();
 
@@ -581,8 +629,8 @@ export class CopilotRuntime implements AgentRuntime {
           };
         });
 
-      // If the server-side list didn't include catalog models that the runtime supports (e.g. Gemini),
-      // include known built-in catalog models supported by the runtime.
+      // Known built-in catalog models the account's list left out are listed by name, as unavailable: Copilot refuses
+      // them for apps on the Copilot SDK, so no pick lands on one and a stored choice of one says it isn't available.
       const catalog = await (probe.rpc as { models?: { getBuiltInCatalog?: (params: object) => Promise<{ models?: Array<{ id: string }> }> } }).models?.getBuiltInCatalog?.({}).catch(() => undefined);
       const catalogIds = new Set((catalog?.models ?? []).map((m: { id: string }) => m.id));
 
@@ -596,7 +644,7 @@ export class CopilotRuntime implements AgentRuntime {
             ...(def.inputPrice !== undefined ? { inputPrice: def.inputPrice } : {}),
             ...(def.outputPrice !== undefined ? { outputPrice: def.outputPrice } : {}),
             efforts: def.efforts ?? [],
-            enabled: def.enabled ?? true,
+            enabled: false,
           });
         }
       }
@@ -918,6 +966,11 @@ export class CopilotRuntime implements AgentRuntime {
 
   async sessionExists(sessionId: string): Promise<boolean> {
     return (await this.c.getSessionMetadata(sessionId)) !== undefined;
+  }
+
+  sandboxToolPaths(): string[] {
+    // No program of ARIA's: the SDK runs its own, the package findBundled finds.
+    return runtimeSearchDirs(this.cliPath ?? this.findBundled());
   }
 
   async sandboxSupport(): Promise<{ supported: boolean; reason?: string }> {
@@ -1776,6 +1829,7 @@ export class CopilotRuntime implements AgentRuntime {
       ...(!isCloud && config.workingDirectory ? { workingDirectory: config.workingDirectory } : {}),
       ...(!isCloud ? (config.remote ? { remote: true, remoteSession: "on" as const } : { remoteSession: "off" as const }) : {}),
       infiniteSessions: { enabled: true },
+      ...(!isCloud && config.tools?.length ? { tools: config.tools.map(toSdkTool) } : {}),
       availableTools: config.availableTools,
       disabledMcpServers: config.disabledMcpServers,
       ...(config.mcpServers && Object.keys(config.mcpServers).length
@@ -1912,6 +1966,7 @@ export class CopilotRuntime implements AgentRuntime {
     return {
       sessionId: live.sessionId,
       resumed,
+      ...(!isCloud ? { updateSandbox: (sandbox: WorkerSandbox) => applySandbox(live, sandbox) } : {}),
       send: async (text, options) => {
         if (isCloud && !resumed && !cloudStartReady) {
           await scanExistingEvents();
