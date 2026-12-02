@@ -92,7 +92,13 @@ export async function createWorktree(options: {
   if (!SAFE_REF.test(base)) throw new Error(`${base} isn't a branch name ARIA can use.`);
   const resolve = (ref: string) => git(repoPath, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then((sha) => sha.trim(), () => "");
   const baseCommit = options.baseCommit !== undefined ? (/^[0-9a-f]{40,64}$/.test(options.baseCommit) ? await resolve(options.baseCommit) : "") : (await resolve(`refs/heads/${base}`)) || (await resolve(`refs/remotes/origin/${base}`));
-  if (!/^[0-9a-f]{40,64}$/.test(baseCommit)) throw new Error(options.baseCommit !== undefined ? `The commit ${options.baseCommit.slice(0, 7)} isn't in ${repoPath}.` : `There's no branch ${base} in ${repoPath}.`);
+  if (!/^[0-9a-f]{40,64}$/.test(baseCommit)) {
+    throw new Error(
+      options.baseCommit !== undefined
+        ? `The commit ${options.baseCommit.slice(0, 7)} isn't in ${repoPath}.`
+        : `There's no branch ${base} in ${repoPath}, nor origin/${base}. ARIA doesn't fetch it: if it's on GitHub, fetch it there first (\`git fetch origin ${base}\`, or from the remote that has it), then start the task again.`,
+    );
+  }
 
   // One at a time per repository: two tasks with the same title would otherwise both pick the same free name.
   return oneAtATime(repoPath, async () => {

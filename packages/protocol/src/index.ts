@@ -130,6 +130,8 @@ export type DoctorCheckId =
   | "git_worktree"
   | "sandbox"
   | "github_cli"
+  /** Whether tasks have GitHub's read tools: in the sandbox, they're how a task reads github.com (docs/sandbox-access-plan.md, A5). */
+  | "task_github"
   | "mcp_integrations"
   /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
   | "task_tracker";

@@ -210,6 +210,8 @@ export interface TaskManagerDeps {
     availableTools: string[];
     disabledMcpServers: string[];
     readTools: string[];
+    /** The wire names of GitHub's read tools among them (Auto or Ask): the brief names them (docs/sandbox-access-plan.md, A1). */
+    githubTools?: string[];
     mcpServers?: Record<string, RuntimeMcpServerConfig>;
     pluginDirectories?: string[];
     skillDirectories?: string[];
@@ -933,7 +935,7 @@ export class TaskManager {
       // The brief once ever; again only when the session it went to is gone (deleted, or lost by the runtime), since
       // a fresh session knows nothing of the task.
       if (!before.briefSent || !live.history) {
-        const rendered = renderBrief(record, this.deps.profileInstructions(record.profileId), this.deps.briefTemplate(), this.deps.memoryFor?.(record.repoId) ?? "");
+        const rendered = renderBrief(record, this.deps.profileInstructions(record.profileId), this.deps.briefTemplate(), this.deps.memoryFor?.(record.repoId) ?? "", this.deps.workerScope().githubTools);
         // Someone else's text (item 4) comes after everything of yours and ARIA's, between its markers.
         const brief = record.untrustedBrief ? `${rendered}\n\n${record.untrustedBrief}` : rendered;
         await send(before.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief);
@@ -2527,7 +2529,7 @@ export class TaskManager {
         }
         await this.settle(id, false);
       } else if (!handle.resumed || !current.briefSent) {
-        const rendered = renderBrief(current, this.deps.profileInstructions(current.profileId), this.deps.briefTemplate(), this.deps.memoryFor?.(current.repoId) ?? "");
+        const rendered = renderBrief(current, this.deps.profileInstructions(current.profileId), this.deps.briefTemplate(), this.deps.memoryFor?.(current.repoId) ?? "", this.deps.workerScope().githubTools);
         const brief = current.untrustedBrief ? `${rendered}\n\n${current.untrustedBrief}` : rendered;
         await handle.send(current.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief);
         live.history = true;

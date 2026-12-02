@@ -6,6 +6,7 @@ import type { Store } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
 import type { TaskManager } from "./manager.ts";
 import type { Profiles } from "./profiles.ts";
+import { chatsRefusal } from "./repo-links.ts";
 
 export interface TaskStartsDeps {
   db: () => Store;
@@ -49,6 +50,9 @@ export class TaskStarts {
   }): Promise<Task> {
     const project = this.resolveProjectById(input.repoId);
     if (!project) throw new Error("That project doesn't exist anymore.");
+    // Chats is an empty folder: a brief about a repository's code starts in its project (docs/sandbox-access-plan.md, A3).
+    const elsewhere = project.id === 0 ? chatsRefusal(input.brief, this.deps.db().listRepos(), "you") : undefined;
+    if (elsewhere) throw new Error(elsewhere);
     const { profile } = this.deps.profiles().forTask({ ...(input.profileId ? { requested: input.profileId } : {}), startedBy: "you" });
     const effectiveMode: TaskMode | undefined = input.mode ?? (project.id === 0 ? "interactive" : undefined);
     let rerunOf: string | undefined;

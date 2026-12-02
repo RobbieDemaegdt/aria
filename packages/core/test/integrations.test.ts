@@ -293,6 +293,23 @@ describe("defaults: what the first draft did", () => {
     expect(scopes.aria.availableTools.filter((t) => t.startsWith("mcp:"))).toEqual(["mcp:GitHub-get_issue", "mcp:Work-IQ-Mail-SearchMessages", "mcp:Brand-New-list_things"]);
     expect(scopes.tasks.disabledMcpServers).toEqual(["Work IQ Mail", "Brand New"]);
   });
+
+  it("names the GitHub read tools a task gets, Auto or Ask, for its brief (docs/sandbox-access-plan.md A1)", () => {
+    const catalog = catalogOf([
+      ["GitHub", "issue_read"],
+      ["GitHub", "pull_request_read"],
+      ["GitHub", "get_file_contents"],
+      ["GitHub", "create_issue"],
+      ["Brand New", "list_things"],
+    ]);
+    expect(computeScopes(catalog, []).tasks.githubTools).toEqual(["GitHub-issue_read", "GitHub-pull_request_read", "GitHub-get_file_contents"]);
+    const rules = [
+      { server: "GitHub", wireName: "GitHub-issue_read", scope: "tasks" as const, effect: "ask" as const },
+      { server: "GitHub", wireName: "GitHub-get_file_contents", scope: "tasks" as const, effect: "never" as const },
+    ];
+    // Ask still reaches the task (a card); Never doesn't, so the brief doesn't offer it.
+    expect(computeScopes(catalog, rules).tasks.githubTools).toEqual(["GitHub-issue_read", "GitHub-pull_request_read"]);
+  });
 });
 
 describe("rules only make things stricter (D22, D30, D31, D34)", () => {

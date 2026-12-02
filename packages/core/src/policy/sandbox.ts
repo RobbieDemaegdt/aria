@@ -23,12 +23,20 @@ export interface AriaDirs {
   /** The shell init script (read-only in the sandbox). */
   sandbox: string;
   initScript: string;
+  /**
+   * gh's config folder in the sandbox (`GH_CONFIG_DIR`): empty, and read-only since it's in `sandbox`. gh reads its
+   * sign-in (`hosts.yml`) from its config folder when it starts, and the user's is a credential location the sandbox
+   * never opens: pointed there, gh stopped with "Access is denied" and the task asked the user to change the sandbox.
+   * Here gh starts and says it isn't signed in (docs/sandbox-access-plan.md, A2). Read-only, so a task can't leave
+   * aliases or a sign-in in it for the next task.
+   */
+  ghConfig: string;
 }
 
 export function ariaDirs(worktreeRoot: string): AriaDirs {
   const base = path.join(worktreeRoot, ".aria");
   const sandbox = path.join(base, "sandbox");
-  return { base, cache: path.join(base, "cache"), tmp: path.join(base, "tmp"), sandbox, initScript: path.join(sandbox, "aria-env.ps1") };
+  return { base, cache: path.join(base, "cache"), tmp: path.join(base, "tmp"), sandbox, initScript: path.join(sandbox, "aria-env.ps1"), ghConfig: path.join(sandbox, "gh") };
 }
 
 const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
@@ -38,11 +46,17 @@ function userNugetPackages(): string {
   return process.env.NUGET_PACKAGES || path.join(os.homedir(), ".nuget", "packages");
 }
 
-/** The shell lines that point each tool's caches and per-user state at ARIA's folder (not the user's own). */
-export function sandboxEnvLines(cache: string): string[] {
+/**
+ * The shell lines that point each tool's caches and per-user state at ARIA's folder (not the user's own), and gh at
+ * its empty config folder (`AriaDirs.ghConfig`) when one is given.
+ */
+export function sandboxEnvLines(cache: string, ghConfig?: string): string[] {
   const nuget = userNugetPackages();
   const set = (name: string, value: string) => `$env:${name} = ${psQuote(value)}`;
   return [
+    ...(ghConfig
+      ? [set("GH_CONFIG_DIR", ghConfig), "$env:GH_PROMPT_DISABLED = '1'", "$env:GH_NO_UPDATE_NOTIFIER = '1'", "$env:GH_SPINNER_DISABLED = '1'"]
+      : []),
     set("npm_config_cache", path.join(cache, "npm")),
     set("npm_config_store_dir", path.join(cache, "pnpm")),
     set("YARN_CACHE_FOLDER", path.join(cache, "yarn")),
@@ -87,8 +101,8 @@ export function sandboxEncodingLines(): string[] {
  * variables as properties), and the shell reads files and command output as UTF-8.
  */
 export function prepareAriaDirs(dirs: AriaDirs): void {
-  for (const dir of [dirs.cache, dirs.tmp, dirs.sandbox]) mkdirSync(dir, { recursive: true });
-  const lines = ["# Written by ARIA for sandboxed tasks (D20). Changes are overwritten.", ...sandboxEnvLines(dirs.cache), ...sandboxEncodingLines(), ""];
+  for (const dir of [dirs.cache, dirs.tmp, dirs.sandbox, dirs.ghConfig]) mkdirSync(dir, { recursive: true });
+  const lines = ["# Written by ARIA for sandboxed tasks (D20). Changes are overwritten.", ...sandboxEnvLines(dirs.cache, dirs.ghConfig), ...sandboxEncodingLines(), ""];
   const text = lines.join("\r\n");
   if (!existsSync(dirs.initScript) || readFileSync(dirs.initScript, "utf8") !== text) writeFileSync(dirs.initScript, text);
 }
@@ -252,16 +266,16 @@ export function toolchainPaths(env: NodeJS.ProcessEnv = process.env): string[] {
   return [...found.values()];
 }
 
-/** The user's package caches and tool settings a task may read but never change (a restore's fallback, feeds, gh config.yml). */
+/**
+ * The user's package caches and tool settings a task may read but never change (a restore's fallback, feeds). Not gh's
+ * config: the sandbox's gh reads ARIA's empty one (`AriaDirs.ghConfig`).
+ */
 function userToolSettings(): string[] {
   const appData = process.env.APPDATA;
-  const ghConfig = ghConfigFile();
-  const safeGhConfig = !tooBroad(path.dirname(ghConfig)) ? [ghConfig] : [];
   return [
     userNugetPackages(),
     ...(appData ? [path.join(appData, "NuGet")] : []),
     path.join(os.homedir(), ".npmrc"),
-    ...safeGhConfig,
   ].filter((p) => existsSync(p));
 }
 

@@ -634,6 +634,8 @@ export interface SessionScope {
   disabledMcpServers: string[];
   /** Wire names of the tools that run on their own in it. */
   readTools: string[];
+  /** Wire names of GitHub's read tools in it (Auto or Ask): a task's brief names them (docs/sandbox-access-plan.md, A1). */
+  githubTools?: string[];
 }
 
 export interface Scopes {
@@ -677,6 +679,7 @@ export function computeScopes(catalog: Catalog, stored: readonly StoredRule[], m
       availableTools: [...builtins, ...inScope.map((v) => `mcp:${v.entry.wireName}`)],
       disabledMcpServers: servers.filter((name) => !used.has(name) || disabledInConfig.has(name)),
       readTools: auto.map((v) => v.entry.wireName),
+      githubTools: inScope.filter((v) => v.github && v.cls === "read").map((v) => v.entry.wireName),
     };
   };
   const index = new Map(views.map((v) => [`${v.entry.server}\n${v.entry.wireName}`, v]));

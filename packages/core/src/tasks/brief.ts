@@ -34,36 +34,99 @@ export function encodingRepairMessage(damage: EncodingDamage): string {
   ].join("\n");
 }
 
-/** What the worker should know about where it runs (D20): the sandbox, or which commands wait for the user. */
-export function environmentRules(sandboxed: boolean, allowedPaths?: readonly string[]): string {
+/** GitHub's readers a brief names first, when the task has them: the ones a link to a pull request, comment or file needs. */
+const GITHUB_TOOLS_FIRST = ["pull_request_read", "issue_read", "get_file_contents", "get_commit"];
+/** How many of the task's GitHub tools the brief names; the rest are "and N more". */
+const GITHUB_TOOLS_NAMED = 4;
+
+/** The GitHub tools a brief names (wire names, as the worker sees them): the usual readers first, then the rest. */
+function namedGithubTools(tools: readonly string[]): string {
+  const rank = (wire: string) => {
+    const at = GITHUB_TOOLS_FIRST.findIndex((tool) => wire === tool || wire.endsWith(`-${tool}`));
+    return at === -1 ? GITHUB_TOOLS_FIRST.length : at;
+  };
+  const sorted = [...new Set(tools)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const named = sorted.slice(0, GITHUB_TOOLS_NAMED).map((t) => `\`${t}\``).join(", ");
+  const more = sorted.length - GITHUB_TOOLS_NAMED;
+  return more > 0 ? `${named} and ${more} more` : named;
+}
+
+/** What a task knows of where it runs, beyond the sandbox: what it may read, and which GitHub tools it has. */
+export interface EnvironmentFacts {
+  allowedPaths?: readonly string[] | undefined;
+  /**
+   * The wire names of the GitHub read tools the task's session gets (Customize › Integrations; D35). Undefined when
+   * that isn't known: the brief then says nothing about them either way.
+   */
+  githubTools?: readonly string[] | undefined;
+  /** A Chats or folder task: it works in a folder, not in a worktree of a repository. */
+  nonGit?: boolean | undefined;
+}
+
+/**
+ * What the worker should know about where it runs (D20): the sandbox, or which commands wait for the user, and how it
+ * reads GitHub. A sandboxed brief must not say there's no GitHub at all: the GitHub tools run outside the sandbox, and a
+ * worker told otherwise asks the user to paste what it could read itself (docs/sandbox-access-plan.md, A1 and A4).
+ */
+export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {}): string {
+  const { allowedPaths, githubTools, nonGit } = facts;
+  const place = nonGit ? "folder" : "worktree";
   const pathsNote = allowedPaths && allowedPaths.length > 0
     ? `\n- You may also read files from these allowed external paths: ${allowedPaths.map((p) => `\`${p}\``).join(", ")}.`
     : "";
-  return sandboxed
-    ? [
-        `- You work in a sandbox: only this worktree can be changed, and the network only reaches package registries (so there's no GitHub access, and you can't push).${pathsNote}`,
-        "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
-        SANDBOX_FILE_RULE,
-      ].join("\n")
-    : `- Commands other than tests, builds, lockfile installs, git basics and read-only ones, and anything outside this worktree or on the network, wait for the user's approval.${pathsNote}`;
+  const github = githubTools === undefined
+    ? undefined
+    : githubTools.length > 0
+      ? `- GitHub: read pull requests with their comments and reviews, issues, commits and files of any repository the user can see with the GitHub tools (${namedGithubTools(githubTools)}). Use them for every github.com link in this task.${sandboxed ? " They aren't a way around the sandbox: ARIA gives them to you for this." : ""}`
+      : `- GitHub: this task has no GitHub tools (the user turned them off for tasks, or GitHub's MCP server isn't set up)${sandboxed ? ", so you can't read github.com" : ""}.`;
+  if (!sandboxed) {
+    return [
+      `- Commands other than tests, builds, lockfile installs, git basics and read-only ones, and anything outside this ${place} or on the network, wait for the user's approval.${pathsNote}`,
+      ...(github ? [github] : []),
+    ].join("\n");
+  }
+  return [
+    `- You work in a sandbox: only this ${place} can be changed, and the shell's network only reaches package registries, so you can't push.${pathsNote}`,
+    ...(github ? [github] : []),
+    "- In the shell, `gh` isn't signed in and `git fetch` can't reach GitHub. Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.",
+    `- If you need something you can't reach (a file outside this ${place}, a branch that isn't here, another host), don't ask the user to paste it or make a checkout for you: finish what you can, and say in your summary what you couldn't reach and why it mattered.`,
+    "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
+    SANDBOX_FILE_RULE,
+  ].join("\n");
 }
 
-/** `memory`: the {{memory}} block of your notes for the task's project (memory/memories.ts), empty without any. */
-export function renderBrief(task: TaskRecord, profileInstructions?: string, template: string = DEFAULT_BRIEF_TEMPLATE, memory = ""): string {
+/**
+ * The brief's {{workspace}}: where the task works. A Chats task gets a scratch folder of its own and a folder project
+ * its folder; neither is a repository, and a brief that says "a worktree on branch (new)" sends the worker looking for one.
+ */
+export function workspaceLine(task: Pick<TaskRecord, "kind" | "branch" | "baseBranch">): string {
+  if (task.kind === "chat") return "working in a scratch folder of its own: it isn't a git repository, and no repository is checked out here";
+  if (task.kind === "folder") return "working directly in the project's folder, which isn't a git repository";
+  return `working in a dedicated worktree on branch ${task.branch ?? "(new)"} (base: ${task.baseBranch ?? "default"})`;
+}
+
+/**
+ * `memory`: the {{memory}} block of your notes for the task's project (memory/memories.ts), empty without any.
+ * `githubTools`: the GitHub read tools the task's session gets (see `EnvironmentFacts`).
+ */
+export function renderBrief(task: TaskRecord, profileInstructions?: string, template: string = DEFAULT_BRIEF_TEMPLATE, memory = "", githubTools?: readonly string[]): string {
   const extraContextText = task.extraContext?.trim() ?? "";
   const filesText = task.files && task.files.length > 0 ? task.files.map((f) => `- ${f}`).join("\n") : "";
+  const nonGit = task.kind === "chat" || task.kind === "folder";
 
   let rendered = renderTemplate(template, {
     title: task.title,
     repo: task.repoName,
-    branch: task.branch ?? "(new)",
-    base: task.baseBranch ?? "default",
+    workspace: workspaceLine(task),
+    // A template of your own may still say "on branch {{branch}}": a folder task has none.
+    branch: nonGit ? "(none: not a git repository)" : (task.branch ?? "(new)"),
+    base: nonGit ? "(none)" : (task.baseBranch ?? "default"),
     brief: task.brief.trim(),
     extraContext: extraContextText ? `Extra context\n${extraContextText}` : "",
     files: filesText ? `Provided files\n${filesText}` : "",
     memory,
     profileInstructions: profileInstructions?.trim() ?? "",
-    environment: environmentRules(task.sandboxed === true, task.allowedPaths),
+    environment: environmentRules(task.sandboxed === true, { allowedPaths: task.allowedPaths, githubTools, nonGit }),
   });
 
   const additions: string[] = [];

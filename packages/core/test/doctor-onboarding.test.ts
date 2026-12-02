@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CardItem, ChatItem, ReleaseNoteEntry } from "@aria/protocol";
+import type { CardItem, ChatItem, IntegrationServer, IntegrationsState, IntegrationTool, ReleaseNoteEntry } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { taskGithubCheck } from "../src/doctor/doctor.ts";
 import {
   classifyCliSource,
   compareSemver,
@@ -142,6 +143,52 @@ describe("Release version comparison and onboarding startup resolution", () => {
   });
 });
 
+/** A read tool of GitHub's MCP server, as Customize › Integrations lists it, with your rule for Tasks. */
+function githubRead(tool: string, tasks: "auto" | "ask" | "never", server = "github-mcp-server"): IntegrationTool {
+  return {
+    server,
+    tool,
+    wireName: `${server}-${tool}`,
+    cls: "read",
+    github: true,
+    seen: true,
+    lastSeen: 5_000,
+    rules: {
+      aria: { effect: "auto", isDefault: true, allowed: ["auto", "ask", "never"] },
+      tasks: { effect: tasks, isDefault: tasks === "auto", allowed: ["auto", "ask", "never"] },
+    },
+  };
+}
+
+describe("GitHub for tasks (the doctor's task_github check, docs/sandbox-access-plan.md A5)", () => {
+  const github: IntegrationServer = { name: "github-mcp-server", status: "connected", seen: true, lastSeen: 5_000, toolCount: 2, github: true };
+  const state = (servers: IntegrationServer[], tools: IntegrationTool[], runtimeUp = true): IntegrationsState => ({ servers, tools, runtimeUp, refreshing: false });
+
+  it("is ok while a GitHub read tool is Auto or Ask for Tasks, counting only those", () => {
+    const check = taskGithubCheck(state([github], [githubRead("issue_read", "ask"), githubRead("get_file_contents", "auto"), githubRead("search_code", "never")]));
+    expect(check).toMatchObject({ id: "task_github", status: "ok", summary: expect.stringContaining("with 2 tools of github-mcp-server") });
+  });
+
+  it("warns when you set all of them to Never for Tasks, or their server is turned off", () => {
+    const never = taskGithubCheck(state([github], [githubRead("issue_read", "never")]));
+    expect(never).toMatchObject({ status: "warning", summary: expect.stringContaining("set to Never for Tasks"), action: "open_integrations" });
+    const off = taskGithubCheck(state([{ ...github, status: "disabled" }], [githubRead("issue_read", "auto")]));
+    expect(off).toMatchObject({ status: "warning", summary: expect.stringContaining("no GitHub read tools") });
+  });
+
+  it("warns when the setup has no GitHub server, and only says so once the runtime has listed the tools", () => {
+    const acme = { ...githubRead("list_my_issues", "auto", "Acme"), github: false };
+    expect(taskGithubCheck(state([], [acme]))).toMatchObject({ status: "warning", remediation: expect.stringContaining("Refresh") });
+    expect(taskGithubCheck(state([], [], false))).toMatchObject({ status: "info", summary: expect.stringContaining("Not checked yet") });
+  });
+
+  it("doesn't count a tool of a GitHub server that isn't in the latest check, or one that changes things", () => {
+    const gone = { ...githubRead("issue_read", "auto"), seen: false };
+    const write = { ...githubRead("add_issue_comment", "ask"), cls: "write" as const };
+    expect(taskGithubCheck(state([github], [gone, write]))).toMatchObject({ status: "warning" });
+  });
+});
+
 describe("Copilot CLI & System Doctor (runDoctor)", () => {
   it("reports all checks ok when Copilot CLI, runtime, worktrees, sandbox, GitHub CLI and MCP servers are ready", async () => {
     const cliExe = "C:\\Program Files\\GitHub Copilot\\copilot.exe";
@@ -163,6 +210,7 @@ describe("Copilot CLI & System Doctor (runDoctor)", () => {
       integrations: () => ({
         servers: [
           { name: "Acme", status: "connected", seen: true, lastSeen: 5_000, toolCount: 56, github: false },
+          { name: "github-mcp-server", status: "connected", seen: true, lastSeen: 5_000, toolCount: 19, github: true },
         ],
         tools: [
           {
@@ -178,6 +226,7 @@ describe("Copilot CLI & System Doctor (runDoctor)", () => {
               tasks: { effect: "never", isDefault: true, allowed: ["auto", "ask", "never"] },
             },
           },
+          githubRead("issue_read", "auto"),
         ],
         runtimeUp: true,
         refreshing: false,
@@ -188,6 +237,10 @@ describe("Copilot CLI & System Doctor (runDoctor)", () => {
 
     expect(report.overallStatus).toBe("ok");
     expect(report.checks.find((c) => c.id === "task_tracker")).toMatchObject({ status: "ok", summary: "The last read from Acme got 3 tasks." });
+    expect(report.checks.find((c) => c.id === "task_github")).toMatchObject({
+      status: "ok",
+      summary: "Tasks read pull requests, comments, issues and files on GitHub with 1 tool of github-mcp-server, also in the sandbox.",
+    });
     expect(report.cliPath).toBe(cliExe);
     expect(report.cliSource).toBe("path");
     expect(report.checks.every((c) => c.status === "ok")).toBe(true);

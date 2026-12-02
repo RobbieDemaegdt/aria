@@ -190,6 +190,7 @@ import { Store } from "./store/store.ts";
 import { encodingRepairMessage } from "./tasks/brief.ts";
 import { TaskManager, within, type MessageOutcome } from "./tasks/manager.ts";
 import { Profiles, type ProfileInput } from "./tasks/profiles.ts";
+import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
 import { resolveWorktreeRoot } from "./tasks/worktrees.ts";
 import { FileLogger, parseLogLevel, type Logger } from "./util/logger.ts";
@@ -2998,6 +2999,9 @@ export class AriaEngine {
       },
       startTask: async (input) => {
         const project = this.resolveProject(input.repo);
+        // Chats is an empty folder: a brief about a repository's code starts in its project (docs/sandbox-access-plan.md, A3).
+        const elsewhere = project.id === 0 ? chatsRefusal(input.brief, this.db.listRepos(), "aria") : undefined;
+        if (elsewhere) throw new Error(elsewhere);
         const { profile, note } = this.profiles.forTask({
           ...(input.profile ? { requested: input.profile } : {}),
           startedBy: "aria",
