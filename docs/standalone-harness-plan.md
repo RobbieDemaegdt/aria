@@ -1,0 +1,230 @@
+# Plan: A runtime of ARIA's own, next to Copilot's
+
+> Status: proposal · 2026-12-02. Nothing is decided or built. If it goes ahead, Phase 0 gets a row in
+> [the decisions log](../PLAN.md#03-decisions-log), and D5 stays in force for every session still on Copilot.
+
+## Context
+
+ARIA runs every model session on the Copilot CLI runtime, through `@github/copilot-sdk` (D5). Only
+[copilot.ts](../packages/core/src/runtime/copilot.ts) and [sdk-transcript.ts](../packages/core/src/runtime/sdk-transcript.ts)
+import the SDK. The rest of ARIA talks to the `AgentRuntime` interface in [types.ts](../packages/core/src/runtime/types.ts), and
+the desktop app picks the runtime in one place ([index.ts](../apps/desktop/src/main/index.ts): `new CopilotRuntime()`, or the
+scripted `FakeRuntime` for UI tests).
+
+That boundary has held. The runtime behind it has cost something:
+
+1. **The SDK is a technical preview.** [sdk-upgrade-checklist.md](sdk-upgrade-checklist.md) lists 14 places where it broke or
+   surprised us, and a version bump needs a five-stage check.
+2. **The CLI updates itself past the SDK.** Since 2026-11-17 the CLI on PATH speaks a wire protocol the pinned SDK doesn't, so
+   ARIA falls back to the runtime bundled with the SDK.
+3. **ARIA patches SDK internals.** `configureEntraClient` wraps the SDK's private `connect` call to send the Copilot CLI's Entra
+   client ID, and `listModels()` uses a second client to get around a caching bug.
+4. **Some behavior can't be changed.** The runtime writes the base system prompt and ARIA's is appended to it. It adds instruction
+   updates on resume, and one model can't continue a conversation that has them (`UNFINISHED_ANSWER` in
+   [engine.ts](../packages/core/src/engine.ts)). It also decides how tools, compaction and sub-agents work.
+5. **One way to pay.** Every model call counts against your Copilot plan's AI credits. The SDK accepts a provider's API key
+   (BYOK), but ARIA doesn't use it yet.
+
+This plan says what it would take to run sessions on a harness of ARIA's own: an agent loop that calls model providers
+directly. It moves one kind of session at a time, and some things stay on Copilot whatever happens.
+
+## What the runtime does for ARIA today
+
+| Job | What ARIA relies on | What a native runtime needs |
+|---|---|---|
+| Models and sign-in | `useLoggedInUser`, `listModels()` with token prices | A client per provider, API keys, a model list of ARIA's own |
+| Cost | `assistant.usage` → `nanoAiu`, behind per-task costs and the daily budget ([daily-budget.ts](../packages/core/src/attention/daily-budget.ts)) | Tokens × the provider's prices, in one unit with Copilot's |
+| The agent loop | Streaming, tool calls, retries, abort, steering (`mode: "immediate"`), `sendAndWait` | A loop of ARIA's own |
+| Sessions | Create and resume, `getEvents()` transcripts, crash recovery (`interrupted_tools`), compaction (`infiniteSessions`) | Session events in ARIA's store, compaction of its own |
+| Base system prompt | `systemMessage: { mode: "append" }` ([prompt.ts](../packages/core/src/conductor/prompt.ts)) | The whole prompt, written by ARIA |
+| Built-in tools | 4 for the Conductor (`CONDUCTOR_BUILTINS`), 18 for workers (`WORKER_BUILTINS`, both in [scope.ts](../packages/core/src/integrations/scope.ts)) | Each one, written by ARIA |
+| Splitting shell commands | `commandSegments` in shell permission requests; the policy checks every segment ([worker.ts](../packages/core/src/policy/worker.ts)) | ARIA parses PowerShell itself |
+| MCP host | Servers in sessions, `<server>-<tool>` wire names, OAuth sign-in and token storage, the built-in GitHub server | [mcp-client.ts](../packages/core/src/integrations/mcp-client.ts), plus sign-in of ARIA's own |
+| Modes | `rpc.mode.set`, `onExitPlanModeRequest`, `onUserInputRequest`, `task_complete` | Inside ARIA's loop |
+| Sub-agents | The `task` tool, with pinned models | ARIA's own |
+| Worker sandbox | A Windows process container with file and network rules ([sandbox.ts](../packages/core/src/policy/sandbox.ts) builds them; `applySandbox` in copilot.ts sets them) | The hard part: see Phase 4 |
+| Plugins, skills, agents | `rpc.plugins.*`, marketplaces, `skillDirectories`, `agentDirectories`, `enableConfigDiscovery` | Read the installed folders; installing stays with Copilot or goes |
+| Repo instructions | `.github/copilot-instructions.md` and `AGENTS.md` in workers | Read them |
+| Cloud tasks, remote sessions | Mission Control (Phase 8A, D71, D72) | None: Copilot only |
+| Sessions in the Copilot app | The shared session store | None |
+
+## What ARIA already has
+
+- **The permission policy.** The runtime only asks; ARIA decides, through `PolicyDecider` and the rules in
+  [worker.ts](../packages/core/src/policy/worker.ts) and [destructive.ts](../packages/core/src/policy/destructive.ts).
+- **Worktrees** ([worktrees.ts](../packages/core/src/tasks/worktrees.ts)).
+- **A direct MCP client** with the exact-payload check and connection tests
+  ([mcp-client.ts](../packages/core/src/integrations/mcp-client.ts)). Approved writes already skip the model when ARIA holds the
+  server's credentials ([actions.ts](../packages/core/src/integrations/actions.ts)).
+- **GitHub through Octokit**, with the token from gh ([access.ts](../packages/core/src/github/access.ts)).
+- **Its own transcript format**: `TranscriptEntry` in [@aria/protocol](../packages/protocol/src/index.ts). The window and the
+  inspector never see an SDK event.
+- **Encrypted secrets** in the OS keychain ([secret-settings.ts](../apps/desktop/src/main/secret-settings.ts)).
+- **A runtime without the SDK.** `FakeRuntime` ([fake.ts](../packages/core/src/runtime/fake.ts)) implements `AgentRuntime`, and
+  49 test files run on it.
+
+## Options
+
+| Option | What it is | Gains | Costs |
+|---|---|---|---|
+| A. BYOK on the same runtime | A `provider` (OpenAI, Azure or Anthropic key) in the session config | Pay a provider directly; nothing else changes | Still the preview SDK and its churn |
+| B. ACP | `copilot --acp` ([PLAN.md](../PLAN.md) Appendix A.11) | A published protocol instead of the SDK's API | Still the Copilot CLI; whether ACP reaches the sandbox, modes, MCP sign-in and plugins needs a spike |
+| C. Native, all at once | Replace `CopilotRuntime` | One runtime | Workers and the sandbox hold everything else up; cloud tasks are lost |
+| D. Native next to Copilot | A routing runtime picks a runtime per kind of session | Each step ships alone and can be undone; workers can stay on Copilot | Two runtimes for a long time, and two sources of cost |
+
+**Recommended: D.** If the only goal is to pay a provider directly, A does that for a fraction of the work.
+
+## Phase 0: Decisions and the routing runtime (S)
+
+- Settle the [open decisions](#open-decisions), at least the provider and the cost unit.
+- **`RoutingRuntime`** (`packages/core/src/runtime/routing.ts`) implements `AgentRuntime`. It holds a `CopilotRuntime` and a
+  `NativeRuntime` and sends each method to the runtime set for that kind of session. `start`, `stop` and `isAlive` go to both, and
+  `listModels` merges both lists. It's built where `new CopilotRuntime()` is today.
+- **A session stays where it started.** A resumed session must open on the runtime that created it, so ARIA records the runtime
+  with every session id it stores: the Conductor's, each task's and the helpers'.
+- **Model ids say their runtime.** Native models get a prefix (`<provider>/<model>`), so a profile can't send a Copilot model to
+  the native runtime, or the other way round.
+- **A switch per kind of session.** At first a development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`), later a choice in
+  Customize › Models & budget.
+- **A contract suite.** One set of tests that `FakeRuntime`, `NativeRuntime` (with a scripted model) and `CopilotRuntime` (with the
+  stand-in SDK client from [runtime.test.ts](../packages/core/test/runtime.test.ts)) all pass.
+
+Done when ARIA runs exactly as today through `RoutingRuntime`, with every kind of session set to Copilot.
+
+## Phase 1: The loop, and the Utility summary (S–M)
+
+In `packages/core/src/runtime/native/`:
+
+- **`model.ts`**: one interface for every provider (messages in; streamed text, tool calls and usage out), with one provider to
+  start.
+- **`loop.ts`**: a turn calls the model, runs each tool call through the policy and then the tool, sends the results back, and
+  repeats until the model stops, a turn limit or the timeout is reached, or the turn is aborted. It emits `RuntimeEvent`s and
+  `TranscriptEntry`s, so the window and the inspector don't change.
+- **`tools.ts`**: an `AriaTool`'s zod schema becomes the provider's JSON schema. A tool that throws returns an error to the model;
+  the session goes on.
+- **A scripted model** for tests. Tests stay offline ([no-network.ts](../packages/core/test/no-network.ts)).
+
+The first user is `runUtilitySummary`: no tools, one turn.
+
+Done when the summaries (the morning brief and the others) run natively and their cost shows in the daily budget.
+
+## Phase 2: MCP in native sessions, and the helper sessions (M)
+
+- **MCP tools in the loop** through `NativeMcpClient`, with the same wire names (`<server>-<tool>`) and scopes, so the rules, the
+  inspector and the `mcp` permission asks stay as they are.
+- **Sign-in of ARIA's own** for HTTP servers (the MCP SDK's OAuth client), with tokens in the keychain. **Work IQ is the risk:**
+  today it signs in with the Copilot CLI's Entra client ID. ARIA would need an app registration of its own, and Work IQ has to
+  accept it. Spike this before anything else in the phase.
+- Then **`runTrackerDrafter`**, **`runTimekeeper`**, and `inventory`, `signIn` and `testMcpServerDirect` for native sessions.
+- **`runMcpAction`** can then retire: once ARIA holds every server's tokens, approved writes always go direct, with no model in
+  between.
+
+Done when the Timekeeper's drafts and Draft a config… give the same results natively as on Copilot, compared side by side for a
+week.
+
+## Phase 3: The Conductor (M)
+
+- **Sessions in ARIA's store.** A migration ([migrations.ts](../packages/core/src/store/migrations.ts)) adds a table of session
+  events. `getTranscript` reads it and resume replays it. A tool call cut off by a crash becomes a failed result with an
+  `interrupted_tools` warning, as the runtime does now.
+- **Context.** When the conversation nears the model's window, the oldest turns are summarized by the Utility model and replaced.
+  The system prompt and memories are never summarized.
+- **Tools**: `view`, `glob` and `grep` (every read is a `read` ask to the policy), and `skill` (reads a skill's `SKILL.md` from
+  the skill folders).
+- **The whole system prompt.** [prompt.ts](../packages/core/src/conductor/prompt.ts) fills a template that is appended to the
+  runtime's prompt today. It now has to cover what the runtime's prompt covered too: how to use tools, refer to files and stay
+  safe.
+- **GitHub's MCP server**, reached with the token ARIA already reads from gh, instead of the runtime's built-in one.
+- **Switching.** The Copilot conversation (`aria-conductor`) can't move over. The native Conductor starts fresh with
+  `FRESH_CONVERSATION_NOTE`, as after a failed resume, and your chat in ARIA's window stays. Switching back works the same way.
+
+Done after a week of daily use on the native Conductor without switching back.
+
+## Phase 4: Workers (L–XL, optional)
+
+Everything above, plus:
+
+- **Tools**: `create`, `edit`, `powershell` with background shells (`read_powershell`, `stop_powershell`, `list_powershell`),
+  `sql`, sub-agents (`task`, `read_agent`, `list_agents`, `write_agent`), `ask_user`, `exit_plan_mode` and `task_complete`.
+- **Modes.** Plan mode allows only reads until `exit_plan_mode` is approved. Autopilot goes on until `task_complete`. Steering puts
+  your message into the running turn.
+- **Splitting commands.** ARIA splits compound PowerShell commands with PowerShell's own parser, and refuses a command it can't
+  parse. Every case in the policy tests must still pass. A wrong split lets a command past the policy, so this part gets a review
+  of its own.
+- **Repo instructions**: `AGENTS.md` and `.github/copilot-instructions.md` in the worker's prompt.
+- **Budgets.** ARIA's own per-task watcher already pauses a task at its profile's budget. The native runtime has no `sessionLimits`
+  behind it, so that watcher is the only cap.
+- **The sandbox.** D20 stays: a task that should be sandboxed and can't be doesn't open. Today a task is sandboxed when the sandbox
+  setting is on and the PC supports it (`sandboxFor` in [engine.ts](../packages/core/src/engine.ts)). The choices:
+  1. **Sandboxed workers stay on Copilot for good.** The routing runtime sends a worker to the native runtime only when it has no
+     sandbox, no cloud and no remote. No new risk.
+  2. **A Windows sandbox of ARIA's own** (AppContainer, job objects, firewall rules): a native module, and security work ARIA
+     hasn't done before.
+  3. **A container or VM per task** (Windows Sandbox, WSL2, Docker): heavier, and its toolchain differs from yours.
+
+  Start with 1. Try 2 or 3 only as a spike with a plan of its own.
+- **Cloud tasks and remote sessions** stay on Copilot.
+
+Done when unsandboxed local tasks run natively from brief to pull request, with plan mode, questions, budgets and crash recovery
+working as on Copilot.
+
+## Phase 5: Plugins, skills and agents (M, optional)
+
+- Skills already work from Phase 3.
+- **Custom agents**: an agent's file gives a prompt, tools and a model, and the native loop applies them.
+- **Installing and updating** plugins and marketplaces stays with the Copilot runtime while it's there (it writes to the same
+  folders), and the native runtime reads the installed folders. If Copilot goes completely, the marketplace part of
+  Customize › Plugins & skills goes with it.
+
+## Taking the SDK out completely
+
+Only after phases 1 to 5, and only if cloud tasks, remote sessions and sandboxed workers can go or have a replacement:
+
+- Delete `copilot.ts`, `sdk-transcript.ts` and the routing.
+- Remove `@github/copilot-sdk` from the three `package.json` files, and its `asarUnpack` rule from
+  [electron-builder.yml](../apps/desktop/electron-builder.yml).
+- Doctor's Copilot CLI checks ([doctor.ts](../packages/core/src/doctor/doctor.ts)) become checks of the provider keys.
+- Retire [sdk-upgrade-checklist.md](sdk-upgrade-checklist.md) and the [spike](../spike/README.md) scripts.
+- Add a decision that supersedes D5.
+
+## Testing
+
+- Tests stay offline, with a scripted model.
+- The contract suite from Phase 0 runs on every runtime.
+- Each phase runs both runtimes on the same inputs (summaries, Timekeeper drafts, the Conductor's answers to recorded prompts) and
+  compares them by hand. The answers won't match word for word.
+- A real-model run for the native runtime, like `npm run e2e:real`, billed to the provider's key.
+
+## Risks
+
+- **Work IQ sign-in** (Phase 2). If Work IQ accepts only the Copilot CLI's client, the Timekeeper stays on Copilot.
+- **Security ARIA now owns.** Path checks in tools, splitting commands, and untrusted text in tool results
+  ([untrusted.ts](../packages/core/src/tasks/untrusted.ts)) were partly the runtime's job. Every native tool asks the same
+  `PolicyDecider`, and the policy tests also run against the native runtime's asks.
+- **Answer quality.** The runtime's prompt and tool descriptions are tuned. ARIA's will need tuning, and the first native
+  Conductor may answer worse.
+- **Two sources of cost.** A provider bills in money and Copilot in AI credits. Budgets must still show one number.
+- **Upkeep.** Provider API changes, new models and their prices, and compaction become ARIA's to maintain instead of GitHub's.
+- **Two runtimes for a long time.** With option D, `CopilotRuntime` and its upgrade checklist stay as long as anything runs on it.
+
+## Open decisions
+
+1. **What problem is this for?** Preview churn and control point to D. Paying a provider directly only needs A.
+2. **Which provider first**, and where its key lives (the keychain, like MCP secrets).
+3. **The cost unit.** Keep AI credits and convert a provider's prices at a rate you set, or move every budget to money.
+4. **Sandboxed workers.** They stay on Copilot (recommended), or a spike looks at a sandbox of ARIA's own.
+5. **Plugin marketplaces.** Keep them through Copilot, or drop them if Copilot goes.
+
+## Sizes
+
+| Phase | Size | Ships alone |
+|---|---|---|
+| 0. Decisions and the routing runtime | S | Yes, with no change in behavior |
+| 1. The loop, and the Utility summary | S–M | Yes |
+| 2. MCP, and the helper sessions | M | Yes, if Work IQ's sign-in works |
+| 3. The Conductor | M | Yes |
+| 4. Workers | L–XL | Yes, unsandboxed tasks first |
+| 5. Plugins, skills and agents | M | Yes |
+
+Phases 1 to 3 are low risk: no shell and no sandbox. Phase 4 holds most of the work and most of the risk, and nearly all of it is
+the sandbox. Cloud tasks and remote sessions stay on Copilot whichever way this goes.
