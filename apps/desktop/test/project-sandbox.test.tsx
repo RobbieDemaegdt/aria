@@ -21,6 +21,7 @@ vi.mock("zustand", async (importOriginal) => {
 
 import { Card } from "../src/renderer/src/components/Cards";
 import { ProjectSandboxSettings } from "../src/renderer/src/components/ProjectSandboxSettings";
+import { SandboxRolloutSettings } from "../src/renderer/src/components/SandboxRolloutSettings";
 import { useAria } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
@@ -99,5 +100,27 @@ describe("Sandbox per project in Customize › Permissions (C1, C2)", () => {
     const html = settings();
     expect(html).toContain("Default: Off");
     expect(html).toContain('data-testid="project-sandbox-unsupported"');
+  });
+});
+
+describe("Rolling out in Customize › Permissions (Phase D)", () => {
+  const rolloutHtml = () => renderToStaticMarkup(<SandboxRolloutSettings busy={false} run={async () => {}} />);
+  /** Whether the switch's checkbox is checked in the markup (undefined: no such switch). */
+  const isOn = (html: string, key: string) => new RegExp(`data-switch="${key}"><input([^>]*)>`).exec(html)?.[1]?.includes('checked=""');
+
+  it("shows a switch for each new behaviour, all on until you turn one off, with what off brings back", () => {
+    const on = rolloutHtml();
+    for (const key of ["codeLinks", "fetchForTasks", "projectSandbox"]) expect(isOn(on, key)).toBe(true);
+    expect(on).toContain("Off: Tasks get no fetch_ref or request_access");
+    useAria.setState({ policy: policy({ rollout: { codeLinks: true, fetchForTasks: false, projectSandbox: true } }) });
+    const off = rolloutHtml();
+    expect(isOn(off, "fetchForTasks")).toBe(false);
+    expect(isOn(off, "codeLinks")).toBe(true);
+  });
+
+  it("says a project's own setting waits while Sandbox per project is off", () => {
+    expect(settings()).not.toContain('data-testid="project-sandbox-paused"');
+    useAria.setState({ policy: policy({ rollout: { codeLinks: true, fetchForTasks: true, projectSandbox: false } }) });
+    expect(settings()).toContain('data-testid="project-sandbox-paused"');
   });
 });

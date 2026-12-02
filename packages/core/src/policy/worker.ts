@@ -43,6 +43,8 @@ import { grantablePaths, reachesSecrets } from "./sandbox.ts";
 export interface WorkerPolicyContext {
   worktree: string;
   sandboxed: boolean;
+  /** false: the task has no `request_access` (Phase D's switch is off), so a refusal doesn't point at it. */
+  requestAccess?: boolean;
   /** The task's Copilot session folder (`~/.copilot/session-state/<sessionId>`), where plan mode stores `plan.md`. */
   sessionDir?: string;
   /** Local roots that sandbox exceptions may never expose, such as ARIA's own data folder. */
@@ -877,7 +879,13 @@ function files(ask: Extract<PermissionAsk, { kind: "read" | "write" }>, ctx: Wor
   ) {
     return AUTO;
   }
-  if (ctx.sandboxed) return never(`${verb} ${ask.path} is outside this task's sandbox: ask for it with request_access, and the user decides on a card`);
+  if (ctx.sandboxed) {
+    return never(
+      ctx.requestAccess === false
+        ? `${verb} ${ask.path} is outside this task's sandbox. Say in your summary what you couldn't reach`
+        : `${verb} ${ask.path} is outside this task's sandbox: ask for it with request_access, and the user decides on a card`,
+    );
+  }
   const dir = path.dirname(path.resolve(ctx.worktree, ask.path));
   const scope = `${ask.kind} files in ${dir}`;
   return askFor(ctx, {

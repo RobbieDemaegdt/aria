@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { RuleCheckLines, useRuleChecks } from "./Flow";
 import { ProjectSandboxSettings } from "./ProjectSandboxSettings";
+import { SandboxRolloutSettings } from "./SandboxRolloutSettings";
 import { SettingsSection, SettingsStatus } from "./Settings";
 
 type DraftRule = Omit<PolicyRule, "exact" | "scope"> & { exact?: boolean | undefined; scope?: RuleScope | undefined; fresh?: boolean };
@@ -214,8 +215,9 @@ export function CustomizePermissions() {
               )}
               {savedGithub.length > 0 && (
                 <span className="block text-xs text-muted" data-testid="sandbox-hosts-github-unneeded">
-                  Tasks don't need {savedGithub.join(" or ")} here any more: they read GitHub with the GitHub tools, and ARIA fetches branches and pull requests
-                  for them. These were defaults before, so your changed list kept them.{" "}
+                  Tasks don't need {savedGithub.join(" or ")} here any more: they read GitHub with the GitHub tools
+                  {sandbox.rollout?.fetchForTasks === false ? ", and nothing in the sandbox can sign in to GitHub" : ", and ARIA fetches branches and pull requests for them"}. These were
+                  defaults before, so your changed list kept them.{" "}
                   <button
                     data-testid="sandbox-hosts-github-remove"
                     disabled={busy}
@@ -403,6 +405,8 @@ export function CustomizePermissions() {
               )}
             </div>
           </SettingsSection>
+
+          <SandboxRolloutSettings busy={busy} run={run} />
         </SettingsStatus>
       </div>
     </div>

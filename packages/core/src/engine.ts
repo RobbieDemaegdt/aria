@@ -88,7 +88,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { encodingDamageText, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, transcriptPage, type SandboxProfile } from "@aria/protocol";
+import { encodingDamageText, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -456,6 +456,7 @@ export class AriaEngine {
       digest: (line) => this.digest.add(line),
       yourPaths: (text) => this.yourPaths(text),
       chatProject: () => this.chatProject(),
+      rollout: () => this.policyStore.rollout(),
     });
     this.integrations = new Integrations({
       db: () => this.db,
@@ -740,11 +741,12 @@ export class AriaEngine {
       },
       policyRules: () => this.policyStore.rules(),
       sandboxFor: (task) => this.sandboxFor(task),
-      sandboxProfile: (repoId) => this.policyStore.profileFor(repoId),
+      sandboxProfile: (repoId) => this.policyStore.taskProfile(repoId),
       sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
-      allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...((repoId !== undefined && this.policyStore.projectSandbox(repoId)?.allowedPaths) || [])],
-      allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...((repoId !== undefined && this.policyStore.projectSandbox(repoId)?.allowedHosts) || [])],
+      allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedPaths ?? [])],
+      allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedHosts ?? [])],
       refFetch: () => ({ hooksPath: this.noHooksDir(), ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}) }),
+      fetchForTasks: () => this.policyStore.rollout().fetchForTasks,
       protectedSandboxPaths: () => [this.options.dataDir],
       persistSandboxException: (exception, repoId) => this.persistSandboxException(exception, repoId),
       briefTemplate: () => this.prompts.active("brief"),
@@ -3004,7 +3006,8 @@ export class AriaEngine {
       startTask: async (input) => {
         const project = this.resolveProject(input.repo);
         // Chats is an empty folder: a brief about a repository's code starts in its project (docs/sandbox-access-plan.md, A3).
-        const elsewhere = project.id === 0 ? chatsRefusal(input.brief, this.db.listRepos(), "aria") : undefined;
+        const rollout = this.policyStore.rollout();
+        const elsewhere = project.id === 0 && rollout.codeLinks ? chatsRefusal(input.brief, this.db.listRepos(), "aria", { fetches: rollout.fetchForTasks }) : undefined;
         if (elsewhere) throw new Error(elsewhere);
         const { profile, note } = this.profiles.forTask({
           ...(input.profile ? { requested: input.profile } : {}),
@@ -3601,9 +3604,9 @@ export class AriaEngine {
     nonGit?: boolean;
   }): Promise<WorkerSandbox | undefined> {
     const settings = this.policyStore.sandbox();
-    const profile = task.profile ?? this.policyStore.profileFor(task.repoId);
+    const profile = task.profile ?? this.policyStore.taskProfile(task.repoId);
     if (profile === "off" || !this.sandboxSupport.supported) return undefined;
-    const project = task.repoId !== undefined ? this.policyStore.projectSandbox(task.repoId) : undefined;
+    const project = this.policyStore.activeProjectSandbox(task.repoId);
     if (!this.dirs) throw new Error(`ARIA's folder for tasks couldn't be set up${this.dirsError ? ` (${this.dirsError})` : ""}, so the task can't be sandboxed`);
     // The shell script points at the caches; written again in case your NuGet folder moved.
     prepareAriaDirs(this.dirs);
@@ -3624,6 +3627,7 @@ export class AriaEngine {
   /** "Always allow this" on a sandbox card: for every project, or only for `repoId`'s (C2). */
   private persistSandboxException(exception: SandboxPermission, repoId?: number): void {
     if (!exception.persistent) throw new Error("That sandbox block cannot be saved safely.");
+    if (repoId !== undefined && !this.db.getRepo(repoId)) throw new Error("This task's project can't have exceptions of its own: save it for every project, or allow it for this task.");
     const settings = this.policyStore.sandbox();
     const project = repoId !== undefined ? (this.policyStore.projectSandbox(repoId) ?? { repoId, allowedHosts: [], allowedPaths: [] }) : undefined;
     if (exception.persistent === "path") {
@@ -3656,6 +3660,7 @@ export class AriaEngine {
         allowedHosts: settings.allowedHosts,
         allowedPaths: settings.allowedPaths,
         projects: this.policyStore.projectSandboxes(),
+        rollout: this.policyStore.rollout(),
       },
     };
   }
@@ -3805,6 +3810,19 @@ export class AriaEngine {
     this.policyStore.setProjectSandbox(repoId, patch);
     const after = this.policyStore.profileFor(repoId);
     if (after !== before) this.digest.add(`You set the sandbox for ${project.name} to ${SANDBOX_PROFILE_LABELS[after]}.`);
+    return this.emitPolicy();
+  }
+
+  /**
+   * docs/sandbox-access-plan.md's rollout switches (Phase D). Off brings back how ARIA worked before that behaviour,
+   * without changing your rules or sandbox settings; a running session keeps the tools and sandbox it opened with.
+   */
+  setSandboxRollout(patch: Partial<SandboxRollout>): PolicySettings {
+    const before = this.policyStore.rollout();
+    const after = this.policyStore.setRollout(patch);
+    for (const key of Object.keys(SANDBOX_ROLLOUT_LABELS) as Array<keyof SandboxRollout>) {
+      if (after[key] !== before[key]) this.digest.add(`You turned ${after[key] ? "on" : "off"} "${SANDBOX_ROLLOUT_LABELS[key].label}" (Customize › Permissions › Rolling out).`);
+    }
     return this.emitPolicy();
   }
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { CardItem, Profile, Project, ProposalCardPayload, Task, TaskLocation, TaskMode, TimelineItem } from "@aria/protocol";
+import type { CardItem, Profile, Project, ProposalCardPayload, SandboxRollout, Task, TaskLocation, TaskMode, TimelineItem } from "@aria/protocol";
 import { namesPath } from "../policy/sandbox.ts";
 import type { Store } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
@@ -17,6 +17,8 @@ export interface TaskStartsDeps {
   digest: (line: string) => void;
   yourPaths: (text: string) => string[];
   chatProject?: () => Project;
+  /** docs/sandbox-access-plan.md's rollout switches (Phase D). Unset: all on. */
+  rollout?: () => SandboxRollout;
 }
 
 /** Starting tasks: one you start yourself, and one ARIA proposes, from its card to your Start or Dismiss. */
@@ -51,7 +53,8 @@ export class TaskStarts {
     const project = this.resolveProjectById(input.repoId);
     if (!project) throw new Error("That project doesn't exist anymore.");
     // Chats is an empty folder: a brief about a repository's code starts in its project (docs/sandbox-access-plan.md, A3).
-    const elsewhere = project.id === 0 ? chatsRefusal(input.brief, this.deps.db().listRepos(), "you") : undefined;
+    const rollout = this.deps.rollout?.();
+    const elsewhere = project.id === 0 && rollout?.codeLinks !== false ? chatsRefusal(input.brief, this.deps.db().listRepos(), "you", { fetches: rollout?.fetchForTasks !== false }) : undefined;
     if (elsewhere) throw new Error(elsewhere);
     const { profile } = this.deps.profiles().forTask({ ...(input.profileId ? { requested: input.profileId } : {}), startedBy: "you" });
     const effectiveMode: TaskMode | undefined = input.mode ?? (project.id === 0 ? "interactive" : undefined);

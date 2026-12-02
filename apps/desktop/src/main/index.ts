@@ -64,6 +64,7 @@ import {
   SetAttentionInput,
   SetSandboxInput,
   SetProjectSandboxInput,
+  SetSandboxRolloutInput,
   SetTaskAgentInput,
   SetTaskModelInput,
   StartTaskInput,
@@ -968,6 +969,7 @@ function registerIpc(): void {
   handle(CHANNELS.resetPolicyRules, () => engine.resetPolicyRules());
   handle(CHANNELS.setSandbox, (_e, arg) => engine.setSandbox(SetSandboxInput.parse(arg)));
   handle(CHANNELS.setProjectSandbox, (_e, arg) => engine.setProjectSandbox(SetProjectSandboxInput.parse(arg)));
+  handle(CHANNELS.setSandboxRollout, (_e, arg) => engine.setSandboxRollout(SetSandboxRolloutInput.parse(arg)));
   handle(CHANNELS.checkRule, (_e, arg) => engine.checkRule(CheckRuleInput.parse(arg)));
   handle(CHANNELS.ruleOffers, (_e, arg) => engine.ruleOffers(taskIdOf(arg)));
   handle(CHANNELS.acceptOffer, (_e, arg) => engine.acceptOffer(AcceptOfferInput.parse(arg)));

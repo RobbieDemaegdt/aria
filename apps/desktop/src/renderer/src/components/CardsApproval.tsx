@@ -18,7 +18,8 @@ const PERMISSION_DECIDED: Record<PermissionDecision | "expired", string> = {
 /** Approve once, for the task, a persistent sandbox resource, or reject with a note. */
 export function PermissionActions({ task, pending }: { task: Task; pending: PendingPermission }) {
   const decide = useAria((s) => s.decidePermission);
-  const projectName = useAria((s) => s.projects.find((p) => p.id === task.repoId)?.name);
+  // Chats isn't a project, and while "Sandbox per project" is off (Rolling out) an exception is for every project.
+  const projectName = useAria((s) => (s.policy.sandbox.rollout?.projectSandbox === false ? undefined : s.projects.find((p) => p.id === task.repoId && p.id > 0)?.name));
   const [rejecting, setRejecting] = useState(false);
   const [confirmingAlways, setConfirmingAlways] = useState(false);
   const [note, setNote] = useState("");
@@ -64,13 +65,17 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
       </div>
       {confirmingAlways && pending.sandbox && (
         <div className="rounded-md border border-warn/40 bg-canvas p-2 text-xs text-muted" data-testid="permission-always-confirm">
-          Save an exact exception for <span className="break-all font-mono text-fg">{pending.sandbox.target}</span>? It applies to future sandboxed tasks, in{" "}
-          {projectName ?? "this project"} only or in every project, and can be removed in Customize › Permissions.
+          Save an exact exception for <span className="break-all font-mono text-fg">{pending.sandbox.target}</span>? It applies to future sandboxed tasks
+          {projectName ? `, in ${projectName} only or in every project,` : " in every project,"} and can be removed in Customize › Permissions.
           <div className="mt-2 flex gap-1.5">
-            <Button testId="permission-always-project" primary disabled={busy} onClick={() => void act("always", true)}>
-              Save for {projectName ?? "this project"}
+            {projectName && (
+              <Button testId="permission-always-project" primary disabled={busy} onClick={() => void act("always", true)}>
+                Save for {projectName}
+              </Button>
+            )}
+            <Button testId="permission-always-confirm-button" primary={!projectName} disabled={busy} onClick={() => void act("always")}>
+              Save for every project
             </Button>
-            <Button testId="permission-always-confirm-button" disabled={busy} onClick={() => void act("always")}>Save for every project</Button>
             <Button onClick={() => setConfirmingAlways(false)}>Back</Button>
           </div>
         </div>

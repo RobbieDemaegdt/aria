@@ -50,6 +50,7 @@ import type {
   SetTranscriptRetentionInput,
   SetPhonePushSecretsInput,
   SetProjectSandboxInput,
+  SetSandboxRolloutInput,
   SetTimekeeperSettingsInput,
   SetUtilitySettingsInput,
   StartTaskInput,
@@ -429,6 +430,8 @@ interface AriaStore {
   setSandbox(patch: { enabled?: boolean; allowedHosts?: string[]; allowedPaths?: string[] }): Promise<boolean>;
   /** A project's sandbox setting and exceptions (C1, C2); a looser setting needs `confirm`. */
   setProjectSandbox(input: z.infer<typeof SetProjectSandboxInput>): Promise<boolean>;
+  /** docs/sandbox-access-plan.md's rollout switches (Phase D). */
+  setSandboxRollout(input: z.infer<typeof SetSandboxRolloutInput>): Promise<boolean>;
   setAttention(patch: Partial<AttentionSettings>): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<boolean>;
@@ -1599,6 +1602,9 @@ export const useAria = create<AriaStore>((set, get) => {
     },
     async setProjectSandbox(input) {
       return ok(() => window.aria.setProjectSandbox(input));
+    },
+    async setSandboxRollout(input) {
+      return ok(() => window.aria.setSandboxRollout(input));
     },
 
     async checkRule(input) {

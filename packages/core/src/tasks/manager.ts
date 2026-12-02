@@ -250,6 +250,11 @@ export interface TaskManagerDeps {
    * folder. Without it, tasks get no `fetch_ref` and a base that isn't here isn't fetched.
    */
   refFetch?: () => RefFetchOptions;
+  /**
+   * Phase D's switch for B2–B4 (docs/sandbox-access-plan.md): off, tasks get neither `fetch_ref` nor `request_access`,
+   * and a base that isn't here isn't fetched. Unset: on.
+   */
+  fetchForTasks?: () => boolean;
   /** Local roots that sandbox cards must never make readable. */
   protectedSandboxPaths?: () => readonly string[];
   /** Saves a narrow, user-confirmed sandbox path or host exception: for every project, or for `repoId`'s only (C2). */
@@ -788,7 +793,7 @@ export class TaskManager {
     // B3 (docs/sandbox-access-plan.md): a base that isn't here yet is fetched now, before the task's first turn: a branch
     // on origin or upstream, a link to a branch or a pull request, `<remote>/<branch>`, `pr:<n>`.
     let start: StartPoint | undefined;
-    const fetchOptions = this.deps.refFetch?.();
+    const fetchOptions = this.fetchesForTasks() ? this.deps.refFetch?.() : undefined;
     if (!isNonGit && where === "local" && !from && options.baseBranch?.trim() && !options.baseCommit && fetchOptions) {
       const defaultBranch = project.defaultBranch ?? (await currentBranch(project.path));
       start = await resolveStart({ repoPath: project.path, base: options.baseBranch.trim(), ...(defaultBranch ? { defaultBranch } : {}), fetch: fetchOptions });
@@ -1203,6 +1208,7 @@ export class TaskManager {
           slug: slugify(record.title),
           base: record.baseBranch!,
           ...(record.startFrom ? { baseCommit: record.startFrom } : {}),
+          ...(this.fetchesForTasks() ? {} : { fetches: false }),
           claim: (name) => {
             if (!this.claimSlug(id, name)) return false;
             claimed = name.toLowerCase();
@@ -1356,6 +1362,7 @@ export class TaskManager {
         const context: WorkerPolicyContext = {
           worktree,
           sandboxed,
+          ...(sandboxed && !this.fetchesForTasks() ? { requestAccess: false } : {}),
           ...(sessionDir ? { sessionDir } : {}),
           ...(this.deps.protectedSandboxPaths ? { protectedDirs: this.deps.protectedSandboxPaths() } : {}),
           ...(combinedReadonlyRoots.length ? { readonlyRoots: combinedReadonlyRoots } : {}),
@@ -1380,11 +1387,18 @@ export class TaskManager {
   private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; localConnections: boolean } {
     const local = record.where !== "cloud";
     const nonGit = record.kind === "chat" || record.kind === "folder";
-    return { fetchRef: local && !nonGit && this.deps.refFetch !== undefined, requestAccess: local && record.sandboxed === true, localConnections: record.sandboxed === true && record.sandboxProfile === "local" };
+    const on = this.fetchesForTasks();
+    return { fetchRef: on && local && !nonGit && this.deps.refFetch !== undefined, requestAccess: on && local && record.sandboxed === true, localConnections: record.sandboxed === true && record.sandboxProfile === "local" };
+  }
+
+  /** Phase D's switch for what ARIA fetches and asks for tasks (B2–B4): on unless you turned it off. */
+  private fetchesForTasks(): boolean {
+    return this.deps.fetchForTasks?.() !== false;
   }
 
   /** ARIA's own tools for a local task's session (docs/sandbox-access-plan.md, Phase B). */
   private workerToolsFor(id: string, at: AccessContext): AnyAriaTool[] {
+    if (!this.fetchesForTasks()) return [];
     const fetchOptions = this.deps.refFetch?.();
     return workerTools({
       ...(!at.nonGit && fetchOptions ? { fetchRef: (target: string) => fetchRef(at.repoPath, target, fetchOptions) } : {}),

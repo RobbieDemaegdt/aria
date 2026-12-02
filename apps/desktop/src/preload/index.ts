@@ -54,6 +54,7 @@ const api: AriaApi = {
   resetPolicyRules: () => ipcRenderer.invoke(CHANNELS.resetPolicyRules),
   setSandbox: (input) => ipcRenderer.invoke(CHANNELS.setSandbox, input),
   setProjectSandbox: (input) => ipcRenderer.invoke(CHANNELS.setProjectSandbox, input),
+  setSandboxRollout: (input) => ipcRenderer.invoke(CHANNELS.setSandboxRollout, input),
   checkRule: (input) => ipcRenderer.invoke(CHANNELS.checkRule, input),
   ruleOffers: (taskId) => ipcRenderer.invoke(CHANNELS.ruleOffers, { taskId }),
   acceptOffer: (input) => ipcRenderer.invoke(CHANNELS.acceptOffer, input),

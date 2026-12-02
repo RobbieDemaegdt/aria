@@ -476,7 +476,9 @@ function ProjectRow({ project }: { project: Project }) {
   const setPrefill = useAria((s) => s.setPrefill);
   const openNewSession = useAria((s) => s.openNewSession);
   // Its own setting only: with the switch off, every project would show it (C1 in docs/sandbox-access-plan.md).
-  const sandboxOff = useAria((s) => s.policy.sandbox.projects?.some((p) => p.repoId === project.id && p.profile === "off") === true);
+  const sandboxOff = useAria(
+    (s) => s.policy.sandbox.rollout?.projectSandbox !== false && s.policy.sandbox.projects?.some((p) => p.repoId === project.id && p.profile === "off") === true,
+  );
   const now = Date.now();
   const tasks = allTasks.filter((t) => t.repoId === project.id).sort(byAttention);
   const watches = projectWatches(allWatches, project.id, now);

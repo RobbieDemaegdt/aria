@@ -87,6 +87,8 @@ export async function createWorktree(options: {
   claim?: (name: string) => boolean;
   /** Start from this commit instead of the branch's tip (item 4: the commit a red CI run ran on). */
   baseCommit?: string;
+  /** false: ARIA doesn't fetch a base for a task (Phase D's switch for B3 is off), so a missing one says to fetch it yourself. */
+  fetches?: boolean;
 }): Promise<Worktree> {
   const { repoPath, root, base } = options;
   if (!SAFE_REF.test(base)) throw new Error(`${base} isn't a branch name ARIA can use.`);
@@ -96,7 +98,9 @@ export async function createWorktree(options: {
     throw new Error(
       options.baseCommit !== undefined
         ? `The commit ${options.baseCommit.slice(0, 7)} isn't in ${repoPath}.`
-        : `There's no branch ${base} in ${repoPath}, nor origin/${base}. Start the task again: ARIA fetches a branch that isn't here when a task starts (from origin, else upstream), or give the base as a link to the branch or as <remote>/<branch>.`,
+        : options.fetches === false
+          ? `There's no branch ${base} in ${repoPath}, nor origin/${base}. Fetch it there first (git fetch origin ${base}), then start the task again.`
+          : `There's no branch ${base} in ${repoPath}, nor origin/${base}. Start the task again: ARIA fetches a branch that isn't here when a task starts (from origin, else upstream), or give the base as a link to the branch or as <remote>/<branch>.`,
     );
   }
 

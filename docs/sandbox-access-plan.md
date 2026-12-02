@@ -1,8 +1,8 @@
 # Plan: Tasks that can reach what they need
 
-> Status: Phases A, B and C built · 2026-12-02, as D87, D88 and D89 in [the decisions log](../PLAN.md#03-decisions-log) (see
-> [What was built](#what-was-built)). [Decisions](#decisions) made · 2026-12-02. Phase D, checking with real tasks and rolling out, is
-> left.
+> Status: Phases A to D built · 2026-12-02, as D87 to D90 in [the decisions log](../PLAN.md#03-decisions-log) (see
+> [What was built](#what-was-built)). [Decisions](#decisions) made · 2026-12-02. Left: the real-runtime probe's comment half, which
+> needs a pull request comment to read, and taking the rollout switches out once the new behaviour has held up in use.
 
 ## Context
 
@@ -249,8 +249,7 @@ Built as planned, with these differences:
   data and too-broad paths. A refusal that used to say "allow this path in Customize › Permissions" now says to use `request_access`.
 - **B5 as planned.** A stored host list that is still one of the shipped default lists (with or without GitHub's hosts) follows the
   defaults. Customize › Permissions shows a note with **Remove them** when a list you changed still has them.
-- **No rollout switch.** Phase D asks for one per phase. Phase B has none yet: turning it off would bring back tasks asking you for
-  checkouts.
+- **No rollout switch here.** Phase D added it: Customize › Permissions › Rolling out › Fetch branches and pull requests for tasks.
 - **Not checked with a real task.** [sandbox-broker.test.ts](../packages/core/test/sandbox-broker.test.ts) fetches from local
   repositories that stand in for GitHub (a fork with an upstream and a pull request ref), and checks that a repository's hook doesn't
   run. The scripted runtime plays the tool calls and the cards. No real Copilot session ran. `updateSandbox` calls the runtime's
@@ -283,6 +282,52 @@ Built as planned, with these differences:
   [project-sandbox.test.tsx](../apps/desktop/test/project-sandbox.test.tsx) cover the stored setting, the spec, the tasks' sandboxes,
   the confirmation, the briefs and the window. The local-connections sandbox is spike 17's "loopback not blocked" row, but no real
   Copilot session ran with it from ARIA.
+
+### Phase D
+
+Built as planned, with these differences:
+
+- **The switches are for the behaviours, not the fixes.** Customize › Permissions › **Rolling out** has three, all on
+  (`SandboxRollout`, stored as `sandbox.rollout` in [settings.ts](../packages/core/src/policy/settings.ts)):
+  - **Start tasks that link code in their project** (A3). Off: a Chats task with a code link starts in Chats again.
+  - **Fetch branches and pull requests for tasks** (B2–B4). Off: tasks get neither `fetch_ref` nor `request_access`, a
+    base that isn't here isn't fetched (the task says to fetch it first), and no refusal or hint points at the tools.
+  - **Sandbox per project** (C1, C2). Off: every project follows **Run tasks in the sandbox**, also one you set to
+    Strict: with that switch off, its tasks run without the sandbox again. What you set per project is kept, and
+    Customize says it waits; the card's **Save for {project}** and the sidebar's shield go until it's on.
+
+  The fixes stay on whatever the switches say: the brief's GitHub lines (A1, A4), gh's empty config (A2), the doctor's
+  check (A5), the default hosts without GitHub's (B5) and `glob` and `grep` in the sandbox (C3). Turning one of those
+  off would bring back a known fault or GitHub's hosts in the sandbox, so they have no switch. Each change goes in the
+  digest; a running session keeps the tools and sandbox it opened with.
+- **The scripted UI spec** ([ui-sandbox-access.spec.ts](../apps/desktop/e2e/ui-sandbox-access.spec.ts)) plays both cases
+  and a refusal against the scripted runtime, with no network:
+  - The comment: the task reads it with `GitHub-pull_request_read` and finishes, with no question or permission card.
+    Its script asks you to paste the comment, as the reported task did, when the brief names no GitHub tool.
+  - The branch: ARIA's `start_task` in Chats is refused with the fork's name and `base: "upstream/feature-x"`, and the
+    task starts there, on the branch ARIA fetched. The fetch goes to a local repository through a stand-in for ssh
+    ([fake-ssh.mjs](../apps/desktop/e2e/fake-ssh.mjs)), so the remotes stay on github.com as a real fork's are.
+  - The refusal: `request_access` for `api.github.com` and for `~/.ssh` answers with the reason and raises no card.
+  - The Rolling out switch for Sandbox per project, off and on again.
+- **The real-runtime probe** ([probe-sandbox-access.spec.ts](../apps/desktop/e2e/probe-sandbox-access.spec.ts)) runs
+  on purpose only (`npx playwright test probe-sandbox-access`): neither `npm run e2e` nor `e2e:real` matches it. The
+  comment half needs `ARIA_PROBE_COMMENT`, a pull request comment's link, since no stable comment comes with it. The
+  branch half fetches `main` of this checkout's GitHub repository into an empty project (or `ARIA_PROBE_BRANCH`).
+  Its tasks run on the model ARIA itself answers with (or `ARIA_E2E_MODEL`), not the Quick profile's own: see below.
+- **Found on the way:** **Save for {project}** on a Chats task's card stored the exception under Chats, which isn't a
+  project, so it was dropped. Chats' cards now offer **Save for every project** only, and the engine refuses a project
+  exception for a task without one.
+- **The probe, run 2026-12-02** (bundled runtime 1.0.98, tasks on gpt-6.1-terra · low): the branch half passed. Asked
+  in the chat to summarize the latest commit behind a link to this repository's `main` on GitHub, ARIA started the
+  task in the project, not in Chats; ARIA fetched `main` and the worktree started on GitHub's head of it (550cd59); the
+  task finished on its own with a correct summary, and no question card came up. The comment half didn't run: this
+  repository's pull requests have no comment to point `ARIA_PROBE_COMMENT` at. Not checked with real tasks beyond
+  that: the comment case, `request_access`, the cards and the per-project sandbox, which the scripted spec and the
+  unit tests cover.
+- **Found by the probe, not part of this plan:** the Quick profile ARIA makes on a first start takes the runtime's
+  cheapest light model (gemini-3.8-flash here), and the bundled runtime refuses it to an SDK app: "400 The requested
+  model is not available for integrator "copilot-sdk"". The first run's task failed on that, after its fetch had
+  worked. The probe now points Quick at the Conductor's model; ARIA itself still seeds the profile that way.
 
 ### C4: the spike
 

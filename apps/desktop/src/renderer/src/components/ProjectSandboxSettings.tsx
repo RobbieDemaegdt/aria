@@ -68,6 +68,12 @@ export function ProjectSandboxSettings({ busy, run }: { busy: boolean; run: (act
           services on this PC; <b>Off</b> runs them without the sandbox, and your rules below still decide each command. Hosts and paths here are for this project's
           tasks only, on top of the ones above.
         </div>
+        {sandbox.rollout?.projectSandbox === false && (
+          <div className="mt-1 text-xs text-warn" data-testid="project-sandbox-paused">
+            Sandbox per project is off under <b>Rolling out</b> below: every project follows Run tasks in the sandbox. What you set here is kept for when you turn it
+            back on.
+          </div>
+        )}
         {!sandbox.supported && (
           <div className="mt-1 text-xs text-warn" data-testid="project-sandbox-unsupported">
             This PC can't run the sandbox, so tasks run without it whatever you choose here.

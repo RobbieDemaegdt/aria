@@ -1,6 +1,6 @@
 /** Your worker permission rules and sandbox settings (Customize › Permissions; PLAN.md §4.8, D20, D26, D27). */
 import { randomUUID } from "node:crypto";
-import type { PolicyRule, ProjectSandbox, RuleEffect, RuleScope, SandboxProfile } from "@aria/protocol";
+import type { PolicyRule, ProjectSandbox, RuleEffect, RuleScope, SandboxProfile, SandboxRollout } from "@aria/protocol";
 import type { Store } from "../store/store.ts";
 import { checkRule } from "./breadth.ts";
 import { ruleShape } from "./command.ts";
@@ -10,6 +10,8 @@ const RULES_KEY = "policy.rules";
 const SANDBOX_KEY = "sandbox.settings";
 /** Each project's own sandbox setting and exceptions (docs/sandbox-access-plan.md, C1, C2), by project id. */
 const PROJECT_SANDBOX_KEY = "sandbox.projects";
+/** docs/sandbox-access-plan.md's rollout switches (Phase D): only the ones turned off are stored as false. */
+const ROLLOUT_KEY = "sandbox.rollout";
 const PROFILES: readonly SandboxProfile[] = ["strict", "local", "off"];
 /**
  * Host lists ARIA shipped as its defaults: a stored list that is still one of them is the defaults, and follows them.
@@ -181,5 +183,30 @@ export class PolicyStore {
     }
     this.deps.db().setSetting(PROJECT_SANDBOX_KEY, stored);
     return keep ? next : undefined;
+  }
+
+  /** The rollout switches (Phase D): each on unless you turned it off. */
+  rollout(): SandboxRollout {
+    const stored = this.deps.db().getSetting<Partial<Record<keyof SandboxRollout, unknown>>>(ROLLOUT_KEY) ?? {};
+    return { codeLinks: stored.codeLinks !== false, fetchForTasks: stored.fetchForTasks !== false, projectSandbox: stored.projectSandbox !== false };
+  }
+
+  setRollout(patch: Partial<SandboxRollout>): SandboxRollout {
+    const next: SandboxRollout = { ...this.rollout() };
+    for (const key of ["codeLinks", "fetchForTasks", "projectSandbox"] as const) {
+      if (typeof patch[key] === "boolean") next[key] = patch[key];
+    }
+    this.deps.db().setSetting(ROLLOUT_KEY, next);
+    return next;
+  }
+
+  /** A project's own sandbox as its tasks get it: none while "Sandbox per project" is off (Phase D). */
+  activeProjectSandbox(repoId: number | undefined): ProjectSandbox | undefined {
+    return repoId !== undefined && this.rollout().projectSandbox ? this.projectSandbox(repoId) : undefined;
+  }
+
+  /** The sandbox a project's tasks get: `profileFor`, or the switch's for every project while "Sandbox per project" is off. */
+  taskProfile(repoId: number | undefined): SandboxProfile {
+    return this.profileFor(this.rollout().projectSandbox ? repoId : undefined);
   }
 }

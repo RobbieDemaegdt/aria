@@ -68,10 +68,12 @@ export function projectForLink(projects: readonly Project[], link: CodeLink): { 
 /**
  * Why a task with this brief doesn't start in Chats, and where it should start instead; undefined when nothing in the
  * brief links a repository's code. `who`: ARIA's `start_task` (told what to call next) or you, from New session.
+ * `fetches: false`: ARIA doesn't fetch a base for a task (Phase D's switch for B3 is off), so no base is suggested.
  */
-export function chatsRefusal(brief: string, projects: readonly Project[], who: "aria" | "you"): string | undefined {
-  const link = codeLinks(brief)[0];
-  if (!link) return undefined;
+export function chatsRefusal(brief: string, projects: readonly Project[], who: "aria" | "you", options: { fetches?: boolean } = {}): string | undefined {
+  const found = codeLinks(brief)[0];
+  if (!found) return undefined;
+  const link: CodeLink = options.fetches === false ? { owner: found.owner, repo: found.repo } : found;
   const name = `github.com/${link.owner}/${link.repo}`;
   const match = projectForLink(projects, link);
   if (who === "aria") {

@@ -1719,7 +1719,42 @@ export interface SandboxStatus {
   allowedPaths: string[];
   /** Projects with a sandbox setting or exceptions of their own (C1, C2); the others follow the settings above. */
   projects?: ProjectSandbox[];
+  /** The new behaviours of docs/sandbox-access-plan.md, each with a switch while it rolls out (Phase D). Unset: all on. */
+  rollout?: SandboxRollout;
 }
+
+/**
+ * docs/sandbox-access-plan.md's new behaviours, each with a switch while it rolls out (Phase D). Off brings back how
+ * ARIA worked before, without changing your rules or sandbox settings. The fixes stay on whatever these say (the
+ * brief's GitHub lines, gh's empty config, the default hosts without GitHub's, `glob` and `grep` in the sandbox): no
+ * switch brings back a known fault, or GitHub's hosts in the sandbox.
+ */
+export interface SandboxRollout {
+  /** A3: a Chats task whose brief links a repository's code starts in its project, or after a clone. */
+  codeLinks: boolean;
+  /** B2–B4: ARIA fetches branches and pull requests for tasks (`fetch_ref`, and a base that isn't here), and tasks ask through `request_access`. */
+  fetchForTasks: boolean;
+  /** C1, C2: a project's own sandbox setting, hosts and paths. Off: every project follows "Run tasks in the sandbox". */
+  projectSandbox: boolean;
+}
+
+export const SANDBOX_ROLLOUT_DEFAULTS: SandboxRollout = { codeLinks: true, fetchForTasks: true, projectSandbox: true };
+
+/** Each switch's name, and what turning it off brings back. */
+export const SANDBOX_ROLLOUT_LABELS: Record<keyof SandboxRollout, { label: string; off: string }> = {
+  codeLinks: {
+    label: "Start tasks that link code in their project",
+    off: "A task in Chats starts there even when its brief links a repository's code, in an empty folder without that code.",
+  },
+  fetchForTasks: {
+    label: "Fetch branches and pull requests for tasks",
+    off: "Tasks get no fetch_ref or request_access, and a base branch that isn't here isn't fetched: the task can't start from it.",
+  },
+  projectSandbox: {
+    label: "Sandbox per project",
+    off: "Every project follows Run tasks in the sandbox, also one you set to Strict or Off. What you set per project is kept, and comes back when you turn this on.",
+  },
+};
 
 /**
  * A project's sandbox (docs/sandbox-access-plan.md, C1). "strict": the sandbox as the settings above make it. "local":
@@ -2707,6 +2742,12 @@ export const SetProjectSandboxInput = z.object({
   allowedPaths: z.array(z.string().trim().max(1_000)).max(100).optional(),
   confirm: z.boolean().optional(),
 });
+/** The rollout switches of docs/sandbox-access-plan.md (Phase D): the ones given change. */
+export const SetSandboxRolloutInput = z.object({
+  codeLinks: z.boolean().optional(),
+  fetchForTasks: z.boolean().optional(),
+  projectSandbox: z.boolean().optional(),
+});
 export const WatchIdInput = z.object({ watchId: z.number().int().positive() });
 export const SetInboxWatchInput = z.object({ on: z.boolean() });
 export const MyWorkInput = z.object({ refresh: z.boolean() });
@@ -3193,6 +3234,7 @@ export interface AriaApi {
   resetPolicyRules(): Promise<PolicySettings>;
   setSandbox(input: z.infer<typeof SetSandboxInput>): Promise<PolicySettings>;
   setProjectSandbox(input: z.infer<typeof SetProjectSandboxInput>): Promise<PolicySettings>;
+  setSandboxRollout(input: z.infer<typeof SetSandboxRolloutInput>): Promise<PolicySettings>;
 
   // Focus mode and the away card (Customize › Notifications, the chat header)
   setAttention(input: z.infer<typeof SetAttentionInput>): Promise<AttentionSettings>;

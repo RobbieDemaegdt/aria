@@ -51,6 +51,7 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
       { id: "sandbox", title: "Sandbox for background tasks" },
       { id: "project-sandbox", title: "Sandbox per project" },
       { id: "commands", title: "Commands" },
+      { id: "sandbox-rollout", title: "Rolling out" },
     ],
   },
   {
@@ -157,6 +158,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Project folders", keywords: ["projects", "repositories", "repos", "root folder", "clone", "scan", "documents github"], target: at("permissions", "project-folders") },
   { title: "Sandbox for background tasks", keywords: ["isolation", "network", "allowed hosts", "allowed paths", "security", "worktree"], target: at("permissions", "sandbox") },
   { title: "Sandbox per project", keywords: ["sandbox off", "local connections", "loopback", "localhost", "trusted project", "project hosts"], target: at("permissions", "project-sandbox") },
+  { title: "Rolling out", keywords: ["fetch_ref", "request_access", "code links", "turn off", "new behaviour", "rollout"], target: at("permissions", "sandbox-rollout") },
   { title: "Command rules", keywords: ["commands", "allow", "deny", "never", "ask", "approve", "policy", "shell", "runs on its own"], target: at("permissions", "commands") },
   // Notifications
   { title: "Focus mode", keywords: ["do not disturb", "quiet", "interruptions", "pop ups"], target: at("notifications", "focus-mode") },
