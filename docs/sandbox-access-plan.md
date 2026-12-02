@@ -1,6 +1,7 @@
 # Plan: Tasks that can reach what they need
 
-> Status: Phase A built · 2026-12-02, as D87 in [the decisions log](../PLAN.md#03-decisions-log) (see [What was built](#what-was-built)).
+> Status: Phase A built · 2026-12-02, as D87 in [the decisions log](../PLAN.md#03-decisions-log). C3 and C4 done the same day; the rest
+> of Phase C waits for decisions 3 and 4 (see [What was built](#what-was-built)).
 > Phases B and C need the choices under [Decisions to make](#decisions-to-make) first.
 
 ## Context
@@ -204,6 +205,48 @@ Built as planned, with these differences:
 - **Not checked with a real task.** [sandbox-access.test.ts](../packages/core/test/sandbox-access.test.ts) and the updated tests cover the
   brief, the init script, the links, the refusals and the doctor's check. The scripted runtime has no GitHub server, and no real Copilot
   session ran.
+
+### C4: the spike
+
+Spike 17 ([17-sandbox-access.ts](../spike/src/17-sandbox-access.ts)) made no model calls. It ran the runtime's tools itself, in a worktree
+sandboxed by ARIA's own `sandboxSpec`. The findings, in [spike-notes.md](spike-notes.md#sandbox-access-17):
+
+1. **Loopback alone.** Taking loopback out of `blockedHosts` opens this PC's loopback services to a task, on any port, through the
+   sandbox's proxy. It doesn't open the LAN: with `allowedHosts` set, a LAN address stays blocked, both directly and through the proxy.
+   So the worry in C1 doesn't hold. `allowLocalNetwork: false` can't be used on Windows while there are host rules, because the proxy
+   itself needs local-network access.
+2. **`dotnet test` doesn't pass with it.** vstest.console and its testhost both run in the sandbox and talk over loopback. With any
+   host rules, the sandbox refuses direct connections, including one sandboxed process connecting to another. Only "no host rules at
+   all" let the test pass, and that also opens the LAN and every internet host. So "Strict + local connections" as C1 describes it
+   wouldn't run `dotnet test`. A task's own dev server, and the tests or browser that talk to it, need the same connections between
+   sandboxed processes, so they are likely blocked the same way (not tried).
+3. **`glob` and `grep`** need read access to the runtime's own ripgrep folder, nothing else (C3, below).
+4. **Resume.** The runtime doesn't keep sandbox settings with a session. ARIA already sends them every time it opens one, so a profile
+   reaches a resumed task.
+
+For decision 4, that leaves two different things to offer: loopback to this PC's services (narrow, and it works), and processes in the
+sandbox talking to each other (which today's runtime can only give with no host rules). The default and the profiles are unchanged.
+
+### C3: `glob` and `grep` in the sandbox
+
+Built as planned: the sandbox grants what they need.
+
+- **The cause.** Both tools run the runtime's own ripgrep, which the sandbox didn't grant. They then report "No files matched" or "No
+  matches found" as a successful result.
+- **The grant.** `AgentRuntime.sandboxToolPaths()` finds the ripgrep folder of the runtime ARIA runs (`runtimeSearchDirs`,
+  [copilot.ts](../packages/core/src/runtime/copilot.ts)). `sandboxSpec` grants it read-only, through its new `runtimeTools` option
+  ([sandbox.ts](../packages/core/src/policy/sandbox.ts)). Where the folder is:
+  - the bundled runtime, in packaged ARIA, a checkout, or the SDK's own default: `<package>\ripgrep`;
+  - a Copilot CLI install: each version's folder under `%LOCALAPPDATA%\copilot\pkg`.
+- **The fallback.** If ARIA finds no such folder, for example after the runtime package changes its layout, a sandboxed task isn't
+  offered `glob` and `grep` (`withoutSandboxSearch`, [scope.ts](../packages/core/src/integrations/scope.ts)). Its brief then says to use
+  `Get-ChildItem -Recurse -File -Filter` and `Select-String` (`SHELL_SEARCH_RULE`, [brief.ts](../packages/core/src/tasks/brief.ts)).
+  An unsandboxed task keeps both tools.
+- **Checked** with the real runtime by spike 17's search group: ARIA's spec with the grant finds the files and lines. Also covered by
+  [sandbox-access.test.ts](../packages/core/test/sandbox-access.test.ts): the lookup for both layouts, the read-only grant (also for a
+  folder project), the dropped missing folder, and a task's tools and brief with and without the folder.
+- **Not checked:** a real task with a model, and the Copilot CLI install's layout, which this SDK can't run (protocol 4).
+  [sdk-upgrade-checklist.md](sdk-upgrade-checklist.md) now reruns the search group after an SDK bump.
 
 ## Until Phase B
 

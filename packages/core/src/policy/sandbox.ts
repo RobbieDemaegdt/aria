@@ -376,9 +376,10 @@ export type SandboxSpec = WorkerSandbox;
  * .git a commit needs (objects, its own worktree folder, the aria/ branches and their reflogs). Read-only: the rest
  * of .git (hooks and config would run code on the PC the next time anyone uses git there; commondir, gitdir and the
  * worktree's .git link would point git at another folder), its own worktree config (core.fsmonitor there would run
- * when ARIA's git looks at the worktree), the user's git identity, the toolchains and the user's tool settings. No
- * automatic dev-tool grants. Network: the allowed hosts only; loopback blocked (Windows filtering needs local-network
- * access, which opens it).
+ * when ARIA's git looks at the worktree), the user's git identity, the toolchains, the user's tool settings and the
+ * runtime's own programs its built-in tools run in the sandbox (`runtimeTools`). No automatic dev-tool grants.
+ * Network: the allowed hosts only; loopback blocked (Windows filtering needs local-network access, which lets the
+ * sandbox's proxy reach this PC's loopback services; docs/spike-notes.md, "Sandbox access (17)").
  */
 export async function sandboxSpec(options: {
   repoPath: string;
@@ -388,9 +389,15 @@ export async function sandboxSpec(options: {
   sessionDir?: string;
   extraReadonly?: readonly string[];
   allowedPaths?: readonly string[];
+  /**
+   * The runtime's own programs its built-in tools run inside the sandbox (`AgentRuntime.sandboxToolPaths`): `grep`
+   * and `glob` run its ripgrep, and find nothing when they can't (C3 in docs/sandbox-access-plan.md).
+   */
+  runtimeTools?: readonly string[];
   nonGit?: boolean;
 }): Promise<SandboxSpec> {
   const { worktree, dirs, sessionDir, extraReadonly, allowedPaths } = options;
+  const runtimeTools = sanitizeAllowedPaths(options.runtimeTools ?? []);
   const gitconfig = path.join(os.homedir(), ".gitconfig");
   if (options.nonGit) {
     return {
@@ -406,6 +413,7 @@ export async function sandboxSpec(options: {
         ...toolchainPaths(),
         ...userToolSettings(),
         ...copilotExtensionReadonlyPaths(extraReadonly),
+        ...runtimeTools,
         ...sanitizeAllowedPaths(allowedPaths ?? []),
       ],
       allowedHosts: options.allowedHosts,
@@ -445,6 +453,7 @@ export async function sandboxSpec(options: {
       ...toolchainPaths(),
       ...userToolSettings(),
       ...copilotExtensionReadonlyPaths(extraReadonly),
+      ...runtimeTools,
       ...sanitizeAllowedPaths(allowedPaths ?? []),
     ],
     allowedHosts: options.allowedHosts,

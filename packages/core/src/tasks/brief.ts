@@ -61,7 +61,17 @@ export interface EnvironmentFacts {
   githubTools?: readonly string[] | undefined;
   /** A Chats or folder task: it works in a folder, not in a worktree of a repository. */
   nonGit?: boolean | undefined;
+  /**
+   * False when a sandboxed task doesn't get the `glob` and `grep` tools, because ARIA didn't find the runtime's search
+   * program to grant (`AgentRuntime.sandboxToolPaths`; C3 in docs/sandbox-access-plan.md). The brief then names the
+   * shell's search commands instead.
+   */
+  searchTools?: boolean | undefined;
 }
+
+/** What a sandboxed task without `glob` and `grep` is told to search with (C3). */
+export const SHELL_SEARCH_RULE =
+  "- The `glob` and `grep` tools aren't available in this sandbox: find files with `Get-ChildItem -Recurse -File -Filter` and search their text with `Select-String`.";
 
 /**
  * What the worker should know about where it runs (D20): the sandbox, or which commands wait for the user, and how it
@@ -69,7 +79,7 @@ export interface EnvironmentFacts {
  * worker told otherwise asks the user to paste what it could read itself (docs/sandbox-access-plan.md, A1 and A4).
  */
 export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {}): string {
-  const { allowedPaths, githubTools, nonGit } = facts;
+  const { allowedPaths, githubTools, nonGit, searchTools } = facts;
   const place = nonGit ? "folder" : "worktree";
   const pathsNote = allowedPaths && allowedPaths.length > 0
     ? `\n- You may also read files from these allowed external paths: ${allowedPaths.map((p) => `\`${p}\``).join(", ")}.`
@@ -91,6 +101,7 @@ export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {
     "- In the shell, `gh` isn't signed in and `git fetch` can't reach GitHub. Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.",
     `- If you need something you can't reach (a file outside this ${place}, a branch that isn't here, another host), don't ask the user to paste it or make a checkout for you: finish what you can, and say in your summary what you couldn't reach and why it mattered.`,
     "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
+    ...(searchTools === false ? [SHELL_SEARCH_RULE] : []),
     SANDBOX_FILE_RULE,
   ].join("\n");
 }
@@ -107,9 +118,17 @@ export function workspaceLine(task: Pick<TaskRecord, "kind" | "branch" | "baseBr
 
 /**
  * `memory`: the {{memory}} block of your notes for the task's project (memory/memories.ts), empty without any.
- * `githubTools`: the GitHub read tools the task's session gets (see `EnvironmentFacts`).
+ * `githubTools`: the GitHub read tools the task's session gets, and `searchTools` whether a sandboxed one gets `glob`
+ * and `grep` (see `EnvironmentFacts`).
  */
-export function renderBrief(task: TaskRecord, profileInstructions?: string, template: string = DEFAULT_BRIEF_TEMPLATE, memory = "", githubTools?: readonly string[]): string {
+export function renderBrief(
+  task: TaskRecord,
+  profileInstructions?: string,
+  template: string = DEFAULT_BRIEF_TEMPLATE,
+  memory = "",
+  githubTools?: readonly string[],
+  searchTools?: boolean,
+): string {
   const extraContextText = task.extraContext?.trim() ?? "";
   const filesText = task.files && task.files.length > 0 ? task.files.map((f) => `- ${f}`).join("\n") : "";
   const nonGit = task.kind === "chat" || task.kind === "folder";
@@ -126,7 +145,7 @@ export function renderBrief(task: TaskRecord, profileInstructions?: string, temp
     files: filesText ? `Provided files\n${filesText}` : "",
     memory,
     profileInstructions: profileInstructions?.trim() ?? "",
-    environment: environmentRules(task.sandboxed === true, { allowedPaths: task.allowedPaths, githubTools, nonGit }),
+    environment: environmentRules(task.sandboxed === true, { allowedPaths: task.allowedPaths, githubTools, nonGit, searchTools }),
   });
 
   const additions: string[] = [];

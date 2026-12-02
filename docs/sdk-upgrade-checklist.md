@@ -122,6 +122,7 @@ Run all 5 stages in order before merging any `@github/copilot-sdk` version bump:
 1. Run `cd spike && npx tsx src/01-inventory.ts` (verifies `listModels`, `sandbox.getHostSupport`, and MCP discovery).
 2. Run `cd spike && npx tsx src/02-session-basics.ts` (verifies `createSession`, `resumeSession`, `setModel`, and `defineTool`).
 3. Run `cd spike && npx tsx src/10-sandbox.ts --no-model` (verifies Windows AppContainer / sandbox enforcement).
+   Then, from the repository root, `npx tsx spike/src/17-sandbox-access.ts --only host,search` (no model calls; verifies `glob` and `grep` still find files in a sandboxed worktree, which breaks if the runtime package moves its `ripgrep` folder: `runtimeSearchDirs` in `copilot.ts`).
 4. Run `cd spike && npx tsx src/15-transcript.ts` (verifies `getEvents()` transcript parity and re-captures `spike15-events.json` if event schemas changed).
 5. Run `npm run e2e:real` in `apps/desktop` (`phase1.spec.ts`, `phase2.spec.ts` and the `perf-` specs; they use the real runtime).
 

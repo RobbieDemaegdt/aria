@@ -216,6 +216,18 @@ export const WORKER_BUILTINS = [
   "exit_plan_mode",
 ] as const;
 
+/**
+ * The worker's built-in tools that run the runtime's search program (ripgrep) inside the sandbox. A sandboxed task
+ * doesn't get them when ARIA can't grant that program: they would find nothing and say so as if the worktree were empty
+ * (C3 in docs/sandbox-access-plan.md).
+ */
+export const SANDBOX_SEARCH_BUILTINS: readonly string[] = ["builtin:glob", "builtin:grep"];
+
+/** The worker's tools without `glob` and `grep`, for a sandboxed task whose sandbox can't run them. */
+export function withoutSandboxSearch(availableTools: readonly string[]): string[] {
+  return availableTools.filter((tool) => !SANDBOX_SEARCH_BUILTINS.includes(tool));
+}
+
 export interface WorkerScope {
   availableTools: string[];
   disabledMcpServers: string[];
