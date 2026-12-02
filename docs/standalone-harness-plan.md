@@ -1,7 +1,7 @@
 # Plan: A runtime of ARIA's own, next to Copilot's
 
-> Status: proposal · 2026-12-02. Nothing is decided or built. If it goes ahead, Phase 0 gets a row in
-> [the decisions log](../PLAN.md#03-decisions-log), and D5 stays in force for every session still on Copilot.
+> Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Nothing is built yet. D5 stays in force
+> for every session still on Copilot.
 
 ## Context
 
@@ -76,14 +76,16 @@ directly. It moves one kind of session at a time, and some things stay on Copilo
 
 ## Phase 0: Decisions and the routing runtime (S)
 
-- Settle the [open decisions](#open-decisions), at least the provider and the cost unit.
+- ~~Settle the [open decisions](#open-decisions), at least the provider and the cost unit.~~ Done in D92, except plugin
+  marketplaces.
 - **`RoutingRuntime`** (`packages/core/src/runtime/routing.ts`) implements `AgentRuntime`. It holds a `CopilotRuntime` and a
   `NativeRuntime` and sends each method to the runtime set for that kind of session. `start`, `stop` and `isAlive` go to both, and
   `listModels` merges both lists. It's built where `new CopilotRuntime()` is today.
 - **A session stays where it started.** A resumed session must open on the runtime that created it, so ARIA records the runtime
   with every session id it stores: the Conductor's, each task's and the helpers'.
-- **Model ids say their runtime.** Native models get a prefix (`<provider>/<model>`), so a profile can't send a Copilot model to
-  the native runtime, or the other way round.
+- **Model ids say their runtime.** Native models get a prefix (`<provider>/<model>`: `anthropic/…`, `openai/…`, `ollama/…`), so
+  a profile can't send a Copilot model to the native runtime, or the other way round. Copilot's models keep their bare ids while
+  they run on Copilot's runtime.
 - **A switch per kind of session.** At first a development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`), later a choice in
   Customize › Models & budget.
 - **A contract suite.** One set of tests that `FakeRuntime`, `NativeRuntime` (with a scripted model) and `CopilotRuntime` (with the
@@ -95,8 +97,11 @@ Done when ARIA runs exactly as today through `RoutingRuntime`, with every kind o
 
 In `packages/core/src/runtime/native/`:
 
-- **`model.ts`**: one interface for every provider (messages in; streamed text, tool calls and usage out), with one provider to
-  start.
+- **`model.ts`**: one interface for every provider (messages in; streamed text, tool calls and usage out), with Anthropic to
+  start. OpenAI and Ollama follow. Ollama also serves an OpenAI-compatible API, so the OpenAI client with a local base URL may
+  cover it; check tool calls on the local models before relying on that.
+- **Cost**: tokens × the model's prices (a price table of ARIA's own), converted to AI credits at the rate set in Customize ›
+  Models & budget. A local model costs nothing.
 - **`loop.ts`**: a turn calls the model, runs each tool call through the policy and then the tool, sends the results back, and
   repeats until the model stops, a turn limit or the timeout is reached, or the turn is aborted. It emits `RuntimeEvent`s and
   `TranscriptEntry`s, so the window and the inspector don't change.
@@ -162,7 +167,7 @@ Everything above, plus:
      hasn't done before.
   3. **A container or VM per task** (Windows Sandbox, WSL2, Docker): heavier, and its toolchain differs from yours.
 
-  Start with 1. Try 2 or 3 only as a spike with a plan of its own.
+  Start with 1 (D92). A spike of 2 or 3 comes later, with a plan of its own.
 - **Cloud tasks and remote sessions** stay on Copilot.
 
 Done when unsandboxed local tasks run natively from brief to pull request, with plan mode, questions, budgets and crash recovery
@@ -204,16 +209,23 @@ Only after phases 1 to 5, and only if cloud tasks, remote sessions and sandboxed
 - **Answer quality.** The runtime's prompt and tool descriptions are tuned. ARIA's will need tuning, and the first native
   Conductor may answer worse.
 - **Two sources of cost.** A provider bills in money and Copilot in AI credits. Budgets must still show one number.
+- **Copilot as a native provider.** There may be no supported way to call Copilot's models outside its runtime. ARIA won't
+  borrow another client's integrator id, so then Copilot's models stay on Copilot's runtime.
+- **Local models.** Qwen and Mistral through Ollama vary in tool calling and have smaller context windows. They may suit the
+  summaries before the Conductor or workers.
 - **Upkeep.** Provider API changes, new models and their prices, and compaction become ARIA's to maintain instead of GitHub's.
 - **Two runtimes for a long time.** With option D, `CopilotRuntime` and its upgrade checklist stay as long as anything runs on it.
 
 ## Open decisions
 
-1. **What problem is this for?** Preview churn and control point to D. Paying a provider directly only needs A.
-2. **Which provider first**, and where its key lives (the keychain, like MCP secrets).
-3. **The cost unit.** Keep AI credits and convert a provider's prices at a rate you set, or move every budget to money.
-4. **Sandboxed workers.** They stay on Copilot (recommended), or a spike looks at a sandbox of ARIA's own.
-5. **Plugin marketplaces.** Keep them through Copilot, or drop them if Copilot goes.
+Decisions 1 to 4 were settled on 2026-12-02 (D92).
+
+1. ~~**What problem is this for?**~~ Getting off the preview SDK, so option D.
+2. ~~**Which provider first**~~ Anthropic, OpenAI, Copilot and Ollama (Qwen, Mistral), with Anthropic first. Keys are kept in
+   the keychain, like MCP secrets. Copilot waits for a supported way in (see [Risks](#risks)).
+3. ~~**The cost unit.**~~ AI credits, with a provider's prices converted at a rate you set. Local models cost nothing.
+4. ~~**Sandboxed workers.**~~ They stay on Copilot. A spike of a sandbox of ARIA's own comes later.
+5. **Plugin marketplaces.** Keep them through Copilot, or drop them if Copilot goes. Still open; it only matters if Copilot goes.
 
 ## Sizes
 
