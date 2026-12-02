@@ -189,7 +189,7 @@ import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
 import { encodingRepairMessage } from "./tasks/brief.ts";
 import { TaskManager, within, type MessageOutcome } from "./tasks/manager.ts";
-import { Profiles, type ProfileInput } from "./tasks/profiles.ts";
+import { Profiles, type ProfileInput, unavailableProfilesNotice } from "./tasks/profiles.ts";
 import { TaskStarts } from "./tasks/start.ts";
 import { resolveWorktreeRoot } from "./tasks/worktrees.ts";
 import { FileLogger, parseLogLevel, type Logger } from "./util/logger.ts";
@@ -962,6 +962,10 @@ export class AriaEngine {
       this.emit({ type: "utility", utility: this.utilitySettings() });
       this.emit({ type: "budget", budget: this.dailyBudgetState() });
       if (this.profiles.seedIfEmpty()) this.emitProfiles();
+      // A profile stored with a model that isn't available to ARIA (Quick seeded with a model Copilot refuses, before
+      // 2026-12-02): its tasks can't start, so say so now rather than when one fails.
+      const stuckProfiles = unavailableProfilesNotice(this.profiles.list(), this.models);
+      if (stuckProfiles) this.notice("warning", stuckProfiles, "profile_model_unavailable");
       await this.integrations.checkIntegrations();
       if (this.stopped) return;
       this.runtimeReady = true;

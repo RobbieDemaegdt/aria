@@ -377,8 +377,13 @@ export function configureEntraClient(client: CopilotClient, entraClientId: strin
   return client;
 }
 
-/** Built-in models supported by the Copilot runtime that may not appear in the server-side models.list endpoint. */
-const KNOWN_BUILTIN_MODELS: Record<string, Partial<RuntimeModel>> = {
+/**
+ * Models the runtime's built-in catalog names that the account's models.list may leave out. Listed with their names so a
+ * profile or setting stored with one shows what it is, but never available: the built-in catalog "does not indicate CAPI
+ * entitlement" (SDK 1.0.22), and Copilot refuses a model models.list leaves out ("400 The requested model is not
+ * available for integrator "copilot-sdk"", gemini-3.8-flash on runtime 1.0.98, 2026-12-02).
+ */
+const KNOWN_BUILTIN_MODELS: Record<string, Omit<Partial<RuntimeModel>, "enabled">> = {
   "gemini-3.8-flash": {
     name: "Gemini 3.8 Flash",
     category: "lightweight",
@@ -386,7 +391,6 @@ const KNOWN_BUILTIN_MODELS: Record<string, Partial<RuntimeModel>> = {
     inputPrice: 10,
     outputPrice: 50,
     efforts: ["low", "medium", "high"],
-    enabled: true,
   },
   "gemini-4-argon": {
     name: "Gemini 4 Argon",
@@ -395,7 +399,6 @@ const KNOWN_BUILTIN_MODELS: Record<string, Partial<RuntimeModel>> = {
     inputPrice: 200,
     outputPrice: 1000,
     efforts: ["low", "medium", "high"],
-    enabled: true,
   },
 };
 
@@ -549,6 +552,7 @@ export class CopilotRuntime implements AgentRuntime {
     // Querying models.list on the primary client process causes the Copilot CLI runtime to cache
     // the server-side model list in-memory and subsequently reject session.create for models
     // not present in that server response (such as Gemini models). Use a separate probe client.
+    // (Copilot's server refuses those models anyway, so they're listed as unavailable below.)
     const probe = this.isCustomFactory ? this.c : this.createClient({}, this.cliPath);
     if (!this.isCustomFactory) await probe.start();
 
@@ -581,8 +585,8 @@ export class CopilotRuntime implements AgentRuntime {
           };
         });
 
-      // If the server-side list didn't include catalog models that the runtime supports (e.g. Gemini),
-      // include known built-in catalog models supported by the runtime.
+      // Known built-in catalog models the account's list left out are listed by name, as unavailable: Copilot refuses
+      // them for apps on the Copilot SDK, so no pick lands on one and a stored choice of one says it isn't available.
       const catalog = await (probe.rpc as { models?: { getBuiltInCatalog?: (params: object) => Promise<{ models?: Array<{ id: string }> }> } }).models?.getBuiltInCatalog?.({}).catch(() => undefined);
       const catalogIds = new Set((catalog?.models ?? []).map((m: { id: string }) => m.id));
 
@@ -596,7 +600,7 @@ export class CopilotRuntime implements AgentRuntime {
             ...(def.inputPrice !== undefined ? { inputPrice: def.inputPrice } : {}),
             ...(def.outputPrice !== undefined ? { outputPrice: def.outputPrice } : {}),
             efforts: def.efforts ?? [],
-            enabled: def.enabled ?? true,
+            enabled: false,
           });
         }
       }

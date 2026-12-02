@@ -243,11 +243,19 @@ describe("AriaEngine", () => {
     expect(second.getState().conductor).toEqual({ model: "fake-light", reasoningEffort: "low" });
     expect([...runtime.sessions.values()][0]).toMatchObject({ model: "fake-light", reasoningEffort: "low" });
     expect(second.getState().timeline.at(-1)).toMatchObject({ kind: "notice", level: "warning", cause: "model_unavailable" });
+    // Deep was seeded with that model too: a profile isn't changed for you, so it's named until you pick another model (D87).
+    expect(second.getState().timeline.filter((i) => i.kind === "notice" && i.cause === "profile_model_unavailable")).toEqual([
+      expect.objectContaining({ message: expect.stringMatching(/^Deep uses fake-strong, which isn't available to ARIA/) }),
+    ]);
     await second.stop();
 
+    // The replacement was saved: the Conductor's notice isn't repeated. Deep's is, merged into the one already there.
     const third = make();
     await third.start();
-    expect(third.getState().timeline.filter((i) => i.kind === "notice")).toHaveLength(1);
+    expect(third.getState().timeline.filter((i) => i.kind === "notice").map((i) => (i.kind === "notice" ? [i.cause, i.count ?? 1] : []))).toEqual([
+      ["profile_model_unavailable", 2],
+      ["model_unavailable", 1],
+    ]);
     await third.stop();
   });
 
