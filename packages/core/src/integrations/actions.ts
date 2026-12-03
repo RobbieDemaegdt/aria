@@ -560,7 +560,10 @@ export class ActionRunner {
       ...(input.allowTimeLogTools ? { allowTimeLogTools: true } : {}),
     });
     const serverEntry = catalog.servers.find((s) => s.name === view.entry.server);
-    if (serverEntry?.status === "needs-auth") {
+    // ARIA calls a server it reaches itself directly, with no model in between: a sign-in Copilot's runtime lacks
+    // doesn't hold it back.
+    const useDirectClient = this.deps.mcpClient?.canCallDirectly?.(view.entry.server) === true;
+    if (serverEntry?.status === "needs-auth" && !useDirectClient) {
       throw new Error(`${view.entry.server} needs signing in first (Customize › Integrations).`);
     }
     if (serverEntry?.status === "disabled") {
@@ -577,11 +580,8 @@ export class ActionRunner {
     const confirmProp = confirmPropertyName(this.deps.tracker(), view.entry.tool, view.entry.inputSchema);
     const approvedArgs: Record<string, unknown> = confirmProp && input.confirmedDestructive === true ? { ...validated, [confirmProp]: true } : validated;
 
-    // Phase 7A: Zero-model execution via built-in NativeMcpClient when direct transport / credentials are available.
-    const useDirectClient =
-      this.deps.mcpClient !== undefined &&
-      this.deps.mcpClient.canCallDirectly?.(view.entry.server) === true;
-
+    // Phase 7A: Zero-model execution via built-in NativeMcpClient when direct transport / credentials are available
+    // (ARIA's own sign-in too, D95). Only a server that only Copilot's runtime reaches takes a session of its own (runMcpAction).
     if (useDirectClient && this.deps.mcpClient) {
       const outcome = await this.deps.mcpClient.callTool({
         server: view.entry.server,
@@ -638,7 +638,7 @@ export class ActionRunner {
     const catalog = this.deps.catalog();
     const view = checkActionTool(this.deps.tracker(), catalog, this.deps.rules(), card.payload.server, card.payload.wireName, { mode: "confirm" });
     const serverEntry = catalog.servers.find((s) => s.name === view.entry.server);
-    if (serverEntry?.status === "needs-auth") {
+    if (serverEntry?.status === "needs-auth" && this.deps.mcpClient?.canCallDirectly?.(view.entry.server) !== true) {
       throw new Error(`${view.entry.server} needs signing in first (Customize › Integrations).`);
     }
     if (serverEntry?.status === "disabled") {

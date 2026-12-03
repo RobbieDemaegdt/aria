@@ -9,7 +9,7 @@ import type { TaskTracker } from "../trackers/types.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
 import { AriaSignIns, memoryAriaSignInStore, type AriaSignInApp } from "./aria-sign-in.ts";
 import { EMPTY_MCP_CONFIG, isLoopbackHost, McpConfigStore, redactedServerMetadata, type McpConfigState, type McpSecretStore, type McpServerSecrets } from "./config.ts";
-import { NativeMcpClient, type McpDirectClient } from "./mcp-client.ts";
+import { buildMcpRequestHeaders, NativeMcpClient, type McpDirectClient } from "./mcp-client.ts";
 import {
   computeScopes,
   duplicates,
@@ -34,6 +34,8 @@ import {
 /** Customize › Integrations: how often Refresh may check your setup, and how long a sign-in may take. */
 const REFRESH_COOLDOWN_MS = 30_000;
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
+/** How long the check of your setup waits for a server ARIA lists with its own sign-in. */
+const OWN_SIGN_IN_LIST_MS = 15_000;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -355,6 +357,8 @@ export class Integrations {
 
   private markServerNeedsAuth(serverName: string): void {
     if (!this.deps.isOpen()) return;
+    // The server refused ARIA's own sign-in, which says nothing of Copilot's (the status).
+    if (this.usesOwnSignIn(serverName)) return;
     const existing = this.catalog.servers.find((s) => s.name === serverName);
     if (!existing || existing.status === "needs-auth") return;
     this.catalog = {
@@ -451,6 +455,8 @@ export class Integrations {
         }
         this.catalog = merged;
         this.refreshError = undefined;
+        await this.listWithOwnSignIns(now);
+        if (this.deps.stopped()) return;
         if (before.checkedAt !== undefined) {
           const known = new Set(before.servers.map((s) => s.name));
           for (const server of this.catalog.servers.filter((s) => isSeen(this.catalog, s) && !known.has(s.name))) {
@@ -477,6 +483,44 @@ export class Integrations {
       this.refreshing = undefined;
       if (!this.deps.stopped()) this.emitIntegrations();
     }
+  }
+
+  /**
+   * ARIA's own MCP client calls `server` with ARIA's own sign-in (D95): ARIA holds one, and nothing in the server's
+   * config authorizes the calls instead. What that client finds of the server is then about ARIA's sign-in, not
+   * Copilot's: the status, which is Copilot's, stays as it is.
+   */
+  private usesOwnSignIn(server: string): boolean {
+    if (!this.ariaSignIns.holds(server, this.remoteUrl(server))) return false;
+    const config = this.mcpConfigStore?.getServer(server);
+    if (!config) return false;
+    try {
+      return !Object.keys(buildMcpRequestHeaders(config, this.mcpConfigStore?.getServerSecrets(server))).some((key) => key.toLowerCase() === "authorization");
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The check of your setup for the servers ARIA reaches with a sign-in of its own that Copilot's runtime didn't connect
+   * to (it isn't signed in there): ARIA lists their tools itself, with that sign-in, so its own sessions and calls find
+   * them as the server has them now (D95). The status stays Copilot's: it's what Copilot's sign-in is.
+   */
+  private async listWithOwnSignIns(now: number): Promise<void> {
+    const client = this.mcpClient;
+    if (!client) return;
+    const servers = this.catalog.servers.filter((s) => isSeen(this.catalog, s) && s.status !== "connected" && s.status !== "disabled" && this.usesOwnSignIn(s.name));
+    if (!servers.length) return;
+    const probes = await Promise.all(
+      servers.map(async (s) => ({ name: s.name, probe: await client.testServer(s.name, { timeoutMs: OWN_SIGN_IN_LIST_MS }).catch(() => undefined) })),
+    );
+    // Read again after the waits: the catalog may have changed meanwhile (a server forgotten, another one tested).
+    let next = this.catalog;
+    for (const { name, probe } of probes) {
+      if (probe?.ok) next = mergeServerProbeIntoCatalog(next, name, probe, now, this.mcpConfigStore?.getServer(name), { keepStatus: true });
+      else this.deps.log(`ARIA couldn't list ${name}'s tools with its own sign-in: ${probe?.error ?? "no answer"}`);
+    }
+    this.catalog = next;
   }
 
   /** Customize › Integrations' Refresh: one check at a time, not more often than every 30 seconds (each starts every server). */
@@ -665,13 +709,8 @@ export class Integrations {
         };
 
     this.mcpTestResults.set(serverName, finalResult);
-    this.catalog = mergeServerProbeIntoCatalog(
-      this.catalog,
-      serverName,
-      probe,
-      now,
-      configuredServer,
-    );
+    // A test with ARIA's own sign-in lists what that sign-in reaches; the status stays Copilot's (D95).
+    this.catalog = mergeServerProbeIntoCatalog(this.catalog, serverName, probe, now, configuredServer, { keepStatus: this.usesOwnSignIn(serverName) });
     this.saveIntegrations();
     this.deps.wakeTracker();
     this.emitIntegrations();
