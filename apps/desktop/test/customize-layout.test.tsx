@@ -26,7 +26,7 @@ import { CustomizeModels } from "../src/renderer/src/components/CustomizeModels"
 import { CustomizeNotifications } from "../src/renderer/src/components/CustomizeNotifications";
 import { CustomizePermissions } from "../src/renderer/src/components/CustomizePermissions";
 import { CustomizePlugins } from "../src/renderer/src/components/CustomizePlugins";
-import { CUSTOMIZE_PAGES, normalizeSearch, searchSettings, SETTINGS, settingDomId, whereText } from "../src/renderer/src/settingsIndex";
+import { CUSTOMIZE_PAGES, normalizeSearch, searchSettings, sectionsIn, SETTINGS, settingDomId, whereText } from "../src/renderer/src/settingsIndex";
 import { useAria } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
@@ -57,16 +57,24 @@ describe("Customize's pages (D81)", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("renders every section the menu lists, on its own page and no other", () => {
+  it("renders every section the menu lists, on its own page and no other, in ARIA and in ARIA Preview", () => {
     useAria.setState({ memory: { ...useAria.getState().memory, memories: [] } });
-    for (const info of CUSTOMIZE_PAGES) {
-      const Page = PAGES[info.page];
-      if (info.sections.length === 0) continue;
-      if (!Page) throw new Error(`No page to render for ${info.page}`);
-      const html = renderToStaticMarkup(<Page />);
-      const rendered = [...html.matchAll(/data-setting-section="([^"]+)"/g)].map((m) => m[1]);
-      expect(rendered, info.page).toEqual(info.sections.map((s) => s.id));
-      for (const s of info.sections) expect(html).toContain(`id="${settingDomId(s.id)}"`);
+    const { appEdition } = useAria.getState();
+    try {
+      for (const edition of ["stable", "preview"] as const) {
+        useAria.setState({ appEdition: edition });
+        for (const info of CUSTOMIZE_PAGES) {
+          const Page = PAGES[info.page];
+          if (info.sections.length === 0) continue;
+          if (!Page) throw new Error(`No page to render for ${info.page}`);
+          const html = renderToStaticMarkup(<Page />);
+          const rendered = [...html.matchAll(/data-setting-section="([^"]+)"/g)].map((m) => m[1]);
+          expect(rendered, `${info.page} in ${edition}`).toEqual(sectionsIn(info, edition).map((s) => s.id));
+          for (const s of sectionsIn(info, edition)) expect(html).toContain(`id="${settingDomId(s.id)}"`);
+        }
+      }
+    } finally {
+      useAria.setState({ appEdition });
     }
   });
 
@@ -104,6 +112,44 @@ describe("The Updates section in each app (D94)", () => {
       expect(html).not.toContain('data-testid="update-get-preview"');
     } finally {
       useAria.setState({ appVersion, appEdition });
+    }
+  });
+});
+
+describe("ARIA's own runtime in ARIA Preview (D96)", () => {
+  const kinds = [
+    { kind: "utility" as const, runtime: "native" as const },
+    { kind: "drafter" as const, runtime: "copilot" as const, note: "It uses the Timekeeper's model, GPT, which ARIA's own runtime doesn't have." },
+  ];
+
+  it("isn't in ARIA, nor in its settings search", () => {
+    expect(renderToStaticMarkup(<CustomizeModels />)).not.toContain('data-testid="native-runtime"');
+    expect(searchSettings("anthropic").map((m) => m.entry.title)).not.toContain("ARIA's own runtime (preview)");
+  });
+
+  it("in ARIA Preview, has a switch for each kind, says where it runs, and where the credentials and costs go", () => {
+    const { appEdition, nativeRuntime } = useAria.getState();
+    try {
+      useAria.setState({ appEdition: "preview", nativeRuntime: { available: true, fromEnvironment: false, kinds } });
+      const html = renderToStaticMarkup(<CustomizeModels />);
+      expect(html).toContain('data-testid="native-runtime"');
+      expect(html).toMatch(/data-testid="native-runtime-utility"[^>]*checked=""/);
+      expect(html).not.toMatch(/data-testid="native-runtime-drafter"[^>]*checked=""/);
+      expect(html).toContain("ARIA&#x27;s own (Anthropic)");
+      expect(html).toContain("Copilot&#x27;s runtime");
+      expect(html).toContain('data-testid="native-runtime-drafter-note"');
+      expect(html).toContain("ANTHROPIC_API_KEY");
+      expect(html).toContain("count in AI credits");
+      expect(html).not.toContain('data-testid="native-runtime-environment"');
+      expect(searchSettings("anthropic", 10, "preview")[0]?.where).toBe("Models & budget › ARIA's own runtime (preview)");
+
+      // A development build's ARIA_NATIVE_RUNTIME decides: the switches say so, and don't switch.
+      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: true, kinds } });
+      const locked = renderToStaticMarkup(<CustomizeModels />);
+      expect(locked).toContain('data-testid="native-runtime-environment"');
+      expect(locked).toMatch(/data-testid="native-runtime-utility"[^>]*disabled=""/);
+    } finally {
+      useAria.setState({ appEdition, nativeRuntime });
     }
   });
 });

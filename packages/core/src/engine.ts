@@ -38,6 +38,8 @@ import type {
   MemoryState,
   ModelOption,
   MyWorkState,
+  NativeRuntimeKind,
+  NativeRuntimeState,
   NoticeItem,
   OnboardingState,
   PermissionDecision,
@@ -89,7 +91,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { editionForVersion, encodingDamageText, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
+import { editionForVersion, encodingDamageText, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -184,7 +186,8 @@ import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSett
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
-import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, WorkerSandbox } from "./runtime/types.ts";
+import { modelRuntime, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
+import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
@@ -516,9 +519,7 @@ export class AriaEngine {
       runtimeStarted: () => this.runtimeStarted && !this.stopped,
       attentionSettings: () => this.attentionSettings(),
       utilitySettings: () => this.utilitySettings(),
-      ...(options.runtime.runUtilitySummary
-        ? { runUtilityTriage: (req) => options.runtime.runUtilitySummary!(req) }
-        : {}),
+      ...(options.runtime.runUtilitySummary ? { runUtilityTriage: (req) => this.runUtilitySummary(req) } : {}),
       tasks: () => this.tasks,
       profiles: () => this.profiles,
       resolveProject: (ref) => this.resolveProject(ref),
@@ -702,7 +703,7 @@ export class AriaEngine {
       failed: this.logFailure("Cleaning up old transcripts"),
     });
     this.retention.start();
-    this.profilesStore = new Profiles({ db: () => this.db, models: () => this.models });
+    this.profilesStore = new Profiles({ db: () => this.db, models: () => this.modelsFor("worker") });
     this.collector = new ActivityCollector({
       db: () => this.db,
       tracker: () => this.tracker,
@@ -716,7 +717,7 @@ export class AriaEngine {
       db: () => this.db,
       tracker: () => this.tracker,
       runtime: this.options.runtime,
-      models: () => this.models,
+      models: () => this.modelsFor("worker"),
       profileInstructions: (id) => (id ? this.profiles.get(id)?.instructions : undefined),
       worktreeRoot: () => this.worktreeRoot(),
       workerScope: () => {
@@ -831,12 +832,11 @@ export class AriaEngine {
     this.drafter = new TrackerDrafter({
       runtime: this.options.runtime,
       runtimeReady: () => this.runtimeStarted && !this.stopped,
-      model: () => {
-        const tk = this.timekeeperSettings();
-        return tk.model ? { model: tk.model, ...(tk.reasoningEffort ? { reasoningEffort: tk.reasoningEffort } : {}) } : undefined;
-      },
+      runtimeFor: (server) => this.drafterRuntime(server),
+      model: (runtime) => this.drafterModel(runtime),
       readContext: () => this.integrations.trackerContext(),
-      mcpServersForScope: (opts) => this.mcpConfigStore?.buildScopedServers(opts) ?? {},
+      // On Copilot's runtime the servers of Copilot's own config come by themselves; ARIA's own runtime has to be given them.
+      mcpServersForScope: ({ runtime, ...opts }) => this.mcpConfigStore?.buildScopedServers({ ...opts, includeCliServers: (runtime ?? this.options.runtime.nameFor?.("drafter")) === "native" }) ?? {},
       pluginDirectories: () => this.mcpConfigStore?.getState().pluginDirectories ?? [],
       takenIds: () => new Set(this.trackerListing.map((entry) => entry.id)),
       tryReads: (tracker, server) => this.tryReadsOn(tracker, server),
@@ -881,9 +881,7 @@ export class AriaEngine {
       disabledMcpServers: () => this.catalog.servers.map((s) => s.name),
       helperId: () => this.helperSessions.helperId(),
       helperDone: (id) => this.helperSessions.helperDone(id),
-      ...(this.options.runtime.runUtilitySummary
-        ? { runUtilitySummary: (req) => this.options.runtime.runUtilitySummary!(req) }
-        : {}),
+      ...(this.options.runtime.runUtilitySummary ? { runUtilitySummary: (req) => this.runUtilitySummary(req) } : {}),
       prepareTimesheet: (date) => this.prepareTimesheet(date),
       getTimeView: (date) => this.getTimeView(date),
       getDaySummary: (date, today) => this.timekeeperRunner.getDaySummary(date, today),
@@ -945,6 +943,8 @@ export class AriaEngine {
         this.dirs = undefined;
         this.dirsError = message(error);
       }
+      // ARIA Preview's setting moves kinds of session to ARIA's own runtime (D96) before any of them starts.
+      this.applyNativeRuntime();
       this.setStatus({ state: "starting", detail: "Starting the Copilot runtime" });
       await this.options.runtime.start(tempDir ? { tempDir } : {});
       if (this.stopped) return;
@@ -969,11 +969,12 @@ export class AriaEngine {
       this.emit({ type: "models", models: this.listModels() });
       this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
       this.emit({ type: "utility", utility: this.utilitySettings() });
+      this.emitNativeRuntime();
       this.emit({ type: "budget", budget: this.dailyBudgetState() });
       if (this.profiles.seedIfEmpty()) this.emitProfiles();
       // A profile stored with a model that isn't available to ARIA (Quick seeded with a model Copilot refuses, before
       // 2026-12-02): its tasks can't start, so say so now rather than when one fails.
-      const stuckProfiles = unavailableProfilesNotice(this.profiles.list(), this.models);
+      const stuckProfiles = unavailableProfilesNotice(this.profiles.list(), this.modelsFor("worker"));
       if (stuckProfiles) this.notice("warning", stuckProfiles, "profile_model_unavailable");
       await this.integrations.checkIntegrations();
       if (this.stopped) return;
@@ -1771,6 +1772,7 @@ export class AriaEngine {
       updateStatus: this.updates.updateStatus(),
       canInstallUpdates: this.updates.canInstall,
       appEdition: this.appEdition(),
+      ...(this.store ? { nativeRuntime: this.nativeRuntimeState() } : {}),
       ...(this.latestDoctorReport ? { doctor: this.latestDoctorReport } : {}),
     };
   }
@@ -1918,6 +1920,10 @@ export class AriaEngine {
       const trimmed = cleanPatch.ntfyServerUrl.trim();
       cleanPatch.ntfyServerUrl = trimmed ? normalizeNtfyServerUrl(trimmed) : DEFAULT_ATTENTION.ntfyServerUrl ?? "https://ntfy.sh";
     }
+    if (cleanPatch.nativeRuntimeKinds !== undefined) {
+      const chosen = new Set(cleanPatch.nativeRuntimeKinds);
+      cleanPatch.nativeRuntimeKinds = NATIVE_RUNTIME_KINDS.filter((kind) => chosen.has(kind));
+    }
     const {
       hasVoiceCloudApiKey: _ignoreVoice,
       hasNtfyToken: _ignoreNtfy,
@@ -1930,6 +1936,13 @@ export class AriaEngine {
     const settings = this.attentionSettings();
     this.emit({ type: "attention", settings });
     if (cleanPatch.autoUpdateCheck !== undefined) this.updates.autoCheckChanged();
+    if (cleanPatch.nativeRuntimeKinds !== undefined && this.nativeSettingApplies()) {
+      // New sessions of a kind it moved start on the other runtime now; running ones stay where they are (D92, D96).
+      this.applyNativeRuntime();
+      this.emit({ type: "models", models: this.listModels() });
+      this.emit({ type: "utility", utility: this.utilitySettings() });
+      this.emitNativeRuntime();
+    }
     if (this.runtimeReady && !this.stopped) {
       this.telegram.sync();
     }
@@ -2035,6 +2048,17 @@ export class AriaEngine {
     return this.dailyBudget.budgetSettings();
   }
 
+  /** A Utility summary (the morning brief, the triage notes), its cost counted in the daily budget whichever runtime runs it. */
+  private runUtilitySummary(request: UtilitySummaryRequest): Promise<UtilitySummaryResult> {
+    return this.options.runtime.runUtilitySummary!({
+      ...request,
+      onUsage: (nanoAiu) => {
+        request.onUsage?.(nanoAiu);
+        this.dailyBudget.recordDailyUsage(nanoAiu);
+      },
+    });
+  }
+
   dailyBudgetState(): DailyBudgetState {
     return this.dailyBudget.dailyBudgetState();
   }
@@ -2067,8 +2091,118 @@ export class AriaEngine {
 
   // ── models ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+  /**
+   * The models a kind of session can run on: its runtime's own (D92), so no pick of ARIA's lands on one the routing
+   * would refuse. Every model when the runtime doesn't route sessions.
+   */
+  private modelsFor(kind: SessionKind): RuntimeModel[] {
+    const runtime = this.options.runtime.nameFor?.(kind);
+    return runtime ? this.models.filter((m) => modelRuntime(m.id) === runtime) : this.models;
+  }
+
+  /**
+   * Where a draft from `server` runs: the drafter's runtime, but Copilot's when that's ARIA's own and ARIA can't reach
+   * the server itself (a remote server signed in only through Copilot's runtime, such as Work IQ without an app of your
+   * organization for ARIA's own sign-in).
+   */
+  private drafterRuntime(server: string): RuntimeName | undefined {
+    const runtime = this.options.runtime.nameFor?.("drafter");
+    return runtime === "native" && !this.integrations.reachesItself(server) ? "copilot" : runtime;
+  }
+
+  /**
+   * The tracker drafter's model: the Timekeeper's, on the draft's runtime (D92). When the two run on different runtimes,
+   * the same model on the draft's, with the Timekeeper's effort if it has it; when the draft's runtime has no such model,
+   * its default for the Timekeeper (D96), which ARIA Preview's runtime section says.
+   */
+  private drafterModel(on?: RuntimeName): { model: string; reasoningEffort?: string } | { error: string } | undefined {
+    const tk = this.timekeeperSettings();
+    if (!tk.model) return undefined;
+    const runtime = on ?? this.options.runtime.nameFor?.("drafter");
+    const model = runtime ? sameModelOn(tk.model, runtime, this.models) : tk.model;
+    if (!model) {
+      const fallback = runtime ? this.timekeeperDefaultOn(runtime) : undefined;
+      if (fallback) return fallback;
+      const where = runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime";
+      return { error: `The drafter uses the Timekeeper's model, ${tk.model}, and ${where}, where the drafter runs, doesn't have it. Pick a model both runtimes have (such as a Claude model) for the Timekeeper in Customize › Models, then draft again.` };
+    }
+    const efforts = this.models.find((m) => m.id === model)?.efforts;
+    const effort = tk.reasoningEffort && (model === tk.model || !efforts || efforts.includes(tk.reasoningEffort)) ? tk.reasoningEffort : undefined;
+    return { model, ...(effort ? { reasoningEffort: effort } : {}) };
+  }
+
+  /** The Timekeeper's default model and effort among `runtime`'s models, or undefined when it has none. */
+  private timekeeperDefaultOn(runtime: RuntimeName): { model: string; reasoningEffort?: string } | undefined {
+    const { model, reasoningEffort } = timekeeperSettingsFrom(undefined, this.models.filter((m) => modelRuntime(m.id) === runtime), this.options.defaultModel);
+    return model ? { model, ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined;
+  }
+
+  // ── ARIA's own runtime in ARIA Preview (D96) ──────────────────────────────────────────────────────────────────
+
+  /** Whether this build can move kinds of session to ARIA's own runtime: ARIA Preview, routing with a native runtime. */
+  private nativeRuntimeAvailable(): boolean {
+    const runtime = this.options.runtime;
+    return this.appEdition() === "preview" && runtime.setNativeKinds !== undefined && runtime.hasNative?.() === true;
+  }
+
+  /** Whether ARIA Preview's setting decides where its kinds run: no `ARIA_NATIVE_RUNTIME` of a development build wins. */
+  private nativeSettingApplies(): boolean {
+    return this.nativeRuntimeAvailable() && this.options.nativeRuntimeFromEnvironment !== true;
+  }
+
+  /** Points the routing where ARIA Preview's setting says, at start and when it changes. Stable ARIA ignores it. */
+  private applyNativeRuntime(): void {
+    if (!this.nativeSettingApplies()) return;
+    const chosen = new Set<NativeRuntimeKind>(this.attentionSettings().nativeRuntimeKinds ?? []);
+    this.options.runtime.setNativeKinds!(NATIVE_RUNTIME_KINDS.filter((kind) => chosen.has(kind)));
+  }
+
+  /** Where each kind ARIA Preview's switch moves starts now, and what its model comes to there. */
+  nativeRuntimeState(): NativeRuntimeState {
+    const nameFor = this.options.runtime.nameFor?.bind(this.options.runtime);
+    return {
+      available: this.nativeRuntimeAvailable(),
+      fromEnvironment: this.options.nativeRuntimeFromEnvironment === true,
+      kinds: NATIVE_RUNTIME_KINDS.map((kind) => {
+        const runtime = nameFor?.(kind) ?? "copilot";
+        const note = this.models.length > 0 ? this.nativeKindNote(kind, runtime) : undefined;
+        return { kind, runtime, ...(note ? { note } : {}) };
+      }),
+    };
+  }
+
+  /** What a kind's model comes to on `runtime` when the model it was set to isn't there; undefined when it is. */
+  private nativeKindNote(kind: NativeRuntimeKind, runtime: RuntimeName): string | undefined {
+    const where = runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime";
+    const name = (id: string) => this.models.find((m) => m.id === id)?.name ?? id;
+    if (kind === "utility") {
+      const stored = this.store ? this.db.getSetting<Partial<UtilitySettings>>("utility.settings")?.model : undefined;
+      if (!stored || sameModelOn(stored, runtime, this.models)) return undefined;
+      const now = this.utilitySettings().model;
+      return now
+        ? `Its model, ${name(stored)}, isn't on ${where}: it uses ${name(now)} there until you pick another under Utility model.`
+        : `Its model, ${name(stored)}, isn't on ${where}, which has none for it.`;
+    }
+    const tk = this.timekeeperSettings().model;
+    if (!tk || sameModelOn(tk, runtime, this.models)) return undefined;
+    const fallback = this.timekeeperDefaultOn(runtime)?.model;
+    return fallback
+      ? `It uses the Timekeeper's model, ${name(tk)}, which ${where} doesn't have: drafts there use ${name(fallback)} until the Timekeeper has a model both runtimes have.`
+      : `It uses the Timekeeper's model, ${name(tk)}, which ${where} doesn't have, and it has none for it.`;
+  }
+
+  /** Tells ARIA Preview's runtime section where its kinds start and what their models come to (D96). */
+  private emitNativeRuntime(): void {
+    if (this.appEdition() === "preview" && this.store) this.emit({ type: "native_runtime", nativeRuntime: this.nativeRuntimeState() });
+  }
+
+  /** The catalog for the pickers, each model with the kinds of session it's for when not every kind can run on it. */
   listModels(): ModelOption[] {
-    return this.models.map((m) => ({ ...m }));
+    const nameFor = this.options.runtime.nameFor?.bind(this.options.runtime);
+    return this.models.map((m) => {
+      const kinds = nameFor ? SESSION_KINDS.filter((kind) => modelRuntime(m.id) === nameFor(kind)) : SESSION_KINDS;
+      return { ...m, ...(kinds.length < SESSION_KINDS.length ? { kinds: [...kinds] } : {}) };
+    });
   }
 
   /**
@@ -2079,7 +2213,7 @@ export class AriaEngine {
   conductorSettings(): ConductorSettings {
     const stored = this.store ? this.db.getSetting<ConductorSettings>("conductor.settings") : undefined;
     const defaultProfileModel = this.store && this.profilesStore ? this.profilesStore.default()?.model : undefined;
-    return conductorSettingsFrom(stored, this.models, this.options.defaultModel ?? defaultProfileModel);
+    return conductorSettingsFrom(stored, this.modelsFor("conductor"), this.options.defaultModel ?? defaultProfileModel);
   }
 
   /**
@@ -2091,7 +2225,7 @@ export class AriaEngine {
   }
 
   private async applyConductorModel(input: { model: string; reasoningEffort?: string }): Promise<void> {
-    const model = this.models.find((m) => m.id === input.model);
+    const model = this.modelsFor("conductor").find((m) => m.id === input.model);
     if (!model || !model.enabled) throw new Error(`${input.model} isn't an available model.`);
     let effort = input.reasoningEffort;
     if (model.efforts.length === 0) effort = undefined;
@@ -3279,13 +3413,14 @@ export class AriaEngine {
 
   timekeeperSettings(): TimekeeperSettings {
     const stored = this.store ? this.db.getSetting<Partial<TimekeeperSettings>>("timekeeper.settings") : undefined;
-    return timekeeperSettingsFrom(stored, this.models, this.options.defaultModel);
+    return timekeeperSettingsFrom(stored, this.modelsFor("timekeeper"), this.options.defaultModel);
   }
 
   setTimekeeperSettings(patch: Partial<TimekeeperSettings>): TimekeeperSettings {
-    const next = patchedTimekeeperSettings(this.timekeeperSettings(), patch, this.models);
+    const next = patchedTimekeeperSettings(this.timekeeperSettings(), patch, this.modelsFor("timekeeper"));
     this.db.setSetting("timekeeper.settings", next);
     this.emit({ type: "timekeeper", timekeeper: next });
+    this.emitNativeRuntime();
     if (patch.timesheetTime && next.timesheetTime) {
       this.scheduler?.syncDailyTimesheetTime(next.timesheetTime);
     }
@@ -3905,8 +4040,13 @@ export class AriaEngine {
     return this.integrations.testMcpServer(input);
   }
 
-  signIn(server: string): Promise<{ url?: string; host?: string; connected?: boolean }> {
-    return this.integrations.signIn(server);
+  signIn(server: string, as?: "aria"): Promise<{ url?: string; host?: string; connected?: boolean; userCode?: string }> {
+    return this.integrations.signIn(server, as);
+  }
+
+  /** Sets (or with `clientId: null` forgets) the app ARIA signs in to a server as, for its own sign-in. */
+  setAriaSignInApp(input: { server: string; clientId: string | null; tenant?: string; useCode?: boolean }): IntegrationsState {
+    return this.integrations.setAriaSignInApp(input);
   }
 
   cancelSignIn(): Promise<void> {
@@ -4058,13 +4198,27 @@ export class AriaEngine {
 
   utilitySettings(): UtilitySettings {
     const stored = this.store ? this.db.getSetting<Partial<UtilitySettings>>("utility.settings") : undefined;
-    return utilitySettingsFrom(stored, this.models, this.options.defaultModel);
+    return utilitySettingsFrom(this.onUtilityRuntime(stored), this.modelsFor("utility"), this.options.defaultModel);
+  }
+
+  /**
+   * The stored Utility model as the same model on the runtime the summaries run on now (D96): Copilot's
+   * claude-haiku-5.5 is ARIA's own anthropic/claude-haiku-5-5. None when that runtime doesn't have it, so the default.
+   */
+  private onUtilityRuntime(stored: Partial<UtilitySettings> | undefined): Partial<UtilitySettings> | undefined {
+    const runtime = this.options.runtime.nameFor?.("utility");
+    if (!stored?.model || !runtime || this.models.length === 0) return stored;
+    const model = sameModelOn(stored.model, runtime, this.models);
+    if (model === stored.model) return stored;
+    const { model: _elsewhere, reasoningEffort: _itsEffort, ...rest } = stored;
+    return model ? { ...rest, model, ...(stored.reasoningEffort ? { reasoningEffort: stored.reasoningEffort } : {}) } : rest;
   }
 
   setUtilitySettings(patch: Partial<UtilitySettings>): UtilitySettings {
-    const next = patchedUtilitySettings(this.utilitySettings(), patch, this.models);
+    const next = patchedUtilitySettings(this.utilitySettings(), patch, this.modelsFor("utility"));
     this.db.setSetting("utility.settings", next);
     this.emit({ type: "utility", utility: next });
+    this.emitNativeRuntime();
     return next;
   }
 

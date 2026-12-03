@@ -849,6 +849,38 @@ export interface AttentionSettings {
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
+
+  /**
+   * ARIA Preview only (D96): the kinds of session that start on ARIA's own runtime instead of Copilot's. Stable ARIA
+   * ignores it.
+   */
+  nativeRuntimeKinds?: NativeRuntimeKind[];
+}
+
+/**
+ * The kinds of session ARIA Preview's switch can move to ARIA's own runtime (D96): the ones that runtime runs so far
+ * (core's `NATIVE_KINDS`, held to this list by a test). `utility`: the Utility summaries. `drafter`: Draft a config.
+ */
+export const NATIVE_RUNTIME_KINDS = ["utility", "drafter"] as const;
+export type NativeRuntimeKind = (typeof NATIVE_RUNTIME_KINDS)[number];
+
+/** Where each kind of session ARIA Preview's switch moves starts now, for Customize › Models & budget (D96). */
+export interface NativeRuntimeState {
+  /** Whether ARIA's own runtime is there to move them to. */
+  available: boolean;
+  /** A development build's `ARIA_NATIVE_RUNTIME` decides where they run: it wins over the setting. */
+  fromEnvironment: boolean;
+  kinds: NativeRuntimeKindState[];
+}
+
+export interface NativeRuntimeKindState {
+  kind: NativeRuntimeKind;
+  runtime: "copilot" | "native";
+  /**
+   * Its model's story on that runtime, when there is one: the model it was set to isn't there, so it uses the runtime's
+   * default (or, for drafts, can't run until you pick one).
+   */
+  note?: string;
 }
 
 export interface QuestionCardPayload {
@@ -958,6 +990,11 @@ export interface ModelOption {
   /** Supported reasoning-effort levels, e.g. ["low", "medium", "high"]. Empty when the model has no effort setting. */
   efforts: string[];
   enabled: boolean;
+  /**
+   * The kinds of session that can run on it (conductor, worker, timekeeper, utility, …) when they run on different
+   * runtimes (D92): a picker offers it only to these. Unset: every kind.
+   */
+  kinds?: string[];
 }
 
 export interface Project {
@@ -1065,6 +1102,8 @@ export interface AppState {
   canInstallUpdates?: boolean;
   /** ARIA or ARIA Preview (D94). */
   appEdition?: AppEdition;
+  /** Where the kinds of session ARIA Preview's switch moves start (D96). */
+  nativeRuntime?: NativeRuntimeState;
   /** Latest Copilot CLI & system doctor report, if run. */
   doctor?: DoctorReport;
 }
@@ -1601,6 +1640,21 @@ export interface IntegrationServer {
   timeout?: number;
   /** Latest result of clicking the "Test" button in Customize › Integrations. */
   testResult?: IntegrationTestResult;
+  /**
+   * ARIA's own sign-in (docs/standalone-harness-plan.md, Phase 2): set for a remote server ARIA could sign in to as an
+   * app your organization registered for it, in addition to Copilot's sign-in. `clientId` once you set that app.
+   */
+  ariaSignIn?: IntegrationAriaSignIn;
+}
+
+/** ARIA's own sign-in to one server: the app it signs in as, and whether it holds tokens for the server now. */
+export interface IntegrationAriaSignIn {
+  clientId?: string;
+  /** Microsoft Entra ID: the directory of an app registered for one organization. */
+  tenant?: string;
+  /** A code entered on the provider's page instead of a browser redirect. */
+  useCode?: boolean;
+  signedIn: boolean;
 }
 
 export interface IntegrationToolRule {
@@ -1632,8 +1686,12 @@ export interface SignInState {
   server: string;
   /** starting: before there's a page (the runtime loads the session's servers first); waiting: the page is open. */
   state: "starting" | "waiting" | "connected" | "failed" | "timed_out" | "cancelled";
+  /** ARIA's own sign-in (as your organization's app) rather than Copilot's. */
+  by?: "aria";
   /** The sign-in page's host (punycode), not its address. */
   host?: string;
+  /** The code to enter on that page, when ARIA signs in with a code. */
+  userCode?: string;
   message?: string;
   at: number;
 }
@@ -2088,6 +2146,8 @@ export type EngineEvent =
   | { type: "telegram"; telegram: TelegramRelayStatus }
   /** Daily AI-credit budget settings or today's usage changed (Phase 9). */
   | { type: "budget"; budget: DailyBudgetState }
+  /** Where the kinds of session ARIA Preview's switch moves start now, or their models' notes, changed (D96). */
+  | { type: "native_runtime"; nativeRuntime: NativeRuntimeState }
   /** First-run onboarding or last-seen version state changed. */
   | { type: "onboarding"; onboarding: OnboardingState }
   /** A newer release of ARIA is available to download. */
@@ -2583,6 +2643,7 @@ export const SetAttentionInput = z.object({
   outlookVipSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   outlookIgnoreSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   autoUpdateCheck: z.boolean().optional(),
+  nativeRuntimeKinds: z.array(z.enum(NATIVE_RUNTIME_KINDS)).max(NATIVE_RUNTIME_KINDS.length).optional(),
 });
 /** Update now (D80); `whenIdle`: Update when they're done, the install waits until no task is in progress. */
 export const InstallUpdateInput = z.object({ whenIdle: z.boolean().optional() });
@@ -2656,6 +2717,15 @@ export const SetIntegrationRuleInput = z.object({
   effect: z.enum(["auto", "ask", "never"]).nullable(),
 });
 export const IntegrationServerInput = z.object({ server: serverName });
+/** Sign in to a server: through Copilot's runtime, or (`as: "aria"`) as the app set for ARIA's own sign-in. */
+export const SignInInput = z.object({ server: serverName, as: z.literal("aria").optional() });
+/** The app ARIA signs in to a server as (its client ID, and for Entra the directory), or `clientId: null` to forget it. */
+export const SetAriaSignInAppInput = z.object({
+  server: serverName,
+  clientId: z.string().trim().min(1).max(200).nullable(),
+  tenant: z.string().trim().max(100).optional(),
+  useCode: z.boolean().optional(),
+});
 /** Your rules for a server that's gone (renamed in the CLI) moved to another one. */
 export const MoveIntegrationRulesInput = z.object({ from: serverName, to: serverName });
 
@@ -3323,8 +3393,13 @@ export interface AriaApi {
   /** Checks your Copilot CLI setup again (one at a time, not more often than every 30 s). */
   refreshIntegrations(): Promise<IntegrationsState>;
   setIntegrationRule(input: z.infer<typeof SetIntegrationRuleInput>): Promise<IntegrationsState>;
-  /** Starts signing in to a server that needs it: main opens the sign-in page; the window only gets its host. */
-  signIn(input: z.infer<typeof IntegrationServerInput>): Promise<{ host?: string; connected?: boolean }>;
+  /**
+   * Starts signing in to a server: main opens the sign-in page; the window only gets its host (and, signing in with a
+   * code as ARIA, the code to enter there).
+   */
+  signIn(input: z.infer<typeof SignInInput>): Promise<{ host?: string; connected?: boolean; userCode?: string }>;
+  /** Sets (or forgets) the app ARIA signs in to a server as. */
+  setAriaSignInApp(input: z.infer<typeof SetAriaSignInAppInput>): Promise<IntegrationsState>;
   cancelSignIn(): Promise<void>;
   moveIntegrationRules(input: z.infer<typeof MoveIntegrationRulesInput>): Promise<IntegrationsState>;
   /** Forgets a server that's gone, its tools and your rules for them. */

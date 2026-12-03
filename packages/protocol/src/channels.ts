@@ -60,6 +60,7 @@ export const CHANNELS = {
   setIntegrationRule: "aria:set-integration-rule",
   signIn: "aria:sign-in",
   cancelSignIn: "aria:cancel-sign-in",
+  setAriaSignInApp: "aria:set-aria-sign-in-app",
   moveIntegrationRules: "aria:move-integration-rules",
   forgetIntegrationServer: "aria:forget-integration-server",
   importCliMcp: "aria:import-cli-mcp",

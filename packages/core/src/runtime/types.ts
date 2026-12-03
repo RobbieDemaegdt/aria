@@ -16,6 +16,7 @@ import type { z } from "zod";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
 import type { ServerEntry, ToolEntry } from "../integrations/scope.ts";
+import type { RuntimeName, SessionKind } from "./routing.ts";
 
 export interface RuntimeModel {
   id: string;
@@ -188,6 +189,11 @@ export interface TimekeeperSessionResult {
  */
 export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequest, "onMcpToolResult"> {
   onUsage?: (nanoAiu: number) => void;
+  /**
+   * The routing runtime's pick for this one draft (docs/standalone-harness-plan.md, Phase 2): `copilot` keeps it on
+   * Copilot's runtime when the drafter's is ARIA's own but ARIA can't reach the server itself. A runtime ignores it.
+   */
+  runtime?: "copilot" | "native";
 }
 
 export interface UtilitySummaryRequest {
@@ -199,6 +205,8 @@ export interface UtilitySummaryRequest {
   disabledMcpServers: string[];
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** What the summary cost, in nano AI credits, for the daily budget (D75); called once per model call. */
+  onUsage?: (nanoAiu: number) => void;
 }
 
 export type UtilitySummaryResult =
@@ -444,6 +452,15 @@ export interface AgentRuntime {
    * those tools find nothing in a sandbox.
    */
   sandboxToolPaths(): string[];
+  /**
+   * The runtime a new session of this kind starts on, when this one routes sessions between runtimes (D92): its model
+   * has to be one of that runtime's (`modelRuntime`). A runtime that doesn't route has none.
+   */
+  nameFor?(kind: SessionKind): RuntimeName;
+  /** Moves kinds of session to the native runtime while ARIA runs (D96), when this one routes sessions; see `nameFor`. */
+  setNativeKinds?(kinds: Iterable<SessionKind>): void;
+  /** Whether this routing has a native runtime to move kinds of session to. */
+  hasNative?(): boolean;
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;

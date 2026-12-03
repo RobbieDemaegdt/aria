@@ -1,6 +1,7 @@
-import type { ModelOption, Profile, ProfilePolicy, TaskMode, TimesheetRounding } from "@aria/protocol";
+import type { ModelOption, NativeRuntimeKind, Profile, ProfilePolicy, TaskMode, TimesheetRounding } from "@aria/protocol";
 import { Pencil, Plus, Star, Trash } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { offeredTo } from "../models";
 import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
 import { SettingsSection } from "./Settings";
@@ -13,11 +14,22 @@ const CATEGORY_LABELS: Record<string, string> = { lightweight: "Lightweight", ve
 export const authorLines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 export const authorLinesOk = (lines: readonly string[]): boolean => lines.length <= 50 && lines.every((l) => l.length <= 200);
 
+type ModelGroups = Array<{ key: string; models: ModelOption[] }>;
+
+/** The groups with only the models this kind of session can run on. */
+const forKind = (groups: ModelGroups, kind: string): ModelGroups =>
+  groups.map((g) => ({ ...g, models: g.models.filter((m) => offeredTo(m, kind)) })).filter((g) => g.models.length > 0);
+
 const priceWord = (m: ModelOption) => (m.priceCategory ? (PRICE_WORDS[m.priceCategory] ?? m.priceCategory) : "Price unknown");
 const effortLabel = (e: string) => (e === "none" ? "None (no reasoning)" : e === "xhigh" ? "Extra high" : e[0]!.toUpperCase() + e.slice(1));
 
-/** Customize › Models & budget (PLAN.md §4.12, D81): the ARIA (Conductor) slot, worker profiles, the daily budget, the Timekeeper and the utility model. Billing is token-based (§4.11). */
+/**
+ * Customize › Models & budget (PLAN.md §4.12, D81): the ARIA (Conductor) slot, worker profiles, the daily budget, the
+ * Timekeeper and the utility model, and in ARIA Preview where the kinds of session ARIA's own runtime runs start (D96).
+ * Billing is token-based (§4.11).
+ */
 export function CustomizeModels() {
+  const edition = useAria((s) => s.appEdition);
   const models = useAria((s) => s.models);
   const conductor = useAria((s) => s.conductor);
   const save = useAria((s) => s.saveConductorModel);
@@ -52,7 +64,8 @@ export function CustomizeModels() {
       const key = m.category && CATEGORY_ORDER.includes(m.category) ? m.category : "other";
       byCategory.set(key, [...(byCategory.get(key) ?? []), m]);
     }
-    return [...CATEGORY_ORDER, "other"].filter((k) => byCategory.has(k)).map((k) => ({ key: k, models: byCategory.get(k)! }));
+    const all = [...CATEGORY_ORDER, "other"].filter((k) => byCategory.has(k)).map((k) => ({ key: k, models: byCategory.get(k)! }));
+    return { conductor: forKind(all, "conductor"), worker: forKind(all, "worker"), timekeeper: forKind(all, "timekeeper"), utility: forKind(all, "utility") };
   }, [models]);
 
   const unchanged = model === (conductor.model ?? "") && effort === (conductor.reasoningEffort ?? "");
@@ -85,7 +98,7 @@ export function CustomizeModels() {
               className="w-full rounded-md border border-line bg-canvas px-2 py-1.5 outline-none focus:border-accent"
             >
               {!selected && <option value="">{models.length ? "Choose a model" : "Loading models…"}</option>}
-              {groups.map((g) => (
+              {groups.conductor.map((g) => (
                 <optgroup key={g.key} label={CATEGORY_LABELS[g.key]}>
                   {g.models.map((m) => (
                     <option key={m.id} value={m.id} disabled={!m.enabled}>
@@ -146,15 +159,103 @@ export function CustomizeModels() {
           </div>
         </SettingsSection>
 
-        <WorkerProfiles groups={groups} />
+        <WorkerProfiles groups={groups.worker} />
 
         <DailyBudgetSlot />
 
-        <TimekeeperSlot groups={groups} />
+        <TimekeeperSlot groups={groups.timekeeper} />
 
-        <UtilitySlot groups={groups} />
+        <UtilitySlot groups={groups.utility} />
+
+        {edition === "preview" && <NativeRuntimeSlot />}
       </div>
     </div>
+  );
+}
+
+/** What each kind of session ARIA Preview's switch moves is, in the section's words. */
+const NATIVE_KIND_LABELS: Record<NativeRuntimeKind, { title: string; detail: string }> = {
+  utility: { title: "Utility summaries", detail: "The Morning brief's overview, and sorting Outlook mail when Utility model is on." },
+  drafter: {
+    title: "Draft a config",
+    detail: "Drafting a task tracker config. A draft from a server only Copilot's sign-in reaches still runs on Copilot's runtime.",
+  },
+};
+
+/**
+ * ARIA Preview only (D96): which kinds of session start on ARIA's own runtime, on Anthropic's models, instead of
+ * Copilot's. Each switch applies to the next session of its kind; one that's running stays where it started.
+ */
+function NativeRuntimeSlot() {
+  const state = useAria((s) => s.nativeRuntime);
+  const setKind = useAria((s) => s.setNativeRuntimeKind);
+  const [busy, setBusy] = useState<NativeRuntimeKind | null>(null);
+  const locked = !state.available || state.fromEnvironment;
+  return (
+    <SettingsSection id="native-runtime" testId="native-runtime" className="space-y-4">
+      <div>
+        <div className="font-medium">ARIA's own runtime (preview)</div>
+        <div className="text-xs text-muted">
+          ARIA Preview can run these on ARIA's own runtime, on Anthropic's models, instead of Copilot's. A change applies to
+          the next one that starts; one that's running stays where it started.
+        </div>
+        <div className="mt-1 text-xs text-muted" data-testid="native-runtime-credentials">
+          It signs in to Anthropic with <code>ANTHROPIC_API_KEY</code>, or the profile <code>ant auth login</code> saved. Its
+          calls go to your own Anthropic account, and count in AI credits here.
+        </div>
+      </div>
+
+      {state.fromEnvironment && (
+        <div className="rounded-md border border-line bg-canvas/50 px-3 py-2 text-xs" data-testid="native-runtime-environment">
+          In this development build, <code>ARIA_NATIVE_RUNTIME</code> decides where these run, so the switches change nothing
+          until it's unset.
+        </div>
+      )}
+      {!state.available && (
+        <div className="rounded-md border border-line bg-canvas/50 px-3 py-2 text-xs" data-testid="native-runtime-unavailable">
+          ARIA's own runtime isn't there to switch to yet.
+        </div>
+      )}
+
+      <ul className="space-y-3">
+        {state.kinds.map((k) => {
+          const label = NATIVE_KIND_LABELS[k.kind];
+          const native = k.runtime === "native";
+          return (
+            <li key={k.kind} className="space-y-1" data-testid={`native-runtime-kind-${k.kind}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm">{label.title}</div>
+                  <div className="text-xs text-muted">{label.detail}</div>
+                </div>
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-fg">
+                  <input
+                    type="checkbox"
+                    data-testid={`native-runtime-${k.kind}`}
+                    checked={native}
+                    disabled={locked || busy !== null}
+                    onChange={async (e) => {
+                      setBusy(k.kind);
+                      try {
+                        await setKind(k.kind, e.target.checked);
+                      } finally {
+                        setBusy(null);
+                      }
+                    }}
+                  />
+                  <span data-testid={`native-runtime-${k.kind}-where`}>{native ? "ARIA's own (Anthropic)" : "Copilot's runtime"}</span>
+                </label>
+              </div>
+              {k.note && (
+                <div className="text-xs text-warn" data-testid={`native-runtime-${k.kind}-note`}>
+                  {k.note}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </SettingsSection>
   );
 }
 
@@ -289,7 +390,7 @@ function DailyBudgetSlot() {
 }
 
 /** Phase 6B (PLAN.md §4.12, §10 Phase 6B): Optional Utility model slot for AI-written summaries (morning brief). */
-function UtilitySlot({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function UtilitySlot({ groups }: { groups: ModelGroups }) {
   const models = useAria((s) => s.models);
   const utility = useAria((s) => s.utility);
   const saveUtility = useAria((s) => s.saveUtilitySettings);
@@ -426,7 +527,7 @@ function UtilitySlot({ groups }: { groups: Array<{ key: string; models: ModelOpt
 }
 
 /** Phase 5C (PLAN.md §4.12, §4.14): the Timekeeper's model + effort slot and daily timesheet settings. */
-function TimekeeperSlot({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function TimekeeperSlot({ groups }: { groups: ModelGroups }) {
   const models = useAria((s) => s.models);
   const timekeeper = useAria((s) => s.timekeeper);
   const saveTimekeeper = useAria((s) => s.saveTimekeeperSettings);
@@ -688,7 +789,7 @@ const toDraft = (p?: Profile): ProfileDraft => ({
   budget: p?.budgetCredits !== undefined ? String(p.budgetCredits) : "",
 });
 
-function ProfileForm({ initial, groups, onDone }: { initial?: Profile; groups: Array<{ key: string; models: ModelOption[] }>; onDone: () => void }) {
+function ProfileForm({ initial, groups, onDone }: { initial?: Profile; groups: ModelGroups; onDone: () => void }) {
   const models = useAria((s) => s.models);
   const agents = useAria(selectAgents);
   const saveProfile = useAria((s) => s.saveProfile);
@@ -841,7 +942,7 @@ function FixItUses() {
 }
 
 /** Worker profiles and who picks them (PLAN.md §4.12). */
-function WorkerProfiles({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function WorkerProfiles({ groups }: { groups: ModelGroups }) {
   const profiles = useAria((s) => s.profiles);
   const policy = useAria((s) => s.profilePolicy);
   const editingProfileId = useAria((s) => s.ui.editingProfileId);

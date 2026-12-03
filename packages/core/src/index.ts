@@ -32,6 +32,10 @@ export {
   shlexSplit,
 } from "./policy/aliases.ts";
 export { FakeRuntime, type FakeReply, type FakeWorkerScript, type FakeWorkerStep } from "./runtime/fake.ts";
+export { modelRuntime, nativeSwitch, RoutingRuntime, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
+export { NATIVE_KINDS, NativeRuntime, type NativeRuntimeOptions } from "./runtime/native/runtime.ts";
+export { parseCreditsPerUsd } from "./runtime/native/credits.ts";
+export { ScriptedProvider, type ScriptedAnswer } from "./runtime/native/scripted.ts";
 export type {
   AgentRuntime,
   CloudWorkerConfig,
@@ -71,6 +75,20 @@ export {
   validateActionArgs,
   type ActionTracker,
 } from "./integrations/actions.ts";
+export {
+  ariaSignInAppProblem,
+  AriaSignIns,
+  memoryAriaSignInStore,
+  openLoopback,
+  SIGN_IN_TIMEOUT_MS,
+  type AriaSignInApp,
+  type AriaSignInsOptions,
+  type AriaSignInStart,
+  type AriaSignInStatus,
+  type AriaSignInStore,
+  type SignInLoopback,
+  type StoredAriaSignIn,
+} from "./integrations/aria-sign-in.ts";
 export {
   buildScopedSdkMcpServers,
   createMemoryMcpSecretStore,
