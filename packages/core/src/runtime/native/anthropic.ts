@@ -1,9 +1,10 @@
 /**
- * Anthropic's models for ARIA's own runtime, through the official SDK (`@anthropic-ai/sdk`). The client finds its own
- * credentials (ANTHROPIC_API_KEY, or the profile `ant auth login` saved) on its first request; a field in Customize comes
- * later. Answers stream; a tool's input streams as it's written (`eager_input_streaming`), so the loop checks every input
- * against the tool's schema before running it. Where a model offers it, a request the model declines is retried
- * server-side on its default fallback model (`fallbacks: "default"`).
+ * Anthropic's models for ARIA's own runtime, through the official SDK (`@anthropic-ai/sdk`). It signs in with the key
+ * ARIA Preview keeps in the OS keychain (Customize › Models & budget); with none, the client finds its own credentials
+ * (ANTHROPIC_API_KEY, or the profile `ant auth login` saved) on its first request. Answers stream; a tool's input
+ * streams as it's written (`eager_input_streaming`), so the loop checks every input against the tool's schema before
+ * running it. Where a model offers it, a request the model declines is retried server-side on its default fallback
+ * model (`fallbacks: "default"`).
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type {
@@ -135,12 +136,32 @@ export interface AnthropicClientLike {
   };
 }
 
+/** Makes the SDK client: with this key, or with none, one that finds its own credentials. */
+export type MakeAnthropicClient = (apiKey: string | undefined) => AnthropicClientLike;
+
+const sdkClient: MakeAnthropicClient = (apiKey) => (apiKey ? new Anthropic({ apiKey }) : new Anthropic()) as unknown as AnthropicClientLike;
+
+/** Where ARIA keeps the Anthropic API key you saved for its own runtime (the desktop app: the OS keychain). */
+export interface AnthropicKeyStore {
+  hasKey(): boolean;
+  /** The key, or nothing when none is saved or it can't be read today. */
+  getKey(): string | undefined;
+  setKey(key: string | null): void;
+}
+
 export class AnthropicProvider implements ModelProvider {
   readonly name = "anthropic";
-  private client: AnthropicClientLike | undefined;
+  private client: { key: string | undefined; client: AnthropicClientLike } | undefined;
 
-  /** `client`: the SDK client to use (default: one made on the first request, which finds its own credentials). */
-  constructor(private readonly makeClient: () => AnthropicClientLike = () => new Anthropic() as unknown as AnthropicClientLike) {}
+  /**
+   * `makeClient`: makes the SDK client (tests pass a stand-in). `savedKey`: the key you saved in Customize, read before
+   * each request; a key saved, changed or removed since the last one takes a new client. Without it (stable ARIA has no
+   * such field), or with no key saved, the client finds its own credentials.
+   */
+  constructor(
+    private readonly makeClient: MakeAnthropicClient = sdkClient,
+    private readonly savedKey?: () => string | undefined,
+  ) {}
 
   models(): ProviderModel[] {
     return ANTHROPIC_MODELS.map(({ id, name, category, efforts, inputUsd, outputUsd }) => ({ id, name, ...(category ? { category } : {}), efforts, ...(inputUsd !== undefined ? { inputUsd } : {}), ...(outputUsd !== undefined ? { outputUsd } : {}) }));
@@ -163,11 +184,13 @@ export class AnthropicProvider implements ModelProvider {
       ...(request.effort ? { output_config: { effort: request.effort as "low" | "medium" | "high" | "xhigh" | "max" } } : {}),
       ...(known?.fallbacks ? { fallbacks: "default" as const, betas: [FALLBACK_BETA] } : {}),
     };
+    // Read outside the `try`: a keychain that can't be read says so in its own words.
+    const key = this.savedKey?.() || undefined;
     let message: BetaMessage;
     try {
-      message = await this.stream(body, request);
+      message = await this.stream(body, request, key);
     } catch (error) {
-      throw new Error(anthropicError(error), { cause: error });
+      throw new Error(anthropicError(error, { keyField: this.savedKey !== undefined, savedKey: key !== undefined }), { cause: error });
     }
     const { text, toolCalls } = fromAnswer(message.content);
     return {
@@ -185,11 +208,11 @@ export class AnthropicProvider implements ModelProvider {
   }
 
   /** Streams one request to its final message; a tool input the SDK couldn't parse is asked for again, twice at most. */
-  private async stream(body: BetaMessageStreamParams, request: ModelRequest): Promise<BetaMessage> {
+  private async stream(body: BetaMessageStreamParams, request: ModelRequest, key: string | undefined): Promise<BetaMessage> {
     for (let attempt = 1; ; attempt++) {
       try {
-        this.client ??= this.makeClient();
-        const stream = this.client.beta.messages.stream(body, {
+        if (!this.client || this.client.key !== key) this.client = { key, client: this.makeClient(key) };
+        const stream = this.client.client.beta.messages.stream(body, {
           ...(request.signal ? { signal: request.signal } : {}),
           ...(request.timeoutMs ? { timeout: request.timeoutMs } : {}),
         });
@@ -209,10 +232,18 @@ export class AnthropicProvider implements ModelProvider {
 const isUnparsedToolInput = (error: unknown): boolean =>
   error instanceof Anthropic.AnthropicError && !(error instanceof Anthropic.APIError) && /Unable to parse tool parameter JSON/.test(error.message);
 
-/** What to tell you about a failed request, in words (the SDK's typed errors say which kind it was). */
-export function anthropicError(error: unknown): string {
+/**
+ * What to tell you about a failed request, in words (the SDK's typed errors say which kind it was). `keyField`: this
+ * build has a field for the key (ARIA Preview); `savedKey`: the request used the key saved there.
+ */
+export function anthropicError(error: unknown, key: { keyField?: boolean; savedKey?: boolean } = {}): string {
+  const howTo = key.keyField
+    ? "Save a key under ARIA's own runtime in Customize › Models & budget, set ANTHROPIC_API_KEY, or sign in with `ant auth login`."
+    : "Set ANTHROPIC_API_KEY, or sign in with `ant auth login`.";
   if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-    return "Anthropic didn't accept ARIA's credentials. Set ANTHROPIC_API_KEY, or sign in with `ant auth login`.";
+    return key.savedKey
+      ? "Anthropic didn't accept the key saved for ARIA's own runtime. Check it in Customize › Models & budget."
+      : `Anthropic didn't accept ARIA's credentials. ${howTo}`;
   }
   if (error instanceof Anthropic.RateLimitError) return "Anthropic's rate limit was reached. Try again in a minute.";
   if (error instanceof Anthropic.NotFoundError) return `Anthropic doesn't know this model: ${error.message}`;
@@ -220,7 +251,7 @@ export function anthropicError(error: unknown): string {
   if (error instanceof Anthropic.APIConnectionError) return "ARIA couldn't reach Anthropic.";
   if (error instanceof Anthropic.APIError) return `Anthropic: ${error.message}`;
   if (error instanceof Error && /credential|api key|apiKey|authToken/i.test(error.message)) {
-    return "ARIA found no Anthropic credentials. Set ANTHROPIC_API_KEY, or sign in with `ant auth login`.";
+    return `ARIA found no Anthropic credentials. ${howTo}`;
   }
   return error instanceof Error ? error.message : String(error);
 }
