@@ -64,11 +64,11 @@ the new version, or **Later**, which hides the bar for a day. While tasks are ru
 it now and restarts once they finish. The tray menu offers the update too. Customize > General > Updates has **Check
 now** and a switch to turn the automatic check off.
 
-**Preview releases.** To try new features before they're in a release, pick **Preview (beta)** under Customize > General >
-Updates > Update channel. ARIA then offers GitHub's pre-releases too (such as `v0.5.0-beta.1`), marked Preview on the bar,
-and installs them the same way, checksum included. Back on Stable, ARIA keeps the preview you run until a newer release is
-out: it never installs an older version. How a preview is published is in
-[`docs/in-app-update-plan.md`](docs/in-app-update-plan.md#the-preview-channel).
+**ARIA Preview.** To try new features before they're in a release, install **ARIA Preview** from a pre-release on
+GitHub (such as `v0.5.0-beta.1`, or Get ARIA Preview under Customize > General > Updates). It's a separate app next to
+ARIA, with its own data, worktrees and updates: it updates only to newer previews, and ARIA stays as it is, so you can
+always fall back to it. More in
+[`docs/in-app-update-plan.md`](docs/in-app-update-plan.md#aria-preview).
 
 ## Build and run from source
 

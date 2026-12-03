@@ -1,12 +1,36 @@
 /**
  * Who the app is to the OS: the name of its data folder, shortcuts and installer, and the id Windows keys its notifications,
- * login item and install on. Written once here. `electron-builder.yml` repeats both (`productName` and `appId`), and a unit
- * test holds the two together. Pure (no Electron), so a test can use it.
+ * login item and install on. Written once here. There are two apps (D94): ARIA, built from a release, and ARIA Preview,
+ * built from a pre-release (`0.5.0-beta.1`). ARIA Preview installs next to ARIA, with a name, an id, a data folder and
+ * worktrees of its own, so a preview never touches ARIA, which stays there to fall back to. `electron-builder.yml` and
+ * `electron-builder.preview.yml` repeat the names and ids, and a unit test holds them together. Pure (no Electron), so a
+ * test can use it.
  */
 import path from "node:path";
+import { editionForVersion, PRODUCT_NAMES, type AppEdition } from "@aria/protocol";
 
-export const PRODUCT_NAME = "ARIA";
+export const PRODUCT_NAME = PRODUCT_NAMES.stable;
 export const APP_ID = "dev.aria.desktop";
+export const PREVIEW_PRODUCT_NAME = PRODUCT_NAMES.preview;
+export const PREVIEW_APP_ID = "dev.aria.desktop.preview";
+
+export interface AppIdentity {
+  edition: AppEdition;
+  /** The window, the tray, the Start menu entry and the data folder (`<appData>\<product name>`). */
+  productName: string;
+  /** What Windows keys the install, the notifications and the login item on. */
+  appId: string;
+  /** Update now's download folder, under the temp folder: one per app, since each deletes the installers in its own. */
+  downloadFolder: string;
+}
+
+/** Which app a build of `version` is (D94): a pre-release is ARIA Preview, anything else ARIA. */
+export function appIdentity(version: string): AppIdentity {
+  const edition = editionForVersion(version);
+  return edition === "preview"
+    ? { edition, productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update" }
+    : { edition, productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update" };
+}
 
 /**
  * Where the app keeps everything it stores, for every start: `<appData>\<product name>`, never a folder Electron picks by itself.

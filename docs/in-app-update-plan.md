@@ -1,7 +1,8 @@
 # Plan: Update now or later
 
 > Status: phases 1, 2 and 3 built · 2026-11-28. Decision [D80](../PLAN.md#03-decisions-log). The
-> [preview channel](#the-preview-channel) built · 2026-12-03, decision [D93](../PLAN.md#03-decisions-log).
+> [ARIA Preview](#aria-preview), a separate app for pre-releases, built · 2026-12-03, decisions
+> [D93](../PLAN.md#03-decisions-log) (versions) and [D94](../PLAN.md#03-decisions-log) (the app).
 
 ## Context
 
@@ -226,33 +227,43 @@ more.
 - **Download in the background before asking?** Update now would then be instant, but it downloads about 100 MB
   you may not want. Not built.
 
-## The preview channel
+## ARIA Preview
 
-> Built · 2026-12-03. Decision [D93](../PLAN.md#03-decisions-log).
+> Built · 2026-12-03. Decisions [D93](../PLAN.md#03-decisions-log) (versions, pre-releases included) and
+> [D94](../PLAN.md#03-decisions-log) (a separate app). D94 replaces D93's update channel.
 
-A beta track: whoever wants to try new features before they're in a release picks **Preview**, and ARIA offers
-pre-releases too. Everyone else stays on **Stable** and sees no difference.
+A beta track that leaves ARIA alone: a pre-release (`v0.5.0-beta.1`) installs **ARIA Preview**, a separate app next to
+ARIA, with a name, data, worktrees and updates of its own. Whoever tries a preview keeps ARIA as it is, and opens it to
+fall back. Everyone else sees no difference.
+
+A channel switch inside one app (D93's first form) couldn't give that. ARIA's database refuses a schema newer than it
+knows, so once a preview has moved the data on, the release it would fall back to can't open it; and going back means
+installing an older version over a newer one. Two apps never share a data folder, so neither happens.
 
 ### For the user
 
-Customize › General › Updates has **Update channel**:
+| | ARIA | ARIA Preview |
+| --- | --- | --- |
+| Built from | a release, `v0.5.0` | a pre-release, `v0.5.0-beta.1` |
+| Installer | `ARIA-Setup-0.5.0.exe` | `ARIA-Preview-Setup-0.5.0-beta.1.exe` |
+| Start menu, window, tray | ARIA | ARIA Preview |
+| App id (install, notifications, login item) | `dev.aria.desktop` | `dev.aria.desktop.preview` |
+| Data: settings, tasks, memory, sign-ins | `%APPDATA%\ARIA` | `%APPDATA%\ARIA Preview` |
+| Task worktrees | `C:\wt` | `C:\wt-preview` |
+| Update now's downloads | `%TEMP%\ARIA-update` | `%TEMP%\ARIA-Preview-update` |
+| Updates to | newer releases (GitHub's latest release) | newer pre-releases (GitHub's list of releases) |
 
-```
-Update channel
-(•) Stable          Releases only. The default.
-( ) Preview (beta)  Pre-releases too: new features to try before they're in a release, with the bugs that may
-                    come with them. ARIA offers whichever is newest.
-```
-
-- **Preview**: the check reads GitHub's newest releases, pre-releases included, and offers the highest version that is
-  newer than the one you run. That is a pre-release while one is ahead of the last release, and the release itself
-  once it is out. With Check for ARIA updates automatically on, switching checks at once.
-- The bar, What's New's banner and Check now's answer mark a pre-release **Preview**:
-  `ARIA v0.5.0-beta.1 [PREVIEW] is available (you have v0.4.0).` Update now, Later and Update when they're done work as
-  for a release: the installer is checked against the size and SHA-256 GitHub states for it, the same way.
-- **Back to Stable**: a pre-release the bar offered goes at once, unless you've started installing it. A preview you
-  already run stays until a release newer than it is out; ARIA never installs an older version, so there is no
-  downgrade. The section says so while you run a preview on Stable.
+- **Getting it**: Customize › General › Updates, in ARIA, has **Get ARIA Preview**, which opens ARIA's releases on
+  GitHub; a pre-release there has ARIA Preview's installer. Installing it adds ARIA Preview and changes nothing of ARIA.
+- **Starting out**: ARIA Preview starts with no data, as ARIA did once: its own setup, settings and tasks. Nothing is
+  copied from ARIA, so routines, watchers and relays never run twice.
+- **Updates**: ARIA Preview's bar, tray and Check now offer the newest pre-release that is newer than it, never a
+  release; ARIA offers the latest release, never a pre-release. Update now checks the installer against the size and
+  SHA-256 GitHub states, as it does for ARIA. Each refuses to install the other's installer.
+- **When the release is out**: ARIA updates to it. ARIA Preview waits for the next preview, or you uninstall it from
+  Windows' Apps list (its data stays, as ARIA's does).
+- **Both at once**: they run side by side, each with its own Start with Windows. The global quick prompt hotkey belongs
+  to whichever started first; the other tries again now and then, and takes it once the first lets go.
 
 ### Versions
 
@@ -263,14 +274,15 @@ does, in one function the engine and the window share (`compareVersions` in the 
 0.4.0 < 0.5.0-alpha < 0.5.0-beta.2 < 0.5.0-beta.10 < 0.5.0-rc.1 < 0.5.0
 ```
 
-Before, ARIA dropped the pre-release part when it compared, so `0.5.0-beta.1` and `0.5.0` were the same version: the
-release would never have been offered to its preview, and one preview's What's New not shown after the next. A
-release's version must now be semver to the letter (no leading zeros, no empty part, no build metadata), because it
-names the installer's file.
+Before D93, ARIA dropped the pre-release part when it compared, so `0.5.0-beta.1` and `0.5.0` were the same version.
+A release's version must now be semver to the letter (no leading zeros, no empty part, no build metadata), because it
+names the installer's file and the app.
 
-What's New works across previews too: from `0.5.0-beta.1` to `0.5.0-beta.2` is an update, and so is from a preview to
-its release. A release's notes (`RELEASES`) show in the release, not in its previews; a preview that wants notes of its
-own gets an entry with its own version.
+Which app a build is follows from its own version (`editionForVersion`): a pre-release is ARIA Preview. So the version
+the workflow stamps decides the app, and a development build can play ARIA Preview with `ARIA_APP_VERSION=0.5.0-beta.1`.
+
+What's New works across previews: from `0.5.0-beta.1` to `0.5.0-beta.2` is an update. A release's notes (`RELEASES`)
+show in the release, not in its previews; a preview that wants notes of its own gets an entry with its own version.
 
 ### Publishing a preview
 
@@ -281,29 +293,34 @@ git tag v0.5.0-beta.1
 git push origin v0.5.0-beta.1
 ```
 
-The [release workflow](../.github/workflows/installer.yml) builds the installer as for a release
-(`ARIA-Setup-0.5.0-beta.1.exe`) and publishes it as a GitHub **pre-release** (`gh release create --prerelease`).
-GitHub never makes a pre-release the latest release, so Stable doesn't see it. The workflow refuses a tag that isn't
-semver as ARIA reads it, since ARIA would never offer that release.
+The [release workflow](../.github/workflows/installer.yml) stamps the version, and `npm run dist`
+([`scripts/dist.mjs`](../apps/desktop/scripts/dist.mjs)) builds ARIA Preview from
+[`electron-builder.preview.yml`](../apps/desktop/electron-builder.preview.yml), which extends `electron-builder.yml`
+with ARIA Preview's id, name, shortcuts and installer name. The workflow publishes `ARIA-Preview-Setup-0.5.0-beta.1.exe`
+as a GitHub **pre-release** titled "ARIA Preview v0.5.0-beta.1" (`gh release create --prerelease`). GitHub never makes a
+pre-release the latest release, so ARIA doesn't see it. The workflow refuses a tag that isn't semver as ARIA reads it.
 
 ### How it works
 
 | File | Change |
 | --- | --- |
-| `packages/protocol/src/index.ts` | `UpdateChannel`; `AttentionSettings.updateChannel` and its input; `AvailableUpdateInfo.prerelease`; `parseVersion`, `compareVersions`, `isPrereleaseVersion` |
-| `packages/core/src/releases/releases.ts` | `ARIA_RELEASES_URL`; `parseNewestGitHubRelease` (the highest newer version on the list, drafts and tags that aren't semver left out); `compareSemver` is semver's order |
-| `packages/core/src/releases/updates.ts` | The check reads the channel's URL; `channelChanged()`; a check that runs while the channel changes runs again, so its answer is the new channel's |
-| `packages/core/src/engine.ts`, `attention/attention.ts` | The setting (default `stable`), and the check when it changes |
-| `apps/desktop/src/renderer/src/components/CustomizeGeneral.tsx` | Update channel, the note on a preview build, Check now's answer |
-| `apps/desktop/src/renderer/src/components/UpdateBar.tsx`, `Onboarding.tsx` | The Preview badge |
-| `apps/desktop/src/renderer/src/store.ts`, `settingsIndex.ts` | The shared version order; the search finds the setting (beta, preview, pre-release, channel) |
+| `packages/protocol/src/index.ts` | `AppEdition`, `PRODUCT_NAMES`, `editionForVersion`, `ARIA_RELEASES_PAGE`; `AppState.appEdition`; `AvailableUpdateInfo.prerelease`; `parseVersion`, `compareVersions`, `isPrereleaseVersion` |
+| `packages/core/src/releases/releases.ts` | `installerNameFor` (ARIA Preview's installer name for a pre-release); `parseNewestPreviewRelease` (the highest newer pre-release on the list); `parseLatestGitHubRelease` never takes a pre-release |
+| `packages/core/src/releases/download.ts`, `updates.ts` | `installProblem` refuses the other app's version; the check reads the app's own URL (`edition`) |
+| `packages/core/src/engine.ts`, `tasks/worktrees.ts` | `appEdition()`, in the state; ARIA Preview's default worktree root (`C:\wt-preview`) |
+| `apps/desktop/src/main/identity.ts`, `index.ts` | `appIdentity(version)`: the product name, app id and download folder; the data folder, window title and tray follow |
+| `apps/desktop/electron-builder.preview.yml`, `scripts/dist.mjs`, `package.json` | ARIA Preview's build config, picked for a pre-release version |
+| `apps/desktop/src/renderer/src/components/UpdateBar.tsx`, `Onboarding.tsx` | The bar, What's New and the sidebar footer name the app |
+| `apps/desktop/src/renderer/src/components/CustomizeGeneral.tsx`, `settingsIndex.ts` | Updates: Get ARIA Preview in ARIA, which app this is in ARIA Preview; the search finds it (beta, preview, pre-release, channel) |
 | `apps/desktop/src/main/fake-update.ts` | `ARIA_FAKE_UPDATE` takes several versions, a pre-release among them (`99.0.0,99.1.0-beta.1`) |
-| `.github/workflows/installer.yml` | A tag with a pre-release part is published as a pre-release; a tag ARIA can't read is refused |
+| `.github/workflows/installer.yml` | A tag with a pre-release part is published as a pre-release of ARIA Preview's installer; a tag ARIA can't read is refused |
 
-Tests: [update-channel.test.ts](../packages/core/test/update-channel.test.ts) (the order, the list, the channel in the
-check and a switch while one runs, a pre-release's install, the setting, What's New across previews), the renderer's
-(the badge, the bar on a preview build, the setting and its search) and
-[ui-update.spec.ts](../apps/desktop/e2e/ui-update.spec.ts) (Preview and back to Stable in the app, across a restart, and
-Update now for the pre-release).
+Tests: [preview-edition.test.ts](../packages/core/test/preview-edition.test.ts) (the order, which app a version is,
+each app's update and install, the engine's edition, What's New across previews),
+[identity.test.ts](../apps/desktop/test/identity.test.ts) (both apps' names in `identity.ts`, both builder files, the
+dist script and the workflow), the renderer's (the bar, What's New and the Updates section in each app) and
+[ui-update.spec.ts](../apps/desktop/e2e/ui-update.spec.ts) (ARIA offers the release only; a pre-release build is ARIA
+Preview, offers the pre-release only, and hands over its installer).
 
-Not built: a channel per pre-release kind (alpha, beta, rc), and publishing a preview from every push to `main`.
+Not built: copying ARIA's settings into ARIA Preview at its first start, a channel per pre-release kind (alpha, beta,
+rc), and publishing a preview from every push to `main`.
