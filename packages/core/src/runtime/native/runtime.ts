@@ -1,8 +1,10 @@
 /**
  * ARIA's own runtime (D92, docs/standalone-harness-plan.md): sessions on ARIA's loop and the providers' models, next to
- * Copilot's runtime behind `RoutingRuntime`. Phase 1 runs the Utility summaries on it. Its sessions live in memory for
- * now: the Conductor needs a store of its own first (Phase 3), so the switch doesn't move it here yet, but the runtime
- * contract runs it to check the loop. MCP, the helper sessions and workers stay on Copilot's.
+ * Copilot's runtime behind `RoutingRuntime`. Phase 1 runs the Utility summaries on it, Phase 2 the tracker drafter, with
+ * the MCP servers ARIA reaches itself (a command it starts, an address it holds the headers for). Its sessions live in
+ * memory for now: the Conductor needs a store of its own first (Phase 3), so the switch doesn't move it here yet, but the
+ * runtime contract runs it to check the loop. The Timekeeper (Work IQ needs a sign-in of ARIA's own), the setup checks
+ * and sign-ins, MCP actions and workers stay on Copilot's.
  */
 import type { TranscriptEntry } from "@aria/protocol";
 import type {
@@ -14,6 +16,7 @@ import type {
   SignInStart,
   TimekeeperSessionResult,
   ToolInventory,
+  TrackerDrafterSessionRequest,
   UtilitySummaryRequest,
   UtilitySummaryResult,
   WorkerHandle,
@@ -22,13 +25,21 @@ import type { SessionKind } from "../routing.ts";
 import { AnthropicProvider } from "./anthropic.ts";
 import { creditsPerUsd, usdToNano } from "./credits.ts";
 import { runTurn } from "./loop.ts";
+import { openMcpTools, type McpToolSet, type McpTransportFactory } from "./mcp.ts";
 import type { ModelMessage, ModelProvider } from "./model.ts";
 
 /** The kinds of session ARIA's own runtime runs so far (what `ARIA_NATIVE_RUNTIME` can move to it). */
-export const NATIVE_KINDS: readonly SessionKind[] = ["utility"];
+export const NATIVE_KINDS: readonly SessionKind[] = ["utility", "drafter"];
 
 /** How long a summary may take, every model call included, when the caller doesn't say. */
 const SUMMARY_TIMEOUT_MS = 60_000;
+/** How long a drafting session may take, as on Copilot's runtime. */
+const DRAFTER_TIMEOUT_MS = 360_000;
+/**
+ * Model calls a drafting session may make: room for its own limits (30 reads, a few drafts) even one call each, since its
+ * policy and its tool stop it, not the loop. Copilot's runtime has no such limit.
+ */
+const DRAFTER_MODEL_CALLS = 60;
 
 export interface NativeRuntimeOptions {
   /** Whose models it runs (default: Anthropic's). */
@@ -37,8 +48,15 @@ export interface NativeRuntimeOptions {
   copilotModels?: () => Promise<RuntimeModel[]>;
   /** AI credits per US dollar, set by hand; it wins over the rate from Copilot's prices. */
   creditsPerUsd?: number;
-  /** Where to say what it couldn't do (no rate, so costs aren't counted). */
+  /** Where to say what it couldn't do (no rate, so costs aren't counted; a server it couldn't reach). */
   log?: (line: string) => void;
+  /** How to reach an MCP server instead of what its config says (tests: an in-memory server). */
+  mcpTransport?: McpTransportFactory;
+  /**
+   * The access token of ARIA's own sign-in to a remote server (the desktop app's `AriaSignIns.tokenFor`): a server
+   * signed in only through Copilot's runtime isn't reachable here without it.
+   */
+  mcpAccessToken?: (server: string, url: string) => Promise<string | undefined>;
 }
 
 interface NativeSession {
@@ -49,6 +67,8 @@ interface NativeSession {
   /** Turns run one after another, each after the one before has ended. */
   queue: Promise<void>;
   turn?: AbortController;
+  /** Its MCP servers' tools, opened at its first turn and let go when it disconnects or is deleted. */
+  mcp?: Promise<McpToolSet>;
 }
 
 const ignore = (): void => undefined;
@@ -73,6 +93,7 @@ export class NativeRuntime implements AgentRuntime {
   async stop(): Promise<void> {
     this.running = false;
     for (const session of this.sessions.values()) session.turn?.abort();
+    await Promise.all([...this.sessions.values()].map((session) => this.closeMcp(session)));
   }
 
   async isAlive(): Promise<boolean> {
@@ -148,14 +169,39 @@ export class NativeRuntime implements AgentRuntime {
   }
 
   async deleteSession(sessionId: string): Promise<void> {
-    this.sessions.get(sessionId)?.turn?.abort();
+    const session = this.sessions.get(sessionId);
+    session?.turn?.abort();
     this.sessions.delete(sessionId);
+    if (session) await this.closeMcp(session);
+  }
+
+  /** The MCP tools a session's scope gives it; what couldn't be reached is said (`say`) and left out. */
+  private openMcp(scope: { mcpServers?: ConductorConfig["mcpServers"]; availableTools: readonly string[]; disabledMcpServers: readonly string[] }, say: (line: string) => void, signal?: AbortSignal): Promise<McpToolSet> {
+    return openMcpTools({
+      servers: scope.mcpServers,
+      availableTools: scope.availableTools,
+      disabledMcpServers: scope.disabledMcpServers,
+      ...(this.options.mcpTransport ? { transport: this.options.mcpTransport } : {}),
+      ...(this.options.mcpAccessToken ? { accessToken: this.options.mcpAccessToken } : {}),
+      ...(signal ? { signal } : {}),
+    }).then((set) => {
+      for (const problem of set.problems) say(problem);
+      return set;
+    });
+  }
+
+  private async closeMcp(session: NativeSession): Promise<void> {
+    const open = session.mcp;
+    delete session.mcp;
+    await (await open?.catch(() => undefined))?.close();
   }
 
   async openConductor(config: ConductorConfig): Promise<ConductorHandle> {
     this.resolve(config.model);
     const existing = this.sessions.get(config.sessionId);
     const session: NativeSession = existing ?? { config, history: [], transcript: new Map(), counter: 0, queue: Promise.resolve() };
+    // A resume may bring other servers or another scope: its next turn opens them as they are now.
+    if (existing) await this.closeMcp(existing);
     session.config = config;
     this.sessions.set(config.sessionId, session);
     const emit = (event: Parameters<ConductorConfig["onEvent"]>[0]) => session.config.onEvent(event);
@@ -166,6 +212,8 @@ export class NativeRuntime implements AgentRuntime {
       const turn = new AbortController();
       session.turn = turn;
       try {
+        session.mcp ??= this.openMcp(current, (message) => emit({ type: "warning", warningType: "mcp", message }));
+        const mcp = await session.mcp;
         await runTurn(text, {
           provider,
           model: id,
@@ -173,6 +221,7 @@ export class NativeRuntime implements AgentRuntime {
           system: current.systemPrompt,
           history: session.history,
           tools: current.tools,
+          mcpTools: mcp.tools,
           policy: current.policy,
           signal: turn.signal,
           newId: (prefix) => `${prefix}-${current.sessionId}-${++session.counter}`,
@@ -214,7 +263,8 @@ export class NativeRuntime implements AgentRuntime {
         session.turn?.abort();
       },
       disconnect: async () => {
-        // In memory, there's nothing to let go of; the session stays for a resume.
+        // The session stays in memory for a resume; its servers are let go of (a resume opens them again).
+        await this.closeMcp(session);
       },
     };
   }
@@ -229,6 +279,52 @@ export class NativeRuntime implements AgentRuntime {
 
   async runTimekeeper(): Promise<TimekeeperSessionResult> {
     return { ok: false, error: notYet("the Timekeeper").message };
+  }
+
+  /**
+   * The tracker drafter's session (D83): one turn with its own tool (`propose_tracker_config`) and the server's read
+   * tools its scope names, every call judged by its policy, in no session of its own (nothing is left behind). Its cost
+   * goes to `onUsage`.
+   */
+  async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
+    if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+    let target: { provider: ModelProvider; id: string };
+    try {
+      target = this.resolve(request.model);
+    } catch (error) {
+      return { ok: false, error: (error as Error).message };
+    }
+    const mcp = await this.openMcp(request, (line) => this.options.log?.(line), request.signal);
+    const costs: Promise<void>[] = [];
+    let counter = 0;
+    try {
+      const result = await runTurn(request.prompt, {
+        provider: target.provider,
+        model: target.id,
+        ...(request.reasoningEffort ? { effort: request.reasoningEffort } : {}),
+        system: request.systemPrompt,
+        history: [],
+        tools: request.tools,
+        mcpTools: mcp.tools,
+        policy: request.policy,
+        timeoutMs: request.timeoutMs ?? DRAFTER_TIMEOUT_MS,
+        maxModelCalls: DRAFTER_MODEL_CALLS,
+        ...(request.signal ? { signal: request.signal } : {}),
+        newId: (prefix) => `${prefix}-${request.sessionId}-${++counter}`,
+        emit: ignore,
+        record: ignore,
+        onCost: (usd) =>
+          void costs.push(
+            this.nano(usd).then((nano) => {
+              if (nano > 0) request.onUsage?.(nano);
+            }),
+          ),
+      });
+      await Promise.all(costs);
+      return result.ok ? { ok: true } : { ok: false, error: result.error };
+    } finally {
+      await mcp.close();
+    }
   }
 
   /** One turn without tools, in no session of its own (nothing is left behind); its cost goes to `onUsage`. */

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
-import { CopilotRuntime, encodeMonoWav, ghToken, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, NATIVE_KINDS, NativeRuntime, nativeSwitch, parseCreditsPerUsd, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
+import { AriaSignIns, CopilotRuntime, encodeMonoWav, ghToken, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, NATIVE_KINDS, NativeRuntime, nativeSwitch, parseCreditsPerUsd, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type StoredAriaSignIn, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
 import {
   AcceptOfferInput,
   AddMarketplaceInput,
@@ -26,6 +26,8 @@ import {
   ImportCliMcpInput,
   InstallPluginInput,
   IntegrationServerInput,
+  SetAriaSignInAppInput,
+  SignInInput,
   MemoryIdInput,
   MessageTaskInput,
   MoveIntegrationRulesInput,
@@ -307,6 +309,15 @@ const secretSlots: SecretSlots = {
 };
 const voiceKey = secretValue(safeStorage, secretSlots, "voiceCloudApiKey", "the cloud voice API key");
 const mcpSecrets = secretRecord<Record<string, McpServerSecrets>>(safeStorage, secretSlots, "mcpSecrets", "MCP secrets", console.warn);
+/**
+ * ARIA's own sign-ins to remote MCP servers, as apps your organization registered (docs/standalone-harness-plan.md,
+ * Phase 2): kept in the OS keychain, and the same for the engine (its MCP client, Customize › Integrations) and the
+ * native runtime's sessions.
+ */
+const ariaSignIns = new AriaSignIns({
+  store: secretRecord<Record<string, StoredAriaSignIn>>(safeStorage, secretSlots, "ariaSignIns", "ARIA's own sign-ins", console.warn),
+  log: (line) => console.warn(line),
+});
 const phoneSecrets = secretRecord<PhonePushSecrets>(safeStorage, secretSlots, "phonePushSecrets", "phone push credentials", console.warn);
 const telegramToken = secretValue(safeStorage, secretSlots, "telegramBotToken", "the Telegram bot token");
 
@@ -442,12 +453,20 @@ if (hooks) hooks.runtime = copilotRuntime;
 // credentials the Anthropic SDK finds itself (ANTHROPIC_API_KEY, or the profile `ant auth login` saved); a scripted run
 // keeps everything on its script. Its costs count in AI credits at the rate Copilot's prices give, or at
 // ARIA_NATIVE_CREDITS_PER_USD. Both switches are for development: a packaged build drops them.
+// ARIA Preview has a switch of its own for those kinds, in Customize › Models & budget (D96), so it always has ARIA's own
+// runtime to move them to: that costs nothing until a session starts on it. ARIA_NATIVE_RUNTIME, when set, wins over it.
 const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, fakeScenario ? [] : NATIVE_KINDS);
 for (const warning of nativeKinds.warnings) console.warn(warning);
+const nativeFromEnvironment = Boolean(process.env.ARIA_NATIVE_RUNTIME?.trim());
 const creditsPerUsd = parseCreditsPerUsd(process.env.ARIA_NATIVE_CREDITS_PER_USD);
 const nativeRuntime =
-  nativeKinds.kinds.length > 0
-    ? new NativeRuntime({ copilotModels: () => copilotRuntime.listModels(), ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}), log: (line) => console.warn(line) })
+  nativeKinds.kinds.length > 0 || identity.edition === "preview"
+    ? new NativeRuntime({
+        copilotModels: () => copilotRuntime.listModels(),
+        ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}),
+        log: (line) => console.warn(line),
+        mcpAccessToken: (server, url) => ariaSignIns.tokenFor(server, url),
+      })
     : undefined;
 const activeRuntime = new RoutingRuntime({ copilot: copilotRuntime, ...(nativeRuntime ? { native: nativeRuntime } : {}), nativeKinds: nativeKinds.kinds });
 
@@ -465,6 +484,8 @@ engine = new AriaEngine({
   ...(fakeScenario && process.env.ARIA_FAKE_TRACKER ? { trackerConfig: process.env.ARIA_FAKE_TRACKER } : {}),
   voiceSecretStore,
   mcpSecretStore,
+  ariaSignIns,
+  nativeRuntimeFromEnvironment: nativeFromEnvironment,
   phoneSecretStore,
   telegramSecretStore,
   ...(devBuild && process.env.ARIA_FAKE_PUSHOVER_URL ? { pushoverEndpoint: process.env.ARIA_FAKE_PUSHOVER_URL } : {}),
@@ -1002,11 +1023,13 @@ function registerIpc(): void {
   handle(CHANNELS.refreshIntegrations, () => engine.refreshIntegrations());
   handle(CHANNELS.setIntegrationRule, (_e, arg) => engine.setIntegrationRule(SetIntegrationRuleInput.parse(arg)));
   handle(CHANNELS.signIn, async (_e, arg) => {
-    const started = await engine.signIn(IntegrationServerInput.parse(arg).server);
+    const input = SignInInput.parse(arg);
+    const started = await engine.signIn(input.server, input.as);
     if (started.url) openSignInPage(started.url);
-    // The window gets the page's host only.
-    return { ...(started.host ? { host: started.host } : {}), ...(started.connected ? { connected: true } : {}) };
+    // The window gets the page's host only (and a code to enter there, signing in with one).
+    return { ...(started.host ? { host: started.host } : {}), ...(started.connected ? { connected: true } : {}), ...(started.userCode ? { userCode: started.userCode } : {}) };
   });
+  handle(CHANNELS.setAriaSignInApp, (_e, arg) => engine.setAriaSignInApp(SetAriaSignInAppInput.parse(arg)));
   handle(CHANNELS.cancelSignIn, () => engine.cancelSignIn());
   handle(CHANNELS.moveIntegrationRules, (_e, arg) => engine.moveIntegrationRules(MoveIntegrationRulesInput.parse(arg)));
   handle(CHANNELS.forgetIntegrationServer, (_e, arg) => engine.forgetIntegrationServer(IntegrationServerInput.parse(arg)));

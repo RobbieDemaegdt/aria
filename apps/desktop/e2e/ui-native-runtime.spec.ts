@@ -1,0 +1,128 @@
+/**
+ * ARIA Preview's switch for ARIA's own runtime (D96), against the scripted runtime (`ARIA_FAKE_RUNTIME=ui-cards` and
+ * `ARIA_E2E_HOOKS=1`; nothing is sent to Anthropic: no summary runs):
+ * - In ARIA, Customize › Models & budget has no such section, and the settings search doesn't find it.
+ * - In ARIA Preview (`ARIA_APP_VERSION=99.0.0-beta.1`), the section has Utility summaries and Draft a config, both on
+ *   Copilot's runtime. Turning Utility summaries on moves them to ARIA's own with no restart: the Utility model now
+ *   offers ARIA's own models, and uses one. After a restart they're still there, and turning the switch off moves them
+ *   back, to the model they had.
+ * Run after `npm run build`:  npx playwright test ui-native-runtime   (from apps/desktop)
+ */
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { GIT_TEST_ENV } from "./git-env.ts";
+
+const appDir = path.resolve(import.meta.dirname, "..");
+const shots = path.join(appDir, "e2e", ".artifacts");
+let base = "";
+let env: Record<string, string> = {};
+let app: ElectronApplication | undefined;
+
+async function launch(name: string, extra: Record<string, string> = {}): Promise<Page> {
+  app = await electron.launch({ args: [appDir], env: { ...env, ARIA_DATA_DIR: path.join(base, name), ...extra }, timeout: 60_000 });
+  const page = await app.firstWindow();
+  await expect(page.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+  return page;
+}
+
+async function close(): Promise<void> {
+  await app?.close().catch(() => {
+    // Teardown: the app may be gone already, and the test has its result.
+  });
+  app = undefined;
+}
+
+test.beforeAll(() => {
+  mkdirSync(shots, { recursive: true });
+  base = mkdtempSync(path.join(os.tmpdir(), "aria-e2e-native-runtime-"));
+  mkdirSync(path.join(base, "GitHub"), { recursive: true });
+  const inherited = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
+  // A development switch of the test's own shell would win over the setting: the test runs without it. And ARIA's own
+  // runtime never reaches Anthropic here (a morning brief may start while the summaries run on it): no key of yours, and
+  // an address on this PC that nothing answers on.
+  for (const name of Object.keys(inherited)) if (/^(ARIA_NATIVE_RUNTIME|ANTHROPIC_)/i.test(name)) delete inherited[name];
+  env = {
+    ...inherited,
+    ...GIT_TEST_ENV,
+    ANTHROPIC_API_KEY: "e2e-not-a-key",
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
+    ARIA_FAKE_RUNTIME: "ui-cards",
+    ARIA_E2E_HOOKS: "1",
+    ARIA_PROJECT_ROOTS: path.join(base, "GitHub"),
+    ARIA_WORKTREE_ROOT: path.join(base, "wt"),
+  };
+});
+
+test.afterAll(async () => {
+  await close();
+  if (base) rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+});
+
+const PREVIEW = { ARIA_APP_VERSION: "99.0.0-beta.1" };
+const nativeOptions = (page: Page) => page.getByTestId("utility-model-select").locator('option[value^="anthropic/"]');
+
+async function openModels(page: Page): Promise<void> {
+  await page.getByTestId("nav-customize").click();
+  await page.getByTestId("customize-models").click();
+  await expect(page.getByTestId("customize-page-title")).toHaveText("Models & budget");
+}
+
+test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, and ARIA has no such switch", async () => {
+  // ARIA: no section, and the search doesn't find it.
+  let page = await launch("stable");
+  await openModels(page);
+  await expect(page.getByTestId("utility-model")).toBeVisible();
+  await expect(page.getByTestId("native-runtime")).toHaveCount(0);
+  await expect(page.getByTestId("customize-section-native-runtime")).toHaveCount(0);
+  await page.getByTestId("settings-search").fill("anthropic");
+  await expect(page.getByTestId("settings-result")).toHaveCount(0);
+  await close();
+
+  // ARIA Preview: both kinds start on Copilot's runtime.
+  page = await launch("preview", PREVIEW);
+  await openModels(page);
+  await page.getByTestId("customize-section-native-runtime").click();
+  const runtimeSection = page.getByTestId("native-runtime");
+  await expect(runtimeSection).toBeInViewport();
+  await expect(runtimeSection).toContainText("ANTHROPIC_API_KEY");
+  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
+  await expect(page.getByTestId("native-runtime-drafter-where")).toHaveText("Copilot's runtime");
+  await expect(page.getByTestId("native-runtime-utility")).not.toBeChecked();
+  await expect(page.getByTestId("native-runtime-environment")).toHaveCount(0);
+  // The Utility model, on and saved, offers Copilot's models only.
+  await page.getByTestId("utility-enabled").check();
+  await page.getByTestId("utility-save").click();
+  await expect(page.getByTestId("utility-saved")).toBeVisible();
+  await expect(nativeOptions(page)).toHaveCount(0);
+  const copilotModel = await page.getByTestId("utility-model-select").inputValue();
+  expect(copilotModel).not.toBe("");
+
+  // On: the next summary starts on ARIA's own runtime, with no restart.
+  await page.getByTestId("native-runtime-utility").check();
+  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own (Anthropic)");
+  await expect(page.getByTestId("native-runtime-drafter-where")).toHaveText("Copilot's runtime");
+  await expect(nativeOptions(page).first()).toBeAttached();
+  await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
+  await runtimeSection.screenshot({ path: path.join(shots, "ui-native-runtime-1-preview.png") });
+
+  // The search finds it here.
+  await page.getByTestId("settings-search").fill("anthropic");
+  await expect(page.getByTestId("settings-result").first()).toContainText("ARIA's own runtime (preview)");
+  await page.getByTestId("settings-search").fill("");
+  // ARIA opens where you left it: back to the chat, whose status says when it's ready.
+  await page.getByTestId("nav-aria").click();
+  await close();
+
+  // Still on after a restart; off moves the summaries back to Copilot's runtime.
+  page = await launch("preview", PREVIEW);
+  await openModels(page);
+  await expect(page.getByTestId("native-runtime-utility")).toBeChecked();
+  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own (Anthropic)");
+  await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
+  await page.getByTestId("native-runtime-utility").uncheck();
+  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
+  await expect(page.getByTestId("utility-model-select")).toHaveValue(copilotModel);
+  await expect(nativeOptions(page)).toHaveCount(0);
+});

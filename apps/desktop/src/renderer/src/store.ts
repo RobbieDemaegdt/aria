@@ -26,6 +26,8 @@ import type {
   MemoryState,
   ModelOption,
   MyWorkState,
+  NativeRuntimeKind,
+  NativeRuntimeState,
   OnboardingState,
   PermissionDecision,
   PlanDecision,
@@ -153,6 +155,9 @@ export interface LoadedTranscript {
 }
 
 const EMPTY_TRANSCRIPT: LoadedTranscript = { entries: [], omitted: 0, plan: false };
+
+/** Stable ARIA, or before the state arrives: no switch to show (D96). */
+const NO_NATIVE_RUNTIME: NativeRuntimeState = { available: false, fromEnvironment: false, kinds: [] };
 
 const sameEntry = (a: TranscriptEntry, b: TranscriptEntry) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -284,6 +289,8 @@ interface AriaStore {
   canInstallUpdates: boolean;
   /** ARIA or ARIA Preview (D94). */
   appEdition: AppEdition;
+  /** ARIA Preview's switch for the kinds of session ARIA's own runtime runs (D96). */
+  nativeRuntime: NativeRuntimeState;
   /** The update bar asks whether to restart (tasks are in progress, or the tray's Update to v… asked for it). */
   updateConfirming: boolean;
   /** Latest Copilot CLI & system doctor report. */
@@ -437,6 +444,8 @@ interface AriaStore {
   /** docs/sandbox-access-plan.md's rollout switches (Phase D). */
   setSandboxRollout(input: z.infer<typeof SetSandboxRolloutInput>): Promise<boolean>;
   setAttention(patch: Partial<AttentionSettings>): Promise<boolean>;
+  /** Moves a kind of session to ARIA's own runtime, or back to Copilot's, in ARIA Preview (D96). New sessions only. */
+  setNativeRuntimeKind(kind: NativeRuntimeKind, native: boolean): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<boolean>;
   testPhonePush(): Promise<{ ok: boolean; error?: string }>;
@@ -454,8 +463,11 @@ interface AriaStore {
   // Customize › Integrations: these return the error text, or null (the page shows its own).
   refreshIntegrations(): Promise<string | null>;
   setIntegrationRule(server: string, wireName: string, scope: IntegrationScope, effect: ToolRuleEffect | null): Promise<string | null>;
-  signIn(server: string): Promise<string | null>;
+  /** Copilot's sign-in to a server, or (`as: "aria"`) ARIA's own, as the app set for it. */
+  signIn(server: string, as?: "aria"): Promise<string | null>;
   cancelSignIn(): Promise<string | null>;
+  /** Sets the app ARIA signs in to a server as (its own sign-in), or with null forgets it and its tokens. */
+  setAriaSignInApp(server: string, app: { clientId: string; tenant?: string; useCode?: boolean } | null): Promise<string | null>;
   moveIntegrationRules(from: string, to: string): Promise<string | null>;
   forgetIntegrationServer(server: string): Promise<string | null>;
   importCliMcp(overwriteAriaEdits?: boolean): Promise<{ imported?: number; updated?: number; skipped?: number; error?: string }>;
@@ -821,6 +833,7 @@ export const useAria = create<AriaStore>((set, get) => {
     updateStatus: { phase: "idle" },
     canInstallUpdates: false,
     appEdition: "stable",
+    nativeRuntime: NO_NATIVE_RUNTIME,
     updateConfirming: false,
     doctor: null,
     doctorLoading: false,
@@ -877,6 +890,7 @@ export const useAria = create<AriaStore>((set, get) => {
         updateStatus: state.updateStatus ?? { phase: "idle" },
         canInstallUpdates: state.canInstallUpdates ?? false,
         appEdition: state.appEdition ?? "stable",
+        nativeRuntime: state.nativeRuntime ?? NO_NATIVE_RUNTIME,
         loaded: true,
         ...(autoOpenUpdatePopup ? { whatsNewModalOpen: true } : {}),
       });
@@ -1046,6 +1060,9 @@ export const useAria = create<AriaStore>((set, get) => {
           break;
         case "budget":
           set({ budget: event.budget });
+          break;
+        case "native_runtime":
+          set({ nativeRuntime: event.nativeRuntime });
           break;
         case "onboarding":
           set({ onboarding: event.onboarding });
@@ -1569,6 +1586,12 @@ export const useAria = create<AriaStore>((set, get) => {
     async setAttention(patch) {
       return ok(() => window.aria.setAttention(patch));
     },
+    async setNativeRuntimeKind(kind, native) {
+      const chosen = new Set(get().attention.nativeRuntimeKinds ?? []);
+      if (native) chosen.add(kind);
+      else chosen.delete(kind);
+      return ok(() => window.aria.setAttention({ nativeRuntimeKinds: [...chosen] }));
+    },
     async setVoiceCloudApiKey(apiKey) {
       return ok(() => window.aria.setVoiceCloudApiKey({ apiKey }));
     },
@@ -1657,8 +1680,13 @@ export const useAria = create<AriaStore>((set, get) => {
     async setIntegrationRule(server, wireName, scope, effect) {
       return failure(() => window.aria.setIntegrationRule({ server, wireName, scope, effect }));
     },
-    async signIn(server) {
-      return failure(() => window.aria.signIn({ server }));
+    async signIn(server, as) {
+      return failure(() => window.aria.signIn({ server, ...(as ? { as } : {}) }));
+    },
+    async setAriaSignInApp(server, app) {
+      return failure(() =>
+        window.aria.setAriaSignInApp(app ? { server, clientId: app.clientId, ...(app.tenant ? { tenant: app.tenant } : {}), ...(app.useCode ? { useCode: true } : {}) } : { server, clientId: null }),
+      );
     },
     async cancelSignIn() {
       return failure(() => window.aria.cancelSignIn());

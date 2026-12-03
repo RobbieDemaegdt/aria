@@ -1,7 +1,42 @@
 # Plan: A runtime of ARIA's own, next to Copilot's
 
-> Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Nothing is built yet. D5 stays in force
+> Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Phases 0 and 1 are built, Phase 2 is
+> partly built, and ARIA Preview has a switch for what's built (D96): see [Where it stands](#where-it-stands). D5 stays in force
 > for every session still on Copilot.
+
+## Where it stands
+
+As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
+
+| Step | Status | Pull request |
+|---|---|---|
+| [Phase 0](#phase-0-decisions-and-the-routing-runtime-s--built): decisions and the routing runtime | Built | [#12](https://github.com/RobbieDemaegdt/aria/pull/12) |
+| [Phase 1](#phase-1-the-loop-and-the-utility-summary-sm--built): the loop, and the Utility summary on Anthropic | Built | [#13](https://github.com/RobbieDemaegdt/aria/pull/13), on #12 |
+| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--partly-built): MCP in native sessions, Draft a config, ARIA's own sign-in (D95) | Partly built: the Timekeeper, the setup checks and `runMcpAction` are still to do | [#14](https://github.com/RobbieDemaegdt/aria/pull/14), on #13 |
+| [ARIA Preview's switch](#aria-previews-switch-d96) (D96) | Built | [#19](https://github.com/RobbieDemaegdt/aria/pull/19), merged into #14 |
+| [Phase 3](#phase-3-the-conductor-m--not-started): the Conductor | Not started | |
+| [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
+| [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
+
+**How it ships.** #12, #13 and #14 stay open, and unmerged into main, until they've been tried in ARIA Preview (D94). Previews
+are tagged on the `preview` branch, which is main plus #14's branch:
+
+- ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
+- ARIA Preview v0.6.0-beta.2 adds the switch (D96), so you can try the Utility summaries and Draft a config on ARIA's own runtime.
+
+**Built, but checked only offline.** Every step above is tested with scripted models and servers. Not yet tried for real:
+
+- Summaries and drafts on Anthropic's API, with a real key (Phase 1, D96).
+- ARIA's own sign-in against Entra, with an app an organization registered (D95).
+
+**Still to do in what's built.**
+
+- A field in Customize for the Anthropic key, kept in the keychain. For now the key comes from `ANTHROPIC_API_KEY` or the
+  profile `ant auth login` saved.
+- A setting in Customize › Models & budget for the credit rate. For now it comes from Copilot's own prices, or
+  `ARIA_NATIVE_CREDITS_PER_USD` in development.
+- OpenAI and Ollama as providers. Only Anthropic is built.
+- Comparing both runtimes on the same inputs, and a run against a real model ([Testing](#testing)).
 
 ## Context
 
@@ -93,9 +128,10 @@ directly. It moves one kind of session at a time, and some things stay on Copilo
 - **Model ids say their runtime** (`modelRuntime`). Native models get a prefix (`<provider>/<model>`: `anthropic/…`,
   `openai/…`, `ollama/…`, `copilot/…`), and Copilot's keep their bare ids. Opening a session, a one-shot session and a handle's
   `setModel` all refuse a model of the other runtime, with a message that says so.
-- **A switch per kind of session.** At first a development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`; dropped in a
-  packaged build like every `ARIA_` switch), later a choice in Customize › Models & budget. It moves only the kinds the native
-  runtime runs (`NATIVE_KINDS`: `utility` since Phase 1) and warns about the rest, which stay on Copilot's.
+- **A switch per kind of session.** A development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`; dropped in a packaged
+  build like every `ARIA_` switch), and in ARIA Preview a choice in Customize › Models & budget
+  ([below](#aria-previews-switch-d96)). It moves only the kinds the native runtime runs (`NATIVE_KINDS`: `utility` since
+  Phase 1, `drafter` since Phase 2) and warns about the rest, which stay on Copilot's.
 - **A contract suite** ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)): start and stop, the model
   list, creating and resuming a session, a message and its history, ARIA's own tools and the policy, deleting a session, and the
   Utility summary. It runs on `FakeRuntime`, `CopilotRuntime` on a stand-in SDK client that plays a scripted model, and
@@ -118,14 +154,14 @@ In [runtime/native/](../packages/core/src/runtime/native/):
   is asked for again, twice at most. Where a model has one, a request it declines is retried server-side on its default
   fallback model (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`; Haiku has none), and the loop warns that
   another model answered. Credentials are what the SDK finds itself: `ANTHROPIC_API_KEY`, or the profile `ant auth login`
-  saved. A field in Customize, kept in the keychain, comes when the switch moves there. OpenAI and Ollama follow. Ollama also
-  serves an OpenAI-compatible API, so the OpenAI client with a local base URL may cover it; check tool calls on the local models
-  before relying on that.
+  saved. Not built yet: a field in Customize for the key, kept in the keychain (the switch is there since D96). OpenAI and
+  Ollama follow, also not built yet. Ollama also serves an OpenAI-compatible API, so the OpenAI client with a local base URL may
+  cover it; check tool calls on the local models before relying on that.
 - **Cost**: tokens × ARIA's price table (Anthropic's list prices of 2026-11-03, with cache reads and writes, Haiku's long-prompt
   price, and each attempt of a fallback at its own model's price from `usage.iterations`), converted to AI credits
   ([credits.ts](../packages/core/src/runtime/native/credits.ts)). For now the rate comes from Copilot's own prices for the models
   both runtimes list (Copilot's `claude-haiku-5.5` is `anthropic/claude-haiku-5-5`), the middle one when several match.
-  `ARIA_NATIVE_CREDITS_PER_USD` sets it by hand in development; a setting in Customize › Models & budget comes with the switch.
+  `ARIA_NATIVE_CREDITS_PER_USD` sets it by hand in development. Not built yet: a setting for it in Customize › Models & budget.
   Without a rate the runtime says so once and counts nothing. A local model costs nothing.
 - **Summaries count in the daily budget, on both runtimes.** `runUtilitySummary` reports what it cost (`onUsage`), and the engine
   records it. Copilot's summaries weren't counted before either.
@@ -142,30 +178,113 @@ In [runtime/native/](../packages/core/src/runtime/native/):
 - **`scripted.ts`**: a scripted model for tests. Tests stay offline ([no-network.ts](../packages/core/test/no-network.ts)).
 - **`NativeRuntime`** ([runtime.ts](../packages/core/src/runtime/native/runtime.ts)) runs `runUtilitySummary`: no tools, no
   session left behind, 60 seconds unless the caller says otherwise. Its Conductor sessions live in memory, so the contract suite
-  runs the loop through them, but the switch moves only `utility` until Phase 3 gives them a store. Everything else says it runs
-  on Copilot's. The desktop app builds it only when `ARIA_NATIVE_RUNTIME` names a kind it runs; a scripted run
-  (`ARIA_FAKE_RUNTIME`) keeps every session on its script.
+  runs the loop through them, but the switch doesn't move `conductor` until Phase 3 gives them a store. Everything else says it runs
+  on Copilot's. The desktop app builds it when `ARIA_NATIVE_RUNTIME` names a kind it runs, and always in ARIA Preview (D96);
+  a scripted run (`ARIA_FAKE_RUNTIME`) keeps every session on its script unless ARIA Preview's switch moves one.
 
 Done when the summaries (the morning brief and the others) run natively and their cost shows in the daily budget. Built and
 tested offline ([native-runtime.test.ts](../packages/core/test/native-runtime.test.ts),
 [native-engine.test.ts](../packages/core/test/native-engine.test.ts), and the contract suite); not yet run against Anthropic's
-API with a real key.
+API with a real key. ARIA Preview v0.6.0-beta.2 can try it (D96).
 
-## Phase 2: MCP in native sessions, and the helper sessions (M)
+## Phase 2: MCP in native sessions, and the helper sessions (M) — partly built
 
-- **MCP tools in the loop** through `NativeMcpClient`, with the same wire names (`<server>-<tool>`) and scopes, so the rules, the
-  inspector and the `mcp` permission asks stay as they are.
-- **Sign-in of ARIA's own** for HTTP servers (the MCP SDK's OAuth client), with tokens in the keychain. **Work IQ is the risk:**
-  today it signs in with the Copilot CLI's Entra client ID. ARIA would need an app registration of its own, and Work IQ has to
-  accept it. Spike this before anything else in the phase.
-- Then **`runTrackerDrafter`**, **`runTimekeeper`**, and `inventory`, `signIn` and `testMcpServerDirect` for native sessions.
-- **`runMcpAction`** can then retire: once ARIA holds every server's tokens, approved writes always go direct, with no model in
-  between.
+**Built**: what doesn't wait on Work IQ, and ARIA's own sign-in (D95).
+
+- **MCP tools in the loop** ([mcp.ts](../packages/core/src/runtime/native/mcp.ts)). A native session connects to the servers in
+  its config (`mcpServers`): the ones ARIA reaches itself, a command it starts, or an `https://` address (`http://` only on this
+  PC) with the headers ARIA holds for it. Only a server whose tools the scope names is started. The model gets the tools the
+  scope names (`mcp:<server>-<tool>`, or a pattern ending in `*`) that the server's own tools filter lets through, each by its
+  wire name, so the rules, the inspector and the `mcp` permission asks stay as they are: the policy gets
+  `{ kind: "mcp", server, tool: <wire name>, args }`, as from Copilot's runtime, and the transcript shows `<server>/<tool>`. An
+  input is checked against the tool's schema before the policy is asked. A server that can't be reached is left out and said
+  (a warning in a conversation, the log for a helper session); the session goes on with the others. A result over 100,000
+  characters is cut. It doesn't go through `NativeMcpClient`, which is built around ARIA's stored configs and the checks of an
+  approved write; it shares that client's helpers (the address check, how a result reads, a 401, the SSE fallback).
+- **Draft a config… natively** (`runTrackerDrafter`, and `drafter` in what `ARIA_NATIVE_RUNTIME` can move). The drafter uses
+  the Timekeeper's model. While the Timekeeper stays on Copilot's runtime, a native drafter takes the same model on ARIA's own
+  (Copilot's `claude-sonnet-5.5` is `anthropic/claude-sonnet-5-5`, `sameModelOn`), with the Timekeeper's effort when that model
+  has it; when there's no such model, it uses that runtime's default, and ARIA Preview's switch says so (D96). On Copilot's
+  runtime, the servers of your Copilot CLI setup come by
+  themselves; a native drafter gets them in its config. A server that needs a sign-in ARIA doesn't hold yet isn't reachable
+  natively.
+- **The setup checks stay on Copilot's runtime** for now. The `helper` kind covers `inventory`, `signIn` and
+  `testMcpServerDirect` together, and `signIn` is Work IQ's question. ARIA's own MCP client already tests and lists the servers it
+  reaches itself; `testMcpServerDirect` is only the fallback for the servers only the runtime reaches.
+- Tested offline with in-memory MCP servers ([native-mcp.test.ts](../packages/core/test/native-mcp.test.ts),
+  [native-engine.test.ts](../packages/core/test/native-engine.test.ts)).
+
+**Work IQ's sign-in** ([spike 18](../spike/src/18-native-signin.ts), 2026-12-03). Work IQ Mail, Calendar and Teams
+(`agent365.svc.cloud.microsoft`) and the `workiq` plugin's server (`workiq.svc.cloud.microsoft`) all sign in through
+Microsoft Entra ID (`login.microsoftonline.com/organizations/v2.0`). Entra offers no dynamic client registration and no client
+ID metadata documents. It does offer the device code flow, but that needs a registered client too. So ARIA can sign in to Work
+IQ itself only as an app registered for it, which not everyone can do. ARIA won't sign in as the Copilot CLI's app or as Work
+IQ's own (`fdcc1f02-…`, which its 401 names), D92. (The spike's first run said there was no device code flow: the MCP SDK's
+discovery drops metadata fields it doesn't know, so the spike now reads the published metadata itself.)
+
+So both ways are built, and you choose per server (D95):
+
+- **Copilot's sign-in**, as before, is the default. Sessions on Copilot's runtime use it. A session that would run on ARIA's own
+  runtime but needs a server ARIA can't reach itself runs on Copilot's: so far the tracker drafter, per draft
+  (`TrackerDrafterSessionRequest.runtime`; the engine's `drafterRuntime`).
+- **ARIA's own sign-in** ([aria-sign-in.ts](../packages/core/src/integrations/aria-sign-in.ts)), in addition to Copilot's, as an
+  app your organization registered: in Customize › Integrations, under a remote server, *ARIA's own sign-in…* takes the app's
+  client ID and, for Entra, the directory of an app of one organization (its authority replaces `organizations`). It signs in
+  in the browser (authorization code with PKCE, back to `http://localhost:<port>`, on IPv4 and IPv6) or with a code (device code
+  flow). The scopes come from the server's protected resource metadata, plus `offline_access` where the provider lists it, so
+  there's a refresh token. RFC 8707's `resource` goes along except to Entra, whose v2.0 endpoints take it from the scopes.
+  Tokens are kept in the OS keychain (`ariaSignIns`), bound to the server's address, and refreshed two minutes before they
+  expire, once for callers at the same time; a refresh the provider refuses signs ARIA out. ARIA's own MCP client uses it (Test,
+  approved writes with no model in between, the tracker's and Outlook's direct reads: `canCallDirectly`), and so do sessions on
+  ARIA's own runtime (`mcpAccessToken`, asked on each request so a long session gets fresh tokens). Sessions on Copilot's
+  runtime keep Copilot's sign-in, which this doesn't touch. When ARIA signs in, it tests the server with its own token, so the
+  tools it lists are what that sign-in reaches.
+- What an admin registers, for Entra: a public client ("Mobile and desktop applications") with the redirect URI
+  `http://localhost`, delegated permissions for the servers (Agent 365's Mail, Calendar and Teams tools, Work IQ's
+  `WorkIQAgent.Ask`), and admin consent. For a code instead of the browser, *Allow public client flows* on. To try it outside
+  ARIA first: `npx tsx src/18-native-signin.ts --url <address> --sign-in --client-id <id>` (add `--device` for a code).
+- Tested offline ([aria-sign-in.test.ts](../packages/core/test/aria-sign-in.test.ts): both flows against a scripted MCP server and
+  Entra, with a real loopback; refresh; address binding; [native-engine.test.ts](../packages/core/test/native-engine.test.ts): a
+  draft stays on Copilot's runtime until ARIA signed in itself, and a code sign-in from Customize › Integrations). Not yet run
+  against Entra with a registered app.
+
+**Still to do**:
+
+- **`runTimekeeper`** on ARIA's own runtime, routed like the drafter: natively when ARIA reaches the Work IQ servers its scope
+  uses, else on Copilot's. Then `inventory` and `testMcpServerDirect` for native sessions; `signIn` stays Copilot's for its own
+  sign-in.
+- **`runMcpAction`** can then retire for the servers ARIA signed in to itself: their approved writes already go direct, with
+  no model in between. It stays for servers only Copilot's runtime is signed in to.
 
 Done when the Timekeeper's drafts and Draft a config… give the same results natively as on Copilot, compared side by side for a
-week.
+week. Not started: the comparison waits on the Timekeeper.
 
-## Phase 3: The Conductor (M)
+## ARIA Preview's switch (D96)
+
+Built, and in ARIA Preview v0.6.0-beta.2. ARIA Preview v0.6.0-beta.1 carried Phases 0 to 2, but nothing could turn them on: a
+packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its own, in Customize › Models & budget,
+*ARIA's own runtime (preview)*:
+
+- One switch for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
+  a test): Utility summaries and Draft a config, on Copilot's runtime or on ARIA's own (Anthropic). The section says that ARIA's
+  own signs in to Anthropic with `ANTHROPIC_API_KEY` or the profile `ant auth login` saved, and that its calls go to your own
+  Anthropic account and count in AI credits.
+- The setting is `nativeRuntimeKinds` in the attention settings. The engine gives it to the routing (`setNativeKinds`) at
+  start and whenever it changes; the routing picks a summary's and a draft's runtime when each starts, so a change applies to
+  the next one with no restart, and a running session stays where it started (D92). The pickers, the Utility model and the
+  section hear of it at once.
+- A kind's model follows it: the Utility model to the same model on the other runtime (`sameModelOn`), and the drafter
+  already borrows the Timekeeper's that way. When that runtime doesn't have it, the runtime's default is used, and the
+  section says so. What you picked stays stored, so it's back when the kind moves back.
+- Only ARIA Preview: stable ARIA hides the section and its search entry, and the engine ignores the setting. ARIA Preview
+  always has the native runtime, which costs nothing until a session starts on it. In a development build
+  `ARIA_NATIVE_RUNTIME`, when set, wins over the setting, and the section says so.
+- Tested offline ([native-runtime-setting.test.ts](../packages/core/test/native-runtime-setting.test.ts),
+  [routing.test.ts](../packages/core/test/routing.test.ts),
+  [customize-layout.test.tsx](../apps/desktop/test/customize-layout.test.tsx)) and end to end as ARIA Preview
+  ([ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts), `ARIA_APP_VERSION=99.0.0-beta.1`).
+
+## Phase 3: The Conductor (M) — not started
 
 - **Sessions in ARIA's store.** A migration ([migrations.ts](../packages/core/src/store/migrations.ts)) adds a table of session
   events. `getTranscript` reads it and resume replays it. A tool call cut off by a crash becomes a failed result with an
@@ -185,7 +304,7 @@ week.
 
 Done after a week of daily use on the native Conductor without switching back.
 
-## Phase 4: Workers (L–XL, optional)
+## Phase 4: Workers (L–XL, optional) — not started
 
 Everything above, plus:
 
@@ -213,7 +332,7 @@ Everything above, plus:
 Done when unsandboxed local tasks run natively from brief to pull request, with plan mode, questions, budgets and crash recovery
 working as on Copilot.
 
-## Phase 5: Plugins, skills and agents (M, optional)
+## Phase 5: Plugins, skills and agents (M, optional) — not started
 
 - Skills already work from Phase 3.
 - **Custom agents**: an agent's file gives a prompt, tools and a model, and the native loop applies them.
@@ -234,15 +353,16 @@ Only after phases 1 to 5, and only if cloud tasks, remote sessions and sandboxed
 
 ## Testing
 
-- Tests stay offline, with a scripted model.
-- The contract suite from Phase 0 runs on every runtime.
+- Tests stay offline, with a scripted model. In place since Phase 0.
+- The contract suite from Phase 0 runs on every runtime. In place for every runtime so far; workers join it in Phase 4.
 - Each phase runs both runtimes on the same inputs (summaries, Timekeeper drafts, the Conductor's answers to recorded prompts) and
-  compares them by hand. The answers won't match word for word.
-- A real-model run for the native runtime, like `npm run e2e:real`, billed to the provider's key.
+  compares them by hand. The answers won't match word for word. Not done yet, for any phase.
+- A real-model run for the native runtime, like `npm run e2e:real`, billed to the provider's key. Not built yet.
 
 ## Risks
 
-- **Work IQ sign-in** (Phase 2). If Work IQ accepts only the Copilot CLI's client, the Timekeeper stays on Copilot.
+- **Work IQ sign-in** (Phase 2). Work IQ signs in through Entra ID with no self-registration (spike 18), so ARIA reaches it
+  itself only as an app your organization registered (D95). Without one, whatever needs Work IQ stays on Copilot's runtime.
 - **Security ARIA now owns.** Path checks in tools, splitting commands, and untrusted text in tool results
   ([untrusted.ts](../packages/core/src/tasks/untrusted.ts)) were partly the runtime's job. Every native tool asks the same
   `PolicyDecider`, and the policy tests also run against the native runtime's asks.
@@ -270,14 +390,14 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 
 ## Sizes
 
-| Phase | Size | Ships alone |
-|---|---|---|
-| 0. Decisions and the routing runtime | S | Yes, with no change in behavior |
-| 1. The loop, and the Utility summary | S–M | Yes |
-| 2. MCP, and the helper sessions | M | Yes, if Work IQ's sign-in works |
-| 3. The Conductor | M | Yes |
-| 4. Workers | L–XL | Yes, unsandboxed tasks first |
-| 5. Plugins, skills and agents | M | Yes |
+| Phase | Size | Ships alone | Status |
+|---|---|---|---|
+| 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
+| 1. The loop, and the Utility summary | S–M | Yes | Built |
+| 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Partly built |
+| 3. The Conductor | M | Yes | Not started |
+| 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
+| 5. Plugins, skills and agents | M | Yes | Not started |
 
 Phases 1 to 3 are low risk: no shell and no sandbox. Phase 4 holds most of the work and most of the risk, and nearly all of it is
 the sandbox. Cloud tasks and remote sessions stay on Copilot whichever way this goes.

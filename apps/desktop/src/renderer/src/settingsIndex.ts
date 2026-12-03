@@ -3,12 +3,14 @@
  * search. Pure (no React, no store), so a unit test can hold it to the pages: each section here is on its page, and
  * every section can be found.
  */
-import type { CustomizePage, UiState } from "@aria/protocol";
+import type { AppEdition, CustomizePage, UiState } from "@aria/protocol";
 
 export interface SettingsSectionInfo {
   /** The section's id: its element is `setting-<id>` (`settingDomId`). */
   id: string;
   title: string;
+  /** Only in this app (D94): ARIA Preview's own sections. */
+  edition?: AppEdition;
 }
 
 export interface SettingsPageInfo {
@@ -40,6 +42,7 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
       { id: "daily-budget", title: "Daily budget & alerts" },
       { id: "timekeeper-model", title: "Timekeeper (daily timesheet)" },
       { id: "utility-model", title: "Utility model" },
+      { id: "native-runtime", title: "ARIA's own runtime (preview)", edition: "preview" },
     ],
   },
   {
@@ -115,6 +118,10 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
   },
 ];
 
+/** The sections a page has in this app: ARIA Preview's own ones only there (D96). */
+export const sectionsIn = (info: SettingsPageInfo, edition: AppEdition): readonly SettingsSectionInfo[] =>
+  info.sections.filter((s) => !s.edition || s.edition === edition);
+
 /** The page Customize opens on the first time. */
 export const FIRST_CUSTOMIZE_PAGE: CustomizePage = "general";
 
@@ -132,6 +139,8 @@ export interface SettingEntry {
   /** Other words people look for it by. */
   keywords?: readonly string[];
   target: SettingTarget;
+  /** Only in this app (D94), like the section it points at. */
+  edition?: AppEdition;
 }
 
 const at = (page: CustomizePage, section?: string): SettingTarget => ({ view: "customize", page, ...(section ? { section } : {}) });
@@ -155,6 +164,12 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Budget warning threshold", keywords: ["budget", "alert", "percent", "warning", "80%"], target: at("models", "daily-budget") },
   { title: "Timekeeper model and daily schedule", keywords: ["timesheet", "time", "hours", "schedule", "draft time"], target: at("models", "timekeeper-model") },
   { title: "Utility model", keywords: ["cheap model", "summaries", "morning brief", "digest", "overview"], target: at("models", "utility-model") },
+  {
+    title: "ARIA's own runtime (preview)",
+    keywords: ["native", "runtime", "anthropic", "claude", "api key", "ant auth login", "copilot", "draft a config", "utility summaries", "harness"],
+    target: at("models", "native-runtime"),
+    edition: "preview",
+  },
   // Permissions
   { title: "Project folders", keywords: ["projects", "repositories", "repos", "root folder", "clone", "scan", "documents github"], target: at("permissions", "project-folders") },
   { title: "Sandbox for background tasks", keywords: ["isolation", "network", "allowed hosts", "allowed paths", "security", "worktree"], target: at("permissions", "sandbox") },
@@ -216,13 +231,14 @@ export function whereText(target: SettingTarget): string {
 /**
  * The settings where every word of the query starts a word of the title, its keywords, its page or its section ("tray"
  * finds "tray", "phone" doesn't find "microphone"), best first: the title's first word, then another word of the
- * title, then only the other words.
+ * title, then only the other words. Only the settings this app has (`edition`).
  */
-export function searchSettings(query: string, limit = 10): SettingMatch[] {
+export function searchSettings(query: string, limit = 10, edition: AppEdition = "stable"): SettingMatch[] {
   const words = normalizeSearch(query).split(" ").filter(Boolean);
   if (words.length === 0) return [];
   const scored: Array<{ match: SettingMatch; score: number; order: number }> = [];
   SETTINGS.forEach((entry, order) => {
+    if (entry.edition && entry.edition !== edition) return;
     const where = whereText(entry.target);
     const title = normalizeSearch(entry.title);
     const hay = ` ${[title, ...(entry.keywords ?? []).map(normalizeSearch), normalizeSearch(where)].join(" ")}`;
