@@ -14,7 +14,7 @@ As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
 | [Phase 1](#phase-1-the-loop-and-the-utility-summary-sm--built): the loop, and the Utility summary on Anthropic | Built | [#13](https://github.com/RobbieDemaegdt/aria/pull/13), on #12 |
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--partly-built): MCP in native sessions, Draft a config, ARIA's own sign-in (D95) | Partly built: the setup checks and `runMcpAction` are still to do | [#14](https://github.com/RobbieDemaegdt/aria/pull/14), on #13 |
 | [ARIA Preview's switch](#aria-previews-switch-d96) (D96) | Built | [#19](https://github.com/RobbieDemaegdt/aria/pull/19), merged into #14 |
-| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--partly-built): the Timekeeper on ARIA's own runtime | Built | branch `claude/native-timekeeper`, on #14 |
+| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--partly-built): the Timekeeper on ARIA's own runtime | Built | [#21](https://github.com/RobbieDemaegdt/aria/pull/21), on #14 |
 | [Phase 3](#phase-3-the-conductor-m--not-started): the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
