@@ -1,10 +1,11 @@
-import type {
-  CardItem,
-  CustomizePage,
-  DoctorCheck,
-  ReleaseFeatureItem,
-  ReleaseNoteEntry,
-  UiState,
+import {
+  PRODUCT_NAMES,
+  type CardItem,
+  type CustomizePage,
+  type DoctorCheck,
+  type ReleaseFeatureItem,
+  type ReleaseNoteEntry,
+  type UiState,
 } from "@aria/protocol";
 import {
   Activity,
@@ -36,7 +37,6 @@ import { openPage } from "../openPage";
 import { canUpdateNow, useHasTracker, useAria, useTracker } from "../store";
 import { trackerLabel, trackerServerHint } from "../tracker";
 import { Button, Shell } from "./CardParts";
-import { PreviewBadge } from "./UpdateBar";
 
 export interface TourStop {
   id: string;
@@ -1098,6 +1098,7 @@ function ReleaseBody({
  */
 export function WhatsNewCardView({ card }: { card: Extract<CardItem, { cardType: "whats_new" }> }) {
   const dismissCard = useAria((s) => s.dismissCard);
+  const name = PRODUCT_NAMES[useAria((s) => s.appEdition)];
   const p = card.payload;
 
   return (
@@ -1105,7 +1106,7 @@ export function WhatsNewCardView({ card }: { card: Extract<CardItem, { cardType:
       testId="card-whats-new"
       cardId={card.id}
       icon={<Sparkles className="h-4 w-4 text-accent" />}
-      title={`What's new in ARIA v${p.toVersion}${p.fromVersion ? ` (updated from v${p.fromVersion})` : ""}`}
+      title={`What's new in ${name} v${p.toVersion}${p.fromVersion ? ` (updated from v${p.fromVersion})` : ""}`}
       right={
         <button
           type="button"
@@ -1138,6 +1139,7 @@ export function WhatsNewModal() {
   const releases = useAria((s) => s.releases);
   const appVersion = useAria((s) => s.appVersion);
   const availableUpdate = useAria((s) => s.availableUpdate);
+  const name = PRODUCT_NAMES[useAria((s) => s.appEdition)];
   const startTour = useAria((s) => s.startTour);
   const installable = useAria(canUpdateNow);
   const updating = useAria((s) => s.updateStatus.phase === "downloading" || s.updateStatus.phase === "waiting" || s.updateStatus.phase === "installing");
@@ -1164,8 +1166,8 @@ export function WhatsNewModal() {
             )}
             <h2 className="text-sm font-semibold text-fg">
               {availableUpdate
-                ? `Update Available — ARIA v${availableUpdate.version}`
-                : `What's New in ARIA (v${appVersion})`}
+                ? `Update Available — ${name} v${availableUpdate.version}`
+                : `What's New in ${name} (v${appVersion})`}
             </h2>
           </div>
           <button
@@ -1192,9 +1194,8 @@ export function WhatsNewModal() {
                       v{appVersion} → v{availableUpdate.version}
                     </span>
                     <span className="font-semibold text-fg">
-                      {availableUpdate.headline ?? `ARIA v${availableUpdate.version} is available`}
+                      {availableUpdate.headline ?? `${name} v${availableUpdate.version} is available`}
                     </span>
-                    {availableUpdate.prerelease && <PreviewBadge />}
                   </div>
                   {availableUpdate.notes && (
                     <div className="mt-1.5 whitespace-pre-wrap text-muted">
@@ -1265,6 +1266,7 @@ export function WhatsNewModal() {
  */
 export function SidebarHelpFooter() {
   const appVersion = useAria((s) => s.appVersion);
+  const name = PRODUCT_NAMES[useAria((s) => s.appEdition)];
   const onboarding = useAria((s) => s.onboarding);
   const availableUpdate = useAria((s) => s.availableUpdate);
   const status = useAria((s) => s.status);
@@ -1290,7 +1292,7 @@ export function SidebarHelpFooter() {
         data-testid="sidebar-whats-new"
         title={
           availableUpdate
-            ? `Update available: ARIA v${availableUpdate.version}`
+            ? `Update available: ${name} v${availableUpdate.version}`
             : "View release notes and what's new"
         }
         onClick={() => openWhatsNewModal()}
@@ -1301,7 +1303,7 @@ export function SidebarHelpFooter() {
         ) : (
           <Sparkles className="h-3 w-3 shrink-0 text-accent" />
         )}
-        {/* One line: a preview's version (v0.5.0-beta.1) would break at its hyphen (D93); the title has it whole. */}
+        {/* One line: a preview's version (v0.5.0-beta.1) would break at its hyphen (D94); the title has it whole. */}
         <span className="truncate font-mono text-[11px]">
           {availableUpdate ? `v${appVersion} → v${availableUpdate.version}` : `v${appVersion}`}
         </span>

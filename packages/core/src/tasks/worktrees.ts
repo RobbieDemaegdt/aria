@@ -8,7 +8,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readSync, realpathSync, sta
 import { lstat, open, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ENCODING_DAMAGE_MAX_PATHS, type EncodingDamage } from "@aria/protocol";
+import { ENCODING_DAMAGE_MAX_PATHS, type AppEdition, type EncodingDamage } from "@aria/protocol";
 import { execa } from "execa";
 import { insideDir } from "../conductor/policy.ts";
 import { onlyWaitedFor } from "../util/ignore.ts";
@@ -47,10 +47,13 @@ export function slugify(title: string, max = 40): string {
 
 /**
  * Where worktrees go: the configured root, else `C:\wt` (short paths, D14), else `~/.aria-wt` when `C:\wt` can't be
- * created (a locked-down account).
+ * created (a locked-down account). ARIA Preview's go next to them, in `C:\wt-preview` or `~/.aria-wt-preview` (D94):
+ * each app keeps its own sandbox files, package caches and temp folder in its root (`.aria`, `ariaDirs`).
  */
-export function resolveWorktreeRoot(configured?: string): string {
-  const candidates = configured ? [configured] : process.platform === "win32" ? ["C:\\wt", path.join(os.homedir(), ".aria-wt")] : [path.join(os.homedir(), ".aria-wt")];
+export function resolveWorktreeRoot(configured?: string, edition: AppEdition = "stable"): string {
+  const suffix = edition === "preview" ? "-preview" : "";
+  const home = path.join(os.homedir(), `.aria-wt${suffix}`);
+  const candidates = configured ? [configured] : process.platform === "win32" ? [`C:\\wt${suffix}`, home] : [home];
   let lastError: unknown;
   for (const candidate of candidates) {
     try {

@@ -12,6 +12,7 @@ import path from "node:path";
 import type {
   Activity,
   ActivitySource,
+  AppEdition,
   AppState,
   AttentionSettings,
   AvailableUpdateInfo,
@@ -88,7 +89,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { encodingDamageText, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
+import { editionForVersion, encodingDamageText, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -417,7 +418,7 @@ export class AriaEngine {
       ...(options.updateInstaller ? { installer: options.updateInstaller } : {}),
       ...(options.watchJitter !== undefined ? { jitter: options.watchJitter } : {}),
       autoCheck: () => this.attentionSettings().autoUpdateCheck !== false,
-      channel: () => (this.attentionSettings().updateChannel === "preview" ? "preview" : "stable"),
+      edition: this.appEdition(),
       busyTasks: () => this.taskManager?.busyCount() ?? 0,
       emit: (event) => this.emit(event),
       logFailure: (step) => this.logFailure(step),
@@ -641,7 +642,7 @@ export class AriaEngine {
   }
 
   private worktreeRoot(): string {
-    this.worktreeRootPath ??= resolveWorktreeRoot(this.options.worktreeRoot);
+    this.worktreeRootPath ??= resolveWorktreeRoot(this.options.worktreeRoot, this.appEdition());
     return this.worktreeRootPath;
   }
 
@@ -1769,6 +1770,7 @@ export class AriaEngine {
       ...(this.updates.availableUpdate() ? { availableUpdate: this.updates.availableUpdate() } : {}),
       updateStatus: this.updates.updateStatus(),
       canInstallUpdates: this.updates.canInstall,
+      appEdition: this.appEdition(),
       ...(this.latestDoctorReport ? { doctor: this.latestDoctorReport } : {}),
     };
   }
@@ -1928,7 +1930,6 @@ export class AriaEngine {
     const settings = this.attentionSettings();
     this.emit({ type: "attention", settings });
     if (cleanPatch.autoUpdateCheck !== undefined) this.updates.autoCheckChanged();
-    if (cleanPatch.updateChannel !== undefined && cleanPatch.updateChannel !== current.updateChannel) this.updates.channelChanged();
     if (this.runtimeReady && !this.stopped) {
       this.telegram.sync();
     }
@@ -4120,6 +4121,11 @@ export class AriaEngine {
     return this.options.appVersion?.trim() || DEFAULT_APP_VERSION;
   }
 
+  /** ARIA, or ARIA Preview for a pre-release version (D94): which releases it updates to, and where its worktrees go. */
+  appEdition(): AppEdition {
+    return editionForVersion(this.appVersion());
+  }
+
   releases(): readonly ReleaseNoteEntry[] {
     return this.options.releases ?? RELEASES;
   }
@@ -4129,9 +4135,8 @@ export class AriaEngine {
   }
 
   /**
-   * Check now (D80): reads GitHub's latest release, or on the preview channel its newest releases, pre-releases
-   * included (D93). It also runs at start and every 6 hours, unless that's turned off. You asked, so Later doesn't hide
-   * an update it finds.
+   * Check now (D80): reads GitHub's latest release, or in ARIA Preview its newest pre-release (D94). It also runs at
+   * start and every 6 hours, unless that's turned off. You asked, so Later doesn't hide an update it finds.
    */
   async checkForAppUpdate(): Promise<UpdateCheckResult> {
     const result = await this.updates.checkNow();

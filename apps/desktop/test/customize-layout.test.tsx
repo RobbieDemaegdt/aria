@@ -81,30 +81,29 @@ describe("Customize's pages (D81)", () => {
   });
 });
 
-describe("The update channel (D93)", () => {
-  const checked = (html: string, id: string) => new RegExp(`data-testid="${id}"[^>]*checked=""`).test(html);
+describe("The Updates section in each app (D94)", () => {
+  it("in ARIA, points at ARIA Preview, a separate app to try new features in", () => {
+    const html = renderToStaticMarkup(<CustomizeGeneral />);
+    expect(html).toContain("Check for ARIA updates automatically");
+    expect(html).toContain("You have ARIA v0.1.0.");
+    expect(html).toContain('data-testid="update-edition-stable"');
+    expect(html).toContain('data-testid="update-get-preview"');
+    expect(html).toContain("This ARIA stays as it is, so you can always fall back to it.");
+    expect(html).not.toContain('data-testid="update-edition-preview"');
+  });
 
-  it("is Stable unless you picked Preview, and says what Stable does on a preview build", () => {
-    const attention = useAria.getState().attention;
+  it("in ARIA Preview, says which app it is and that ARIA is there to fall back to", () => {
+    const { appVersion, appEdition } = useAria.getState();
     try {
-      useAria.setState({ appVersion: "0.4.0", attention: { ...attention, updateChannel: undefined } });
-      let html = renderToStaticMarkup(<CustomizeGeneral />);
-      expect(checked(html, "update-channel-stable")).toBe(true);
-      expect(checked(html, "update-channel-preview")).toBe(false);
-      expect(html).toContain("Preview (beta)");
-      expect(html).not.toContain('data-testid="update-channel-on-preview"');
-
-      useAria.setState({ attention: { ...attention, updateChannel: "preview" } });
-      html = renderToStaticMarkup(<CustomizeGeneral />);
-      expect(checked(html, "update-channel-preview")).toBe(true);
-      expect(checked(html, "update-channel-stable")).toBe(false);
-
-      useAria.setState({ appVersion: "0.5.0-beta.1", attention: { ...attention, updateChannel: "stable" } });
-      html = renderToStaticMarkup(<CustomizeGeneral />);
-      expect(html).toContain('data-testid="update-channel-on-preview"');
-      expect(html).toContain("You run a preview, v0.5.0-beta.1.");
+      useAria.setState({ appVersion: "0.5.0-beta.1", appEdition: "preview" });
+      const html = renderToStaticMarkup(<CustomizeGeneral />);
+      expect(html).toContain("Check for ARIA Preview updates automatically");
+      expect(html).toContain("You have ARIA Preview v0.5.0-beta.1.");
+      expect(html).toContain('data-testid="update-edition-preview"');
+      expect(html).toContain("It updates only to newer previews");
+      expect(html).not.toContain('data-testid="update-get-preview"');
     } finally {
-      useAria.setState({ appVersion: "0.1.0", attention });
+      useAria.setState({ appVersion, appEdition });
     }
   });
 });
@@ -137,7 +136,7 @@ describe("The settings search (D81)", () => {
     expect(top("hotkey")?.entry.title).toBe("Global quick prompt hotkey");
     expect(top("skills")?.where).toBe("Plugins & skills › Installed skills");
     expect(top("routines")?.entry.target).toEqual({ view: "automations", label: "Automations" });
-    expect(top("beta")?.entry.title).toBe("Update channel: Stable or Preview");
+    expect(top("beta")?.entry.title).toBe("ARIA Preview: try new features in a separate app");
     expect(top("preview")?.where).toBe("General › Updates");
   });
 

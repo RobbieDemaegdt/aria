@@ -1,11 +1,18 @@
-import { compareVersions, parseVersion, type AvailableUpdateInfo, type OnboardingState, type ReleaseNoteEntry } from "@aria/protocol";
+import {
+  compareVersions,
+  isPrereleaseVersion,
+  parseVersion,
+  type AvailableUpdateInfo,
+  type OnboardingState,
+  type ReleaseNoteEntry,
+} from "@aria/protocol";
 
 export const DEFAULT_APP_VERSION = "0.1.0";
 export const ARIA_GITHUB_REPO = "RobbieDemaegdt/aria";
 export const ARIA_LATEST_RELEASE_URL = `https://api.github.com/repos/${ARIA_GITHUB_REPO}/releases/latest`;
 /**
- * The preview channel's read (D93): GitHub's newest releases, pre-releases included (`releases/latest` never is one).
- * Newest first by date; ARIA picks the highest version among them.
+ * ARIA Preview's read (D94): GitHub's newest releases, pre-releases included (`releases/latest` is never one). Newest
+ * first by date; ARIA Preview picks the highest pre-release among them.
  */
 export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REPO}/releases?per_page=30`;
 
@@ -205,8 +212,13 @@ export function resolveOnboardingStartup(
   };
 }
 
-/** The installer the release workflow publishes for a version (electron-builder.yml's `artifactName`). */
-export const installerNameFor = (version: string): string => `ARIA-Setup-${version}.exe`;
+/**
+ * The installer the release workflow publishes for a version: `ARIA-Setup-<version>.exe` for a release
+ * (electron-builder.yml's `artifactName`), `ARIA-Preview-Setup-<version>.exe` for a pre-release, which installs ARIA
+ * Preview (electron-builder.preview.yml's, D94).
+ */
+export const installerNameFor = (version: string): string =>
+  isPrereleaseVersion(version) ? `ARIA-Preview-Setup-${version}.exe` : `ARIA-Setup-${version}.exe`;
 
 /** GitHub's download link for a release asset: the only installer link ARIA takes (D80). */
 export const installerUrlFor = (tagName: string, name: string, repo = ARIA_GITHUB_REPO): string =>
@@ -218,7 +230,7 @@ const SHA256_DIGEST = /^sha256:([0-9a-f]{64})$/i;
  * Parses a GitHub `/repos/:owner/:repo/releases/latest` response and returns `AvailableUpdateInfo`
  * when the release version is strictly newer than `currentVersion`. The installer is the asset named exactly
  * `ARIA-Setup-<version>.exe` at GitHub's own download link for it; its size and SHA-256 come with it when GitHub
- * states them (D80). A pre-release is never taken here: only the preview channel offers one (D93).
+ * states them (D80). A pre-release is never taken here: it is ARIA Preview's, a separate app (D94).
  */
 export function parseLatestGitHubRelease(
   raw: unknown,
@@ -229,11 +241,11 @@ export function parseLatestGitHubRelease(
 }
 
 /**
- * The preview channel (D93): from a GitHub `/repos/:owner/:repo/releases` list, the release with the highest version
- * that is newer than `currentVersion`, a pre-release or not, read as `parseLatestGitHubRelease` reads one. Drafts and
- * tags that aren't semver are left out.
+ * ARIA Preview's update (D94): from a GitHub `/repos/:owner/:repo/releases` list, the pre-release with the highest
+ * version that is newer than `currentVersion`, read as `parseLatestGitHubRelease` reads a release. Releases are left
+ * out (their installer is ARIA's, the other app), and so are drafts and tags that aren't semver.
  */
-export function parseNewestGitHubRelease(
+export function parseNewestPreviewRelease(
   raw: unknown,
   currentVersion: string,
   repo = ARIA_GITHUB_REPO,
@@ -247,22 +259,23 @@ export function parseNewestGitHubRelease(
   return newest;
 }
 
+/** One release: a pre-release when `prerelease` (ARIA Preview's), else a release (ARIA's). */
 function parseRelease(
   raw: unknown,
   currentVersion: string,
   repo: string,
-  allowPrerelease: boolean,
+  prerelease: boolean,
 ): AvailableUpdateInfo | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
-  if (obj.draft === true) return null;
-  const prerelease = obj.prerelease === true;
-  if (prerelease && !allowPrerelease) return null;
+  if (obj.draft === true || (obj.prerelease === true) !== prerelease) return null;
   const tagName = typeof obj.tag_name === "string" ? obj.tag_name.trim() : "";
   if (!tagName) return null;
   const version = tagName.replace(/^v/i, "");
-  // The version names the installer's file, so it must be semver to the letter.
-  if (!parseVersion(version) || version.includes("+") || compareVersions(version, currentVersion) <= 0) return null;
+  // The version names the installer's file and the app it installs, so it must be semver to the letter, and a
+  // pre-release exactly when GitHub says so.
+  if (!parseVersion(version) || version.includes("+") || isPrereleaseVersion(version) !== prerelease) return null;
+  if (compareVersions(version, currentVersion) <= 0) return null;
 
   const htmlUrl = typeof obj.html_url === "string" && obj.html_url.startsWith("https://github.com/")
     ? obj.html_url

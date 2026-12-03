@@ -2,6 +2,7 @@
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, startsTurn, writesPlan } from "@aria/protocol/transcript";
 import type {
   Activity,
+  AppEdition,
   AppState,
   AttentionSettings,
   AvailableUpdateInfo,
@@ -281,6 +282,8 @@ interface AriaStore {
   updateStatus: UpdateStatus;
   /** Whether this build can install an update itself (an installed build). */
   canInstallUpdates: boolean;
+  /** ARIA or ARIA Preview (D94). */
+  appEdition: AppEdition;
   /** The update bar asks whether to restart (tasks are in progress, or the tray's Update to v… asked for it). */
   updateConfirming: boolean;
   /** Latest Copilot CLI & system doctor report. */
@@ -817,6 +820,7 @@ export const useAria = create<AriaStore>((set, get) => {
     availableUpdate: null,
     updateStatus: { phase: "idle" },
     canInstallUpdates: false,
+    appEdition: "stable",
     updateConfirming: false,
     doctor: null,
     doctorLoading: false,
@@ -872,6 +876,7 @@ export const useAria = create<AriaStore>((set, get) => {
         availableUpdate: state.availableUpdate ?? null,
         updateStatus: state.updateStatus ?? { phase: "idle" },
         canInstallUpdates: state.canInstallUpdates ?? false,
+        appEdition: state.appEdition ?? "stable",
         loaded: true,
         ...(autoOpenUpdatePopup ? { whatsNewModalOpen: true } : {}),
       });
