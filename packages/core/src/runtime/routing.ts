@@ -97,7 +97,8 @@ export interface RoutingOptions {
 
 /**
  * The kinds whose runtime is settled when the routing is made: the direct MCP calls (an approved write, a server's test)
- * are bound to it then.
+ * are bound to it then. Both stay Copilot's: they're for the servers only its runtime reaches (its CLI setup, plugins,
+ * GitHub's built-in server, its own sign-ins), and ARIA's own MCP client checks and calls the ones ARIA reaches itself.
  */
 const FIXED_KINDS: readonly SessionKind[] = ["action", "helper"];
 

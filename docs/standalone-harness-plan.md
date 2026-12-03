@@ -1,8 +1,8 @@
 # Plan: A runtime of ARIA's own, next to Copilot's
 
-> Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Phases 0 and 1 are built, Phase 2 is
-> partly built, and ARIA Preview has a switch for what's built (D96): see [Where it stands](#where-it-stands). D5 stays in force
-> for every session still on Copilot.
+> Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Phases 0 to 2 are built (Phase 2's week
+> of comparison with Copilot's runtime is still to do), and ARIA Preview has a switch for what's built (D96): see
+> [Where it stands](#where-it-stands). D5 stays in force for every session still on Copilot.
 
 ## Where it stands
 
@@ -12,9 +12,11 @@ As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
 |---|---|---|
 | [Phase 0](#phase-0-decisions-and-the-routing-runtime-s--built): decisions and the routing runtime | Built | [#12](https://github.com/RobbieDemaegdt/aria/pull/12) |
 | [Phase 1](#phase-1-the-loop-and-the-utility-summary-sm--built): the loop, and the Utility summary on Anthropic | Built | [#13](https://github.com/RobbieDemaegdt/aria/pull/13), on #12 |
-| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--partly-built): MCP in native sessions, Draft a config, ARIA's own sign-in (D95) | Partly built: the setup checks and `runMcpAction` are still to do | [#14](https://github.com/RobbieDemaegdt/aria/pull/14), on #13 |
+| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): MCP in native sessions, Draft a config, ARIA's own sign-in (D95) | Built | [#14](https://github.com/RobbieDemaegdt/aria/pull/14), on #13 |
 | [ARIA Preview's switch](#aria-previews-switch-d96) (D96) | Built | [#19](https://github.com/RobbieDemaegdt/aria/pull/19), merged into #14 |
-| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--partly-built): the Timekeeper on ARIA's own runtime | Built | [#21](https://github.com/RobbieDemaegdt/aria/pull/21), on #14 |
+| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): the Timekeeper on ARIA's own runtime | Built | [#21](https://github.com/RobbieDemaegdt/aria/pull/21), on #14 |
+| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): the setup checks and approved writes for the servers ARIA reaches itself | Built | [#22](https://github.com/RobbieDemaegdt/aria/pull/22), on #21 |
+| [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): a week of drafts on both runtimes, compared | Not started | |
 | [Phase 3](#phase-3-the-conductor-m--not-started): the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
@@ -24,7 +26,8 @@ are tagged on the `preview` branch, which is main plus #14's branch:
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
 - ARIA Preview v0.6.0-beta.2 adds the switch (D96), so you can try the Utility summaries and Draft a config on ARIA's own runtime.
-- The Timekeeper on ARIA's own runtime isn't in a preview yet.
+- The Timekeeper on ARIA's own runtime isn't in a preview yet, and neither are the setup checks and approved writes for the
+  servers ARIA reaches itself.
 
 **Built, but checked only offline.** Every step above is tested with scripted models and servers. Not yet tried for real:
 
@@ -189,9 +192,10 @@ tested offline ([native-runtime.test.ts](../packages/core/test/native-runtime.te
 [native-engine.test.ts](../packages/core/test/native-engine.test.ts), and the contract suite); not yet run against Anthropic's
 API with a real key. ARIA Preview v0.6.0-beta.2 can try it (D96).
 
-## Phase 2: MCP in native sessions, and the helper sessions (M) — partly built
+## Phase 2: MCP in native sessions, and the helper sessions (M) — built
 
-**Built**: what doesn't wait on Work IQ, and ARIA's own sign-in (D95).
+**Built**: what doesn't wait on Work IQ, ARIA's own sign-in (D95), and the setup checks. Comparing the drafts with Copilot's
+for a week is still to do (below).
 
 - **MCP tools in the loop** ([mcp.ts](../packages/core/src/runtime/native/mcp.ts)). A native session connects to the servers in
   its config (`mcpServers`): the ones ARIA reaches itself, a command it starts, or an `https://` address (`http://` only on this
@@ -222,12 +226,28 @@ API with a real key. ARIA Preview v0.6.0-beta.2 can try it (D96).
   - **Its model** is on the Timekeeper's runtime: the one you picked, as the same model there (`sameModelOn`), else that
     runtime's default. A run that goes to the other runtime takes the same model there too, or that runtime's default.
   - **Its cost** counts in the daily budget, on both runtimes (`onUsage`). Copilot's Timekeeper runs weren't counted before.
-- **The setup checks stay on Copilot's runtime** for now. The `helper` kind covers `inventory`, `signIn` and
-  `testMcpServerDirect` together, and `signIn` is Work IQ's question. ARIA's own MCP client already tests and lists the servers it
-  reaches itself; `testMcpServerDirect` is only the fallback for the servers only the runtime reaches.
+- **The setup checks and approved writes stay on Copilot's runtime, for the servers only it reaches.** The `helper` kind
+  (`inventory`, `signIn`, `testMcpServerDirect`) and the `action` kind (`runMcpAction`) don't move. They're for what only
+  Copilot's runtime reaches: your Copilot CLI setup as that runtime sees it, its plugins and skills, GitHub's built-in server,
+  and its own sign-ins. ARIA's own runtime reaches no server that ARIA's own MCP client doesn't, and that client already
+  tests, lists and calls those with no session at all, so native versions of these would add nothing. What was missing was
+  that a sign-in Copilot's runtime lacks still held back a server ARIA reaches with its own:
+  - **A check of your setup** (at start, after a sign-in, on Refresh) lists the tools of each server ARIA reaches with its
+    own sign-in that Copilot's runtime didn't connect to, with that sign-in (`listWithOwnSignIns`), so its own sessions and
+    calls find the tools the server has now.
+  - **The status stays Copilot's.** What ARIA's own client finds with its own sign-in (that check, a Test, a server
+    refusing its token) doesn't change it: it's about Copilot's sign-in, which Copilot's sessions still need. Customize ›
+    Integrations says *Needs Copilot's sign-in* when ARIA is signed in itself and Copilot's runtime isn't.
+  - **An approved write** (an action card, a timesheet's Submit, Update or Delete) to a server ARIA reaches itself goes
+    there directly even when Copilot's runtime needs a sign-in. So `runMcpAction` runs only for the servers only Copilot's
+    runtime reaches.
+  - **The tracker's reads with no model in between** (the Timekeeper's duplicate checks and task lookups, Try it) use
+    ARIA's own sign-in too.
 - Tested offline with in-memory MCP servers ([native-mcp.test.ts](../packages/core/test/native-mcp.test.ts),
   [native-engine.test.ts](../packages/core/test/native-engine.test.ts): a timesheet draft stays on Copilot's runtime until
-  ARIA signed in to Work IQ itself, then runs natively from the server's own answer).
+  ARIA signed in to Work IQ itself, then runs natively from the server's own answer), and over HTTP with a server that takes
+  only ARIA's own token ([own-sign-in-reach.test.ts](../packages/core/test/own-sign-in-reach.test.ts): listed at a check,
+  an action card and a timesheet's Submit run directly, the status stays Copilot's).
 
 **Work IQ's sign-in** ([spike 18](../spike/src/18-native-signin.ts), 2026-12-03). Work IQ Mail, Calendar and Teams
 (`agent365.svc.cloud.microsoft`) and the `workiq` plugin's server (`workiq.svc.cloud.microsoft`) all sign in through
@@ -263,11 +283,7 @@ So both ways are built, and you choose per server (D95):
   draft stays on Copilot's runtime until ARIA signed in itself, and a code sign-in from Customize › Integrations). Not yet run
   against Entra with a registered app.
 
-**Still to do**:
-
-- **`inventory` and `testMcpServerDirect`** for native sessions. `signIn` stays Copilot's, for Copilot's own sign-in.
-- **`runMcpAction`** can then retire for the servers ARIA signed in to itself: their approved writes already go direct, with
-  no model in between. It stays for servers only Copilot's runtime is signed in to.
+**Still to do**: nothing to build. What's left is the comparison below.
 
 Done when the Timekeeper's drafts and Draft a config… give the same results natively as on Copilot, compared side by side for a
 week. Not started. Both can run natively now; with Work IQ in its scope, the Timekeeper needs ARIA's own sign-in to it (D95).
@@ -313,8 +329,9 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   runtime's prompt today. It now has to cover what the runtime's prompt covered too: how to use tools, refer to files and stay
   safe.
 - **GitHub's MCP server**, reached with the token ARIA already reads from gh, instead of the runtime's built-in one.
-- **The sessions that borrow the Conductor's model.** An approved MCP action (`runMcpAction`) runs on the Conductor's model, so it
-  has to move with the Conductor or get a pick of its own.
+- **The sessions that borrow the Conductor's model.** An approved MCP action on a server only Copilot's runtime reaches
+  (`runMcpAction`) runs on the Conductor's model, so it has to stay on a Copilot model or get a pick of its own. Approved
+  writes to the servers ARIA reaches itself use no model at all (Phase 2).
 - **Switching.** The Copilot conversation (`aria-conductor`) can't move over. The native Conductor starts fresh with
   `FRESH_CONVERSATION_NOTE`, as after a failed resume, and your chat in ARIA's window stays. Switching back works the same way.
 
@@ -410,7 +427,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 |---|---|---|---|
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
-| 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Partly built |
+| 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
 | 3. The Conductor | M | Yes | Not started |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |

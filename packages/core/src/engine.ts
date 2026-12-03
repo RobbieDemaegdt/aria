@@ -2964,8 +2964,8 @@ export class AriaEngine {
 
   /**
    * One read of a tracker tool by ARIA's own MCP client, with no model in between: the Timekeeper's duplicate checks
-   * and lookups, and Try it. Undefined when ARIA can't call the server itself (no saved token or key, not a local
-   * server, and no connection of the runtime to fall back on).
+   * and lookups, and Try it. Undefined when ARIA can't call the server itself (no saved token or key, no sign-in of
+   * its own, not a local server, and no connection of the runtime to fall back on).
    */
   private async callTrackerRead(input: {
     server: string;
@@ -2978,7 +2978,7 @@ export class AriaEngine {
     const hasRealDirect =
       Boolean(this.options.mcpClient) ||
       Boolean(this.options.mcpTransportFactory) ||
-      Boolean(this.mcpConfigStore?.hasDirectAuth(input.server));
+      this.integrations.reachesItself(input.server);
     const fakeResults = (this.options.runtime as { mcpResults?: Record<string, unknown> }).mcpResults;
     const hasExplicitFakeResult = fakeResults !== undefined && Object.hasOwn(fakeResults, input.wireName);
     const catServer = this.catalog.servers.find((s) => s.name === input.server);

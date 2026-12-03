@@ -3,8 +3,9 @@
  * Copilot's runtime behind `RoutingRuntime`. Phase 1 runs the Utility summaries on it, Phase 2 the tracker drafter and
  * the Timekeeper, with the MCP servers ARIA reaches itself (a command it starts, an address it holds the headers or a
  * sign-in of its own for). Its sessions live in memory for now: the Conductor needs a store of its own first (Phase 3),
- * so the switch doesn't move it here yet, but the runtime contract runs it to check the loop. The setup checks and
- * sign-ins, MCP actions and workers stay on Copilot's.
+ * so the switch doesn't move it here yet, but the runtime contract runs it to check the loop. Workers stay on Copilot's,
+ * and so do its setup checks, sign-ins and MCP actions: they're for the servers only that runtime reaches. ARIA's own MCP
+ * client checks and calls the ones ARIA reaches itself, with no session at all, and this runtime reaches no others.
  */
 import type { TranscriptEntry } from "@aria/protocol";
 import type {
