@@ -89,6 +89,11 @@ export interface EngineOptions {
    * when unset.
    */
   ariaSignIns?: AriaSignIns;
+  /**
+   * A development build's `ARIA_NATIVE_RUNTIME` set which kinds of session start on ARIA's own runtime (D92): it wins
+   * over ARIA Preview's setting for them (D96), which then changes nothing.
+   */
+  nativeRuntimeFromEnvironment?: boolean;
   /** Phase 7A: Optional built-in MCP client override for tests. */
   mcpClient?: McpDirectClient;
   /** Phase 7A: Optional transport factory for NativeMcpClient in tests (e.g. InMemoryTransport). */

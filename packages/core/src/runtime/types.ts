@@ -457,6 +457,10 @@ export interface AgentRuntime {
    * has to be one of that runtime's (`modelRuntime`). A runtime that doesn't route has none.
    */
   nameFor?(kind: SessionKind): RuntimeName;
+  /** Moves kinds of session to the native runtime while ARIA runs (D96), when this one routes sessions; see `nameFor`. */
+  setNativeKinds?(kinds: Iterable<SessionKind>): void;
+  /** Whether this routing has a native runtime to move kinds of session to. */
+  hasNative?(): boolean;
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;

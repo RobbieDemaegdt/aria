@@ -61,6 +61,9 @@ describe("models say their runtime", () => {
     expect(sameModelOn("claude-sonnet-5.5", "copilot", models)).toBe("claude-sonnet-5.5");
     expect(sameModelOn("gpt-6.1-terra", "native", models)).toBeUndefined();
     expect(sameModelOn("anthropic/claude-haiku-5-5", "copilot", models)).toBeUndefined();
+    // Only a dot and a dash differ: a name as long as another is still another model.
+    expect(sameModelOn("gpt-6.1-terra", "native", [{ id: "anthropic/claude-opus-6" }])).toBeUndefined();
+    expect(sameModelOn("anthropic/claude-opus-6", "copilot", [{ id: "gpt-6.1-terra" }])).toBeUndefined();
   });
 });
 
@@ -229,5 +232,59 @@ describe("a draft the engine keeps on Copilot's runtime (Phase 2)", () => {
     expect(native.drafterCalls).toHaveLength(1);
     const { routing: allCopilot } = runtimes([]);
     expect(await allCopilot.runTrackerDrafter!({ ...draft, model: NATIVE_MODEL, runtime: "native" })).toEqual({ ok: false, error: expect.stringContaining("runs on Copilot's") });
+  });
+});
+
+describe("moving kinds of session while ARIA runs (ARIA Preview's switch, D96)", () => {
+  const summary = (model: string) => ({ sessionId: "aria-integrations-u", model, systemPrompt: "", prompt: "Facts", disabledMcpServers: [] });
+  const draft = (model: string) => ({ sessionId: "aria-integrations-d", systemPrompt: "", prompt: "Draft", tools: [], availableTools: [], disabledMcpServers: [], policy: { decide: () => ({ approve: true as const }) }, model });
+
+  it("sends the next summary and draft where the switch says now, with no new routing", async () => {
+    const { copilot, native, routing } = runtimes();
+    expect(routing.hasNative()).toBe(true);
+    expect(await routing.runUtilitySummary!(summary("fake-light"))).toMatchObject({ ok: true });
+    expect(copilot.utilityCalls).toHaveLength(1);
+
+    routing.setNativeKinds(["utility", "drafter"]);
+    expect(routing.nameFor("utility")).toBe("native");
+    expect(await routing.runUtilitySummary!(summary(NATIVE_MODEL))).toMatchObject({ ok: true });
+    expect(native.utilityCalls).toHaveLength(1);
+    expect(await routing.runTrackerDrafter!(draft(NATIVE_MODEL))).toMatchObject({ ok: true });
+    expect(native.drafterCalls).toHaveLength(1);
+    // A Copilot model now goes nowhere: the summaries run on ARIA's own runtime.
+    expect(await routing.runUtilitySummary!(summary("fake-light"))).toEqual({ ok: false, error: expect.stringContaining("runs on ARIA's own runtime") });
+
+    routing.setNativeKinds([]);
+    expect(await routing.runUtilitySummary!(summary("fake-light"))).toMatchObject({ ok: true });
+    expect(await routing.runTrackerDrafter!(draft("fake-strong"))).toMatchObject({ ok: true });
+    expect(copilot.utilityCalls).toHaveLength(2);
+    expect(copilot.drafterCalls).toHaveLength(1);
+  });
+
+  it("keeps a session that's running on the runtime it started on", async () => {
+    const { copilot, native, routing } = runtimes();
+    const running = await routing.openConductor(conductor("aria-conductor"));
+    routing.setNativeKinds(["conductor"]);
+    // The running one resumes where it started; a new one starts on ARIA's own runtime.
+    const resumed = await routing.openConductor(conductor("aria-conductor"));
+    expect(resumed.resumed).toBe(true);
+    expect(native.conductorOpens).toBe(0);
+    await expect(running.setModel(NATIVE_MODEL)).rejects.toThrow(/runs on Copilot's/);
+    await routing.openConductor(conductor("aria-conductor-2", NATIVE_MODEL));
+    expect(native.conductorOpens).toBe(1);
+    expect(copilot.conductorOpens).toBe(2);
+  });
+
+  it("moves nothing without a native runtime, and leaves an approved write and a server's test where they were", () => {
+    const alone = new RoutingRuntime({ copilot: new FakeRuntime() });
+    expect(alone.hasNative()).toBe(false);
+    expect(() => alone.setNativeKinds(["utility"])).toThrow("No native runtime to run utility on.");
+    alone.setNativeKinds([]);
+
+    const { routing } = runtimes(["action"]);
+    expect(() => routing.setNativeKinds(["utility"])).toThrow("action can't move to another runtime while ARIA runs.");
+    expect(() => routing.setNativeKinds(["action", "helper"])).toThrow("helper can't move to another runtime while ARIA runs.");
+    routing.setNativeKinds(["action", "utility"]);
+    expect(routing.nameFor("utility")).toBe("native");
   });
 });

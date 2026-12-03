@@ -453,11 +453,14 @@ if (hooks) hooks.runtime = copilotRuntime;
 // credentials the Anthropic SDK finds itself (ANTHROPIC_API_KEY, or the profile `ant auth login` saved); a scripted run
 // keeps everything on its script. Its costs count in AI credits at the rate Copilot's prices give, or at
 // ARIA_NATIVE_CREDITS_PER_USD. Both switches are for development: a packaged build drops them.
+// ARIA Preview has a switch of its own for those kinds, in Customize › Models & budget (D96), so it always has ARIA's own
+// runtime to move them to: that costs nothing until a session starts on it. ARIA_NATIVE_RUNTIME, when set, wins over it.
 const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, fakeScenario ? [] : NATIVE_KINDS);
 for (const warning of nativeKinds.warnings) console.warn(warning);
+const nativeFromEnvironment = Boolean(process.env.ARIA_NATIVE_RUNTIME?.trim());
 const creditsPerUsd = parseCreditsPerUsd(process.env.ARIA_NATIVE_CREDITS_PER_USD);
 const nativeRuntime =
-  nativeKinds.kinds.length > 0
+  nativeKinds.kinds.length > 0 || identity.edition === "preview"
     ? new NativeRuntime({
         copilotModels: () => copilotRuntime.listModels(),
         ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}),
@@ -482,6 +485,7 @@ engine = new AriaEngine({
   voiceSecretStore,
   mcpSecretStore,
   ariaSignIns,
+  nativeRuntimeFromEnvironment: nativeFromEnvironment,
   phoneSecretStore,
   telegramSecretStore,
   ...(devBuild && process.env.ARIA_FAKE_PUSHOVER_URL ? { pushoverEndpoint: process.env.ARIA_FAKE_PUSHOVER_URL } : {}),

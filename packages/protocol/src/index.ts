@@ -849,6 +849,38 @@ export interface AttentionSettings {
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
+
+  /**
+   * ARIA Preview only (D96): the kinds of session that start on ARIA's own runtime instead of Copilot's. Stable ARIA
+   * ignores it.
+   */
+  nativeRuntimeKinds?: NativeRuntimeKind[];
+}
+
+/**
+ * The kinds of session ARIA Preview's switch can move to ARIA's own runtime (D96): the ones that runtime runs so far
+ * (core's `NATIVE_KINDS`, held to this list by a test). `utility`: the Utility summaries. `drafter`: Draft a config.
+ */
+export const NATIVE_RUNTIME_KINDS = ["utility", "drafter"] as const;
+export type NativeRuntimeKind = (typeof NATIVE_RUNTIME_KINDS)[number];
+
+/** Where each kind of session ARIA Preview's switch moves starts now, for Customize › Models & budget (D96). */
+export interface NativeRuntimeState {
+  /** Whether ARIA's own runtime is there to move them to. */
+  available: boolean;
+  /** A development build's `ARIA_NATIVE_RUNTIME` decides where they run: it wins over the setting. */
+  fromEnvironment: boolean;
+  kinds: NativeRuntimeKindState[];
+}
+
+export interface NativeRuntimeKindState {
+  kind: NativeRuntimeKind;
+  runtime: "copilot" | "native";
+  /**
+   * Its model's story on that runtime, when there is one: the model it was set to isn't there, so it uses the runtime's
+   * default (or, for drafts, can't run until you pick one).
+   */
+  note?: string;
 }
 
 export interface QuestionCardPayload {
@@ -1070,6 +1102,8 @@ export interface AppState {
   canInstallUpdates?: boolean;
   /** ARIA or ARIA Preview (D94). */
   appEdition?: AppEdition;
+  /** Where the kinds of session ARIA Preview's switch moves start (D96). */
+  nativeRuntime?: NativeRuntimeState;
   /** Latest Copilot CLI & system doctor report, if run. */
   doctor?: DoctorReport;
 }
@@ -2112,6 +2146,8 @@ export type EngineEvent =
   | { type: "telegram"; telegram: TelegramRelayStatus }
   /** Daily AI-credit budget settings or today's usage changed (Phase 9). */
   | { type: "budget"; budget: DailyBudgetState }
+  /** Where the kinds of session ARIA Preview's switch moves start now, or their models' notes, changed (D96). */
+  | { type: "native_runtime"; nativeRuntime: NativeRuntimeState }
   /** First-run onboarding or last-seen version state changed. */
   | { type: "onboarding"; onboarding: OnboardingState }
   /** A newer release of ARIA is available to download. */
@@ -2607,6 +2643,7 @@ export const SetAttentionInput = z.object({
   outlookVipSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   outlookIgnoreSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   autoUpdateCheck: z.boolean().optional(),
+  nativeRuntimeKinds: z.array(z.enum(NATIVE_RUNTIME_KINDS)).max(NATIVE_RUNTIME_KINDS.length).optional(),
 });
 /** Update now (D80); `whenIdle`: Update when they're done, the install waits until no task is in progress. */
 export const InstallUpdateInput = z.object({ whenIdle: z.boolean().optional() });

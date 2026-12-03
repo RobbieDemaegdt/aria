@@ -1,7 +1,7 @@
 # Plan: A runtime of ARIA's own, next to Copilot's
 
-> Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Nothing is built yet. D5 stays in force
-> for every session still on Copilot.
+> Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Phases 0 and 1 are built, Phase 2 is in
+> progress, and ARIA Preview has a switch for what's built (D96). D5 stays in force for every session still on Copilot.
 
 ## Context
 
@@ -93,9 +93,10 @@ directly. It moves one kind of session at a time, and some things stay on Copilo
 - **Model ids say their runtime** (`modelRuntime`). Native models get a prefix (`<provider>/<model>`: `anthropic/…`,
   `openai/…`, `ollama/…`, `copilot/…`), and Copilot's keep their bare ids. Opening a session, a one-shot session and a handle's
   `setModel` all refuse a model of the other runtime, with a message that says so.
-- **A switch per kind of session.** At first a development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`; dropped in a
-  packaged build like every `ARIA_` switch), later a choice in Customize › Models & budget. It moves only the kinds the native
-  runtime runs (`NATIVE_KINDS`: `utility` since Phase 1, `drafter` since Phase 2) and warns about the rest, which stay on Copilot's.
+- **A switch per kind of session.** A development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`; dropped in a packaged
+  build like every `ARIA_` switch), and in ARIA Preview a choice in Customize › Models & budget
+  ([below](#aria-previews-switch-d96)). It moves only the kinds the native runtime runs (`NATIVE_KINDS`: `utility` since
+  Phase 1, `drafter` since Phase 2) and warns about the rest, which stay on Copilot's.
 - **A contract suite** ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)): start and stop, the model
   list, creating and resuming a session, a message and its history, ARIA's own tools and the policy, deleting a session, and the
   Utility summary. It runs on `FakeRuntime`, `CopilotRuntime` on a stand-in SDK client that plays a scripted model, and
@@ -143,8 +144,8 @@ In [runtime/native/](../packages/core/src/runtime/native/):
 - **`NativeRuntime`** ([runtime.ts](../packages/core/src/runtime/native/runtime.ts)) runs `runUtilitySummary`: no tools, no
   session left behind, 60 seconds unless the caller says otherwise. Its Conductor sessions live in memory, so the contract suite
   runs the loop through them, but the switch doesn't move `conductor` until Phase 3 gives them a store. Everything else says it runs
-  on Copilot's. The desktop app builds it only when `ARIA_NATIVE_RUNTIME` names a kind it runs; a scripted run
-  (`ARIA_FAKE_RUNTIME`) keeps every session on its script.
+  on Copilot's. The desktop app builds it when `ARIA_NATIVE_RUNTIME` names a kind it runs, and always in ARIA Preview (D96);
+  a scripted run (`ARIA_FAKE_RUNTIME`) keeps every session on its script unless ARIA Preview's switch moves one.
 
 Done when the summaries (the morning brief and the others) run natively and their cost shows in the daily budget. Built and
 tested offline ([native-runtime.test.ts](../packages/core/test/native-runtime.test.ts),
@@ -221,6 +222,30 @@ Next:
 
 Done when the Timekeeper's drafts and Draft a config… give the same results natively as on Copilot, compared side by side for a
 week.
+
+## ARIA Preview's switch (D96)
+
+ARIA Preview v0.6.0-beta.1 carried Phases 0 to 2, but nothing could turn them on: a packaged build drops
+`ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its own, in Customize › Models & budget, *ARIA's own runtime (preview)*:
+
+- One switch for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
+  a test): Utility summaries and Draft a config, on Copilot's runtime or on ARIA's own (Anthropic). The section says that ARIA's
+  own signs in to Anthropic with `ANTHROPIC_API_KEY` or the profile `ant auth login` saved, and that its calls go to your own
+  Anthropic account and count in AI credits.
+- The setting is `nativeRuntimeKinds` in the attention settings. The engine gives it to the routing (`setNativeKinds`) at
+  start and whenever it changes; the routing picks a summary's and a draft's runtime when each starts, so a change applies to
+  the next one with no restart, and a running session stays where it started (D92). The pickers, the Utility model and the
+  section hear of it at once.
+- A kind's model follows it: the Utility model to the same model on the other runtime (`sameModelOn`), and the drafter
+  already borrows the Timekeeper's that way. When that runtime doesn't have it, the runtime's default is used, and the
+  section says so. What you picked stays stored, so it's back when the kind moves back.
+- Only ARIA Preview: stable ARIA hides the section and its search entry, and the engine ignores the setting. ARIA Preview
+  always has the native runtime, which costs nothing until a session starts on it. In a development build
+  `ARIA_NATIVE_RUNTIME`, when set, wins over the setting, and the section says so.
+- Tested offline ([native-runtime-setting.test.ts](../packages/core/test/native-runtime-setting.test.ts),
+  [routing.test.ts](../packages/core/test/routing.test.ts),
+  [customize-layout.test.tsx](../apps/desktop/test/customize-layout.test.tsx)) and end to end as ARIA Preview
+  ([ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts), `ARIA_APP_VERSION=99.0.0-beta.1`).
 
 ## Phase 3: The Conductor (M)
 
