@@ -167,7 +167,8 @@ function selfRepo(): string[] {
 const devBuild = !app.isPackaged;
 // ARIA_FAKE_RUNTIME: a scripted runtime for UI tests and demos (no model calls); never set in normal use.
 const fakeScenario = devBuild ? process.env.ARIA_FAKE_RUNTIME : undefined;
-// ARIA_FAKE_UPDATE=<version>[:bad-checksum]: a made-up release for UI tests and demos (fake-update.ts).
+// ARIA_FAKE_UPDATE=<version>[,<version>…][:bad-checksum]: made-up releases for UI tests and demos (fake-update.ts); a
+// pre-release version (99.1.0-beta.1) is a pre-release, for the preview channel (D93).
 const fakeUpdate = devBuild ? process.env.ARIA_FAKE_UPDATE?.trim() : undefined;
 
 /**
@@ -394,8 +395,9 @@ function startInstaller(file: string): void {
  */
 function updateOptions(): { updateCheckFetch?: FetchLike; updateInstaller?: UpdateInstaller } {
   if (fakeUpdate) {
-    const [version = "99.0.0", mode] = fakeUpdate.split(":");
-    const fetch = fakeUpdateFetch(version, mode);
+    const [list = "99.0.0", mode] = fakeUpdate.split(":");
+    const versions = list.split(",").map((v) => v.trim()).filter(Boolean);
+    const fetch = fakeUpdateFetch(versions.length > 0 ? versions : ["99.0.0"], mode);
     return {
       updateCheckFetch: fetch,
       updateInstaller: {

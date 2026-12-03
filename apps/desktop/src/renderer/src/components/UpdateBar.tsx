@@ -51,6 +51,19 @@ export function UpdateBar() {
   );
 }
 
+/** A pre-release, offered on the preview channel (D93). */
+export function PreviewBadge() {
+  return (
+    <span
+      data-testid="update-preview-badge"
+      title="A pre-release: new features to try before they're in a release. You chose the preview channel in Customize › General › Updates."
+      className="ml-1.5 rounded border border-accent/50 px-1 py-px text-[10px] font-semibold uppercase tracking-wide text-accent"
+    >
+      Preview
+    </span>
+  );
+}
+
 function BarBody({
   update,
   appVersion,
@@ -175,7 +188,8 @@ function BarBody({
     <>
       <Download className="h-3.5 w-3.5 shrink-0 text-warn" />
       <span className="min-w-0 flex-1 text-fg" data-testid="update-bar-text">
-        <span className="font-semibold">ARIA v{update.version}</span> is available{" "}
+        <span className="font-semibold">ARIA v{update.version}</span>
+        {update.prerelease && <PreviewBadge />} is available{" "}
         <span className="text-muted">(you have v{appVersion})</span>
       </span>
       <div className="flex shrink-0 items-center gap-1.5">

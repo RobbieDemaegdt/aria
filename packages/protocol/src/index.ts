@@ -195,6 +195,69 @@ export interface AvailableUpdateInfo {
   /** The installer's SHA-256 (lowercase hex), from the asset's `digest`. Update now needs it (D80). */
   installerSha256?: string;
   publishedAt?: string;
+  /** A pre-release on GitHub: only the preview channel offers one (D93). */
+  prerelease?: boolean;
+}
+
+/**
+ * Which releases ARIA updates to (D93): `stable`, GitHub's latest release (the default), or `preview`, the newest
+ * release including pre-releases, to try new features before they're in a release.
+ */
+export type UpdateChannel = "stable" | "preview";
+export const UPDATE_CHANNELS: readonly UpdateChannel[] = ["stable", "preview"];
+
+/** A version as semver reads it (`v` allowed in front, build metadata ignored): its numbers and pre-release parts. */
+export interface ParsedVersion {
+  core: [number, number, number];
+  /** `0.5.0-beta.1` → `["beta", "1"]`; empty for a release. */
+  prerelease: string[];
+}
+
+const VERSION =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/i;
+
+/** `version` as semver reads it, or null when it isn't one (D93). */
+export function parseVersion(version: string): ParsedVersion | null {
+  const match = VERSION.exec(version.trim());
+  if (!match) return null;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
+}
+
+/** Whether `version` is a pre-release (`0.5.0-beta.1`): a preview build of ARIA (D93). */
+export const isPrereleaseVersion = (version: string): boolean => (parseVersion(version)?.prerelease.length ?? 0) > 0;
+
+function comparePrerelease(a: readonly string[], b: readonly string[]): number {
+  // A release comes after its own pre-releases: 0.5.0-beta.1 < 0.5.0.
+  if (a.length === 0 || b.length === 0) return b.length - a.length;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === y) continue;
+    const xNumeric = /^\d+$/.test(x);
+    const yNumeric = /^\d+$/.test(y);
+    // Numbers compare as numbers (beta.2 < beta.10), and come before words.
+    if (xNumeric && yNumeric) return Number(x) - Number(y);
+    if (xNumeric !== yNumeric) return xNumeric ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return a.length - b.length;
+}
+
+/**
+ * Semver's order (D93): `0.4.0 < 0.5.0-alpha < 0.5.0-beta.2 < 0.5.0-beta.10 < 0.5.0-rc.1 < 0.5.0`. A version that
+ * isn't semver compares as text.
+ */
+export function compareVersions(a: string, b: string): number {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  if (!pa || !pb) return a.trim().localeCompare(b.trim());
+  for (let i = 0; i < 3; i++) {
+    if (pa.core[i]! !== pb.core[i]!) return pa.core[i]! - pb.core[i]!;
+  }
+  return comparePrerelease(pa.prerelease, pb.prerelease);
 }
 
 /**
@@ -777,6 +840,8 @@ export interface AttentionSettings {
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
+  /** Which releases ARIA updates to (D93, default `stable`): `preview` offers pre-releases too. */
+  updateChannel?: UpdateChannel;
 }
 
 export interface QuestionCardPayload {
@@ -2509,6 +2574,7 @@ export const SetAttentionInput = z.object({
   outlookVipSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   outlookIgnoreSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   autoUpdateCheck: z.boolean().optional(),
+  updateChannel: z.enum(["stable", "preview"]).optional(),
 });
 /** Update now (D80); `whenIdle`: Update when they're done, the install waits until no task is in progress. */
 export const InstallUpdateInput = z.object({ whenIdle: z.boolean().optional() });

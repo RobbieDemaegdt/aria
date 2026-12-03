@@ -417,6 +417,7 @@ export class AriaEngine {
       ...(options.updateInstaller ? { installer: options.updateInstaller } : {}),
       ...(options.watchJitter !== undefined ? { jitter: options.watchJitter } : {}),
       autoCheck: () => this.attentionSettings().autoUpdateCheck !== false,
+      channel: () => (this.attentionSettings().updateChannel === "preview" ? "preview" : "stable"),
       busyTasks: () => this.taskManager?.busyCount() ?? 0,
       emit: (event) => this.emit(event),
       logFailure: (step) => this.logFailure(step),
@@ -1927,6 +1928,7 @@ export class AriaEngine {
     const settings = this.attentionSettings();
     this.emit({ type: "attention", settings });
     if (cleanPatch.autoUpdateCheck !== undefined) this.updates.autoCheckChanged();
+    if (cleanPatch.updateChannel !== undefined && cleanPatch.updateChannel !== current.updateChannel) this.updates.channelChanged();
     if (this.runtimeReady && !this.stopped) {
       this.telegram.sync();
     }
@@ -4127,8 +4129,9 @@ export class AriaEngine {
   }
 
   /**
-   * Check now (D80): reads GitHub's latest release (it also runs at start and every 6 hours, unless that's turned
-   * off). You asked, so Later doesn't hide an update it finds.
+   * Check now (D80): reads GitHub's latest release, or on the preview channel its newest releases, pre-releases
+   * included (D93). It also runs at start and every 6 hours, unless that's turned off. You asked, so Later doesn't hide
+   * an update it finds.
    */
   async checkForAppUpdate(): Promise<UpdateCheckResult> {
     const result = await this.updates.checkNow();
