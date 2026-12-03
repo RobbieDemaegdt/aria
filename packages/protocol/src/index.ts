@@ -195,16 +195,22 @@ export interface AvailableUpdateInfo {
   /** The installer's SHA-256 (lowercase hex), from the asset's `digest`. Update now needs it (D80). */
   installerSha256?: string;
   publishedAt?: string;
-  /** A pre-release on GitHub: only the preview channel offers one (D93). */
+  /** A pre-release on GitHub: an ARIA Preview build (D94). */
   prerelease?: boolean;
 }
 
 /**
- * Which releases ARIA updates to (D93): `stable`, GitHub's latest release (the default), or `preview`, the newest
- * release including pre-releases, to try new features before they're in a release.
+ * Which app a build is (D94). `stable`: ARIA, built from a release. `preview`: ARIA Preview, built from a pre-release
+ * (`0.5.0-beta.1`): a separate app, installed next to ARIA with its own name, data and worktrees, that updates only to
+ * newer pre-releases. So ARIA stays as it is while you try a preview, and is there to fall back to.
  */
-export type UpdateChannel = "stable" | "preview";
-export const UPDATE_CHANNELS: readonly UpdateChannel[] = ["stable", "preview"];
+export type AppEdition = "stable" | "preview";
+
+/** What each edition is called: its window, tray, Start menu, installer and data folder (`%APPDATA%\<name>`). */
+export const PRODUCT_NAMES: Readonly<Record<AppEdition, string>> = { stable: "ARIA", preview: "ARIA Preview" };
+
+/** ARIA's releases on GitHub, pre-releases included: where ARIA Preview's installer is (D94). */
+export const ARIA_RELEASES_PAGE = "https://github.com/RobbieDemaegdt/aria/releases";
 
 /** A version as semver reads it (`v` allowed in front, build metadata ignored): its numbers and pre-release parts. */
 export interface ParsedVersion {
@@ -226,8 +232,11 @@ export function parseVersion(version: string): ParsedVersion | null {
   };
 }
 
-/** Whether `version` is a pre-release (`0.5.0-beta.1`): a preview build of ARIA (D93). */
+/** Whether `version` is a pre-release (`0.5.0-beta.1`): an ARIA Preview build (D94). */
 export const isPrereleaseVersion = (version: string): boolean => (parseVersion(version)?.prerelease.length ?? 0) > 0;
+
+/** The edition a build of this version is (D94): a pre-release is ARIA Preview, anything else ARIA. */
+export const editionForVersion = (version: string): AppEdition => (isPrereleaseVersion(version) ? "preview" : "stable");
 
 function comparePrerelease(a: readonly string[], b: readonly string[]): number {
   // A release comes after its own pre-releases: 0.5.0-beta.1 < 0.5.0.
@@ -840,8 +849,6 @@ export interface AttentionSettings {
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
-  /** Which releases ARIA updates to (D93, default `stable`): `preview` offers pre-releases too. */
-  updateChannel?: UpdateChannel;
 }
 
 export interface QuestionCardPayload {
@@ -1056,6 +1063,8 @@ export interface AppState {
   updateStatus?: UpdateStatus;
   /** Whether this build can install an update itself (an installed build; not a development one). */
   canInstallUpdates?: boolean;
+  /** ARIA or ARIA Preview (D94). */
+  appEdition?: AppEdition;
   /** Latest Copilot CLI & system doctor report, if run. */
   doctor?: DoctorReport;
 }
@@ -2574,7 +2583,6 @@ export const SetAttentionInput = z.object({
   outlookVipSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   outlookIgnoreSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   autoUpdateCheck: z.boolean().optional(),
-  updateChannel: z.enum(["stable", "preview"]).optional(),
 });
 /** Update now (D80); `whenIdle`: Update when they're done, the install waits until no task is in progress. */
 export const InstallUpdateInput = z.object({ whenIdle: z.boolean().optional() });

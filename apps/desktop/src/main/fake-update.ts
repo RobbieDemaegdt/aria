@@ -1,7 +1,7 @@
 /**
  * ARIA_FAKE_UPDATE=<version>[,<version>…] (a development build only: the UI tests and demos). GitHub has a release of
- * ARIA for each version, a pre-release when the version is one (`99.1.0-beta.1`, D93), and each installer is a few
- * hundred KB made here. Nothing goes on the network: this fetch answers the latest release, the list of releases,
+ * ARIA for each version, a pre-release when the version is one (`99.1.0-beta.1`: ARIA Preview's, D94), and each
+ * installer is a few hundred KB made here. Nothing goes on the network: this fetch answers the latest release, the list of releases,
  * GitHub's redirect and the download itself, so Update now goes through all of its checks (D80). The installer is
  * never started (the hooks record it).
  */

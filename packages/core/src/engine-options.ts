@@ -33,7 +33,7 @@ export interface EngineOptions {
   defaultModel?: string;
   /** How long to wait after a resume for runtime warnings (interrupted tools) before opening the input. */
   resumeSettleMs?: number;
-  /** Where task worktrees go. Default: C:\wt (D14), else ~/.aria-wt. */
+  /** Where task worktrees go. Default: C:\wt (D14), else ~/.aria-wt; ARIA Preview's C:\wt-preview or ~/.aria-wt-preview (D94). */
   worktreeRoot?: string;
   /** How many tasks run at once (default 3). */
   maxConcurrentTasks?: number;
@@ -112,7 +112,10 @@ export interface EngineOptions {
   telegramFetch?: typeof globalThis.fetch;
   /** Phase 9: Minimum diagnostic file log level (default: ARIA_LOG_LEVEL or "info"). */
   logLevel?: LogLevel;
-  /** Current application version string (e.g. "0.1.0"); used for first-run onboarding and "What's new" update detection. */
+  /**
+   * Current application version string (e.g. "0.1.0"); used for first-run onboarding and "What's new" update detection.
+   * A pre-release version (e.g. "0.5.0-beta.1") makes this ARIA Preview (D94).
+   */
   appVersion?: string;
   /** Optional override for the structured release notes catalog (tests). */
   releases?: readonly ReleaseNoteEntry[];

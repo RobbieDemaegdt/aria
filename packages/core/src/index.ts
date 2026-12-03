@@ -364,7 +364,7 @@ export {
   installerNameFor,
   installerUrlFor,
   parseLatestGitHubRelease,
-  parseNewestGitHubRelease,
+  parseNewestPreviewRelease,
   parseSemver,
   RELEASES,
   releasesSince,

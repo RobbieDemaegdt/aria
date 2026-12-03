@@ -1,4 +1,4 @@
-import type { AvailableUpdateInfo, UpdateStatus } from "@aria/protocol";
+import { PRODUCT_NAMES, type AvailableUpdateInfo, type UpdateStatus } from "@aria/protocol";
 import { Download, Hourglass, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { openPage } from "../openPage";
@@ -51,19 +51,6 @@ export function UpdateBar() {
   );
 }
 
-/** A pre-release, offered on the preview channel (D93). */
-export function PreviewBadge() {
-  return (
-    <span
-      data-testid="update-preview-badge"
-      title="A pre-release: new features to try before they're in a release. You chose the preview channel in Customize › General › Updates."
-      className="ml-1.5 rounded border border-accent/50 px-1 py-px text-[10px] font-semibold uppercase tracking-wide text-accent"
-    >
-      Preview
-    </span>
-  );
-}
-
 function BarBody({
   update,
   appVersion,
@@ -85,6 +72,8 @@ function BarBody({
   const cancelUpdate = useAria((s) => s.cancelUpdate);
   const snoozeUpdate = useAria((s) => s.snoozeUpdate);
   const openWhatsNewModal = useAria((s) => s.openWhatsNewModal);
+  // ARIA Preview's bar names it, so its updates never read as ARIA's (D94).
+  const name = PRODUCT_NAMES[useAria((s) => s.appEdition)];
   const download = () => openPage(update.installerUrl ?? update.releaseUrl);
 
   if (status.phase === "downloading") {
@@ -93,7 +82,7 @@ function BarBody({
       <>
         <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-warn" />
         <span className="text-fg">
-          Downloading ARIA v{status.version}… <span className="font-mono text-muted">{percent}%</span>
+          Downloading {name} v{status.version}… <span className="font-mono text-muted">{percent}%</span>
         </span>
         <div className="h-1 min-w-24 flex-1 overflow-hidden rounded-full bg-raised" data-testid="update-bar-progress">
           <div className="h-full bg-warn transition-[width]" style={{ width: `${percent}%` }} />
@@ -106,7 +95,7 @@ function BarBody({
     return (
       <>
         <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-warn" />
-        <span className="text-fg">Restarting ARIA to install v{status.version}…</span>
+        <span className="text-fg">Restarting {name} to install v{status.version}…</span>
       </>
     );
   }
@@ -116,7 +105,7 @@ function BarBody({
       <>
         <Hourglass className="h-3.5 w-3.5 shrink-0 text-warn" />
         <span className="min-w-0 flex-1 text-fg" data-testid="update-bar-waiting">
-          ARIA v{status.version} is ready. It installs, and ARIA restarts, once no task is in progress.
+          {name} v{status.version} is ready. It installs, and {name} restarts, once no task is in progress.
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button testId="update-bar-cancel-wait" onClick={() => void cancelUpdate()}>
@@ -133,8 +122,8 @@ function BarBody({
   if (confirming) {
     const what =
       stopping === 0
-        ? "Updating restarts ARIA."
-        : `${stopping === 1 ? "1 task is" : `${stopping} tasks are`} in progress. Updating restarts ARIA: ${
+        ? `Updating restarts ${name}.`
+        : `${stopping === 1 ? "1 task is" : `${stopping} tasks are`} in progress. Updating restarts ${name}: ${
             stopping === 1 ? "it stops" : "they stop"
           }, and you can resume ${stopping === 1 ? "it" : "them"} after the restart.`;
     return (
@@ -188,8 +177,10 @@ function BarBody({
     <>
       <Download className="h-3.5 w-3.5 shrink-0 text-warn" />
       <span className="min-w-0 flex-1 text-fg" data-testid="update-bar-text">
-        <span className="font-semibold">ARIA v{update.version}</span>
-        {update.prerelease && <PreviewBadge />} is available{" "}
+        <span className="font-semibold">
+          {name} v{update.version}
+        </span>{" "}
+        is available{" "}
         <span className="text-muted">(you have v{appVersion})</span>
       </span>
       <div className="flex shrink-0 items-center gap-1.5">
