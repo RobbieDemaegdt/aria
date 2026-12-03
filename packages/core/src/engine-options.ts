@@ -8,6 +8,7 @@ import type { McpSecretStore } from "./integrations/config.ts";
 import type { McpDirectClient, TransportFactory } from "./integrations/mcp-client.ts";
 import type { TelegramSecretStore } from "./relay/telegram.ts";
 import type { UpdateInstaller } from "./releases/updates.ts";
+import type { AnthropicKeyStore } from "./runtime/native/anthropic.ts";
 import type { AgentRuntime } from "./runtime/types.ts";
 import type { BackupHooks } from "./store/store.ts";
 import type { TaskTracker } from "./trackers/types.ts";
@@ -94,6 +95,11 @@ export interface EngineOptions {
    * over ARIA Preview's setting for them (D96), which then changes nothing.
    */
   nativeRuntimeFromEnvironment?: boolean;
+  /**
+   * Where ARIA Preview keeps the Anthropic API key ARIA's own runtime signs in with (the desktop app: the OS keychain,
+   * read by its Anthropic provider before each request). Without it there's no key to save.
+   */
+  anthropicKeyStore?: AnthropicKeyStore;
   /** Phase 7A: Optional built-in MCP client override for tests. */
   mcpClient?: McpDirectClient;
   /** Phase 7A: Optional transport factory for NativeMcpClient in tests (e.g. InMemoryTransport). */

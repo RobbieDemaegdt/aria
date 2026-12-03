@@ -2213,6 +2213,7 @@ export class AriaEngine {
     return {
       available: this.nativeRuntimeAvailable(),
       fromEnvironment: this.options.nativeRuntimeFromEnvironment === true,
+      anthropicKey: this.options.anthropicKeyStore?.hasKey() === true,
       kinds: NATIVE_RUNTIME_KINDS.map((kind) => {
         const runtime = nameFor?.(kind) ?? "copilot";
         const note = this.models.length > 0 ? this.nativeKindNote(kind, runtime) : undefined;
@@ -2256,6 +2257,21 @@ export class AriaEngine {
     return fallback
       ? `It uses the Timekeeper's model, ${name(tk)}, which ${where} doesn't have: drafts there use ${name(fallback)} until the Timekeeper has a model both runtimes have.`
       : `It uses the Timekeeper's model, ${name(tk)}, which ${where} doesn't have, and it has none for it.`;
+  }
+
+  /**
+   * Saves the Anthropic API key ARIA's own runtime signs in with (ARIA Preview, D96), or removes it (null or blank). Its
+   * next request to Anthropic uses it, in a session that's running too.
+   */
+  setAnthropicApiKey(apiKey: string | null): NativeRuntimeState {
+    const store = this.options.anthropicKeyStore;
+    if (!store) throw new Error("ARIA has nowhere to keep an Anthropic API key here.");
+    const key = apiKey?.trim() || null;
+    // A key is one word of printable characters: anything else couldn't go in a request's header.
+    if (key && !/^[\x21-\x7e]+$/.test(key)) throw new Error("That isn't an Anthropic API key: a key has no spaces or special characters.");
+    store.setKey(key);
+    this.emitNativeRuntime();
+    return this.nativeRuntimeState();
   }
 
   /** Tells ARIA Preview's runtime section where its kinds start and what their models come to (D96). */

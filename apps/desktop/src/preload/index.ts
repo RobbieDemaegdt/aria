@@ -153,6 +153,7 @@ const api: AriaApi = {
   transcribeAudio: (input) => ipcRenderer.invoke(CHANNELS.transcribeAudio, input),
   synthesizeSpeech: (input) => ipcRenderer.invoke(CHANNELS.synthesizeSpeech, input),
   setVoiceCloudApiKey: (input) => ipcRenderer.invoke(CHANNELS.setVoiceCloudApiKey, input),
+  setAnthropicApiKey: (input) => ipcRenderer.invoke(CHANNELS.setAnthropicApiKey, input),
   setPhonePushSecrets: (input) => ipcRenderer.invoke(CHANNELS.setPhonePushSecrets, input),
   testPhonePush: () => ipcRenderer.invoke(CHANNELS.testPhonePush),
   setTelegramBotToken: (input) => ipcRenderer.invoke(CHANNELS.setTelegramBotToken, input),
