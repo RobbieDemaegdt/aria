@@ -3,15 +3,16 @@
  * is due (ARIA stays in the tray for days), unless you turned it off; Check now works either way. Update now downloads
  * the release's installer and checks it (download.ts), then hands it to the shell, which quits ARIA and starts the
  * installer. Update when they're done downloads and checks it the same way, then waits until no task is in progress.
+ * ARIA Preview (D94) reads GitHub's newest releases instead of its latest, and takes only pre-releases.
  */
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import type { AvailableUpdateInfo, EngineEvent, UpdateCheckResult, UpdateStatus } from "@aria/protocol";
+import type { AppEdition, AvailableUpdateInfo, EngineEvent, UpdateCheckResult, UpdateStatus } from "@aria/protocol";
 import type { Clock } from "../attention/clock.ts";
 import type { FetchLike } from "../github/fetch.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
 import { DownloadError, downloadInstaller, installProblem, isInstallable, type InstallableUpdate } from "./download.ts";
-import { ARIA_LATEST_RELEASE_URL, parseLatestGitHubRelease } from "./releases.ts";
+import { ARIA_LATEST_RELEASE_URL, ARIA_RELEASES_URL, parseLatestGitHubRelease, parseNewestPreviewRelease } from "./releases.ts";
 
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** How long Later hides the update bar. */
@@ -36,14 +37,16 @@ export interface AppUpdatesDeps {
   jitter?: number;
   /** Whether the check runs by itself (Check for updates automatically; default: it does). */
   autoCheck?(): boolean;
+  /** Which app this is (D94; default: ARIA): ARIA Preview updates only to pre-releases, ARIA only to releases. */
+  edition?: AppEdition;
   /** The tasks a restart would stop, and those queued: Update when they're done waits until there are none. */
   busyTasks?(): number;
   emit(event: EngineEvent): void;
   logFailure(step: string): (error: unknown) => void;
 }
 
-/** An installer, or what's left of one, that ARIA downloaded. */
-const DOWNLOADED = /^ARIA-Setup-[0-9A-Za-z.-]+\.exe(?:\.partial)?$/;
+/** An installer, or what's left of one, that ARIA or ARIA Preview downloaded (each has a folder of its own). */
+const DOWNLOADED = /^ARIA-(?:Preview-)?Setup-[0-9A-Za-z.-]+\.exe(?:\.partial)?$/;
 
 export class AppUpdates {
   private available: AvailableUpdateInfo | undefined;
@@ -175,16 +178,18 @@ export class AppUpdates {
 
   /**
    * When what GitHub says differs from what ARIA knew (a newer release, new notes, or none any more),
-   * `available_update` says so. A failed request changes nothing, and the result says why.
+   * `available_update` says so. A failed request changes nothing, and the result says why. ARIA reads GitHub's latest
+   * release; ARIA Preview its newest releases, for the newest pre-release (D94).
    */
   private async check(): Promise<UpdateCheckResult> {
+    const preview = this.deps.edition === "preview";
     const fetchFn = this.deps.checkFetch;
     if (!fetchFn) return { status: "failed", reason: "This build of ARIA doesn't check for updates." };
     if (this.stopped) return { status: "failed", reason: "ARIA is stopping." };
     this.lastCheckAt = this.deps.clock.now();
     let raw: unknown;
     try {
-      const response = await fetchFn(ARIA_LATEST_RELEASE_URL, {
+      const response = await fetchFn(preview ? ARIA_RELEASES_URL : ARIA_LATEST_RELEASE_URL, {
         method: "GET",
         headers: { accept: "application/vnd.github+json", "user-agent": "ARIA" },
         cache: "no-store",
@@ -200,7 +205,9 @@ export class AppUpdates {
       return { status: "failed", reason: "ARIA couldn't reach GitHub. Check your connection and try again." };
     }
     if (this.stopped) return { status: "failed", reason: "ARIA is stopping." };
-    const found = parseLatestGitHubRelease(raw, this.deps.appVersion) ?? undefined;
+    const found =
+      (preview ? parseNewestPreviewRelease(raw, this.deps.appVersion) : parseLatestGitHubRelease(raw, this.deps.appVersion)) ??
+      undefined;
     if (JSON.stringify(found) !== JSON.stringify(this.available)) {
       this.available = found;
       this.deps.emit({ type: "available_update", availableUpdate: found ?? null });

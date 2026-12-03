@@ -131,7 +131,7 @@ import { fakeUpdateFetch } from "./fake-update.ts";
 import { chromiumFetch } from "./github-fetch.ts";
 import { githubOptions, isTestRun } from "./github-options.ts";
 import { allowsPermission, dropDevSwitches } from "./hardening.ts";
-import { APP_ID, PRODUCT_NAME, userDataDir } from "./identity.ts";
+import { appIdentity, userDataDir } from "./identity.ts";
 import { IMAGE_FILES } from "./image-files.ts";
 import { createImages } from "./images.ts";
 import { IDLE_AWAY_SECONDS, PresenceController, type IdleState, type WindowState } from "./presence.ts";
@@ -144,11 +144,16 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // First: nothing below may read a development switch in a packaged build.
 dropDevSwitches(app.isPackaged, process.env);
 
+// The version says which app this is (D94): a pre-release is ARIA Preview, with a name, an id and a data folder of its own,
+// next to ARIA. A development build can play another version (ARIA_APP_VERSION).
+const appVersion = (!app.isPackaged && process.env.ARIA_APP_VERSION?.trim()) || app.getVersion();
+const identity = appIdentity(appVersion);
+
 // The data folder is pinned on every start (`<appData>\<product name>`), not left to Electron's own choice of a name. Tests and dev
 // runs can isolate everything ARIA stores: ARIA_DATA_DIR, or ARIA_APPDATA_DIR for the folder it goes under (identity.ts).
-app.setName(PRODUCT_NAME);
-app.setPath("userData", userDataDir(app.getPath("appData"), PRODUCT_NAME, process.env));
-app.setAppUserModelId(APP_ID);
+app.setName(identity.productName);
+app.setPath("userData", userDataDir(app.getPath("appData"), identity.productName, process.env));
+app.setAppUserModelId(identity.appId);
 
 const firstInstance = app.requestSingleInstanceLock();
 if (!firstInstance) app.quit();
@@ -169,7 +174,8 @@ function selfRepo(): string[] {
 const devBuild = !app.isPackaged;
 // ARIA_FAKE_RUNTIME: a scripted runtime for UI tests and demos (no model calls); never set in normal use.
 const fakeScenario = devBuild ? process.env.ARIA_FAKE_RUNTIME : undefined;
-// ARIA_FAKE_UPDATE=<version>[:bad-checksum]: a made-up release for UI tests and demos (fake-update.ts).
+// ARIA_FAKE_UPDATE=<version>[,<version>…][:bad-checksum]: made-up releases for UI tests and demos (fake-update.ts); a
+// pre-release version (99.1.0-beta.1) is a pre-release, which only ARIA Preview offers (D94; ARIA_APP_VERSION plays one).
 const fakeUpdate = devBuild ? process.env.ARIA_FAKE_UPDATE?.trim() : undefined;
 
 /**
@@ -292,7 +298,7 @@ if (hooks) hooks.githubKind = github?.kind ?? "none";
 
 /** Said in the window's title and the log, so test switches left in a shell don't go unnoticed. */
 const testModes = [fakeScenario ? "fake runtime" : "", hooks ? "test hooks" : "", testRun && !fakeScenario && !hooks ? "test run" : ""].filter(Boolean);
-const windowTitle = testModes.length ? `ARIA (${testModes.join(", ")})` : "ARIA";
+const windowTitle = testModes.length ? `${identity.productName} (${testModes.join(", ")})` : identity.productName;
 if (testModes.length) console.warn(`ARIA is running with ${testModes.join(" and ")} (ARIA_FAKE_RUNTIME, ARIA_E2E_HOOKS, ARIA_TEST_RUN): not for normal use.`);
 
 let engine!: AriaEngine;
@@ -405,8 +411,9 @@ function startInstaller(file: string): void {
  */
 function updateOptions(): { updateCheckFetch?: FetchLike; updateInstaller?: UpdateInstaller } {
   if (fakeUpdate) {
-    const [version = "99.0.0", mode] = fakeUpdate.split(":");
-    const fetch = fakeUpdateFetch(version, mode);
+    const [list = "99.0.0", mode] = fakeUpdate.split(":");
+    const versions = list.split(",").map((v) => v.trim()).filter(Boolean);
+    const fetch = fakeUpdateFetch(versions.length > 0 ? versions : ["99.0.0"], mode);
     return {
       updateCheckFetch: fetch,
       updateInstaller: {
@@ -425,7 +432,7 @@ function updateOptions(): { updateCheckFetch?: FetchLike; updateInstaller?: Upda
     updateCheckFetch: githubFetch,
     updateInstaller: {
       fetch: githubFetch,
-      dir: path.join(app.getPath("temp"), "ARIA-update"),
+      dir: path.join(app.getPath("temp"), identity.downloadFolder),
       launch: (file) => {
         installerOnQuit = file;
         app.quit();
@@ -463,7 +470,7 @@ const activeRuntime = new RoutingRuntime({ copilot: copilotRuntime, ...(nativeRu
 engine = new AriaEngine({
   dataDir: app.getPath("userData"),
   runtime: activeRuntime,
-  appVersion: (devBuild && process.env.ARIA_APP_VERSION) || app.getVersion(),
+  appVersion,
   ...(hooks ? { attentionClock: hooks.clock } : {}),
   ...(github ? { github } : {}),
   ...updateOpts,
@@ -624,8 +631,8 @@ function createWindow(options: { showOnReady?: boolean } = {}): void {
   if (showOnReady) {
     win.once("ready-to-show", () => win?.show());
   }
-  // The page's own <title> would replace one that says test switches are on.
-  if (testModes.length) win.on("page-title-updated", (event) => event.preventDefault());
+  // The page's own <title> ("ARIA") would replace the app's name (ARIA Preview, D94) and the test switches that are on.
+  if (windowTitle !== "ARIA") win.on("page-title-updated", (event) => event.preventDefault());
   // Closing the window keeps ARIA running in the tray; Quit in the tray menu really quits.
   win.on("close", (event) => {
     if (quitting || !tray) return;
@@ -679,7 +686,8 @@ function updateAttention(): void {
   const updateKey = updateItem ? `${updateItem.label ?? ""}|${updateItem.enabled !== false}` : "";
   if (count === shownCount && focusMode === shownFocusMode && startAtLogin === shownStartAtLogin && updateKey === shownUpdateItem && win) return;
   shownCount = count;
-  const label = `${count === 0 ? "ARIA" : `ARIA · ${count} need${count === 1 ? "s" : ""} you`}${focusMode ? " · focus mode" : ""}`;
+  const name = identity.productName;
+  const label = `${count === 0 ? name : `${name} · ${count} need${count === 1 ? "s" : ""} you`}${focusMode ? " · focus mode" : ""}`;
   tray?.setImage(images.trayIcon(count > 0));
   tray?.setToolTip(label);
   if (tray && (focusMode !== shownFocusMode || startAtLogin !== shownStartAtLogin || updateKey !== shownUpdateItem)) {
@@ -699,14 +707,15 @@ function trayUpdateItem(): MenuItemConstructorOptions | undefined {
   const update = availableUpdate;
   if (!update) return undefined;
   const v = update.version;
+  const name = identity.productName;
   const status = updateStatus.phase !== "idle" && updateStatus.version === v ? updateStatus.phase : "idle";
-  if (status === "downloading") return { id: "update", label: `Downloading ARIA v${v}…`, enabled: false };
-  if (status === "installing") return { id: "update", label: `Restarting to install ARIA v${v}…`, enabled: false };
-  if (status === "waiting") return { id: "update", label: `ARIA v${v} installs when the tasks are done`, click: showWindow };
+  if (status === "downloading") return { id: "update", label: `Downloading ${name} v${v}…`, enabled: false };
+  if (status === "installing") return { id: "update", label: `Restarting to install ${name} v${v}…`, enabled: false };
+  if (status === "waiting") return { id: "update", label: `${name} v${v} installs when the tasks are done`, click: showWindow };
   if (!canInstallUpdates || !isInstallable(update, engine.appVersion())) {
-    return { id: "update", label: `Download ARIA v${v}…`, click: () => openExternal(update.installerUrl ?? update.releaseUrl) };
+    return { id: "update", label: `Download ${name} v${v}…`, click: () => openExternal(update.installerUrl ?? update.releaseUrl) };
   }
-  return { id: "update", label: `Update to ARIA v${v}…`, click: () => showWindowWith({ type: "update_prompt" }) };
+  return { id: "update", label: `Update to ${name} v${v}…`, click: () => showWindowWith({ type: "update_prompt" }) };
 }
 
 function trayMenu(focusMode: boolean, startAtLogin: boolean, updateItem: MenuItemConstructorOptions | undefined): Menu {
@@ -761,7 +770,7 @@ function createTray(): void {
     console.warn(`ARIA has no tray icon: ${error instanceof Error ? error.message : String(error)}`);
     return;
   }
-  tray.setToolTip("ARIA");
+  tray.setToolTip(identity.productName);
   tray.on("click", showWindow);
   updateAttention();
 }

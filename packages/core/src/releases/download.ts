@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import type { AvailableUpdateInfo } from "@aria/protocol";
+import { editionForVersion, PRODUCT_NAMES, type AvailableUpdateInfo } from "@aria/protocol";
 import type { FetchLike } from "../github/fetch.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
 import { ARIA_GITHUB_REPO, compareSemver, installerNameFor, installerUrlFor } from "./releases.ts";
@@ -46,6 +46,9 @@ export function installProblem(
 ): string | undefined {
   if (!update) return "There is no update to install.";
   if (compareSemver(update.version, currentVersion) <= 0) return `ARIA v${update.version} isn't newer than this version.`;
+  // A pre-release installs ARIA Preview and a release ARIA: separate apps, so one never updates the other (D94).
+  const edition = editionForVersion(update.version);
+  if (edition !== editionForVersion(currentVersion)) return `ARIA v${update.version} is a version of ${PRODUCT_NAMES[edition]}, another app.`;
   const name = installerNameFor(update.version);
   if (update.installerName !== name || update.installerUrl !== installerUrlFor(update.tagName, name, repo)) {
     return "The release has no installer ARIA can download.";

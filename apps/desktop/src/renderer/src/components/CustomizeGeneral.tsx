@@ -2,8 +2,17 @@
  * Customize › General (D81): how ARIA starts with Windows, its global shortcut, voice, and updates. These were under
  * Notifications, where nobody looked for them.
  */
-import type { SpokenAnnouncementsScope, SttProvider, TtsProvider, UpdateCheckResult } from "@aria/protocol";
+import {
+  ARIA_RELEASES_PAGE,
+  PRODUCT_NAMES,
+  type AppEdition,
+  type SpokenAnnouncementsScope,
+  type SttProvider,
+  type TtsProvider,
+  type UpdateCheckResult,
+} from "@aria/protocol";
 import { useEffect, useState } from "react";
+import { openPage } from "../openPage";
 import { useAria } from "../store";
 import { listSystemVoices, speakAnnouncement } from "../voice";
 import { SettingsSection, SettingsStatus } from "./Settings";
@@ -412,15 +421,21 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
 }
 
 /** What Check now found, in a line. */
-function checkResultText(result: UpdateCheckResult): string {
-  if (result.status === "available") return `ARIA v${result.update.version} is available: the bar at the top of the window has it.`;
-  if (result.status === "latest") return "You have the latest version.";
+function checkResultText(result: UpdateCheckResult, edition: AppEdition): string {
+  if (result.status === "available") return `${PRODUCT_NAMES[edition]} v${result.update.version} is available: the bar at the top of the window has it.`;
+  if (result.status === "latest") return edition === "preview" ? "You have the latest preview." : "You have the latest version.";
   return `Couldn't check. ${result.reason}`;
 }
 
-/** Updates (D80): whether ARIA checks for a newer release by itself, and Check now. */
+/**
+ * Updates (D80): whether the app checks for a newer version by itself, and Check now. Which versions it offers follows
+ * from which app it is (D94): ARIA offers releases, ARIA Preview newer pre-releases. ARIA points at ARIA Preview, a
+ * separate app to try new features in, and ARIA Preview says ARIA is there to fall back to.
+ */
 function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
   const auto = useAria((s) => s.attention.autoUpdateCheck !== false);
+  const edition = useAria((s) => s.appEdition);
+  const name = PRODUCT_NAMES[edition];
   const appVersion = useAria((s) => s.appVersion);
   const setAttention = useAria((s) => s.setAttention);
   const checkForUpdates = useAria((s) => s.checkForUpdates);
@@ -428,7 +443,7 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const toggle = async (on: boolean) => {
     if (await setAttention({ autoUpdateCheck: on })) {
-      onSaved(on ? "ARIA checks for updates by itself." : "ARIA checks for updates only when you press Check now.");
+      onSaved(on ? `${name} checks for updates by itself.` : `${name} checks for updates only when you press Check now.`);
     }
   };
   const check = async () => {
@@ -445,10 +460,13 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
       <div className="font-medium">Updates</div>
       <label className="flex items-center gap-2 font-medium">
         <input type="checkbox" data-testid="update-auto-check" checked={auto} onChange={(e) => void toggle(e.target.checked)} />
-        Check for ARIA updates automatically
+        Check for {name} updates automatically
       </label>
       <p className="text-xs text-muted">
-        ARIA reads its latest release on GitHub, without signing in, when it starts, every 6 hours and after the PC wakes. A newer one shows in a bar at the top of the window and in the tray menu. Off: only when you press Check now.
+        {edition === "preview"
+          ? "ARIA Preview reads ARIA's pre-releases on GitHub, without signing in,"
+          : "ARIA reads its latest release on GitHub, without signing in,"}{" "}
+        when it starts, every 6 hours and after the PC wakes. A newer one shows in a bar at the top of the window and in the tray menu. Off: only when you press Check now.
       </p>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button
@@ -460,13 +478,36 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
         >
           {checking ? "Checking…" : "Check now"}
         </button>
-        <span className="text-muted">You have ARIA v{appVersion}.</span>
+        <span className="text-muted">
+          You have {name} v{appVersion}.
+        </span>
         {result && (
           <span data-testid="update-check-result" data-status={result.status} className={result.status === "failed" ? "text-bad" : result.status === "available" ? "text-warn" : "text-ok"}>
-            {checkResultText(result)}
+            {checkResultText(result, edition)}
           </span>
         )}
       </div>
+      {edition === "preview" ? (
+        <p className="pt-1 text-xs text-muted" data-testid="update-edition-preview">
+          This is ARIA Preview: pre-releases, with new features to try before they're in a release and the bugs that may come with them. It updates only to newer previews, and keeps its own settings, tasks and worktrees. ARIA, if you have it installed, is a separate app that stays as it is: open it to fall back.
+        </p>
+      ) : (
+        <div className="space-y-1 pt-1 text-xs" data-testid="update-edition-stable">
+          <div className="font-medium text-fg">ARIA Preview</div>
+          <p className="text-muted">
+            To try new features before they're in a release, install ARIA Preview from a pre-release on GitHub. It's a separate app next to this one, with its own settings, tasks and worktrees, and it updates only to newer previews. This ARIA stays as it is, so you can always fall back to it.
+          </p>
+          <button
+            type="button"
+            data-testid="update-get-preview"
+            onClick={() => openPage(ARIA_RELEASES_PAGE)}
+            className="rounded border border-line px-2 py-1 text-fg hover:border-accent"
+            title={ARIA_RELEASES_PAGE}
+          >
+            Get ARIA Preview
+          </button>
+        </div>
+      )}
     </SettingsSection>
   );
 }

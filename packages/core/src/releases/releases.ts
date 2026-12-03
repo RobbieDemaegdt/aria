@@ -1,8 +1,20 @@
-import type { AvailableUpdateInfo, OnboardingState, ReleaseNoteEntry } from "@aria/protocol";
+import {
+  compareVersions,
+  isPrereleaseVersion,
+  parseVersion,
+  type AvailableUpdateInfo,
+  type OnboardingState,
+  type ReleaseNoteEntry,
+} from "@aria/protocol";
 
 export const DEFAULT_APP_VERSION = "0.1.0";
 export const ARIA_GITHUB_REPO = "RobbieDemaegdt/aria";
 export const ARIA_LATEST_RELEASE_URL = `https://api.github.com/repos/${ARIA_GITHUB_REPO}/releases/latest`;
+/**
+ * ARIA Preview's read (D94): GitHub's newest releases, pre-releases included (`releases/latest` is never one). Newest
+ * first by date; ARIA Preview picks the highest pre-release among them.
+ */
+export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REPO}/releases?per_page=30`;
 
 /**
  * Structured release history (newest first).
@@ -10,6 +22,43 @@ export const ARIA_LATEST_RELEASE_URL = `https://api.github.com/repos/${ARIA_GITH
  * are surfaced on a `whats_new` timeline card with interactive deep-links.
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
+  {
+    version: "0.5.0",
+    date: "2026-12-03",
+    headline: "Tasks that reach your branches, a sandbox per project, and ARIA Preview",
+    features: [
+      {
+        title: "Branches and Pull Requests for Tasks",
+        description:
+          "A task can start from a branch or a pull request that isn't here: a github.com link, <remote>/<branch> or pr:<n>. ARIA fetches it from the project's own remotes with your git sign-in, outside the sandbox. A task that needs a path or a host its sandbox doesn't reach asks you on its card, for this task or always.",
+        action: { kind: "view", view: "customize", customizePage: "permissions", customizeSection: "sandbox", label: "Open Sandbox" },
+      },
+      {
+        title: "A Sandbox per Project",
+        description:
+          "Set a project to Strict, Strict + local connections or Off, or leave it on Default. A looser setting asks you first and says what it opens, and hosts and paths can be allowed for one project's tasks only.",
+        action: { kind: "view", view: "customize", customizePage: "permissions", customizeSection: "project-sandbox", label: "Open Sandbox per project" },
+      },
+      {
+        title: "Rolling Out",
+        description:
+          "Each new task behaviour has a switch under Customize › Permissions › Rolling out. Off brings back how ARIA worked before, and keeps your rules and sandbox settings.",
+        action: { kind: "view", view: "customize", customizePage: "permissions", customizeSection: "sandbox-rollout", label: "Open Rolling out" },
+      },
+      {
+        title: "ARIA Preview",
+        description:
+          "To try new features before they're in a release, install ARIA Preview from a pre-release on GitHub. It's a separate app next to this one, with its own settings, tasks and worktrees, and it updates only to newer previews. This ARIA stays as it is.",
+        action: { kind: "view", view: "customize", customizePage: "general", customizeSection: "updates", label: "Open Updates" },
+      },
+    ],
+    fixes: [
+      "A task is told what it can reach: the GitHub tools its session has, and that gh and git fetch can't reach GitHub from its sandbox. So it doesn't ask you to paste a pull request comment or make a checkout.",
+      "A task whose brief links a repository's code no longer starts in Chats with an empty folder: ARIA names the project to start it in, or the clone to make first.",
+      "Your gh config.yml is no longer readable to tasks, and glob and grep work in a task's sandbox.",
+      "Only models a task can run on are picked: Quick tasks no longer fail on a model the account can't use, and a profile on one says so.",
+    ],
+  },
   {
     version: "0.4.0",
     date: "2026-11-30",
@@ -112,21 +161,14 @@ export const RELEASES: readonly ReleaseNoteEntry[] = [
   },
 ];
 
+/** A version's three numbers (`v` in front allowed, a pre-release part too), or null when it isn't semver. */
 export function parseSemver(version: string): [number, number, number] | null {
-  const cleaned = version.trim().replace(/^v/i, "").split("-")[0] ?? "";
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(cleaned);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  return parseVersion(version)?.core ?? null;
 }
 
+/** Semver's order, pre-releases included: `0.5.0-beta.1 < 0.5.0-beta.2 < 0.5.0` (D93). */
 export function compareSemver(a: string, b: string): number {
-  const pa = parseSemver(a);
-  const pb = parseSemver(b);
-  if (!pa || !pb) return a.trim().localeCompare(b.trim());
-  for (let i = 0; i < 3; i++) {
-    if (pa[i]! !== pb[i]!) return pa[i]! - pb[i]!;
-  }
-  return 0;
+  return compareVersions(a, b);
 }
 
 /**
@@ -207,8 +249,13 @@ export function resolveOnboardingStartup(
   };
 }
 
-/** The installer the release workflow publishes for a version (electron-builder.yml's `artifactName`). */
-export const installerNameFor = (version: string): string => `ARIA-Setup-${version}.exe`;
+/**
+ * The installer the release workflow publishes for a version: `ARIA-Setup-<version>.exe` for a release
+ * (electron-builder.yml's `artifactName`), `ARIA-Preview-Setup-<version>.exe` for a pre-release, which installs ARIA
+ * Preview (electron-builder.preview.yml's, D94).
+ */
+export const installerNameFor = (version: string): string =>
+  isPrereleaseVersion(version) ? `ARIA-Preview-Setup-${version}.exe` : `ARIA-Setup-${version}.exe`;
 
 /** GitHub's download link for a release asset: the only installer link ARIA takes (D80). */
 export const installerUrlFor = (tagName: string, name: string, repo = ARIA_GITHUB_REPO): string =>
@@ -220,20 +267,52 @@ const SHA256_DIGEST = /^sha256:([0-9a-f]{64})$/i;
  * Parses a GitHub `/repos/:owner/:repo/releases/latest` response and returns `AvailableUpdateInfo`
  * when the release version is strictly newer than `currentVersion`. The installer is the asset named exactly
  * `ARIA-Setup-<version>.exe` at GitHub's own download link for it; its size and SHA-256 come with it when GitHub
- * states them (D80).
+ * states them (D80). A pre-release is never taken here: it is ARIA Preview's, a separate app (D94).
  */
 export function parseLatestGitHubRelease(
   raw: unknown,
   currentVersion: string,
   repo = ARIA_GITHUB_REPO,
 ): AvailableUpdateInfo | null {
+  return parseRelease(raw, currentVersion, repo, false);
+}
+
+/**
+ * ARIA Preview's update (D94): from a GitHub `/repos/:owner/:repo/releases` list, the pre-release with the highest
+ * version that is newer than `currentVersion`, read as `parseLatestGitHubRelease` reads a release. Releases are left
+ * out (their installer is ARIA's, the other app), and so are drafts and tags that aren't semver.
+ */
+export function parseNewestPreviewRelease(
+  raw: unknown,
+  currentVersion: string,
+  repo = ARIA_GITHUB_REPO,
+): AvailableUpdateInfo | null {
+  if (!Array.isArray(raw)) return null;
+  let newest: AvailableUpdateInfo | null = null;
+  for (const entry of raw) {
+    const found = parseRelease(entry, currentVersion, repo, true);
+    if (found && (!newest || compareVersions(found.version, newest.version) > 0)) newest = found;
+  }
+  return newest;
+}
+
+/** One release: a pre-release when `prerelease` (ARIA Preview's), else a release (ARIA's). */
+function parseRelease(
+  raw: unknown,
+  currentVersion: string,
+  repo: string,
+  prerelease: boolean,
+): AvailableUpdateInfo | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
-  if (obj.draft === true || obj.prerelease === true) return null;
+  if (obj.draft === true || (obj.prerelease === true) !== prerelease) return null;
   const tagName = typeof obj.tag_name === "string" ? obj.tag_name.trim() : "";
   if (!tagName) return null;
   const version = tagName.replace(/^v/i, "");
-  if (!parseSemver(version) || compareSemver(version, currentVersion) <= 0) return null;
+  // The version names the installer's file and the app it installs, so it must be semver to the letter, and a
+  // pre-release exactly when GitHub says so.
+  if (!parseVersion(version) || version.includes("+") || isPrereleaseVersion(version) !== prerelease) return null;
+  if (compareVersions(version, currentVersion) <= 0) return null;
 
   const htmlUrl = typeof obj.html_url === "string" && obj.html_url.startsWith("https://github.com/")
     ? obj.html_url
@@ -276,6 +355,6 @@ export function parseLatestGitHubRelease(
     ...(installerSize !== undefined ? { installerSize } : {}),
     ...(installerSha256 ? { installerSha256 } : {}),
     ...(publishedAt ? { publishedAt } : {}),
+    ...(prerelease ? { prerelease: true } : {}),
   };
 }
-
