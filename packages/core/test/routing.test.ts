@@ -219,7 +219,7 @@ describe("RoutingRuntime with a native runtime", () => {
 describe("a draft the engine keeps on Copilot's runtime (Phase 2)", () => {
   it("sends a draft to Copilot's runtime when the engine says so, and every other one where the switch moves drafters", async () => {
     const { copilot, native, routing } = runtimes(["drafter"]);
-    const draft = { sessionId: "aria-integrations-d", systemPrompt: "", prompt: "Draft", tools: [], availableTools: [], disabledMcpServers: [], policy: { decide: () => ({ approve: true }) } };
+    const draft = { sessionId: "aria-integrations-d", systemPrompt: "", prompt: "Draft", tools: [], availableTools: [], disabledMcpServers: [], policy: { decide: () => ({ approve: true as const }) } };
     // A server ARIA can't reach itself: Copilot's runtime, with a Copilot model.
     expect(await routing.runTrackerDrafter!({ ...draft, model: "fake-strong", runtime: "copilot" })).toMatchObject({ ok: true });
     expect(copilot.drafterCalls).toHaveLength(1);

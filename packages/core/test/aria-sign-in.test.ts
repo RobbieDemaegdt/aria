@@ -28,7 +28,8 @@ type Form = Record<string, string>;
 function world(options: { token?: (form: Form) => { status?: number; body: unknown }; device?: boolean; serverAnswers?: number } = {}) {
   const requests: { url: string; method: string; form?: Form }[] = [];
   let issued = 0;
-  const token = options.token ?? (() => ({ body: { token_type: "Bearer", access_token: `access-${++issued}`, refresh_token: `refresh-${issued}`, expires_in: 3600 } }));
+  const token: (form: Form) => { status?: number; body: unknown } =
+    options.token ?? (() => ({ body: { token_type: "Bearer", access_token: `access-${++issued}`, refresh_token: `refresh-${issued}`, expires_in: 3600 } }));
   const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
   const fetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
