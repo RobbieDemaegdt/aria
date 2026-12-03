@@ -36,6 +36,7 @@ import { openPage } from "../openPage";
 import { canUpdateNow, useHasTracker, useAria, useTracker } from "../store";
 import { trackerLabel, trackerServerHint } from "../tracker";
 import { Button, Shell } from "./CardParts";
+import { PreviewBadge } from "./UpdateBar";
 
 export interface TourStop {
   id: string;
@@ -1193,6 +1194,7 @@ export function WhatsNewModal() {
                     <span className="font-semibold text-fg">
                       {availableUpdate.headline ?? `ARIA v${availableUpdate.version} is available`}
                     </span>
+                    {availableUpdate.prerelease && <PreviewBadge />}
                   </div>
                   {availableUpdate.notes && (
                     <div className="mt-1.5 whitespace-pre-wrap text-muted">
@@ -1292,19 +1294,20 @@ export function SidebarHelpFooter() {
             : "View release notes and what's new"
         }
         onClick={() => openWhatsNewModal()}
-        className="flex items-center gap-1 rounded px-1.5 py-1 hover:bg-raised hover:text-fg"
+        className="flex min-w-0 items-center gap-1 rounded px-1.5 py-1 hover:bg-raised hover:text-fg"
       >
         {hasUpdateDot ? (
-          <span className="h-1.5 w-1.5 rounded-full bg-warn" data-testid="sidebar-update-dot" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" data-testid="sidebar-update-dot" />
         ) : (
-          <Sparkles className="h-3 w-3 text-accent" />
+          <Sparkles className="h-3 w-3 shrink-0 text-accent" />
         )}
-        <span className="font-mono text-[11px]">
+        {/* One line: a preview's version (v0.5.0-beta.1) would break at its hyphen (D93); the title has it whole. */}
+        <span className="truncate font-mono text-[11px]">
           {availableUpdate ? `v${appVersion} → v${availableUpdate.version}` : `v${appVersion}`}
         </span>
       </button>
 
-      <div className="flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
           data-testid="sidebar-open-setup"

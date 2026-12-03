@@ -3,15 +3,16 @@
  * is due (ARIA stays in the tray for days), unless you turned it off; Check now works either way. Update now downloads
  * the release's installer and checks it (download.ts), then hands it to the shell, which quits ARIA and starts the
  * installer. Update when they're done downloads and checks it the same way, then waits until no task is in progress.
+ * On the preview channel (D93) the check reads GitHub's newest releases, pre-releases included, instead of its latest.
  */
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import type { AvailableUpdateInfo, EngineEvent, UpdateCheckResult, UpdateStatus } from "@aria/protocol";
+import type { AvailableUpdateInfo, EngineEvent, UpdateChannel, UpdateCheckResult, UpdateStatus } from "@aria/protocol";
 import type { Clock } from "../attention/clock.ts";
 import type { FetchLike } from "../github/fetch.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
 import { DownloadError, downloadInstaller, installProblem, isInstallable, type InstallableUpdate } from "./download.ts";
-import { ARIA_LATEST_RELEASE_URL, parseLatestGitHubRelease } from "./releases.ts";
+import { ARIA_LATEST_RELEASE_URL, ARIA_RELEASES_URL, parseLatestGitHubRelease, parseNewestGitHubRelease } from "./releases.ts";
 
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** How long Later hides the update bar. */
@@ -36,6 +37,8 @@ export interface AppUpdatesDeps {
   jitter?: number;
   /** Whether the check runs by itself (Check for updates automatically; default: it does). */
   autoCheck?(): boolean;
+  /** Which releases to offer (Update channel, D93; default: stable). */
+  channel?(): UpdateChannel;
   /** The tasks a restart would stop, and those queued: Update when they're done waits until there are none. */
   busyTasks?(): number;
   emit(event: EngineEvent): void;
@@ -98,6 +101,25 @@ export class AppUpdates {
     else this.schedule(UPDATE_CHECK_INTERVAL_MS - (this.deps.clock.now() - (this.lastCheckAt ?? 0)));
   }
 
+  /**
+   * The update channel changed (D93). A pre-release that Stable doesn't offer goes at once; then, when ARIA checks by
+   * itself, it reads the new channel now. A check that is running when the channel changes runs again
+   * (`checkChannel`). While an update you started installing downloads, waits for the tasks or installs, it stays as
+   * it is, and the next check reads the new channel.
+   */
+  channelChanged(): void {
+    if (this.stopped) return;
+    const phase = this.status.phase;
+    if (phase === "downloading" || phase === "waiting" || phase === "installing") return;
+    if (this.available?.prerelease && this.channel() === "stable") {
+      this.available = undefined;
+      this.deps.emit({ type: "available_update", availableUpdate: null });
+      if (phase === "failed") this.setStatus({ phase: "idle" });
+    }
+    if (!this.started || this.checking || !this.autoCheck()) return;
+    void this.checkNow();
+  }
+
   stop(): void {
     this.stopped = true;
     this.clearTimer();
@@ -112,7 +134,7 @@ export class AppUpdates {
   checkNow(): Promise<UpdateCheckResult> {
     if (this.checking) return this.checking;
     this.clearTimer();
-    this.checking = this.check().finally(() => {
+    this.checking = this.checkChannel().finally(() => {
       this.checking = undefined;
       if (this.autoCheck()) this.schedule();
     });
@@ -161,6 +183,19 @@ export class AppUpdates {
     });
   }
 
+  private channel(): UpdateChannel {
+    return this.deps.channel?.() === "preview" ? "preview" : "stable";
+  }
+
+  /** A check, run again when the channel changed while it ran: what it finds is for the channel you're on (D93). */
+  private async checkChannel(): Promise<UpdateCheckResult> {
+    for (;;) {
+      const channel = this.channel();
+      const result = await this.check(channel);
+      if (this.stopped || this.channel() === channel) return result;
+    }
+  }
+
   private autoCheck(): boolean {
     return this.deps.checkFetch !== undefined && (this.deps.autoCheck?.() ?? true);
   }
@@ -175,16 +210,17 @@ export class AppUpdates {
 
   /**
    * When what GitHub says differs from what ARIA knew (a newer release, new notes, or none any more),
-   * `available_update` says so. A failed request changes nothing, and the result says why.
+   * `available_update` says so. A failed request changes nothing, and the result says why. Stable reads GitHub's
+   * latest release; preview its newest releases, pre-releases included (D93).
    */
-  private async check(): Promise<UpdateCheckResult> {
+  private async check(channel: UpdateChannel): Promise<UpdateCheckResult> {
     const fetchFn = this.deps.checkFetch;
     if (!fetchFn) return { status: "failed", reason: "This build of ARIA doesn't check for updates." };
     if (this.stopped) return { status: "failed", reason: "ARIA is stopping." };
     this.lastCheckAt = this.deps.clock.now();
     let raw: unknown;
     try {
-      const response = await fetchFn(ARIA_LATEST_RELEASE_URL, {
+      const response = await fetchFn(channel === "preview" ? ARIA_RELEASES_URL : ARIA_LATEST_RELEASE_URL, {
         method: "GET",
         headers: { accept: "application/vnd.github+json", "user-agent": "ARIA" },
         cache: "no-store",
@@ -200,7 +236,12 @@ export class AppUpdates {
       return { status: "failed", reason: "ARIA couldn't reach GitHub. Check your connection and try again." };
     }
     if (this.stopped) return { status: "failed", reason: "ARIA is stopping." };
-    const found = parseLatestGitHubRelease(raw, this.deps.appVersion) ?? undefined;
+    // Switched while GitHub answered: this answer is for the other channel, and the check runs again.
+    if (this.channel() !== channel) return { status: "failed", reason: "The update channel changed." };
+    const found =
+      (channel === "preview"
+        ? parseNewestGitHubRelease(raw, this.deps.appVersion)
+        : parseLatestGitHubRelease(raw, this.deps.appVersion)) ?? undefined;
     if (JSON.stringify(found) !== JSON.stringify(this.available)) {
       this.available = found;
       this.deps.emit({ type: "available_update", availableUpdate: found ?? null });

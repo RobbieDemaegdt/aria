@@ -1,6 +1,7 @@
 # Plan: Update now or later
 
-> Status: phases 1, 2 and 3 built · 2026-11-28. Decision [D80](../PLAN.md#03-decisions-log).
+> Status: phases 1, 2 and 3 built · 2026-11-28. Decision [D80](../PLAN.md#03-decisions-log). The
+> [preview channel](#the-preview-channel) built · 2026-12-03, decision [D93](../PLAN.md#03-decisions-log).
 
 ## Context
 
@@ -224,3 +225,85 @@ more.
   buttons.
 - **Download in the background before asking?** Update now would then be instant, but it downloads about 100 MB
   you may not want. Not built.
+
+## The preview channel
+
+> Built · 2026-12-03. Decision [D93](../PLAN.md#03-decisions-log).
+
+A beta track: whoever wants to try new features before they're in a release picks **Preview**, and ARIA offers
+pre-releases too. Everyone else stays on **Stable** and sees no difference.
+
+### For the user
+
+Customize › General › Updates has **Update channel**:
+
+```
+Update channel
+(•) Stable          Releases only. The default.
+( ) Preview (beta)  Pre-releases too: new features to try before they're in a release, with the bugs that may
+                    come with them. ARIA offers whichever is newest.
+```
+
+- **Preview**: the check reads GitHub's newest releases, pre-releases included, and offers the highest version that is
+  newer than the one you run. That is a pre-release while one is ahead of the last release, and the release itself
+  once it is out. With Check for ARIA updates automatically on, switching checks at once.
+- The bar, What's New's banner and Check now's answer mark a pre-release **Preview**:
+  `ARIA v0.5.0-beta.1 [PREVIEW] is available (you have v0.4.0).` Update now, Later and Update when they're done work as
+  for a release: the installer is checked against the size and SHA-256 GitHub states for it, the same way.
+- **Back to Stable**: a pre-release the bar offered goes at once, unless you've started installing it. A preview you
+  already run stays until a release newer than it is out; ARIA never installs an older version, so there is no
+  downgrade. The section says so while you run a preview on Stable.
+
+### Versions
+
+A preview's version is semver with a pre-release part: `0.5.0-beta.1`, `0.5.0-rc.1`. ARIA compares versions as semver
+does, in one function the engine and the window share (`compareVersions` in the protocol package):
+
+```
+0.4.0 < 0.5.0-alpha < 0.5.0-beta.2 < 0.5.0-beta.10 < 0.5.0-rc.1 < 0.5.0
+```
+
+Before, ARIA dropped the pre-release part when it compared, so `0.5.0-beta.1` and `0.5.0` were the same version: the
+release would never have been offered to its preview, and one preview's What's New not shown after the next. A
+release's version must now be semver to the letter (no leading zeros, no empty part, no build metadata), because it
+names the installer's file.
+
+What's New works across previews too: from `0.5.0-beta.1` to `0.5.0-beta.2` is an update, and so is from a preview to
+its release. A release's notes (`RELEASES`) show in the release, not in its previews; a preview that wants notes of its
+own gets an entry with its own version.
+
+### Publishing a preview
+
+Push a tag with a pre-release part, or run the workflow by hand with one as its tag:
+
+```powershell
+git tag v0.5.0-beta.1
+git push origin v0.5.0-beta.1
+```
+
+The [release workflow](../.github/workflows/installer.yml) builds the installer as for a release
+(`ARIA-Setup-0.5.0-beta.1.exe`) and publishes it as a GitHub **pre-release** (`gh release create --prerelease`).
+GitHub never makes a pre-release the latest release, so Stable doesn't see it. The workflow refuses a tag that isn't
+semver as ARIA reads it, since ARIA would never offer that release.
+
+### How it works
+
+| File | Change |
+| --- | --- |
+| `packages/protocol/src/index.ts` | `UpdateChannel`; `AttentionSettings.updateChannel` and its input; `AvailableUpdateInfo.prerelease`; `parseVersion`, `compareVersions`, `isPrereleaseVersion` |
+| `packages/core/src/releases/releases.ts` | `ARIA_RELEASES_URL`; `parseNewestGitHubRelease` (the highest newer version on the list, drafts and tags that aren't semver left out); `compareSemver` is semver's order |
+| `packages/core/src/releases/updates.ts` | The check reads the channel's URL; `channelChanged()`; a check that runs while the channel changes runs again, so its answer is the new channel's |
+| `packages/core/src/engine.ts`, `attention/attention.ts` | The setting (default `stable`), and the check when it changes |
+| `apps/desktop/src/renderer/src/components/CustomizeGeneral.tsx` | Update channel, the note on a preview build, Check now's answer |
+| `apps/desktop/src/renderer/src/components/UpdateBar.tsx`, `Onboarding.tsx` | The Preview badge |
+| `apps/desktop/src/renderer/src/store.ts`, `settingsIndex.ts` | The shared version order; the search finds the setting (beta, preview, pre-release, channel) |
+| `apps/desktop/src/main/fake-update.ts` | `ARIA_FAKE_UPDATE` takes several versions, a pre-release among them (`99.0.0,99.1.0-beta.1`) |
+| `.github/workflows/installer.yml` | A tag with a pre-release part is published as a pre-release; a tag ARIA can't read is refused |
+
+Tests: [update-channel.test.ts](../packages/core/test/update-channel.test.ts) (the order, the list, the channel in the
+check and a switch while one runs, a pre-release's install, the setting, What's New across previews), the renderer's
+(the badge, the bar on a preview build, the setting and its search) and
+[ui-update.spec.ts](../apps/desktop/e2e/ui-update.spec.ts) (Preview and back to Stable in the app, across a restart, and
+Update now for the pre-release).
+
+Not built: a channel per pre-release kind (alpha, beta, rc), and publishing a preview from every push to `main`.

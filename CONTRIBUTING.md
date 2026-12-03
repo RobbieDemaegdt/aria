@@ -37,6 +37,10 @@ them only when you mean to.
   will rely on, add a row with the next free number (one more than the last row's), and cite it from the code it explains.
 - **A release needs its own note.** Add an entry for it to `RELEASES` in `packages/core/src/releases/releases.ts`, with the
   version and date of its tag: a version with no entry shows no What's New.
+- **A preview is a tag with a pre-release part** (`v0.5.0-beta.1`). The release workflow publishes it as a GitHub
+  pre-release, which only ARIA on the Preview update channel offers, and refuses a tag that isn't semver
+  ([the preview channel](docs/in-app-update-plan.md#the-preview-channel)). It needs no `RELEASES` entry; one with its own
+  version gives it a What's New.
 - **Task tracker configs** follow [`docs/trackers.md`](docs/trackers.md). A new example config goes in its format, and a change to
   the format changes that page: `packages/core/test/trackers-doc.test.ts` fails when the page and the schema disagree.
 - **Links are tested.** `packages/core/test/docs-links.test.ts` fails when a Markdown link, an anchor, or a `docs/` or `PLAN.md`

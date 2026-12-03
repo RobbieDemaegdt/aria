@@ -265,6 +265,20 @@ describe("Onboarding, Copilot CLI Doctor, GUI Tour & What's New UI", () => {
       expect(html).not.toContain('data-testid="update-bar-download"');
     });
 
+    it("marks a pre-release Preview, on the bar and in What's New's banner (D93)", () => {
+      expect(renderToStaticMarkup(<UpdateBar />)).not.toContain('data-testid="update-preview-badge"');
+      useAria.setState({
+        availableUpdate: { ...update, version: "0.2.0-beta.1", tagName: "v0.2.0-beta.1", prerelease: true },
+        whatsNewModalOpen: true,
+      });
+      const html = renderToStaticMarkup(<UpdateBar />);
+      expect(html).toContain("ARIA v0.2.0-beta.1</span>");
+      expect(html).toContain('data-testid="update-preview-badge"');
+      expect(html).toContain('data-testid="update-bar-update"');
+      expect(renderToStaticMarkup(<WhatsNewModal />)).toContain('data-testid="update-preview-badge"');
+      useAria.setState({ whatsNewModalOpen: false });
+    });
+
     it("offers Download in a build that can't install, and is gone with no update or after Later", () => {
       useAria.setState({ canInstallUpdates: false });
       const html = renderToStaticMarkup(<UpdateBar />);

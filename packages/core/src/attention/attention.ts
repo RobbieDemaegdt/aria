@@ -116,6 +116,7 @@ export const DEFAULT_ATTENTION: AttentionSettings = {
   outlookVipSenders: [],
   outlookIgnoreSenders: [],
   autoUpdateCheck: true,
+  updateChannel: "stable",
 };
 
 const SPOKEN_MAX_CHARS = 180;
