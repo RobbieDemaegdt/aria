@@ -81,6 +81,34 @@ describe("Customize's pages (D81)", () => {
   });
 });
 
+describe("The update channel (D93)", () => {
+  const checked = (html: string, id: string) => new RegExp(`data-testid="${id}"[^>]*checked=""`).test(html);
+
+  it("is Stable unless you picked Preview, and says what Stable does on a preview build", () => {
+    const attention = useAria.getState().attention;
+    try {
+      useAria.setState({ appVersion: "0.4.0", attention: { ...attention, updateChannel: undefined } });
+      let html = renderToStaticMarkup(<CustomizeGeneral />);
+      expect(checked(html, "update-channel-stable")).toBe(true);
+      expect(checked(html, "update-channel-preview")).toBe(false);
+      expect(html).toContain("Preview (beta)");
+      expect(html).not.toContain('data-testid="update-channel-on-preview"');
+
+      useAria.setState({ attention: { ...attention, updateChannel: "preview" } });
+      html = renderToStaticMarkup(<CustomizeGeneral />);
+      expect(checked(html, "update-channel-preview")).toBe(true);
+      expect(checked(html, "update-channel-stable")).toBe(false);
+
+      useAria.setState({ appVersion: "0.5.0-beta.1", attention: { ...attention, updateChannel: "stable" } });
+      html = renderToStaticMarkup(<CustomizeGeneral />);
+      expect(html).toContain('data-testid="update-channel-on-preview"');
+      expect(html).toContain("You run a preview, v0.5.0-beta.1.");
+    } finally {
+      useAria.setState({ appVersion: "0.1.0", attention });
+    }
+  });
+});
+
 describe("The settings search (D81)", () => {
   it("points every setting at a page and section that exist, and finds every section", () => {
     for (const entry of SETTINGS) {
@@ -109,6 +137,8 @@ describe("The settings search (D81)", () => {
     expect(top("hotkey")?.entry.title).toBe("Global quick prompt hotkey");
     expect(top("skills")?.where).toBe("Plugins & skills › Installed skills");
     expect(top("routines")?.entry.target).toEqual({ view: "automations", label: "Automations" });
+    expect(top("beta")?.entry.title).toBe("Update channel: Stable or Preview");
+    expect(top("preview")?.where).toBe("General › Updates");
   });
 
   it("needs every word, puts the title's words first, and finds nothing for nothing", () => {

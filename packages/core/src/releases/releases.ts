@@ -1,8 +1,13 @@
-import type { AvailableUpdateInfo, OnboardingState, ReleaseNoteEntry } from "@aria/protocol";
+import { compareVersions, parseVersion, type AvailableUpdateInfo, type OnboardingState, type ReleaseNoteEntry } from "@aria/protocol";
 
 export const DEFAULT_APP_VERSION = "0.1.0";
 export const ARIA_GITHUB_REPO = "RobbieDemaegdt/aria";
 export const ARIA_LATEST_RELEASE_URL = `https://api.github.com/repos/${ARIA_GITHUB_REPO}/releases/latest`;
+/**
+ * The preview channel's read (D93): GitHub's newest releases, pre-releases included (`releases/latest` never is one).
+ * Newest first by date; ARIA picks the highest version among them.
+ */
+export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REPO}/releases?per_page=30`;
 
 /**
  * Structured release history (newest first).
@@ -112,21 +117,14 @@ export const RELEASES: readonly ReleaseNoteEntry[] = [
   },
 ];
 
+/** A version's three numbers (`v` in front allowed, a pre-release part too), or null when it isn't semver. */
 export function parseSemver(version: string): [number, number, number] | null {
-  const cleaned = version.trim().replace(/^v/i, "").split("-")[0] ?? "";
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(cleaned);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  return parseVersion(version)?.core ?? null;
 }
 
+/** Semver's order, pre-releases included: `0.5.0-beta.1 < 0.5.0-beta.2 < 0.5.0` (D93). */
 export function compareSemver(a: string, b: string): number {
-  const pa = parseSemver(a);
-  const pb = parseSemver(b);
-  if (!pa || !pb) return a.trim().localeCompare(b.trim());
-  for (let i = 0; i < 3; i++) {
-    if (pa[i]! !== pb[i]!) return pa[i]! - pb[i]!;
-  }
-  return 0;
+  return compareVersions(a, b);
 }
 
 /**
@@ -220,20 +218,51 @@ const SHA256_DIGEST = /^sha256:([0-9a-f]{64})$/i;
  * Parses a GitHub `/repos/:owner/:repo/releases/latest` response and returns `AvailableUpdateInfo`
  * when the release version is strictly newer than `currentVersion`. The installer is the asset named exactly
  * `ARIA-Setup-<version>.exe` at GitHub's own download link for it; its size and SHA-256 come with it when GitHub
- * states them (D80).
+ * states them (D80). A pre-release is never taken here: only the preview channel offers one (D93).
  */
 export function parseLatestGitHubRelease(
   raw: unknown,
   currentVersion: string,
   repo = ARIA_GITHUB_REPO,
 ): AvailableUpdateInfo | null {
+  return parseRelease(raw, currentVersion, repo, false);
+}
+
+/**
+ * The preview channel (D93): from a GitHub `/repos/:owner/:repo/releases` list, the release with the highest version
+ * that is newer than `currentVersion`, a pre-release or not, read as `parseLatestGitHubRelease` reads one. Drafts and
+ * tags that aren't semver are left out.
+ */
+export function parseNewestGitHubRelease(
+  raw: unknown,
+  currentVersion: string,
+  repo = ARIA_GITHUB_REPO,
+): AvailableUpdateInfo | null {
+  if (!Array.isArray(raw)) return null;
+  let newest: AvailableUpdateInfo | null = null;
+  for (const entry of raw) {
+    const found = parseRelease(entry, currentVersion, repo, true);
+    if (found && (!newest || compareVersions(found.version, newest.version) > 0)) newest = found;
+  }
+  return newest;
+}
+
+function parseRelease(
+  raw: unknown,
+  currentVersion: string,
+  repo: string,
+  allowPrerelease: boolean,
+): AvailableUpdateInfo | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
-  if (obj.draft === true || obj.prerelease === true) return null;
+  if (obj.draft === true) return null;
+  const prerelease = obj.prerelease === true;
+  if (prerelease && !allowPrerelease) return null;
   const tagName = typeof obj.tag_name === "string" ? obj.tag_name.trim() : "";
   if (!tagName) return null;
   const version = tagName.replace(/^v/i, "");
-  if (!parseSemver(version) || compareSemver(version, currentVersion) <= 0) return null;
+  // The version names the installer's file, so it must be semver to the letter.
+  if (!parseVersion(version) || version.includes("+") || compareVersions(version, currentVersion) <= 0) return null;
 
   const htmlUrl = typeof obj.html_url === "string" && obj.html_url.startsWith("https://github.com/")
     ? obj.html_url
@@ -276,6 +305,6 @@ export function parseLatestGitHubRelease(
     ...(installerSize !== undefined ? { installerSize } : {}),
     ...(installerSha256 ? { installerSha256 } : {}),
     ...(publishedAt ? { publishedAt } : {}),
+    ...(prerelease ? { prerelease: true } : {}),
   };
 }
-

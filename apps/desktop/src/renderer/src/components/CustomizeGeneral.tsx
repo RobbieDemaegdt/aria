@@ -2,7 +2,14 @@
  * Customize › General (D81): how ARIA starts with Windows, its global shortcut, voice, and updates. These were under
  * Notifications, where nobody looked for them.
  */
-import type { SpokenAnnouncementsScope, SttProvider, TtsProvider, UpdateCheckResult } from "@aria/protocol";
+import {
+  isPrereleaseVersion,
+  type SpokenAnnouncementsScope,
+  type SttProvider,
+  type TtsProvider,
+  type UpdateChannel,
+  type UpdateCheckResult,
+} from "@aria/protocol";
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { listSystemVoices, speakAnnouncement } from "../voice";
@@ -412,15 +419,32 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
 }
 
 /** What Check now found, in a line. */
-function checkResultText(result: UpdateCheckResult): string {
-  if (result.status === "available") return `ARIA v${result.update.version} is available: the bar at the top of the window has it.`;
-  if (result.status === "latest") return "You have the latest version.";
+function checkResultText(result: UpdateCheckResult, channel: UpdateChannel): string {
+  if (result.status === "available") {
+    const preview = result.update.prerelease ? " (preview)" : "";
+    return `ARIA v${result.update.version}${preview} is available: the bar at the top of the window has it.`;
+  }
+  if (result.status === "latest") return channel === "preview" ? "You have the latest version, previews included." : "You have the latest version.";
   return `Couldn't check. ${result.reason}`;
 }
 
-/** Updates (D80): whether ARIA checks for a newer release by itself, and Check now. */
+/** The update channels (D93), as the Updates section offers them. */
+const CHANNELS: ReadonlyArray<{ value: UpdateChannel; label: string; hint: string }> = [
+  { value: "stable", label: "Stable", hint: "Releases only. The default." },
+  {
+    value: "preview",
+    label: "Preview (beta)",
+    hint: "Pre-releases too: new features to try before they're in a release, with the bugs that may come with them. ARIA offers whichever is newest.",
+  },
+];
+
+/**
+ * Updates (D80): whether ARIA checks for a newer release by itself, and Check now. The update channel (D93): Stable,
+ * or Preview for pre-releases too.
+ */
 function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
   const auto = useAria((s) => s.attention.autoUpdateCheck !== false);
+  const channel: UpdateChannel = useAria((s) => (s.attention.updateChannel === "preview" ? "preview" : "stable"));
   const appVersion = useAria((s) => s.appVersion);
   const setAttention = useAria((s) => s.setAttention);
   const checkForUpdates = useAria((s) => s.checkForUpdates);
@@ -430,6 +454,14 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
     if (await setAttention({ autoUpdateCheck: on })) {
       onSaved(on ? "ARIA checks for updates by itself." : "ARIA checks for updates only when you press Check now.");
     }
+  };
+  const pick = async (next: UpdateChannel) => {
+    if (next === channel) return;
+    if (!(await setAttention({ updateChannel: next }))) return;
+    // What Check now found was for the other channel.
+    setResult(null);
+    if (next === "stable") onSaved("ARIA offers releases only.");
+    else onSaved(auto ? "ARIA offers preview releases too, and is checking for one." : "ARIA offers preview releases too. Press Check now to look for one.");
   };
   const check = async () => {
     setChecking(true);
@@ -450,6 +482,30 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
       <p className="text-xs text-muted">
         ARIA reads its latest release on GitHub, without signing in, when it starts, every 6 hours and after the PC wakes. A newer one shows in a bar at the top of the window and in the tray menu. Off: only when you press Check now.
       </p>
+      <fieldset className="space-y-1.5 pt-1" data-testid="update-channel">
+        <legend className="mb-1 text-xs text-muted">Update channel</legend>
+        {CHANNELS.map((c) => (
+          <label key={c.value} className="flex items-start gap-2 text-sm">
+            <input
+              type="radio"
+              name="update-channel"
+              data-testid={`update-channel-${c.value}`}
+              className="mt-1"
+              checked={channel === c.value}
+              onChange={() => void pick(c.value)}
+            />
+            <span>
+              {c.label}
+              <span className="block text-xs text-muted">{c.hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {channel === "stable" && isPrereleaseVersion(appVersion) && (
+        <p className="text-xs text-warn" data-testid="update-channel-on-preview">
+          You run a preview, v{appVersion}. On Stable, ARIA keeps it until a newer release is out: it never installs an older version.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button
           type="button"
@@ -463,7 +519,7 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
         <span className="text-muted">You have ARIA v{appVersion}.</span>
         {result && (
           <span data-testid="update-check-result" data-status={result.status} className={result.status === "failed" ? "text-bad" : result.status === "available" ? "text-warn" : "text-ok"}>
-            {checkResultText(result)}
+            {checkResultText(result, channel)}
           </span>
         )}
       </div>

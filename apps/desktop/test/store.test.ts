@@ -1,6 +1,6 @@
 import type { AppState, ChatItem, ConductorTranscript, EngineEvent, AriaApi, NoticeItem, Task, TranscriptEntry, TranscriptPage } from "@aria/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canUpdateNow, mergeLive, reloaded, selectAgents, tasksStoppedByRestart, updateBarShown, useAria, withEarlier, type LoadedTranscript } from "../src/renderer/src/store";
+import { canUpdateNow, hasStartupUpdateToNotify, mergeLive, reloaded, selectAgents, tasksStoppedByRestart, updateBarShown, useAria, withEarlier, type LoadedTranscript } from "../src/renderer/src/store";
 
 // A stand-in for the preload bridge: the test decides when getState() answers and which events arrive meanwhile.
 const listeners = new Set<(event: EngineEvent) => void>();
@@ -833,6 +833,22 @@ describe("renderer store", () => {
       expect(updateBarShown(useAria.getState(), 1_000)).toBe(true);
       useAria.setState({ availableUpdate: { ...update, version: "0.2.0" } });
       expect(updateBarShown(useAria.getState(), 1_000)).toBe(false);
+    });
+
+    it("orders pre-releases as semver does: a preview build is offered the release that follows it (D93)", () => {
+      useAria.setState({ appVersion: "0.3.0-beta.2" });
+      expect(updateBarShown(useAria.getState(), 1_000)).toBe(true);
+      useAria.setState({ availableUpdate: { ...update, version: "0.3.0-beta.10", tagName: "v0.3.0-beta.10", prerelease: true } });
+      expect(updateBarShown(useAria.getState(), 1_000)).toBe(true);
+      useAria.setState({ availableUpdate: { ...update, version: "0.3.0-beta.1", tagName: "v0.3.0-beta.1", prerelease: true } });
+      expect(updateBarShown(useAria.getState(), 1_000)).toBe(false);
+      // Updated from one preview to the next: its notes open, as for a release.
+      expect(
+        hasStartupUpdateToNotify({ appVersion: "0.3.0-beta.2", onboarding: { ...onboarding, dismissedWhatsNewVersion: "0.3.0-beta.1" } }),
+      ).toBe(true);
+      expect(
+        hasStartupUpdateToNotify({ appVersion: "0.3.0-beta.2", onboarding: { ...onboarding, dismissedWhatsNewVersion: "0.3.0-beta.2" } }),
+      ).toBe(false);
     });
 
     it("stays while Update now runs or after it failed, even when Later was picked", () => {

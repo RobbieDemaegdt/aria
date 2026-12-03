@@ -8,6 +8,8 @@
  * - The tray's Update to v… makes the bar ask, also after Later.
  * - With the automatic check off nothing is found at start, and Check now finds the update.
  * - A download whose checksum doesn't match is refused and said so, with Download instead.
+ * - The preview channel (D93): switched to Preview, the bar offers the pre-release, marked Preview, and Update now
+ *   hands over its installer; back on Stable, the bar offers the release again. Kept across a restart.
  * Run after `npm run build`:  npx playwright test ui-update   (from apps/desktop)
  */
 import { execFileSync } from "node:child_process";
@@ -218,4 +220,45 @@ test("refuses a download whose checksum doesn't match, and offers Download inste
   await expect(bar.getByTestId("update-bar-retry")).toBeVisible();
   expect(await recordedInstaller()).toBeNull();
   await page.screenshot({ path: path.join(shots, "ui-update-4-failed.png") });
+});
+
+test("on the preview channel the bar offers the pre-release, and back on Stable the release (D93)", async () => {
+  test.setTimeout(3 * 60_000);
+  const releases = { ARIA_FAKE_UPDATE: "99.0.0,99.1.0-beta.1" };
+  let page = await launch("preview", releases);
+  const bar = page.getByTestId("update-bar");
+  await expect(bar).toContainText("ARIA v99.0.0 is available");
+  await expect(bar.getByTestId("update-preview-badge")).toBeHidden();
+
+  await page.getByTestId("nav-customize").click();
+  await page.getByTestId("customize-general").click();
+  await expect(page.getByTestId("update-channel-stable")).toBeChecked();
+  await page.getByTestId("update-channel-preview").check();
+  await expect(page.getByTestId("general-saved")).toHaveText("ARIA offers preview releases too, and is checking for one.");
+  await expect(bar).toContainText("ARIA v99.1.0-beta.1");
+  await expect(bar.getByTestId("update-preview-badge")).toBeVisible();
+  await page.getByTestId("update-check-now").click();
+  await expect(page.getByTestId("update-check-result")).toHaveText(
+    "ARIA v99.1.0-beta.1 (preview) is available: the bar at the top of the window has it.",
+  );
+  await page.getByTestId("updates-section").screenshot({ path: path.join(shots, "ui-update-7-preview-settings.png") });
+  await page.screenshot({ path: path.join(shots, "ui-update-8-preview-bar.png") });
+
+  await page.getByTestId("update-channel-stable").check();
+  await expect(page.getByTestId("general-saved")).toHaveText("ARIA offers releases only.");
+  await expect(bar).toContainText("ARIA v99.0.0 is available");
+  await expect(bar.getByTestId("update-preview-badge")).toBeHidden();
+
+  // Preview again, kept across a restart; Update now hands over the pre-release's installer.
+  await page.getByTestId("update-channel-preview").check();
+  await expect(bar).toContainText("ARIA v99.1.0-beta.1");
+  await page.getByTestId("nav-aria").click();
+  await close();
+  page = await launch("preview", releases);
+  const after = page.getByTestId("update-bar");
+  await expect(after).toContainText("ARIA v99.1.0-beta.1");
+  await after.getByTestId("update-bar-update").click();
+  await expect(after).toHaveAttribute("data-phase", "installing", { timeout: 30_000 });
+  const installer = await recordedInstaller();
+  expect(installer && path.basename(installer)).toBe("ARIA-Setup-99.1.0-beta.1.exe");
 });
