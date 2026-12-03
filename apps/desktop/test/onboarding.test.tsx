@@ -265,6 +265,29 @@ describe("Onboarding, Copilot CLI Doctor, GUI Tour & What's New UI", () => {
       expect(html).not.toContain('data-testid="update-bar-download"');
     });
 
+    it("in ARIA Preview, names ARIA Preview: on the bar, in What's New and in the sidebar footer (D94)", () => {
+      useAria.setState({
+        appVersion: "0.2.0-beta.1",
+        appEdition: "preview",
+        availableUpdate: { ...update, version: "0.2.0-beta.2", tagName: "v0.2.0-beta.2", prerelease: true },
+        whatsNewModalOpen: true,
+      });
+      try {
+        const html = renderToStaticMarkup(<UpdateBar />);
+        expect(html).toContain("ARIA Preview v0.2.0-beta.2</span> is available");
+        expect(html).toContain("(you have v0.2.0-beta.1)");
+        expect(html).toContain('data-testid="update-bar-update"');
+        const modal = renderToStaticMarkup(<WhatsNewModal />);
+        expect(modal).toContain("Update Available — ARIA Preview v0.2.0-beta.2");
+        expect(renderToStaticMarkup(<SidebarHelpFooter />)).toContain('title="Update available: ARIA Preview v0.2.0-beta.2"');
+
+        useAria.setState({ updateConfirming: true });
+        expect(renderToStaticMarkup(<UpdateBar />)).toContain("Updating restarts ARIA Preview.");
+      } finally {
+        useAria.setState({ appVersion: "0.1.0", appEdition: "stable", whatsNewModalOpen: false, updateConfirming: false });
+      }
+    });
+
     it("offers Download in a build that can't install, and is gone with no update or after Later", () => {
       useAria.setState({ canInstallUpdates: false });
       const html = renderToStaticMarkup(<UpdateBar />);

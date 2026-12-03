@@ -63,8 +63,10 @@ describe("the app's image files, and how the build ships them", () => {
   it("no longer draws the icon: no generator script, and no `icon` step in pack or dist", () => {
     const pkg = JSON.parse(text("package.json")) as { scripts: Record<string, string> };
     expect(pkg.scripts.icon).toBeUndefined();
-    expect(pkg.scripts.pack).toBe("electron-vite build && electron-builder --dir --publish never");
-    expect(pkg.scripts.dist).toBe("electron-vite build && electron-builder --win nsis --publish never");
+    // The build script picks ARIA's or ARIA Preview's config (D94), and draws nothing.
+    expect(pkg.scripts.pack).toBe("electron-vite build && node scripts/dist.mjs --dir");
+    expect(pkg.scripts.dist).toBe("electron-vite build && node scripts/dist.mjs");
+    expect(text("scripts/dist.mjs")).not.toMatch(/icon/i);
     expect(existsSync(path.join(desktop, "scripts", "generate-icon.ts"))).toBe(false);
   });
 });

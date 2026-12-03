@@ -1,28 +1,41 @@
 /**
- * The app's identity is written in a few places that must agree: `identity.ts`, `index.ts`, `electron-builder.yml`, the installer
- * workflow. These tests read the files, so a name changed in one place and not the others fails here, whatever the name is.
+ * The app's identity is written in a few places that must agree: `identity.ts`, `index.ts`, the two electron-builder files,
+ * `scripts/dist.mjs`, the installer workflow. There are two apps (D94): ARIA, and ARIA Preview, built from a pre-release.
+ * These tests read the files, so a name changed in one place and not the others fails here, whatever the name is.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { installerNameFor } from "@aria/core";
 import { describe, expect, it } from "vitest";
 import { dropDevSwitches } from "../src/main/hardening";
-import { APP_ID, PRODUCT_NAME, userDataDir } from "../src/main/identity";
+import { APP_ID, appIdentity, PREVIEW_APP_ID, PREVIEW_PRODUCT_NAME, PRODUCT_NAME, userDataDir } from "../src/main/identity";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(appDir, "..", "..");
 const read = (...p: string[]) => readFileSync(path.join(repoRoot, ...p), "utf8");
 const builder = read("apps", "desktop", "electron-builder.yml");
+const previewBuilder = read("apps", "desktop", "electron-builder.preview.yml");
+const dist = read("apps", "desktop", "scripts", "dist.mjs");
 const indexTs = read("apps", "desktop", "src", "main", "index.ts");
 const installer = read(".github", "workflows", "installer.yml");
-/** A value of a key in `electron-builder.yml`, at any depth. */
-const yml = (key: string): string => {
-  const m = new RegExp(`^\\s*${key}:\\s*(.+?)\\s*$`, "m").exec(builder);
-  if (!m) throw new Error(`electron-builder.yml has no ${key}`);
-  return m[1]!.replace(/^["']|["']$/g, "");
+/** A value of a key in an electron-builder file, at any depth (or undefined when it has none). */
+const value = (file: string, key: string): string | undefined => {
+  const m = new RegExp(`^\\s*${key}:\\s*(.+?)\\s*$`, "m").exec(file);
+  return m?.[1]!.replace(/^["']|["']$/g, "");
 };
+const yml = (key: string): string => {
+  const v = value(builder, key);
+  if (v === undefined) throw new Error(`electron-builder.yml has no ${key}`);
+  return v;
+};
+/** ARIA Preview's value: its own where it sets one, else electron-builder.yml's (`extends`). */
+const previewYml = (key: string): string => value(previewBuilder, key) ?? yml(key);
+/** What `${productName}`, `${version}` and `${ext}` make of an artifact name. */
+const artifact = (pattern: string, productName: string, version: string) =>
+  pattern.replace("${productName}", productName).replace("${version}", version).replace("${ext}", "exe");
 
-describe("what the app is called, in every place that says it", () => {
-  it("has one product name and one app id, the same in electron-builder.yml", () => {
+describe("what each app is called, in every place that says it", () => {
+  it("has one product name and one app id for ARIA, the same in electron-builder.yml", () => {
     expect(yml("appId")).toBe(APP_ID);
     expect(yml("productName")).toBe(PRODUCT_NAME);
     expect(yml("executableName")).toBe(PRODUCT_NAME);
@@ -30,21 +43,49 @@ describe("what the app is called, in every place that says it", () => {
     expect(yml("uninstallDisplayName")).toBe(PRODUCT_NAME);
   });
 
-  it("uses both in index.ts, and nowhere sets the data folder or the id another way", () => {
-    expect(indexTs).toContain("app.setName(PRODUCT_NAME);");
-    expect(indexTs).toContain("app.setAppUserModelId(APP_ID);");
-    expect(indexTs).toContain('app.setPath("userData", userDataDir(app.getPath("appData"), PRODUCT_NAME, process.env));');
+  it("has ARIA Preview's own, in electron-builder.preview.yml, on top of everything else of ARIA's", () => {
+    expect(value(previewBuilder, "extends")).toBe("./electron-builder.yml");
+    expect(previewYml("appId")).toBe(PREVIEW_APP_ID);
+    expect(previewYml("productName")).toBe(PREVIEW_PRODUCT_NAME);
+    expect(previewYml("executableName")).toBe(PREVIEW_PRODUCT_NAME);
+    expect(previewYml("shortcutName")).toBe(PREVIEW_PRODUCT_NAME);
+    expect(previewYml("uninstallDisplayName")).toBe(PREVIEW_PRODUCT_NAME);
+    expect(PREVIEW_APP_ID).not.toBe(APP_ID);
+    expect(PREVIEW_PRODUCT_NAME).not.toBe(PRODUCT_NAME);
+    // Only what makes it another app: the rest (files, fuses, NSIS options) is ARIA's.
+    expect(previewBuilder).not.toMatch(/^files:|^electronFuses:|^asar/m);
+  });
+
+  it("knows which app a version is, and gives each its own download folder", () => {
+    expect(appIdentity("0.5.0")).toEqual({ edition: "stable", productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update" });
+    expect(appIdentity("0.5.0-beta.1")).toEqual({ edition: "preview", productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update" });
+  });
+
+  it("uses the identity of the running version in index.ts, and nowhere sets the data folder or the id another way", () => {
+    expect(indexTs).toContain("const identity = appIdentity(appVersion);");
+    expect(indexTs).toContain("app.setName(identity.productName);");
+    expect(indexTs).toContain("app.setAppUserModelId(identity.appId);");
+    expect(indexTs).toContain('app.setPath("userData", userDataDir(app.getPath("appData"), identity.productName, process.env));');
     expect(indexTs.match(/setPath\("userData"/g)).toHaveLength(1);
     expect(indexTs.match(/setAppUserModelId\(/g)).toHaveLength(1);
     expect(indexTs.match(/setName\(/g)).toHaveLength(1);
     expect(indexTs).not.toContain(APP_ID);
   });
 
-  it("names the installer after the product, in the builder and in the workflow that finds and uploads it", () => {
-    expect(yml("artifactName")).toBe("${productName}-Setup-${version}.${ext}");
+  it("names each installer as the updater looks for it, and builds a pre-release from ARIA Preview's file", () => {
+    expect(artifact(yml("artifactName"), yml("productName"), "0.5.0")).toBe(installerNameFor("0.5.0"));
+    expect(artifact(previewYml("artifactName"), previewYml("productName"), "0.5.0-beta.1")).toBe(installerNameFor("0.5.0-beta.1"));
+    expect(dist).toContain('preview ? "electron-builder.preview.yml" : "electron-builder.yml"');
+  });
+
+  it("finds and uploads the installer the workflow built, whichever app it is", () => {
     const globs = [...installer.matchAll(/apps\/desktop\/dist\/([^"'\s]*)/g)].map((m) => m[1]!);
     expect(globs.length).toBeGreaterThanOrEqual(2);
-    for (const glob of globs) expect(glob.startsWith(`${PRODUCT_NAME}-Setup-`)).toBe(true);
+    for (const glob of globs) expect(glob.startsWith("$env:INSTALLER-")).toBe(true);
+    const prefixes = [...installer.matchAll(/"(ARIA[A-Za-z-]*-Setup)"/g)].map((m) => m[1]!);
+    expect(new Set(prefixes)).toEqual(new Set(["ARIA-Setup", "ARIA-Preview-Setup"]));
+    expect(installerNameFor("0.5.0").startsWith("ARIA-Setup-")).toBe(true);
+    expect(installerNameFor("0.5.0-beta.1").startsWith("ARIA-Preview-Setup-")).toBe(true);
   });
 
   it("keeps the workspace packages out of the installer, whatever their scope is called", () => {

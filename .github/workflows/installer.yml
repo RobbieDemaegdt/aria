@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       release_tag:
-        description: "Release tag (e.g. v0.1.0; defaults to v<package.json version>)"
+        description: "Release tag (e.g. v0.1.0, or v0.2.0-beta.1 for a pre-release; defaults to v<package.json version>)"
         required: false
         type: string
         default: ""
@@ -70,14 +70,27 @@ jobs:
             "v$($pkg.version)"
           }
 
-          if ($tag -notmatch '^v?(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') {
-            throw "Invalid release tag format: $tag (expected v<major>.<minor>.<patch>)"
+          # Semver, as ARIA reads it: a tag ARIA can't read is a release it never offers (D93).
+          $id = '(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)'
+          if ($tag -notmatch "^v?(?<version>(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?<pre>-$id(\.$id)*)?)$") {
+            throw "Invalid release tag format: $tag (expected v<major>.<minor>.<patch>, or v<major>.<minor>.<patch>-<pre-release> such as v0.2.0-beta.1)"
           }
+          # A version with a pre-release part (v0.2.0-beta.1) is published as a GitHub pre-release, which never
+          # becomes the latest release: it builds ARIA Preview, a separate app that only offers pre-releases (D94).
+          $version = $Matches["version"]
+          $prerelease = -not [string]::IsNullOrEmpty($Matches["pre"])
+
+          # Which installer the build makes follows the version it builds (scripts/dist.mjs): the tag's when
+          # publishing (stamped below), package.json's otherwise.
+          $built = if ($publish) { $version } else { $pkg.version }
+          $installer = if ($built -match '^\d+\.\d+\.\d+-') { "ARIA-Preview-Setup" } else { "ARIA-Setup" }
 
           "publish=$(if ($publish) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
-          "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
-          Write-Host "Release tag: $tag (publish: $publish)"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($prerelease) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+          "installer=$installer" >> $env:GITHUB_OUTPUT
+          Write-Host "Release tag: $tag (publish: $publish, pre-release: $prerelease, installer: $installer-*.exe)"
 
       - name: Stamp release version
         if: steps.release.outputs.publish == 'true'
@@ -92,8 +105,10 @@ jobs:
 
       - name: Verify installer artifact
         shell: pwsh
+        env:
+          INSTALLER: ${{ steps.release.outputs.installer }}
         run: |
-          $exe = Get-ChildItem -Path "apps/desktop/dist/ARIA-Setup-*.exe" | Select-Object -First 1
+          $exe = Get-ChildItem -Path "apps/desktop/dist/$env:INSTALLER-*.exe" | Select-Object -First 1
           if (-not $exe -or $exe.Length -eq 0) {
             throw "Installer executable was not produced in apps/desktop/dist."
           }
@@ -106,9 +121,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_SHA: ${{ github.sha }}
           TAG: ${{ steps.release.outputs.tag }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+          INSTALLER: ${{ steps.release.outputs.installer }}
         run: |
           $tag = $env:TAG
-          $assets = Get-ChildItem -Path "apps/desktop/dist/ARIA-Setup-*.exe*" | ForEach-Object { $_.FullName }
+          $prerelease = $env:PRERELEASE -eq "true"
+          $product = if ($prerelease) { "ARIA Preview" } else { "ARIA" }
+          $assets = Get-ChildItem -Path "apps/desktop/dist/$env:INSTALLER-*.exe*" | ForEach-Object { $_.FullName }
           if (-not $assets) {
             throw "No installer assets found to upload."
           }
@@ -117,17 +136,22 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
           } else {
-            gh release create $tag @assets --target $env:GITHUB_SHA --title "ARIA $tag" --generate-notes
+            $create = @($tag) + $assets + @("--target", $env:GITHUB_SHA, "--title", "$product $tag", "--generate-notes")
+            if ($prerelease) { $create += "--prerelease" }
+            gh release create @create
           }
 
           $releaseJson = gh release view $tag --json url,assets | ConvertFrom-Json
           $exeAsset = $releaseJson.assets | Where-Object { $_.name -like "*.exe" } | Select-Object -First 1
           if ($env:GITHUB_STEP_SUMMARY) {
             $summary = @(
-              "### ARIA Windows Installer ($tag)"
+              "### $product Windows Installer ($tag)"
               ""
               "- **Release page:** $($releaseJson.url)"
             )
+            if ($prerelease) {
+              $summary += "- **Pre-release:** the installer is ARIA Preview's, a separate app next to ARIA. Only ARIA Preview offers it as an update."
+            }
             if ($exeAsset) {
               $sizeMb = [math]::Round($exeAsset.size / 1MB, 2)
               $summary += "- **Direct download:** [$($exeAsset.name) ($sizeMb MB)]($($exeAsset.url))"

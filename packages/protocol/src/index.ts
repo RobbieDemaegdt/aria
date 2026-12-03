@@ -195,6 +195,78 @@ export interface AvailableUpdateInfo {
   /** The installer's SHA-256 (lowercase hex), from the asset's `digest`. Update now needs it (D80). */
   installerSha256?: string;
   publishedAt?: string;
+  /** A pre-release on GitHub: an ARIA Preview build (D94). */
+  prerelease?: boolean;
+}
+
+/**
+ * Which app a build is (D94). `stable`: ARIA, built from a release. `preview`: ARIA Preview, built from a pre-release
+ * (`0.5.0-beta.1`): a separate app, installed next to ARIA with its own name, data and worktrees, that updates only to
+ * newer pre-releases. So ARIA stays as it is while you try a preview, and is there to fall back to.
+ */
+export type AppEdition = "stable" | "preview";
+
+/** What each edition is called: its window, tray, Start menu, installer and data folder (`%APPDATA%\<name>`). */
+export const PRODUCT_NAMES: Readonly<Record<AppEdition, string>> = { stable: "ARIA", preview: "ARIA Preview" };
+
+/** ARIA's releases on GitHub, pre-releases included: where ARIA Preview's installer is (D94). */
+export const ARIA_RELEASES_PAGE = "https://github.com/RobbieDemaegdt/aria/releases";
+
+/** A version as semver reads it (`v` allowed in front, build metadata ignored): its numbers and pre-release parts. */
+export interface ParsedVersion {
+  core: [number, number, number];
+  /** `0.5.0-beta.1` → `["beta", "1"]`; empty for a release. */
+  prerelease: string[];
+}
+
+const VERSION =
+  /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/i;
+
+/** `version` as semver reads it, or null when it isn't one (D93). */
+export function parseVersion(version: string): ParsedVersion | null {
+  const match = VERSION.exec(version.trim());
+  if (!match) return null;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
+}
+
+/** Whether `version` is a pre-release (`0.5.0-beta.1`): an ARIA Preview build (D94). */
+export const isPrereleaseVersion = (version: string): boolean => (parseVersion(version)?.prerelease.length ?? 0) > 0;
+
+/** The edition a build of this version is (D94): a pre-release is ARIA Preview, anything else ARIA. */
+export const editionForVersion = (version: string): AppEdition => (isPrereleaseVersion(version) ? "preview" : "stable");
+
+function comparePrerelease(a: readonly string[], b: readonly string[]): number {
+  // A release comes after its own pre-releases: 0.5.0-beta.1 < 0.5.0.
+  if (a.length === 0 || b.length === 0) return b.length - a.length;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === y) continue;
+    const xNumeric = /^\d+$/.test(x);
+    const yNumeric = /^\d+$/.test(y);
+    // Numbers compare as numbers (beta.2 < beta.10), and come before words.
+    if (xNumeric && yNumeric) return Number(x) - Number(y);
+    if (xNumeric !== yNumeric) return xNumeric ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return a.length - b.length;
+}
+
+/**
+ * Semver's order (D93): `0.4.0 < 0.5.0-alpha < 0.5.0-beta.2 < 0.5.0-beta.10 < 0.5.0-rc.1 < 0.5.0`. A version that
+ * isn't semver compares as text.
+ */
+export function compareVersions(a: string, b: string): number {
+  const pa = parseVersion(a);
+  const pb = parseVersion(b);
+  if (!pa || !pb) return a.trim().localeCompare(b.trim());
+  for (let i = 0; i < 3; i++) {
+    if (pa.core[i]! !== pb.core[i]!) return pa.core[i]! - pb.core[i]!;
+  }
+  return comparePrerelease(pa.prerelease, pb.prerelease);
 }
 
 /**
@@ -996,6 +1068,8 @@ export interface AppState {
   updateStatus?: UpdateStatus;
   /** Whether this build can install an update itself (an installed build; not a development one). */
   canInstallUpdates?: boolean;
+  /** ARIA or ARIA Preview (D94). */
+  appEdition?: AppEdition;
   /** Latest Copilot CLI & system doctor report, if run. */
   doctor?: DoctorReport;
 }

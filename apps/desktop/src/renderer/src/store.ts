@@ -2,6 +2,7 @@
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, startsTurn, writesPlan } from "@aria/protocol/transcript";
 import type {
   Activity,
+  AppEdition,
   AppState,
   AttentionSettings,
   AvailableUpdateInfo,
@@ -80,6 +81,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
+import { compareVersions } from "@aria/protocol";
 import type { z } from "zod";
 import { create } from "zustand";
 import { speakAnnouncement } from "./voice";
@@ -280,6 +282,8 @@ interface AriaStore {
   updateStatus: UpdateStatus;
   /** Whether this build can install an update itself (an installed build). */
   canInstallUpdates: boolean;
+  /** ARIA or ARIA Preview (D94). */
+  appEdition: AppEdition;
   /** The update bar asks whether to restart (tasks are in progress, or the tray's Update to v… asked for it). */
   updateConfirming: boolean;
   /** Latest Copilot CLI & system doctor report. */
@@ -657,19 +661,8 @@ function nextFrame(run: () => void): void {
   else setTimeout(run, 16);
 }
 
-function compareVersion(a: string, b: string): number {
-  const parse = (v: string) => {
-    const m = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(v.trim());
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-  };
-  const pa = parse(a);
-  const pb = parse(b);
-  if (!pa || !pb) return a.trim().localeCompare(b.trim());
-  for (let i = 0; i < 3; i++) {
-    if (pa[i]! !== pb[i]!) return pa[i]! - pb[i]!;
-  }
-  return 0;
-}
+/** Semver's order, pre-releases included (D93): the engine's own. */
+const compareVersion = compareVersions;
 
 /**
  * Whether What's New opens by itself at start: after ARIA was updated, until you've seen its notes. An update that's
@@ -827,6 +820,7 @@ export const useAria = create<AriaStore>((set, get) => {
     availableUpdate: null,
     updateStatus: { phase: "idle" },
     canInstallUpdates: false,
+    appEdition: "stable",
     updateConfirming: false,
     doctor: null,
     doctorLoading: false,
@@ -882,6 +876,7 @@ export const useAria = create<AriaStore>((set, get) => {
         availableUpdate: state.availableUpdate ?? null,
         updateStatus: state.updateStatus ?? { phase: "idle" },
         canInstallUpdates: state.canInstallUpdates ?? false,
+        appEdition: state.appEdition ?? "stable",
         loaded: true,
         ...(autoOpenUpdatePopup ? { whatsNewModalOpen: true } : {}),
       });
