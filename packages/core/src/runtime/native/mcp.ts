@@ -12,7 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { CallToolResultSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { JsonSchemaType, JsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
@@ -65,6 +65,11 @@ export interface OpenMcpOptions {
   availableTools: readonly string[];
   disabledMcpServers: readonly string[];
   transport?: McpTransportFactory;
+  /**
+   * The access token of ARIA's own sign-in to a remote server (aria-sign-in.ts), asked for each request so a long
+   * session gets refreshed ones; for a server whose config doesn't already say how to authorize.
+   */
+  accessToken?: (server: string, url: string) => Promise<string | undefined>;
   /** How long a server may take to start and list its tools (default: its own timeout, else 30 seconds). */
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -137,8 +142,27 @@ async function connectWith(transport: Transport, timeoutMs: number, signal: Abor
 
 const isRemote = (config: RuntimeMcpServerConfig): config is RuntimeMcpHttpServerConfig => config.type === "http" || config.type === "sse";
 
+/**
+ * `base` with an access token on each request to `origin` that has no Authorization of its own: a request anywhere else
+ * (a redirect the transport doesn't follow, an endpoint elsewhere) goes without it.
+ */
+export function withAccessToken(base: FetchLike, origin: string, token: () => Promise<string | undefined>): FetchLike {
+  return async (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (new URL(String(input)).origin === origin && !headers.has("authorization")) {
+      const value = await token();
+      if (value) headers.set("authorization", `Bearer ${value}`);
+    }
+    return base(input, { ...init, headers });
+  };
+}
+
 /** Connects to one server as its config says: starts its command, or opens its address (Streamable HTTP, else SSE). */
-async function connect(server: string, config: RuntimeMcpServerConfig, options: { transport?: McpTransportFactory; timeoutMs: number; signal?: AbortSignal }): Promise<Connection> {
+async function connect(
+  server: string,
+  config: RuntimeMcpServerConfig,
+  options: { transport?: McpTransportFactory; accessToken?: OpenMcpOptions["accessToken"]; timeoutMs: number; signal?: AbortSignal },
+): Promise<Connection> {
   const { timeoutMs, signal } = options;
   if (options.transport) return connectWith(await options.transport(server, config), timeoutMs, signal);
 
@@ -165,15 +189,25 @@ async function connect(server: string, config: RuntimeMcpServerConfig, options: 
 
   const url = validateMcpUrl(config.url);
   const headers = checkedHeaders(config.headers);
+  const accessToken = options.accessToken;
+  const signedIn =
+    accessToken && !Object.keys(headers).some((key) => key.toLowerCase() === "authorization")
+      ? withAccessToken((input, init) => globalThis.fetch(input, init), url.origin, () => accessToken(server, config.url))
+      : undefined;
+  const viaFetch = signedIn ? { fetch: signedIn } : {};
   if (config.type === "http") {
     try {
-      return await connectWith(new StreamableHTTPClientTransport(url, { requestInit: { headers }, redirectPolicy: "same-origin" }), timeoutMs, signal);
+      return await connectWith(new StreamableHTTPClientTransport(url, { requestInit: { headers }, redirectPolicy: "same-origin", ...viaFetch }), timeoutMs, signal);
     } catch (error) {
       // An older server answers Streamable HTTP with 404 or 405: it speaks HTTP+SSE.
       if (signal?.aborted || !shouldFallbackToSse(error)) throw error;
     }
   }
-  return connectWith(new SSEClientTransport(url, { requestInit: { headers }, redirectPolicy: "same-origin" }), timeoutMs, signal);
+  return connectWith(
+    new SSEClientTransport(url, { requestInit: { headers }, redirectPolicy: "same-origin", ...viaFetch, ...(signedIn ? { eventSourceInit: { fetch: signedIn as never } } : {}) }),
+    timeoutMs,
+    signal,
+  );
 }
 
 /** Why a server's call or connection failed, for the model or the log. */
@@ -249,7 +283,12 @@ export async function openMcpTools(options: OpenMcpOptions): Promise<McpToolSet>
       const timeoutMs = options.timeoutMs ?? config.timeout ?? DEFAULT_MCP_TIMEOUT_MS;
       let connection: Connection | undefined;
       try {
-        connection = await connect(server, config, { ...(options.transport ? { transport: options.transport } : {}), timeoutMs, ...(options.signal ? { signal: options.signal } : {}) });
+        connection = await connect(server, config, {
+          ...(options.transport ? { transport: options.transport } : {}),
+          ...(options.accessToken ? { accessToken: options.accessToken } : {}),
+          timeoutMs,
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
         const listed = await listTools(connection, timeoutMs, options.signal);
         connections.push(connection);
         return { server, config, connection, listed };

@@ -85,6 +85,31 @@ interface Probe {
   device?: string;
 }
 
+/**
+ * The authorization server's metadata as it publishes it. The SDK's discovery parses it through a schema that drops
+ * fields it doesn't know, such as Entra's device_authorization_endpoint, so the probe reads the document itself
+ * (RFC 8414 first, then OpenID Connect discovery in both its path forms).
+ */
+async function publishedMetadata(authorizationServerUrl: string): Promise<Record<string, unknown> | undefined> {
+  const url = new URL(authorizationServerUrl);
+  const issuerPath = url.pathname.replace(/\/$/, "");
+  const candidates = [
+    `${url.origin}/.well-known/oauth-authorization-server${issuerPath}`,
+    `${url.origin}/.well-known/openid-configuration${issuerPath}`,
+    `${url.origin}${issuerPath}/.well-known/openid-configuration`,
+  ];
+  for (const candidate of candidates) {
+    try {
+      const res = await fetch(candidate, { headers: { accept: "application/json" } });
+      if (res.ok) return (await res.json()) as Record<string, unknown>;
+      await res.body?.cancel();
+    } catch {
+      // Try the next form.
+    }
+  }
+  return undefined;
+}
+
 async function probe(serverUrl: string): Promise<Probe> {
   log.section(`What ${serverUrl} asks for`);
   // An initialize without credentials: a server behind OAuth answers 401 and says where its metadata is.
@@ -98,7 +123,8 @@ async function probe(serverUrl: string): Promise<Probe> {
   await res.body?.cancel();
 
   const info = await discoverOAuthServerInfo(serverUrl, resourceMetadataUrl ? { resourceMetadataUrl } : {});
-  const meta = info.authorizationServerMetadata as Record<string, unknown> | undefined;
+  const meta =
+    (await publishedMetadata(String(info.authorizationServerUrl))) ?? (info.authorizationServerMetadata as Record<string, unknown> | undefined);
   const resource = info.resourceMetadata as Record<string, unknown> | undefined;
   log.record("resource-metadata", resource);
   log.record("authorization-server-metadata", meta);

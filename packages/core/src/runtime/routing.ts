@@ -153,12 +153,14 @@ export class RoutingRuntime implements AgentRuntime {
     if (action.callMcpToolDirect) this.callMcpToolDirect = (...args) => action.callMcpToolDirect!(...args);
     const helper = this.runtimeFor("helper");
     if (helper.testMcpServerDirect) this.testMcpServerDirect = (...args) => helper.testMcpServerDirect!(...args);
-    const drafter = this.runtimeFor("drafter");
-    if (drafter.runTrackerDrafter) {
-      const name = this.nameFor("drafter");
+    if (this.runtimeFor("drafter").runTrackerDrafter) {
       this.runTrackerDrafter = async (request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> => {
+        // The engine keeps a draft on Copilot's runtime when ARIA can't reach its server itself; none moves the other way.
+        const name = request.runtime === "copilot" ? "copilot" : this.nameFor("drafter");
+        const drafter = this.byName(name);
+        if (!drafter.runTrackerDrafter) return { ok: false, error: "This runtime can't draft configs." };
         const wrong = modelMismatch(request.model, name);
-        return wrong ? { ok: false, error: wrong } : drafter.runTrackerDrafter!(request);
+        return wrong ? { ok: false, error: wrong } : drafter.runTrackerDrafter(request);
       };
     }
     const utility = this.runtimeFor("utility");

@@ -1532,6 +1532,21 @@ export interface IntegrationServer {
   timeout?: number;
   /** Latest result of clicking the "Test" button in Customize › Integrations. */
   testResult?: IntegrationTestResult;
+  /**
+   * ARIA's own sign-in (docs/standalone-harness-plan.md, Phase 2): set for a remote server ARIA could sign in to as an
+   * app your organization registered for it, in addition to Copilot's sign-in. `clientId` once you set that app.
+   */
+  ariaSignIn?: IntegrationAriaSignIn;
+}
+
+/** ARIA's own sign-in to one server: the app it signs in as, and whether it holds tokens for the server now. */
+export interface IntegrationAriaSignIn {
+  clientId?: string;
+  /** Microsoft Entra ID: the directory of an app registered for one organization. */
+  tenant?: string;
+  /** A code entered on the provider's page instead of a browser redirect. */
+  useCode?: boolean;
+  signedIn: boolean;
 }
 
 export interface IntegrationToolRule {
@@ -1563,8 +1578,12 @@ export interface SignInState {
   server: string;
   /** starting: before there's a page (the runtime loads the session's servers first); waiting: the page is open. */
   state: "starting" | "waiting" | "connected" | "failed" | "timed_out" | "cancelled";
+  /** ARIA's own sign-in (as your organization's app) rather than Copilot's. */
+  by?: "aria";
   /** The sign-in page's host (punycode), not its address. */
   host?: string;
+  /** The code to enter on that page, when ARIA signs in with a code. */
+  userCode?: string;
   message?: string;
   at: number;
 }
@@ -2587,6 +2606,15 @@ export const SetIntegrationRuleInput = z.object({
   effect: z.enum(["auto", "ask", "never"]).nullable(),
 });
 export const IntegrationServerInput = z.object({ server: serverName });
+/** Sign in to a server: through Copilot's runtime, or (`as: "aria"`) as the app set for ARIA's own sign-in. */
+export const SignInInput = z.object({ server: serverName, as: z.literal("aria").optional() });
+/** The app ARIA signs in to a server as (its client ID, and for Entra the directory), or `clientId: null` to forget it. */
+export const SetAriaSignInAppInput = z.object({
+  server: serverName,
+  clientId: z.string().trim().min(1).max(200).nullable(),
+  tenant: z.string().trim().max(100).optional(),
+  useCode: z.boolean().optional(),
+});
 /** Your rules for a server that's gone (renamed in the CLI) moved to another one. */
 export const MoveIntegrationRulesInput = z.object({ from: serverName, to: serverName });
 
@@ -3254,8 +3282,13 @@ export interface AriaApi {
   /** Checks your Copilot CLI setup again (one at a time, not more often than every 30 s). */
   refreshIntegrations(): Promise<IntegrationsState>;
   setIntegrationRule(input: z.infer<typeof SetIntegrationRuleInput>): Promise<IntegrationsState>;
-  /** Starts signing in to a server that needs it: main opens the sign-in page; the window only gets its host. */
-  signIn(input: z.infer<typeof IntegrationServerInput>): Promise<{ host?: string; connected?: boolean }>;
+  /**
+   * Starts signing in to a server: main opens the sign-in page; the window only gets its host (and, signing in with a
+   * code as ARIA, the code to enter there).
+   */
+  signIn(input: z.infer<typeof SignInInput>): Promise<{ host?: string; connected?: boolean; userCode?: string }>;
+  /** Sets (or forgets) the app ARIA signs in to a server as. */
+  setAriaSignInApp(input: z.infer<typeof SetAriaSignInAppInput>): Promise<IntegrationsState>;
   cancelSignIn(): Promise<void>;
   moveIntegrationRules(input: z.infer<typeof MoveIntegrationRulesInput>): Promise<IntegrationsState>;
   /** Forgets a server that's gone, its tools and your rules for them. */

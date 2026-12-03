@@ -183,7 +183,7 @@ import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSett
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
-import { modelRuntime, sameModelOn, SESSION_KINDS, type SessionKind } from "./runtime/routing.ts";
+import { modelRuntime, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
 import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
@@ -828,10 +828,11 @@ export class AriaEngine {
     this.drafter = new TrackerDrafter({
       runtime: this.options.runtime,
       runtimeReady: () => this.runtimeStarted && !this.stopped,
-      model: () => this.drafterModel(),
+      runtimeFor: (server) => this.drafterRuntime(server),
+      model: (runtime) => this.drafterModel(runtime),
       readContext: () => this.integrations.trackerContext(),
       // On Copilot's runtime the servers of Copilot's own config come by themselves; ARIA's own runtime has to be given them.
-      mcpServersForScope: (opts) => this.mcpConfigStore?.buildScopedServers({ ...opts, includeCliServers: this.options.runtime.nameFor?.("drafter") === "native" }) ?? {},
+      mcpServersForScope: ({ runtime, ...opts }) => this.mcpConfigStore?.buildScopedServers({ ...opts, includeCliServers: (runtime ?? this.options.runtime.nameFor?.("drafter")) === "native" }) ?? {},
       pluginDirectories: () => this.mcpConfigStore?.getState().pluginDirectories ?? [],
       takenIds: () => new Set(this.trackerListing.map((entry) => entry.id)),
       tryReads: (tracker, server) => this.tryReadsOn(tracker, server),
@@ -2080,13 +2081,23 @@ export class AriaEngine {
   }
 
   /**
-   * The tracker drafter's model: the Timekeeper's, on the drafter's runtime (D92). When the two run on different runtimes,
-   * the same model on the drafter's, with the Timekeeper's effort if it has it.
+   * Where a draft from `server` runs: the drafter's runtime, but Copilot's when that's ARIA's own and ARIA can't reach
+   * the server itself (a remote server signed in only through Copilot's runtime, such as Work IQ without an app of your
+   * organization for ARIA's own sign-in).
    */
-  private drafterModel(): { model: string; reasoningEffort?: string } | { error: string } | undefined {
+  private drafterRuntime(server: string): RuntimeName | undefined {
+    const runtime = this.options.runtime.nameFor?.("drafter");
+    return runtime === "native" && !this.integrations.reachesItself(server) ? "copilot" : runtime;
+  }
+
+  /**
+   * The tracker drafter's model: the Timekeeper's, on the draft's runtime (D92). When the two run on different runtimes,
+   * the same model on the draft's, with the Timekeeper's effort if it has it.
+   */
+  private drafterModel(on?: RuntimeName): { model: string; reasoningEffort?: string } | { error: string } | undefined {
     const tk = this.timekeeperSettings();
     if (!tk.model) return undefined;
-    const runtime = this.options.runtime.nameFor?.("drafter");
+    const runtime = on ?? this.options.runtime.nameFor?.("drafter");
     const model = runtime ? sameModelOn(tk.model, runtime, this.models) : tk.model;
     if (!model) {
       const where = runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime";
@@ -3940,8 +3951,13 @@ export class AriaEngine {
     return this.integrations.testMcpServer(input);
   }
 
-  signIn(server: string): Promise<{ url?: string; host?: string; connected?: boolean }> {
-    return this.integrations.signIn(server);
+  signIn(server: string, as?: "aria"): Promise<{ url?: string; host?: string; connected?: boolean; userCode?: string }> {
+    return this.integrations.signIn(server, as);
+  }
+
+  /** Sets (or with `clientId: null` forgets) the app ARIA signs in to a server as, for its own sign-in. */
+  setAriaSignInApp(input: { server: string; clientId: string | null; tenant?: string; useCode?: boolean }): IntegrationsState {
+    return this.integrations.setAriaSignInApp(input);
   }
 
   cancelSignIn(): Promise<void> {

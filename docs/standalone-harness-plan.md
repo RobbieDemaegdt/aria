@@ -177,23 +177,47 @@ Built first: what doesn't wait on Work IQ.
 - Tested offline with in-memory MCP servers ([native-mcp.test.ts](../packages/core/test/native-mcp.test.ts),
   [native-engine.test.ts](../packages/core/test/native-engine.test.ts)).
 
+**Work IQ's sign-in** ([spike 18](../spike/src/18-native-signin.ts), 2026-12-03). Work IQ Mail, Calendar and Teams
+(`agent365.svc.cloud.microsoft`) and the `workiq` plugin's server (`workiq.svc.cloud.microsoft`) all sign in through
+Microsoft Entra ID (`login.microsoftonline.com/organizations/v2.0`). Entra offers no dynamic client registration and no client
+ID metadata documents. It does offer the device code flow, but that needs a registered client too. So ARIA can sign in to Work
+IQ itself only as an app registered for it, which not everyone can do. ARIA won't sign in as the Copilot CLI's app or as Work
+IQ's own (`fdcc1f02-…`, which its 401 names), D92. (The spike's first run said there was no device code flow: the MCP SDK's
+discovery drops metadata fields it doesn't know, so the spike now reads the published metadata itself.)
+
+So both ways are built, and you choose per server (D95):
+
+- **Copilot's sign-in**, as before, is the default. Sessions on Copilot's runtime use it. A session that would run on ARIA's own
+  runtime but needs a server ARIA can't reach itself runs on Copilot's: so far the tracker drafter, per draft
+  (`TrackerDrafterSessionRequest.runtime`; the engine's `drafterRuntime`).
+- **ARIA's own sign-in** ([aria-sign-in.ts](../packages/core/src/integrations/aria-sign-in.ts)), in addition to Copilot's, as an
+  app your organization registered: in Customize › Integrations, under a remote server, *ARIA's own sign-in…* takes the app's
+  client ID and, for Entra, the directory of an app of one organization (its authority replaces `organizations`). It signs in
+  in the browser (authorization code with PKCE, back to `http://localhost:<port>`, on IPv4 and IPv6) or with a code (device code
+  flow). The scopes come from the server's protected resource metadata, plus `offline_access` where the provider lists it, so
+  there's a refresh token. RFC 8707's `resource` goes along except to Entra, whose v2.0 endpoints take it from the scopes.
+  Tokens are kept in the OS keychain (`ariaSignIns`), bound to the server's address, and refreshed two minutes before they
+  expire, once for callers at the same time; a refresh the provider refuses signs ARIA out. ARIA's own MCP client uses it (Test,
+  approved writes with no model in between, the tracker's and Outlook's direct reads: `canCallDirectly`), and so do sessions on
+  ARIA's own runtime (`mcpAccessToken`, asked on each request so a long session gets fresh tokens). Sessions on Copilot's
+  runtime keep Copilot's sign-in, which this doesn't touch. When ARIA signs in, it tests the server with its own token, so the
+  tools it lists are what that sign-in reaches.
+- What an admin registers, for Entra: a public client ("Mobile and desktop applications") with the redirect URI
+  `http://localhost`, delegated permissions for the servers (Agent 365's Mail, Calendar and Teams tools, Work IQ's
+  `WorkIQAgent.Ask`), and admin consent. For a code instead of the browser, *Allow public client flows* on. To try it outside
+  ARIA first: `npx tsx src/18-native-signin.ts --url <address> --sign-in --client-id <id>` (add `--device` for a code).
+- Tested offline ([aria-sign-in.test.ts](../packages/core/test/aria-sign-in.test.ts): both flows against a scripted MCP server and
+  Entra, with a real loopback; refresh; address binding; [native-engine.test.ts](../packages/core/test/native-engine.test.ts): a
+  draft stays on Copilot's runtime until ARIA signed in itself, and a code sign-in from Customize › Integrations). Not yet run
+  against Entra with a registered app.
+
 Next:
 
-- **Sign-in of ARIA's own** for HTTP servers (the MCP SDK's OAuth client), with tokens in the keychain. **Work IQ is the risk:**
-  today it signs in with the Copilot CLI's Entra client ID, and ARIA won't present another client's identity (D92). Not everyone
-  can register an Entra app, so the first thing to find out is whether Work IQ's authorization server lets a client register
-  itself. [Spike 18](../spike/src/18-native-signin.ts), run on your PC from `spike/` (no model calls, no Copilot runtime; tokens
-  stay in memory, and the run log in `spike/.out/` is redacted):
-  1. `npx tsx src/18-native-signin.ts --list`: the HTTP servers of your Copilot CLI setup and its plugins, with their addresses.
-  2. `npx tsx src/18-native-signin.ts --url <Work IQ's address>`: what the server asks for, and whether its authorization
-     server offers dynamic client registration, the device code flow, or client ID metadata documents. No sign-in.
-  3. If it offers dynamic registration: `… --url <address> --sign-in` signs in as ARIA in your browser and lists the tools.
-     Anyone with an app of their own adds `--client-id <id>` (and `--device` for a code instead of a browser redirect).
-
-  If none of those works, the Timekeeper stays on Copilot (see [Risks](#risks)).
-- Then **`runTimekeeper`**, and `inventory`, `signIn` and `testMcpServerDirect` for native sessions.
-- **`runMcpAction`** can then retire: once ARIA holds every server's tokens, approved writes always go direct, with no model in
-  between.
+- **`runTimekeeper`** on ARIA's own runtime, routed like the drafter: natively when ARIA reaches the Work IQ servers its scope
+  uses, else on Copilot's. Then `inventory` and `testMcpServerDirect` for native sessions; `signIn` stays Copilot's for its own
+  sign-in.
+- **`runMcpAction`** can then retire for the servers ARIA signed in to itself: their approved writes already go direct, with
+  no model in between. It stays for servers only Copilot's runtime is signed in to.
 
 Done when the Timekeeper's drafts and Draft a config… give the same results natively as on Copilot, compared side by side for a
 week.
@@ -275,7 +299,8 @@ Only after phases 1 to 5, and only if cloud tasks, remote sessions and sandboxed
 
 ## Risks
 
-- **Work IQ sign-in** (Phase 2). If Work IQ accepts only the Copilot CLI's client, the Timekeeper stays on Copilot.
+- **Work IQ sign-in** (Phase 2). Work IQ signs in through Entra ID with no self-registration (spike 18), so ARIA reaches it
+  itself only as an app your organization registered (D95). Without one, whatever needs Work IQ stays on Copilot's runtime.
 - **Security ARIA now owns.** Path checks in tools, splitting commands, and untrusted text in tool results
   ([untrusted.ts](../packages/core/src/tasks/untrusted.ts)) were partly the runtime's job. Every native tool asks the same
   `PolicyDecider`, and the policy tests also run against the native runtime's asks.
@@ -307,7 +332,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 |---|---|---|
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior |
 | 1. The loop, and the Utility summary | S–M | Yes |
-| 2. MCP, and the helper sessions | M | Yes, if Work IQ's sign-in works |
+| 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) |
 | 3. The Conductor | M | Yes |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first |
 | 5. Plugins, skills and agents | M | Yes |

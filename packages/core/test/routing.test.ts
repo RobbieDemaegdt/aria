@@ -215,3 +215,19 @@ describe("RoutingRuntime with a native runtime", () => {
     expect(native.started).toBe(false);
   });
 });
+
+describe("a draft the engine keeps on Copilot's runtime (Phase 2)", () => {
+  it("sends a draft to Copilot's runtime when the engine says so, and every other one where the switch moves drafters", async () => {
+    const { copilot, native, routing } = runtimes(["drafter"]);
+    const draft = { sessionId: "aria-integrations-d", systemPrompt: "", prompt: "Draft", tools: [], availableTools: [], disabledMcpServers: [], policy: { decide: () => ({ approve: true }) } };
+    // A server ARIA can't reach itself: Copilot's runtime, with a Copilot model.
+    expect(await routing.runTrackerDrafter!({ ...draft, model: "fake-strong", runtime: "copilot" })).toMatchObject({ ok: true });
+    expect(copilot.drafterCalls).toHaveLength(1);
+    expect(await routing.runTrackerDrafter!({ ...draft, model: NATIVE_MODEL, runtime: "copilot" })).toEqual({ ok: false, error: expect.stringContaining("runs on Copilot's") });
+    // Otherwise where the switch says, and no request moves one there that the switch doesn't.
+    expect(await routing.runTrackerDrafter!({ ...draft, model: NATIVE_MODEL })).toMatchObject({ ok: true });
+    expect(native.drafterCalls).toHaveLength(1);
+    const { routing: allCopilot } = runtimes([]);
+    expect(await allCopilot.runTrackerDrafter!({ ...draft, model: NATIVE_MODEL, runtime: "native" })).toEqual({ ok: false, error: expect.stringContaining("runs on Copilot's") });
+  });
+});

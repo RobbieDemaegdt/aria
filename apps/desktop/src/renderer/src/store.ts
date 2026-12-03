@@ -450,8 +450,11 @@ interface AriaStore {
   // Customize › Integrations: these return the error text, or null (the page shows its own).
   refreshIntegrations(): Promise<string | null>;
   setIntegrationRule(server: string, wireName: string, scope: IntegrationScope, effect: ToolRuleEffect | null): Promise<string | null>;
-  signIn(server: string): Promise<string | null>;
+  /** Copilot's sign-in to a server, or (`as: "aria"`) ARIA's own, as the app set for it. */
+  signIn(server: string, as?: "aria"): Promise<string | null>;
   cancelSignIn(): Promise<string | null>;
+  /** Sets the app ARIA signs in to a server as (its own sign-in), or with null forgets it and its tokens. */
+  setAriaSignInApp(server: string, app: { clientId: string; tenant?: string; useCode?: boolean } | null): Promise<string | null>;
   moveIntegrationRules(from: string, to: string): Promise<string | null>;
   forgetIntegrationServer(server: string): Promise<string | null>;
   importCliMcp(overwriteAriaEdits?: boolean): Promise<{ imported?: number; updated?: number; skipped?: number; error?: string }>;
@@ -1662,8 +1665,13 @@ export const useAria = create<AriaStore>((set, get) => {
     async setIntegrationRule(server, wireName, scope, effect) {
       return failure(() => window.aria.setIntegrationRule({ server, wireName, scope, effect }));
     },
-    async signIn(server) {
-      return failure(() => window.aria.signIn({ server }));
+    async signIn(server, as) {
+      return failure(() => window.aria.signIn({ server, ...(as ? { as } : {}) }));
+    },
+    async setAriaSignInApp(server, app) {
+      return failure(() =>
+        window.aria.setAriaSignInApp(app ? { server, clientId: app.clientId, ...(app.tenant ? { tenant: app.tenant } : {}), ...(app.useCode ? { useCode: true } : {}) } : { server, clientId: null }),
+      );
     },
     async cancelSignIn() {
       return failure(() => window.aria.cancelSignIn());

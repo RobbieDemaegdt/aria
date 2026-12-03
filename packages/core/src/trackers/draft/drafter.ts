@@ -49,12 +49,17 @@ export interface TrackerDrafterDeps {
   runtime: AgentRuntime;
   runtimeReady(): boolean;
   /**
-   * The model that drafts: the Timekeeper's, which already reads tracker answers (on the drafter's runtime, the same
+   * The runtime a draft from `server` runs on: the drafter's, or Copilot's when the drafter's is ARIA's own and ARIA
+   * can't reach the server itself. Undefined: the routing decides.
+   */
+  runtimeFor?(server: string): "copilot" | "native" | undefined;
+  /**
+   * The model that drafts: the Timekeeper's, which already reads tracker answers (on the draft's runtime, the same
    * model there). An error when that runtime has no such model.
    */
-  model(): { model: string; reasoningEffort?: string } | { error: string } | undefined;
+  model(runtime?: "copilot" | "native"): { model: string; reasoningEffort?: string } | { error: string } | undefined;
   readContext(): ReadToolContext;
-  mcpServersForScope?(options: { disabledMcpServers: readonly string[]; allowedWireTools: readonly string[] }): Record<string, RuntimeMcpServerConfig>;
+  mcpServersForScope?(options: { disabledMcpServers: readonly string[]; allowedWireTools: readonly string[]; runtime?: "copilot" | "native" }): Record<string, RuntimeMcpServerConfig>;
   pluginDirectories?(): readonly string[];
   /** The ids of the configs in the trackers folder (a draft takes another). */
   takenIds(): ReadonlySet<string>;
@@ -164,7 +169,8 @@ export class TrackerDrafter {
     if (!this.deps.runtimeReady()) return { error: "ARIA's runtime isn't ready right now." };
     const run = this.deps.runtime.runTrackerDrafter?.bind(this.deps.runtime);
     if (!run) return { error: "This runtime can't draft configs." };
-    const model = this.deps.model();
+    const runtime = this.deps.runtimeFor?.(server);
+    const model = this.deps.model(runtime);
     if (!model) return { error: "The drafter uses the Timekeeper's model, and none is picked. Pick one in Customize › Models, then draft again." };
     if ("error" in model) return { error: model.error };
     if (this.deps.budgetReached?.()) return { error: "Today's AI credit budget is used up, so ARIA won't start a drafting session. Raise it with /budget daily, or draft tomorrow." };
@@ -182,7 +188,7 @@ export class TrackerDrafter {
     };
     this.deps.saveCard(card);
     const abort = new AbortController();
-    const promise = this.run(card.id, server, scoped.scope, model, abort.signal, run)
+    const promise = this.run(card.id, server, scoped.scope, model, runtime, abort.signal, run)
       .catch((error: unknown) => {
         if (!abort.signal.aborted) this.update(card.id, { status: "failed", error: `Drafting stopped: ${cleanError(error)}`, endedAt: this.deps.now() });
       })
@@ -246,6 +252,7 @@ export class TrackerDrafter {
     server: string,
     scope: DrafterScope,
     model: { model: string; reasoningEffort?: string },
+    runtime: "copilot" | "native" | undefined,
     signal: AbortSignal,
     runSession: NonNullable<AgentRuntime["runTrackerDrafter"]>,
   ): Promise<void> {
@@ -316,7 +323,7 @@ export class TrackerDrafter {
       },
     };
 
-    const mcpServers = this.deps.mcpServersForScope?.({ disabledMcpServers: scope.disabledMcpServers, allowedWireTools: scope.availableTools });
+    const mcpServers = this.deps.mcpServersForScope?.({ disabledMcpServers: scope.disabledMcpServers, allowedWireTools: scope.availableTools, ...(runtime ? { runtime } : {}) });
     const pluginDirectories = this.deps.pluginDirectories?.();
     const today = epochToLocalWallTime(this.deps.now(), this.deps.zone()).date;
     const prompt = drafterPrompt({
@@ -344,6 +351,7 @@ export class TrackerDrafter {
         ...(pluginDirectories?.length ? { pluginDirectories: [...pluginDirectories] } : {}),
         policy,
         ...(this.deps.onUsage ? { onUsage: (nano: number) => this.deps.onUsage!(nano) } : {}),
+        ...(runtime ? { runtime } : {}),
         signal,
       });
       if (!result.ok && result.error) sessionError = cleanError(result.error);

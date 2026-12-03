@@ -131,6 +131,10 @@ export interface NativeMcpClientDeps {
   hasZeroModelFallback?: () => boolean;
   /** Callback invoked when a server returns HTTP 401 / `UnauthorizedError`. */
   onServerNeedsAuth?: (serverName: string) => void;
+  /** ARIA holds a sign-in of its own for this server (aria-sign-in.ts), so it's called directly, with that token. */
+  holdsSignIn?: (serverName: string) => boolean;
+  /** The access token of ARIA's own sign-in to the server at `url`, refreshed when due; undefined when it holds none. */
+  accessToken?: (serverName: string, url: string) => Promise<string | undefined>;
 }
 
 async function boundedClose(ms: number, work: () => Promise<unknown>): Promise<void> {
@@ -327,9 +331,13 @@ export class NativeMcpClient implements McpDirectClient {
     if (this.deps.transportFactory) return true;
     const config = this.deps.getServerConfig?.(serverName);
     if (!config || !config.enabled) return false;
-    const secrets = this.deps.getServerSecrets?.(serverName);
+    return this.reachesItself(serverName, config, this.deps.getServerSecrets?.(serverName));
+  }
+
+  /** ARIA reaches the server with what it holds itself: its config and secrets, or a sign-in of its own. */
+  private reachesItself(serverName: string, config: StoredMcpServerConfig, secrets: McpServerSecrets | undefined): boolean {
     if (hasDirectMcpAuth(config, secrets)) return true;
-    return false;
+    return config.enabled && config.transport !== "stdio" && this.deps.holdsSignIn?.(serverName) === true;
   }
 
   /**
@@ -434,6 +442,11 @@ export class NativeMcpClient implements McpDirectClient {
     }
     const parsedUrl = validateMcpUrl(rawUrl);
     const headers = buildMcpRequestHeaders(config, secrets);
+    // ARIA's own sign-in, unless the config already says how to authorize.
+    if (!Object.keys(headers).some((key) => key.toLowerCase() === "authorization")) {
+      const token = await this.deps.accessToken?.(serverName, rawUrl);
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
     const fetchWithHeaders = wrapFetchWithHeaders(this.deps.fetch, headers);
 
     if (config.transport === "http") {
@@ -592,7 +605,7 @@ export class NativeMcpClient implements McpDirectClient {
       (!config ||
         (config.transport !== "stdio" &&
           ((!isLoopbackUrl && !this.deps.fetch && Boolean(this.deps.hasZeroModelFallback?.())) ||
-            !hasDirectMcpAuth(config, secrets))));
+            !this.reachesItself(serverName, config, secrets))));
 
     if (useRuntimeFallback) {
       if (this.deps.fallbackCallTool) {
@@ -786,7 +799,7 @@ export class NativeMcpClient implements McpDirectClient {
         (config.transport === "stdio" ||
           isLoopbackUrl ||
           Boolean(this.deps.fetch) ||
-          (!this.deps.hasZeroModelFallback?.() && hasDirectMcpAuth(config, secrets))));
+          (!this.deps.hasZeroModelFallback?.() && this.reachesItself(serverName, config, secrets))));
 
     if (!shouldTryDirect && this.deps.fallbackTestServer) {
       const fb = await this.deps.fallbackTestServer(serverName, {
@@ -882,7 +895,8 @@ export class NativeMcpClient implements McpDirectClient {
         };
       } catch (err) {
         // If a CLI-imported server failed direct connection because its OAuth token lives in the runtime, try runtime fallback
-        if (!customTransport && config?.source === "cli" && this.deps.fallbackTestServer && !callerSignal?.aborted) {
+        // Not when ARIA signed in itself: then the test is of that sign-in.
+        if (!customTransport && config?.source === "cli" && this.deps.fallbackTestServer && !callerSignal?.aborted && !this.deps.holdsSignIn?.(serverName)) {
           const fb = await this.deps.fallbackTestServer(serverName, {
             ...(timeoutMs !== undefined ? { timeoutMs } : {}),
             ...(callerSignal ? { signal: callerSignal } : {}),

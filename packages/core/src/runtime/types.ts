@@ -189,6 +189,11 @@ export interface TimekeeperSessionResult {
  */
 export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequest, "onMcpToolResult"> {
   onUsage?: (nanoAiu: number) => void;
+  /**
+   * The routing runtime's pick for this one draft (docs/standalone-harness-plan.md, Phase 2): `copilot` keeps it on
+   * Copilot's runtime when the drafter's is ARIA's own but ARIA can't reach the server itself. A runtime ignores it.
+   */
+  runtime?: "copilot" | "native";
 }
 
 export interface UtilitySummaryRequest {

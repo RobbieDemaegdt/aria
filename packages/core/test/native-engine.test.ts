@@ -2,8 +2,9 @@
  * Phases 1 and 2 of the standalone harness plan, end to end in the engine: with the Utility summaries on ARIA's own
  * runtime (`ARIA_NATIVE_RUNTIME=utility`), the morning brief is written by the native loop, what it cost shows in the
  * daily budget, and each model pick offers only its runtime's models; with the tracker drafter there (`drafter`), a
- * config is drafted from a server ARIA starts itself, with the Timekeeper's model on ARIA's runtime. Offline: the native
- * runtime runs a scripted model, and the server is an in-memory one.
+ * config is drafted from a server ARIA starts itself, with the Timekeeper's model on ARIA's runtime, and a draft from a
+ * remote server stays on Copilot's runtime until ARIA signed in to it itself. Offline: the native runtime runs a scripted
+ * model, and the servers are in-memory ones.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -13,7 +14,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { AriaEngine, BUILTIN_MORNING_BRIEF_ID, ManualClock, NativeRuntime, RoutingRuntime, ScriptedProvider } from "../src/index.ts";
+import { AriaEngine, AriaSignIns, BUILTIN_MORNING_BRIEF_ID, ManualClock, memoryAriaSignInStore, NativeRuntime, RoutingRuntime, ScriptedProvider } from "../src/index.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { DRAFT_EXAMPLE } from "../src/trackers/draft/prompt.ts";
 import { acmeTracker } from "./helpers/acme.ts";
@@ -184,5 +185,116 @@ describe("the tracker drafter on ARIA's own runtime (Phase 2)", () => {
         "The drafter uses the Timekeeper's model, fake-light, and ARIA's own runtime, where the drafter runs, doesn't have it. Pick a model both runtimes have (such as a Claude model) for the Timekeeper in Customize › Models, then draft again.",
     });
     expect(provider.requests).toHaveLength(0);
+  });
+});
+
+const WORK = "Work IQ Calendar";
+const WORK_URL = "https://agent365.example.invalid/agents/tenants/t1/servers/mcp_CalendarTools";
+
+/**
+ * The drafter on ARIA's own runtime, and a remote server in your Copilot CLI setup that only Copilot's runtime is signed
+ * in to: no transport of its own for the engine, so ARIA's MCP client reaches it only with a sign-in of ARIA's own.
+ */
+async function remoteDrafting(fetch?: (input: string | URL, init?: RequestInit) => Promise<Response>) {
+  const base = mkdtempSync(path.join(os.tmpdir(), "aria-native-remote-"));
+  temps.push(base);
+  const dataDir = path.join(base, "data");
+  mkdirSync(path.join(dataDir, "trackers"), { recursive: true });
+  const copilot = new FakeRuntime();
+  copilot.inventoryResult = {
+    servers: [{ name: WORK, status: "connected", source: "user" }],
+    tools: ACME_TOOLS.map((tool) => ({ name: `Work-IQ-Calendar-${tool}`, server: WORK, tool, description: `Work: ${tool}` })),
+  };
+  const cliConfig = path.join(base, "mcp-config.json");
+  writeFileSync(cliConfig, JSON.stringify({ mcpServers: { [WORK]: { type: "http", url: WORK_URL, tools: ["*"] } } }));
+  const provider = new ScriptedProvider("anthropic", [{ id: "fake-strong", name: "Fake Strong (native)", category: "powerful", efforts: ["low", "high"], inputUsd: 4, outputUsd: 20 }]);
+  const native = new NativeRuntime({ providers: [provider], copilotModels: () => copilot.listModels(), mcpTransport: acmeServer().transport });
+  const store = memoryAriaSignInStore();
+  const engine = new AriaEngine({
+    dataDir,
+    runtime: new RoutingRuntime({ copilot, native, nativeKinds: ["drafter"] }),
+    projectRoots: [],
+    watchJitter: 0,
+    cliMcpConfigPath: cliConfig,
+    ariaSignIns: new AriaSignIns({ store, ...(fetch ? { fetch } : {}) }),
+  });
+  engines.push(engine);
+  await engine.start();
+  await engine.importCliMcp();
+  engine.setTimekeeperSettings({ model: "fake-strong", reasoningEffort: "high" });
+  return { engine, copilot, provider, store };
+}
+
+const workServer = (engine: AriaEngine) => engine.getState().integrations.servers.find((s) => s.name === WORK)!;
+
+describe("ARIA's own sign-in, and what stays on Copilot's runtime (Phase 2)", () => {
+  it("keeps a draft from a server only Copilot is signed in to on Copilot's runtime, and drafts natively once ARIA signed in itself", async () => {
+    const { engine, copilot, provider, store } = await remoteDrafting();
+    // A remote server ARIA could sign in to itself: not set up, so nothing changes.
+    expect(workServer(engine).ariaSignIn).toEqual({ signedIn: false });
+
+    const first = engine.draftTrackerConfig({ server: WORK });
+    if ("error" in first) throw new Error(first.error);
+    await settled(engine, first.cardId);
+    expect(copilot.drafterCalls).toHaveLength(1);
+    // The Timekeeper's own model, on Copilot's runtime.
+    expect(copilot.drafterCalls[0]!.model).toBe("fake-strong");
+    expect(provider.requests).toHaveLength(0);
+
+    // Your organization's app, then a sign-in of ARIA's own (the tokens it would keep).
+    engine.setAriaSignInApp({ server: WORK, clientId: "app-1", tenant: "contoso.example" });
+    expect(workServer(engine).ariaSignIn).toEqual({ clientId: "app-1", tenant: "contoso.example", signedIn: false });
+    store.update((all) => ({ ...all, [WORK]: { ...all[WORK]!, tokens: { accessToken: "a", refreshToken: "r", tokenEndpoint: "https://login.example.invalid/token", scope: "s" } } }));
+    expect(workServer(engine).ariaSignIn).toEqual({ clientId: "app-1", tenant: "contoso.example", signedIn: true });
+
+    provider.script({ text: "Nothing to propose.", costUsd: 0.01 });
+    const second = engine.draftTrackerConfig({ server: WORK });
+    if ("error" in second) throw new Error(second.error);
+    await settled(engine, second.cardId);
+    expect(copilot.drafterCalls).toHaveLength(1);
+    expect(provider.requests[0]).toMatchObject({ model: "fake-strong", effort: "high" });
+    expect(provider.requests[0]!.tools.map((t) => t.name)).toContain("Work-IQ-Calendar-list_my_issues");
+
+    // Forgetting the app forgets its tokens; Copilot's sign-in is untouched.
+    engine.setAriaSignInApp({ server: WORK, clientId: null });
+    expect(workServer(engine).ariaSignIn).toEqual({ signedIn: false });
+    expect(store.read()).toEqual({});
+  });
+
+  it("signs in as ARIA with a code from Customize › Integrations: the page's host and the code, then signed in", async () => {
+    // Work IQ asks for a sign-in; Entra offers a code, pending once, then tokens.
+    let polls = 0;
+    const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+    const prm = "https://agent365.example.invalid/.well-known/oauth-protected-resource/mcp";
+    const fetch = async (input: string | URL): Promise<Response> => {
+      const url = String(input);
+      if (url === WORK_URL) return json({}, 401, { "www-authenticate": `Bearer resource_metadata="${prm}"` });
+      if (url === prm) return json({ resource: WORK_URL, authorization_servers: ["https://login.microsoftonline.com/organizations/v2.0"], scopes_supported: [`${WORK_URL}/.default`] });
+      if (url === "https://login.microsoftonline.com/organizations/v2.0/.well-known/openid-configuration") {
+        const at = "https://login.microsoftonline.com/organizations/oauth2/v2.0";
+        return json({ authorization_endpoint: `${at}/authorize`, token_endpoint: `${at}/token`, device_authorization_endpoint: `${at}/devicecode`, scopes_supported: ["offline_access"] });
+      }
+      if (url.endsWith("/devicecode")) return json({ device_code: "d", user_code: "WXYZ-1234", verification_uri: "https://microsoft.com/devicelogin", interval: 0 });
+      if (url.endsWith("/token")) return ++polls < 2 ? json({ error: "authorization_pending" }, 400) : json({ token_type: "Bearer", access_token: "a", refresh_token: "r", expires_in: 3600 });
+      return json({}, 404);
+    };
+    const { engine } = await remoteDrafting(fetch);
+
+    await expect(engine.signIn(WORK, "aria")).rejects.toThrow("Enter the client ID of the app ARIA signs in as first.");
+    engine.setAriaSignInApp({ server: WORK, clientId: "app-1", useCode: true });
+    const started = await engine.signIn(WORK, "aria");
+    expect(started).toEqual({ url: "https://microsoft.com/devicelogin", host: "microsoft.com", userCode: "WXYZ-1234" });
+    for (let i = 0; i < 200 && engine.getState().integrations.signIn?.state !== "connected"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(engine.getState().integrations.signIn).toMatchObject({ server: WORK, state: "connected", by: "aria", host: "microsoft.com" });
+    expect(workServer(engine).ariaSignIn).toEqual({ clientId: "app-1", useCode: true, signedIn: true });
+    // Copilot's own sign-in isn't asked.
+    expect(polls).toBe(2);
+  });
+
+  it("refuses ARIA's own sign-in for a server ARIA starts itself", async () => {
+    const { engine } = await drafting();
+    expect(engine.getState().integrations.servers.find((s) => s.name === SERVER)!.ariaSignIn).toBeUndefined();
+    expect(() => engine.setAriaSignInApp({ server: SERVER, clientId: "app-1" })).toThrow("ARIA signs in itself only to a remote https:// server in your setup.");
+    await expect(engine.signIn(SERVER, "aria")).rejects.toThrow("ARIA signs in itself only to a remote https:// server in your setup.");
   });
 });

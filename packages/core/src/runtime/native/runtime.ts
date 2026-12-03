@@ -52,6 +52,11 @@ export interface NativeRuntimeOptions {
   log?: (line: string) => void;
   /** How to reach an MCP server instead of what its config says (tests: an in-memory server). */
   mcpTransport?: McpTransportFactory;
+  /**
+   * The access token of ARIA's own sign-in to a remote server (the desktop app's `AriaSignIns.tokenFor`): a server
+   * signed in only through Copilot's runtime isn't reachable here without it.
+   */
+  mcpAccessToken?: (server: string, url: string) => Promise<string | undefined>;
 }
 
 interface NativeSession {
@@ -177,6 +182,7 @@ export class NativeRuntime implements AgentRuntime {
       availableTools: scope.availableTools,
       disabledMcpServers: scope.disabledMcpServers,
       ...(this.options.mcpTransport ? { transport: this.options.mcpTransport } : {}),
+      ...(this.options.mcpAccessToken ? { accessToken: this.options.mcpAccessToken } : {}),
       ...(signal ? { signal } : {}),
     }).then((set) => {
       for (const problem of set.problems) say(problem);
