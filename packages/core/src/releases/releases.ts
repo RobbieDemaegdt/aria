@@ -23,6 +23,43 @@ export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REP
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.5.0",
+    date: "2026-12-03",
+    headline: "Tasks that reach your branches, a sandbox per project, and ARIA Preview",
+    features: [
+      {
+        title: "Branches and Pull Requests for Tasks",
+        description:
+          "A task can start from a branch or a pull request that isn't here: a github.com link, <remote>/<branch> or pr:<n>. ARIA fetches it from the project's own remotes with your git sign-in, outside the sandbox. A task that needs a path or a host its sandbox doesn't reach asks you on its card, for this task or always.",
+        action: { kind: "view", view: "customize", customizePage: "permissions", customizeSection: "sandbox", label: "Open Sandbox" },
+      },
+      {
+        title: "A Sandbox per Project",
+        description:
+          "Set a project to Strict, Strict + local connections or Off, or leave it on Default. A looser setting asks you first and says what it opens, and hosts and paths can be allowed for one project's tasks only.",
+        action: { kind: "view", view: "customize", customizePage: "permissions", customizeSection: "project-sandbox", label: "Open Sandbox per project" },
+      },
+      {
+        title: "Rolling Out",
+        description:
+          "Each new task behaviour has a switch under Customize › Permissions › Rolling out. Off brings back how ARIA worked before, and keeps your rules and sandbox settings.",
+        action: { kind: "view", view: "customize", customizePage: "permissions", customizeSection: "sandbox-rollout", label: "Open Rolling out" },
+      },
+      {
+        title: "ARIA Preview",
+        description:
+          "To try new features before they're in a release, install ARIA Preview from a pre-release on GitHub. It's a separate app next to this one, with its own settings, tasks and worktrees, and it updates only to newer previews. This ARIA stays as it is.",
+        action: { kind: "view", view: "customize", customizePage: "general", customizeSection: "updates", label: "Open Updates" },
+      },
+    ],
+    fixes: [
+      "A task is told what it can reach: the GitHub tools its session has, and that gh and git fetch can't reach GitHub from its sandbox. So it doesn't ask you to paste a pull request comment or make a checkout.",
+      "A task whose brief links a repository's code no longer starts in Chats with an empty folder: ARIA names the project to start it in, or the clone to make first.",
+      "Your gh config.yml is no longer readable to tasks, and glob and grep work in a task's sandbox.",
+      "Only models a task can run on are picked: Quick tasks no longer fail on a model the account can't use, and a profile on one says so.",
+    ],
+  },
+  {
     version: "0.4.0",
     date: "2026-11-30",
     headline: "Set up your task tracker, and check what ARIA reads",
