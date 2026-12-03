@@ -1,6 +1,7 @@
 import type { ModelOption, Profile, ProfilePolicy, TaskMode, TimesheetRounding } from "@aria/protocol";
 import { Pencil, Plus, Star, Trash } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { offeredTo } from "../models";
 import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
 import { SettingsSection } from "./Settings";
@@ -12,6 +13,12 @@ const CATEGORY_LABELS: Record<string, string> = { lightweight: "Lightweight", ve
 /** The box of extra commit authors holds one name or email per line. The engine keeps at most 50 of at most 200 characters (`SetTimekeeperSettingsInput`). */
 export const authorLines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 export const authorLinesOk = (lines: readonly string[]): boolean => lines.length <= 50 && lines.every((l) => l.length <= 200);
+
+type ModelGroups = Array<{ key: string; models: ModelOption[] }>;
+
+/** The groups with only the models this kind of session can run on. */
+const forKind = (groups: ModelGroups, kind: string): ModelGroups =>
+  groups.map((g) => ({ ...g, models: g.models.filter((m) => offeredTo(m, kind)) })).filter((g) => g.models.length > 0);
 
 const priceWord = (m: ModelOption) => (m.priceCategory ? (PRICE_WORDS[m.priceCategory] ?? m.priceCategory) : "Price unknown");
 const effortLabel = (e: string) => (e === "none" ? "None (no reasoning)" : e === "xhigh" ? "Extra high" : e[0]!.toUpperCase() + e.slice(1));
@@ -52,7 +59,8 @@ export function CustomizeModels() {
       const key = m.category && CATEGORY_ORDER.includes(m.category) ? m.category : "other";
       byCategory.set(key, [...(byCategory.get(key) ?? []), m]);
     }
-    return [...CATEGORY_ORDER, "other"].filter((k) => byCategory.has(k)).map((k) => ({ key: k, models: byCategory.get(k)! }));
+    const all = [...CATEGORY_ORDER, "other"].filter((k) => byCategory.has(k)).map((k) => ({ key: k, models: byCategory.get(k)! }));
+    return { conductor: forKind(all, "conductor"), worker: forKind(all, "worker"), timekeeper: forKind(all, "timekeeper"), utility: forKind(all, "utility") };
   }, [models]);
 
   const unchanged = model === (conductor.model ?? "") && effort === (conductor.reasoningEffort ?? "");
@@ -85,7 +93,7 @@ export function CustomizeModels() {
               className="w-full rounded-md border border-line bg-canvas px-2 py-1.5 outline-none focus:border-accent"
             >
               {!selected && <option value="">{models.length ? "Choose a model" : "Loading models…"}</option>}
-              {groups.map((g) => (
+              {groups.conductor.map((g) => (
                 <optgroup key={g.key} label={CATEGORY_LABELS[g.key]}>
                   {g.models.map((m) => (
                     <option key={m.id} value={m.id} disabled={!m.enabled}>
@@ -146,13 +154,13 @@ export function CustomizeModels() {
           </div>
         </SettingsSection>
 
-        <WorkerProfiles groups={groups} />
+        <WorkerProfiles groups={groups.worker} />
 
         <DailyBudgetSlot />
 
-        <TimekeeperSlot groups={groups} />
+        <TimekeeperSlot groups={groups.timekeeper} />
 
-        <UtilitySlot groups={groups} />
+        <UtilitySlot groups={groups.utility} />
       </div>
     </div>
   );
@@ -289,7 +297,7 @@ function DailyBudgetSlot() {
 }
 
 /** Phase 6B (PLAN.md §4.12, §10 Phase 6B): Optional Utility model slot for AI-written summaries (morning brief). */
-function UtilitySlot({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function UtilitySlot({ groups }: { groups: ModelGroups }) {
   const models = useAria((s) => s.models);
   const utility = useAria((s) => s.utility);
   const saveUtility = useAria((s) => s.saveUtilitySettings);
@@ -426,7 +434,7 @@ function UtilitySlot({ groups }: { groups: Array<{ key: string; models: ModelOpt
 }
 
 /** Phase 5C (PLAN.md §4.12, §4.14): the Timekeeper's model + effort slot and daily timesheet settings. */
-function TimekeeperSlot({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function TimekeeperSlot({ groups }: { groups: ModelGroups }) {
   const models = useAria((s) => s.models);
   const timekeeper = useAria((s) => s.timekeeper);
   const saveTimekeeper = useAria((s) => s.saveTimekeeperSettings);
@@ -688,7 +696,7 @@ const toDraft = (p?: Profile): ProfileDraft => ({
   budget: p?.budgetCredits !== undefined ? String(p.budgetCredits) : "",
 });
 
-function ProfileForm({ initial, groups, onDone }: { initial?: Profile; groups: Array<{ key: string; models: ModelOption[] }>; onDone: () => void }) {
+function ProfileForm({ initial, groups, onDone }: { initial?: Profile; groups: ModelGroups; onDone: () => void }) {
   const models = useAria((s) => s.models);
   const agents = useAria(selectAgents);
   const saveProfile = useAria((s) => s.saveProfile);
@@ -841,7 +849,7 @@ function FixItUses() {
 }
 
 /** Worker profiles and who picks them (PLAN.md §4.12). */
-function WorkerProfiles({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function WorkerProfiles({ groups }: { groups: ModelGroups }) {
   const profiles = useAria((s) => s.profiles);
   const policy = useAria((s) => s.profilePolicy);
   const editingProfileId = useAria((s) => s.ui.editingProfileId);

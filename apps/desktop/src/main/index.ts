@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
-import { CopilotRuntime, encodeMonoWav, ghToken, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, nativeSwitch, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
+import { CopilotRuntime, encodeMonoWav, ghToken, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, NATIVE_KINDS, NativeRuntime, nativeSwitch, parseCreditsPerUsd, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
 import {
   AcceptOfferInput,
   AddMarketplaceInput,
@@ -437,11 +437,19 @@ const canInstallUpdates = updateOpts.updateInstaller !== undefined;
 const copilotRuntime = fakeScenario ? fakeRuntime(fakeScenario) : new CopilotRuntime();
 // The UI tests reach the scripted runtime itself, not the routing in front of it.
 if (hooks) hooks.runtime = copilotRuntime;
-// ARIA_NATIVE_RUNTIME=utility,conductor: the kinds of session that start on ARIA's own runtime instead of Copilot's
-// (docs/standalone-harness-plan.md). It isn't built yet, so every session runs on Copilot's and the switch only warns.
-const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, false);
+// ARIA_NATIVE_RUNTIME=utility: the kinds of session that start on ARIA's own runtime instead of Copilot's
+// (docs/standalone-harness-plan.md, D92). So far it runs the Utility summaries, on Anthropic's models, with the
+// credentials the Anthropic SDK finds itself (ANTHROPIC_API_KEY, or the profile `ant auth login` saved); a scripted run
+// keeps everything on its script. Its costs count in AI credits at the rate Copilot's prices give, or at
+// ARIA_NATIVE_CREDITS_PER_USD. Both switches are for development: a packaged build drops them.
+const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, fakeScenario ? [] : NATIVE_KINDS);
 for (const warning of nativeKinds.warnings) console.warn(warning);
-const activeRuntime = new RoutingRuntime({ copilot: copilotRuntime, nativeKinds: nativeKinds.kinds });
+const creditsPerUsd = parseCreditsPerUsd(process.env.ARIA_NATIVE_CREDITS_PER_USD);
+const nativeRuntime =
+  nativeKinds.kinds.length > 0
+    ? new NativeRuntime({ copilotModels: () => copilotRuntime.listModels(), ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}), log: (line) => console.warn(line) })
+    : undefined;
+const activeRuntime = new RoutingRuntime({ copilot: copilotRuntime, ...(nativeRuntime ? { native: nativeRuntime } : {}), nativeKinds: nativeKinds.kinds });
 
 engine = new AriaEngine({
   dataDir: app.getPath("userData"),

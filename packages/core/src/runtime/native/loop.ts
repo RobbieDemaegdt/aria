@@ -1,0 +1,159 @@
+/**
+ * The loop of ARIA's own runtime (docs/standalone-harness-plan.md, Phase 1). One turn: your message goes to the model;
+ * each tool call it makes goes through the policy and then the tool, and the results go back; that repeats until the
+ * model answers, a limit on model calls or the time is reached, or the turn is stopped. It reports what happens as the
+ * Copilot adapter does, in `RuntimeEvent`s and `TranscriptEntry`s, so the window and the inspector don't change.
+ *
+ * The conversation only grows: an answer goes back to the model as it came (`ModelMessage.raw`), and a tool call that
+ * didn't run still gets a result, so the history stays one the provider accepts.
+ */
+import type { TranscriptEntry } from "@aria/protocol";
+import type { AnyAriaTool, PermissionVerdict, PolicyDecider, RuntimeEvent } from "../types.ts";
+import type { ModelAnswer, ModelMessage, ModelPart, ModelProvider, ModelToolCall } from "./model.ts";
+import { parseInput, resultText, toolSpec } from "./tools.ts";
+
+/** Where a tool's arguments, result and error are cut in the transcript (as the Copilot adapter cuts them). */
+const MAX_TOOL_TEXT = 4_000;
+/** Model calls one turn may make (each round of tool calls is one more). */
+const MAX_MODEL_CALLS = 25;
+
+export interface TurnOptions {
+  provider: ModelProvider;
+  /** The provider's own id for the model. */
+  model: string;
+  effort?: string;
+  system: string;
+  /** The conversation so far; the turn's messages are added to it. */
+  history: ModelMessage[];
+  tools: readonly AnyAriaTool[];
+  /** Asked before a tool that changes something runs (a read-only one runs without asking). */
+  policy?: PolicyDecider;
+  maxModelCalls?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  /** A new id, unique in the session. */
+  newId: (prefix: string) => string;
+  emit: (event: RuntimeEvent) => void;
+  record: (entry: TranscriptEntry) => void;
+  /** What each model call cost, in US dollars. */
+  onCost: (usd: number) => void;
+}
+
+export type TurnResult = { ok: true; text: string; model: string } | { ok: false; error: string; cancelled?: boolean };
+
+function cut(field: "args" | "result" | "error", value: string): Record<string, string | number> {
+  return value.length > MAX_TOOL_TEXT ? { [field]: value.slice(0, MAX_TOOL_TEXT), [`${field}Cut`]: value.length - MAX_TOOL_TEXT } : { [field]: value };
+}
+
+/** Adds a user message, or joins it to the last one when that's a user message too (tool results the model hasn't seen). */
+function addUser(history: ModelMessage[], parts: ModelPart[]): void {
+  const last = history.at(-1);
+  if (last?.role === "user") last.parts.push(...parts);
+  else history.push({ role: "user", parts });
+}
+
+/** Runs one turn for this message. Emits `turn_start` first and `idle` last, whatever happens in between. */
+export async function runTurn(prompt: string, options: TurnOptions): Promise<TurnResult> {
+  const { provider, history, emit, record, newId } = options;
+  const fullModel = `${provider.name}/${options.model}`;
+  const deadline = new AbortController();
+  const timer = options.timeoutMs ? setTimeout(() => deadline.abort(), options.timeoutMs) : undefined;
+  const onAbort = () => deadline.abort();
+  options.signal?.addEventListener("abort", onAbort, { once: true });
+  if (options.signal?.aborted) deadline.abort();
+  const specs = options.tools.map(toolSpec);
+
+  const fail = (error: string): TurnResult => {
+    record({ kind: "info", id: newId("error"), at: Date.now(), level: "error", text: error });
+    emit({ type: "error", message: error });
+    return { ok: false, error };
+  };
+
+  addUser(history, [{ type: "text", text: prompt }]);
+  record({ kind: "user", id: newId("user"), at: Date.now(), text: prompt });
+  emit({ type: "turn_start" });
+  try {
+    for (let call = 1; call <= (options.maxModelCalls ?? MAX_MODEL_CALLS); call++) {
+      // Stopped or out of time while the tools ran: the model isn't asked again.
+      if (options.signal?.aborted) return { ok: false, error: "Cancelled.", cancelled: true };
+      if (deadline.signal.aborted) return fail("The model didn't finish in time.");
+      const messageId = newId("message");
+      let answer: ModelAnswer;
+      try {
+        answer = await provider.answer({
+          model: options.model,
+          ...(options.effort ? { effort: options.effort } : {}),
+          system: options.system,
+          messages: history,
+          tools: specs,
+          signal: deadline.signal,
+          onText: (text) => emit({ type: "delta", messageId, text }),
+        });
+      } catch (error) {
+        if (options.signal?.aborted) return { ok: false, error: "Cancelled.", cancelled: true };
+        if (deadline.signal.aborted) return fail("The model didn't finish in time.");
+        return fail(error instanceof Error ? error.message : String(error));
+      }
+      history.push(answer.message);
+      options.onCost(answer.costUsd);
+      const served = `${provider.name}/${answer.model}`;
+      if (answer.model !== options.model) {
+        emit({ type: "warning", warningType: "fallback", message: `${fullModel} declined this request; ${served} answered it.` });
+      }
+
+      if (answer.text.trim()) record({ kind: "assistant", id: messageId, at: Date.now(), text: answer.text });
+      if (answer.stop === "refusal" || answer.stop === "max_tokens") {
+        // A refusal or a cut-off answer can end inside a tool call: none of them runs.
+        if (answer.toolCalls.length > 0) addUser(history, answer.toolCalls.map((c) => ({ type: "tool_result", callId: c.id, content: "Not run: the answer stopped early.", isError: true })));
+        if (answer.text.trim()) emit({ type: "message", messageId, text: answer.text, model: served });
+        return fail(answer.stop === "refusal" ? "The model declined to answer." : "The answer ran out of room before it ended.");
+      }
+      if (answer.toolCalls.length === 0) {
+        emit({ type: "message", messageId, text: answer.text, model: served });
+        return { ok: true, text: answer.text, model: served };
+      }
+      if (answer.text.trim()) emit({ type: "message", messageId, text: answer.text, model: served });
+
+      const results: ModelPart[] = [];
+      for (const toolCall of answer.toolCalls) {
+        results.push(await runTool(toolCall, options));
+      }
+      addUser(history, results);
+    }
+    return fail(`The turn stopped after ${options.maxModelCalls ?? MAX_MODEL_CALLS} model calls.`);
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onAbort);
+    emit({ type: "idle" });
+  }
+}
+
+/** One tool call: the schema check, the policy (for a tool that changes something), then the tool. */
+async function runTool(call: ModelToolCall, options: TurnOptions): Promise<ModelPart> {
+  const { emit, record } = options;
+  const at = Date.now();
+  const step: TranscriptEntry = { kind: "tool", id: call.id, at, name: call.name, ...cut("args", JSON.stringify(call.input ?? null, null, 1)) };
+  record(step);
+  emit({ type: "tool_start", toolCallId: call.id, toolName: call.name });
+
+  const finish = (success: boolean, text: string): ModelPart => {
+    record({ ...step, success, ms: Date.now() - at, ...cut(success ? "result" : "error", text) } as TranscriptEntry);
+    emit({ type: "tool_end", toolCallId: call.id, success });
+    return { type: "tool_result", callId: call.id, content: text, ...(success ? {} : { isError: true }) };
+  };
+
+  const tool = options.tools.find((t) => t.name === call.name);
+  if (!tool) return finish(false, `There's no tool named ${call.name}.`);
+  const input = parseInput(tool, call.input);
+  if (!input.ok) return finish(false, input.error);
+  if (!tool.readOnly) {
+    const verdict: PermissionVerdict = options.policy ? await options.policy.decide({ kind: "custom-tool", tool: tool.name }) : { approve: false, reason: "Nothing can approve it here." };
+    record({ kind: "permission", id: `permission-${call.id}`, at: Date.now(), detail: `Use ${tool.name}`, approved: verdict.approve, ...(verdict.approve ? {} : { reason: verdict.reason }), toolCallId: call.id });
+    if (!verdict.approve) return finish(false, verdict.unavailable ? "The user isn't available to approve it." : `Not allowed: ${verdict.reason}`);
+  }
+  try {
+    return finish(true, resultText(await tool.handler(input.args)));
+  } catch (error) {
+    return finish(false, error instanceof Error ? error.message : String(error));
+  }
+}

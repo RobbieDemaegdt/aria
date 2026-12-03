@@ -27,6 +27,7 @@ import { TRANSCRIPT_PAGE, widenTo } from "@aria/protocol/transcript";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { diffPreviewContent, extractJsonStringField, extractToolFilePreview, parseDiff, previewKind, type DiffFile } from "../filePreview";
 import { offerFor, refusedBy, yourWordsIn } from "../flow";
+import { offeredTo } from "../models";
 import { errorText, selectAgents, useHasTracker, useAria, useTracker } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
 import { OpenPrButton, PermissionActions, PlanActions, PrConfirmCard, QuestionForm, ShortId, TaskPrLink } from "./Cards";
@@ -705,7 +706,7 @@ function ModelSwitcher({ task }: { task: Task }) {
       <select aria-label="Model" data-testid="task-model" className={select} value={model} onChange={(e) => setModel(e.target.value)}>
         {!models.some((m) => m.id === task.model && m.enabled) && <option value={task.model}>{models.find((m) => m.id === task.model)?.name ?? task.model}</option>}
         {models
-          .filter((m) => m.enabled)
+          .filter((m) => m.enabled && offeredTo(m, "worker"))
           .map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
