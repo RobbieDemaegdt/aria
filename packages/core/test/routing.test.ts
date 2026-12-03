@@ -233,6 +233,20 @@ describe("a draft the engine keeps on Copilot's runtime (Phase 2)", () => {
     const { routing: allCopilot } = runtimes([]);
     expect(await allCopilot.runTrackerDrafter!({ ...draft, model: NATIVE_MODEL, runtime: "native" })).toEqual({ ok: false, error: expect.stringContaining("runs on Copilot's") });
   });
+
+  it("does the same for a Timekeeper run, and moves the Timekeeper with the switch", async () => {
+    const { copilot, native, routing } = runtimes(["timekeeper"]);
+    const run = { sessionId: "aria-integrations-t", systemPrompt: "", prompt: "Timesheet", tools: [], availableTools: [], disabledMcpServers: [], policy: { decide: () => ({ approve: true as const }) } };
+    // Work IQ that ARIA can't reach itself: Copilot's runtime, with a Copilot model.
+    expect(await routing.runTimekeeper({ ...run, model: "fake-strong", runtime: "copilot" })).toMatchObject({ ok: true });
+    expect(copilot.timekeeperCalls).toHaveLength(1);
+    expect(await routing.runTimekeeper({ ...run, model: NATIVE_MODEL })).toMatchObject({ ok: true });
+    expect(native.timekeeperCalls).toHaveLength(1);
+    routing.setNativeKinds([]);
+    expect(await routing.runTimekeeper({ ...run, model: NATIVE_MODEL, runtime: "native" })).toEqual({ ok: false, error: expect.stringContaining("runs on Copilot's") });
+    expect(await routing.runTimekeeper({ ...run, model: "fake-strong" })).toMatchObject({ ok: true });
+    expect(copilot.timekeeperCalls).toHaveLength(2);
+  });
 });
 
 describe("moving kinds of session while ARIA runs (ARIA Preview's switch, D96)", () => {

@@ -1,10 +1,10 @@
 /**
  * ARIA's own runtime (D92, docs/standalone-harness-plan.md): sessions on ARIA's loop and the providers' models, next to
- * Copilot's runtime behind `RoutingRuntime`. Phase 1 runs the Utility summaries on it, Phase 2 the tracker drafter, with
- * the MCP servers ARIA reaches itself (a command it starts, an address it holds the headers for). Its sessions live in
- * memory for now: the Conductor needs a store of its own first (Phase 3), so the switch doesn't move it here yet, but the
- * runtime contract runs it to check the loop. The Timekeeper (Work IQ needs a sign-in of ARIA's own), the setup checks
- * and sign-ins, MCP actions and workers stay on Copilot's.
+ * Copilot's runtime behind `RoutingRuntime`. Phase 1 runs the Utility summaries on it, Phase 2 the tracker drafter and
+ * the Timekeeper, with the MCP servers ARIA reaches itself (a command it starts, an address it holds the headers or a
+ * sign-in of its own for). Its sessions live in memory for now: the Conductor needs a store of its own first (Phase 3),
+ * so the switch doesn't move it here yet, but the runtime contract runs it to check the loop. The setup checks and
+ * sign-ins, MCP actions and workers stay on Copilot's.
  */
 import type { TranscriptEntry } from "@aria/protocol";
 import type {
@@ -14,6 +14,7 @@ import type {
   McpActionOutcome,
   RuntimeModel,
   SignInStart,
+  TimekeeperSessionRequest,
   TimekeeperSessionResult,
   ToolInventory,
   TrackerDrafterSessionRequest,
@@ -29,7 +30,7 @@ import { openMcpTools, type McpToolSet, type McpTransportFactory } from "./mcp.t
 import type { ModelMessage, ModelProvider } from "./model.ts";
 
 /** The kinds of session ARIA's own runtime runs so far (what `ARIA_NATIVE_RUNTIME` can move to it). */
-export const NATIVE_KINDS: readonly SessionKind[] = ["utility", "drafter"];
+export const NATIVE_KINDS: readonly SessionKind[] = ["utility", "drafter", "timekeeper"];
 
 /** How long a summary may take, every model call included, when the caller doesn't say. */
 const SUMMARY_TIMEOUT_MS = 60_000;
@@ -40,6 +41,13 @@ const DRAFTER_TIMEOUT_MS = 360_000;
  * policy and its tool stop it, not the loop. Copilot's runtime has no such limit.
  */
 const DRAFTER_MODEL_CALLS = 60;
+/** How long the Timekeeper's session may take, as on Copilot's runtime. */
+const TIMEKEEPER_TIMEOUT_MS = 180_000;
+/**
+ * Model calls the Timekeeper's session may make: a day's reads (time zone, calendar, chats, mail, the tracker's tasks and
+ * logged time) even one call each, and its draft. Copilot's runtime has no such limit.
+ */
+const TIMEKEEPER_MODEL_CALLS = 40;
 
 export interface NativeRuntimeOptions {
   /** Whose models it runs (default: Anthropic's). */
@@ -277,16 +285,33 @@ export class NativeRuntime implements AgentRuntime {
     return { ok: false, error: notYet("MCP actions").message };
   }
 
-  async runTimekeeper(): Promise<TimekeeperSessionResult> {
-    return { ok: false, error: notYet("the Timekeeper").message };
+  /**
+   * The Timekeeper's session (Phase 5C): one turn with its own tool (`propose_timesheet`) and the read tools its scope
+   * names, as the drafter's. Each MCP result goes to `onMcpToolResult` whole, as on Copilot's runtime, so the Timekeeper
+   * reads the meetings, chats and logged time from it.
+   */
+  async runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult> {
+    const { onMcpToolResult } = request;
+    return this.runReadSession(request, {
+      timeoutMs: TIMEKEEPER_TIMEOUT_MS,
+      maxModelCalls: TIMEKEEPER_MODEL_CALLS,
+      ...(onMcpToolResult ? { onMcpResult: onMcpToolResult } : {}),
+    });
+  }
+
+  /** The tracker drafter's session (D83): one turn with its own tool (`propose_tracker_config`) and the server's read tools. */
+  async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
+    return this.runReadSession(request, { timeoutMs: DRAFTER_TIMEOUT_MS, maxModelCalls: DRAFTER_MODEL_CALLS });
   }
 
   /**
-   * The tracker drafter's session (D83): one turn with its own tool (`propose_tracker_config`) and the server's read
-   * tools its scope names, every call judged by its policy, in no session of its own (nothing is left behind). Its cost
-   * goes to `onUsage`.
+   * A short-lived session with custom tools and the MCP tools its scope names, every call judged by its policy, in no
+   * session of its own (nothing is left behind): the Timekeeper's and the drafter's. Its cost goes to `onUsage`.
    */
-  async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
+  private async runReadSession(
+    request: TrackerDrafterSessionRequest,
+    limits: { timeoutMs: number; maxModelCalls: number; onMcpResult?: (wireName: string, result: unknown) => void },
+  ): Promise<TimekeeperSessionResult> {
     if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
     let target: { provider: ModelProvider; id: string };
     try {
@@ -307,8 +332,9 @@ export class NativeRuntime implements AgentRuntime {
         tools: request.tools,
         mcpTools: mcp.tools,
         policy: request.policy,
-        timeoutMs: request.timeoutMs ?? DRAFTER_TIMEOUT_MS,
-        maxModelCalls: DRAFTER_MODEL_CALLS,
+        ...(limits.onMcpResult ? { onMcpResult: limits.onMcpResult } : {}),
+        timeoutMs: request.timeoutMs ?? limits.timeoutMs,
+        maxModelCalls: limits.maxModelCalls,
         ...(request.signal ? { signal: request.signal } : {}),
         newId: (prefix) => `${prefix}-${request.sessionId}-${++counter}`,
         emit: ignore,

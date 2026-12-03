@@ -173,7 +173,15 @@ export interface TimekeeperSessionRequest {
   mcpServers?: Record<string, RuntimeMcpServerConfig>;
   pluginDirectories?: string[];
   policy: PolicyDecider;
+  /** Each MCP tool's whole result (not the copy the model gets, which may be cut), with the tool's wire name. */
   onMcpToolResult?: (toolName: string, result: unknown) => void;
+  /** What the session cost, in nano AI credits, for the daily budget (D75); called once per model call. */
+  onUsage?: (nanoAiu: number) => void;
+  /**
+   * The routing runtime's pick for this one session (docs/standalone-harness-plan.md, Phase 2): `copilot` keeps it on
+   * Copilot's runtime when its kind's is ARIA's own but ARIA can't reach one of its servers itself. A runtime ignores it.
+   */
+  runtime?: "copilot" | "native";
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -187,14 +195,7 @@ export interface TimekeeperSessionResult {
  * The tracker drafter's session (D83): like the Timekeeper's, short-lived, with one server's read tools and one custom
  * tool of its own (`propose_tracker_config`); `onUsage` counts what it costs toward the daily budget (D75).
  */
-export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequest, "onMcpToolResult"> {
-  onUsage?: (nanoAiu: number) => void;
-  /**
-   * The routing runtime's pick for this one draft (docs/standalone-harness-plan.md, Phase 2): `copilot` keeps it on
-   * Copilot's runtime when the drafter's is ARIA's own but ARIA can't reach the server itself. A runtime ignores it.
-   */
-  runtime?: "copilot" | "native";
-}
+export type TrackerDrafterSessionRequest = Omit<TimekeeperSessionRequest, "onMcpToolResult">;
 
 export interface UtilitySummaryRequest {
   sessionId: string;

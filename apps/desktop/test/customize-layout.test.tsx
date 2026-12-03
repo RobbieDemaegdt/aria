@@ -120,6 +120,7 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
   const kinds = [
     { kind: "utility" as const, runtime: "native" as const },
     { kind: "drafter" as const, runtime: "copilot" as const, note: "It uses the Timekeeper's model, GPT, which ARIA's own runtime doesn't have." },
+    { kind: "timekeeper" as const, runtime: "copilot" as const },
   ];
 
   it("isn't in ARIA, nor in its settings search", () => {
@@ -138,6 +139,8 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
       expect(html).toContain("ARIA&#x27;s own (Anthropic)");
       expect(html).toContain("Copilot&#x27;s runtime");
       expect(html).toContain('data-testid="native-runtime-drafter-note"');
+      expect(html).toContain("Timesheet drafts");
+      expect(html).not.toContain('data-testid="native-runtime-timekeeper-note"');
       expect(html).toContain("ANTHROPIC_API_KEY");
       expect(html).toContain("count in AI credits");
       expect(html).not.toContain('data-testid="native-runtime-environment"');

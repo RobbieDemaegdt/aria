@@ -860,8 +860,9 @@ export interface AttentionSettings {
 /**
  * The kinds of session ARIA Preview's switch can move to ARIA's own runtime (D96): the ones that runtime runs so far
  * (core's `NATIVE_KINDS`, held to this list by a test). `utility`: the Utility summaries. `drafter`: Draft a config.
+ * `timekeeper`: the Timekeeper's timesheet drafts.
  */
-export const NATIVE_RUNTIME_KINDS = ["utility", "drafter"] as const;
+export const NATIVE_RUNTIME_KINDS = ["utility", "drafter", "timekeeper"] as const;
 export type NativeRuntimeKind = (typeof NATIVE_RUNTIME_KINDS)[number];
 
 /** Where each kind of session ARIA Preview's switch moves starts now, for Customize › Models & budget (D96). */

@@ -180,6 +180,11 @@ const NATIVE_KIND_LABELS: Record<NativeRuntimeKind, { title: string; detail: str
     title: "Draft a config",
     detail: "Drafting a task tracker config. A draft from a server only Copilot's sign-in reaches still runs on Copilot's runtime.",
   },
+  timekeeper: {
+    title: "Timesheet drafts",
+    detail:
+      "The Timekeeper's daily draft. It runs on ARIA's own only when ARIA reaches every server it reads (Work IQ, your tracker) itself; GitHub's tools of Copilot's runtime stay behind.",
+  },
 };
 
 /**

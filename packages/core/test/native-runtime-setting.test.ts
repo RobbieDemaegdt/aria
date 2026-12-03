@@ -1,8 +1,8 @@
 /**
  * ARIA Preview's switch for ARIA's own runtime (D96), in the engine: the setting moves the kinds of session that runtime
- * runs (the Utility summaries, Draft a config) at start and while ARIA runs, their models follow them to the same model on
- * the other runtime (or that runtime's default, and the section says so), stable ARIA ignores it, and a development
- * build's ARIA_NATIVE_RUNTIME wins over it. Offline: ARIA's own runtime has a scripted model.
+ * runs (the Utility summaries, Draft a config, the Timekeeper's drafts) at start and while ARIA runs, their models
+ * follow them to the same model on the other runtime (or that runtime's default, and the section says so), stable ARIA
+ * ignores it, and a development build's ARIA_NATIVE_RUNTIME wins over it. Offline: ARIA's own runtime has a scripted model.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -75,6 +75,7 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
       kinds: [
         { kind: "utility", runtime: "native" },
         { kind: "drafter", runtime: "copilot" },
+        { kind: "timekeeper", runtime: "copilot" },
       ],
     });
     expect(preview.engine.getState().nativeRuntime).toEqual(preview.engine.nativeRuntimeState());
@@ -103,7 +104,7 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     expect(models?.models.find((m) => m.id === "anthropic/fake-light")?.kinds).toEqual(["utility"]);
     expect(events).toContainEqual({ type: "utility", utility: engine.utilitySettings() });
     expect(events).toContainEqual({ type: "native_runtime", nativeRuntime: engine.nativeRuntimeState() });
-    expect(where(engine)).toEqual({ utility: "native", drafter: "copilot" });
+    expect(where(engine)).toEqual({ utility: "native", drafter: "copilot", timekeeper: "copilot" });
 
     // Back on Copilot's runtime, the model it was set to.
     engine.setAttention({ nativeRuntimeKinds: [] });
@@ -127,10 +128,44 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     expect(engine.nativeRuntimeState().kinds[0]).toEqual({ kind: "utility", runtime: "copilot" });
   });
 
+  it("moves the Timekeeper too: its model follows it, the pickers hear of it, and a model the other runtime lacks is said", async () => {
+    const { engine, routing, events } = await engineFor(dataDir(), PREVIEW);
+    engine.setTimekeeperSettings({ model: "fake-light", reasoningEffort: "high" });
+    events.length = 0;
+
+    engine.setAttention({ nativeRuntimeKinds: ["timekeeper"] });
+    expect(routing.nameFor("timekeeper")).toBe("native");
+    expect(engine.timekeeperSettings()).toMatchObject({ model: "anthropic/fake-light", reasoningEffort: "high" });
+    expect(events).toContainEqual({ type: "timekeeper", timekeeper: engine.timekeeperSettings() });
+    expect(engine.nativeRuntimeState().kinds.find((k) => k.kind === "timekeeper")).toEqual({ kind: "timekeeper", runtime: "native" });
+
+    // Fake Strong isn't on ARIA's own runtime: the Timekeeper uses that runtime's default there, and the section says so.
+    engine.setAttention({ nativeRuntimeKinds: [] });
+    engine.setTimekeeperSettings({ model: "fake-strong" });
+    engine.setAttention({ nativeRuntimeKinds: ["timekeeper"] });
+    expect(engine.timekeeperSettings().model).toBe("anthropic/fake-light");
+    expect(engine.nativeRuntimeState().kinds.find((k) => k.kind === "timekeeper")?.note).toBe(
+      "Its model, Fake Strong, isn't on ARIA's own runtime: it uses Fake Light (native) there until you pick another for the Timekeeper.",
+    );
+    // Saving the work hours there (Customize sends the model it shows) keeps the model you picked.
+    engine.setTimekeeperSettings({ ...engine.timekeeperSettings(), workStart: "08:00" });
+    engine.setAttention({ nativeRuntimeKinds: [] });
+    expect(engine.timekeeperSettings()).toMatchObject({ model: "fake-strong", workStart: "08:00" });
+  });
+
+  it("keeps the Utility model you picked when you save its other settings on the other runtime", async () => {
+    const { engine } = await engineFor(dataDir(), PREVIEW);
+    engine.setUtilitySettings({ enabled: true, model: "fake-strong" });
+    engine.setAttention({ nativeRuntimeKinds: ["utility"] });
+    engine.setUtilitySettings({ ...engine.utilitySettings(), enabled: false });
+    engine.setAttention({ nativeRuntimeKinds: [] });
+    expect(engine.utilitySettings()).toMatchObject({ enabled: false, model: "fake-strong" });
+  });
+
   it("lets a development build's ARIA_NATIVE_RUNTIME win over the setting", async () => {
     const { engine, routing } = await engineFor(dataDir(), PREVIEW, { nativeKinds: ["drafter"], fromEnvironment: true });
     engine.setAttention({ nativeRuntimeKinds: ["utility"] });
-    expect(where(engine)).toEqual({ utility: "copilot", drafter: "native" });
+    expect(where(engine)).toEqual({ utility: "copilot", drafter: "native", timekeeper: "copilot" });
     expect(routing.nameFor("utility")).toBe("copilot");
     expect(engine.nativeRuntimeState()).toMatchObject({ available: true, fromEnvironment: true });
   });
