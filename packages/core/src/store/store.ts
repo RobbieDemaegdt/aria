@@ -558,7 +558,8 @@ export class Store {
 
   /**
    * Writes that never paused long enough for the worker's checkpoints to catch up: it has copied all but the last
-   * pages, which this copies (a few ms), so the next write starts the WAL over instead of making it longer.
+   * pages, which this copies (a few ms), so the next write starts the WAL over instead of making it longer. The worker
+   * waits for this to wake it: a checkpoint of its own meanwhile would make this one find the WAL busy.
    */
   private checkpointBehind(): void {
     if (this.closed) return;
@@ -566,6 +567,8 @@ export class Store {
       this.db.exec("PRAGMA wal_checkpoint(PASSIVE)");
     } catch {
       // The worker's next checkpoint copies them.
+    } finally {
+      this.checkpointer?.wake();
     }
   }
 

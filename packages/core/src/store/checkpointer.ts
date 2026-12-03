@@ -10,7 +10,9 @@ import { Worker } from "node:worker_threads";
  * the first write after a checkpoint that copied all of it, so it needs a pause in the writes as long as one
  * checkpoint (a few ms); the app's writes have those. Writes that never pause that long would make it grow without
  * end: past `WAL_FRAMES_BEFORE_HELP` the worker asks the store to copy the last pages itself, the worker having copied
- * the rest, and the next write starts the WAL over.
+ * the rest, and the next write starts the WAL over. The worker then waits for the store to wake it (a turn at most): a
+ * checkpoint of its own meanwhile would make the store's find the WAL busy and copy nothing, as happened again and
+ * again when the main thread took longer than `CHECKPOINT_CATCH_UP_MS` to answer.
  *
  * SQLite syncs the database file only after a checkpoint that reaches the WAL's end, so in that case the store's would
  * sync all the worker had copied meanwhile: 60–175 ms (measured). On Windows the worker syncs the file first, and then
@@ -33,7 +35,10 @@ const STOP_WAIT_MS = 2_000;
 
 // The slots of the state the store and the worker share.
 const STATE = 0;
-/** Bumped to wake the worker: by `wake()` and by `stop()`. A worker that's checkpointing sees it before it waits. */
+/**
+ * Bumped to wake the worker: by `wake()` (the store's too, once it has copied the last pages) and by `stop()`. A worker
+ * that's checkpointing sees it before it waits.
+ */
 const SIGNAL = 1;
 const PASSES = 2;
 const CHECKPOINTING = 3;
@@ -54,11 +59,13 @@ export interface CheckpointTiming {
   catchUpMs?: number;
   framesBeforeHelp?: number;
   helpUpToFrames?: number;
+  /** How long `stop()` waits for a checkpoint that's running (`STOP_WAIT_MS`). */
+  stopWaitMs?: number;
 }
 
 /** What the worker tells the store. */
 export interface CheckpointEvents {
-  /** The WAL is past `WAL_FRAMES_BEFORE_HELP` and writes keep coming: copy the last pages. */
+  /** The WAL is past `WAL_FRAMES_BEFORE_HELP` and writes keep coming: copy the last pages, then `wake()` the worker. */
   behind(): void;
   /** The worker failed or stopped by itself. It's told once; nothing else is after it. */
   failed(error: unknown): void;
@@ -132,7 +139,8 @@ try {
       }
       synced = false;
       if (help) parentPort.postMessage({ kind: "behind" });
-      Atomics.wait(state, ${SIGNAL}, signal, grew ? catchUpMs : everyMs);
+      // Once it asked: until the store has copied the last pages and wakes this, so the two checkpoints don't meet.
+      Atomics.wait(state, ${SIGNAL}, signal, grew && !help ? catchUpMs : everyMs);
     }
   }
 } catch (error) {
@@ -153,11 +161,13 @@ export class Checkpointer {
   private readonly state = new Int32Array(new SharedArrayBuffer(SLOTS * Int32Array.BYTES_PER_ELEMENT));
   private readonly worker: Worker;
   private readonly events: CheckpointEvents;
+  private readonly stopWaitMs: number;
   /** Stopped by `stop()`, or failed: the store hears nothing more. */
   private done = false;
 
   constructor(file: string, events: CheckpointEvents, timing: CheckpointTiming = {}) {
     this.events = events;
+    this.stopWaitMs = timing.stopWaitMs ?? STOP_WAIT_MS;
     this.worker = new Worker(WORKER, {
       eval: true,
       name: "aria-checkpoint",
@@ -224,7 +234,7 @@ export class Checkpointer {
     Atomics.compareExchange(this.state, STATE, RUNNING, STOPPING);
     this.signal();
     for (let state = Atomics.load(this.state, STATE); state !== STOPPED; state = Atomics.load(this.state, STATE)) {
-      if (Atomics.wait(this.state, STATE, state, STOP_WAIT_MS) === "timed-out") break;
+      if (Atomics.wait(this.state, STATE, state, this.stopWaitMs) === "timed-out") break;
     }
   }
 
