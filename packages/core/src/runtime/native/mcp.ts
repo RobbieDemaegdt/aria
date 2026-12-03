@@ -48,8 +48,11 @@ export interface McpTool extends ModelToolSpec {
   tool: string;
   /** Why this input can't go to the server (it doesn't fit the tool's schema), or undefined when it can. */
   check(input: unknown): string | undefined;
-  /** Calls it; a failure comes back as an error result, never thrown. */
-  call(args: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; isError: boolean }>;
+  /**
+   * Calls it; a failure comes back as an error result, never thrown. `text` is the model's copy, cut when it's long;
+   * `result` is the server's whole answer, when it gave one.
+   */
+  call(args: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; isError: boolean; result?: unknown }>;
 }
 
 export interface McpToolSet {
@@ -258,7 +261,7 @@ function toolOf(server: string, config: RuntimeMcpServerConfig, connection: Conn
       try {
         const result = await connection.client.callTool({ name: tool.name, arguments: args }, CallToolResultSchema, { timeout, ...(signal ? { signal } : {}) });
         const { text, isError } = formatMcpCallToolResult(result);
-        return { text: cutResult(text), isError };
+        return { text: cutResult(text), isError, result };
       } catch (error) {
         return { text: failure(server, error), isError: true };
       }
