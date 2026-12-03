@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { FakeRuntime } from "../src/runtime/fake.ts";
-import { modelRuntime, nativeSwitch, RoutingRuntime, SESSION_KINDS, type SessionKind } from "../src/runtime/routing.ts";
+import { modelRuntime, nativeSwitch, RoutingRuntime, sameModelOn, SESSION_KINDS, type SessionKind } from "../src/runtime/routing.ts";
 import type { AgentRuntime, ConductorConfig, WorkerConfig, WorkerSandbox } from "../src/runtime/types.ts";
 
 const NATIVE_MODEL = "anthropic/claude-test";
@@ -53,20 +53,32 @@ describe("models say their runtime", () => {
     for (const id of ["anthropic/claude-x", "openai/gpt-x", "ollama/qwen3:8b", "ollama/hf.co/org/model", "copilot/gpt-x"]) expect(modelRuntime(id)).toBe("native");
     for (const id of ["gpt-6.1-terra", "claude-haiku-5.5", "fake-light", "someone/model", "/anthropic", "anthropic"]) expect(modelRuntime(id)).toBe("copilot");
   });
+
+  it("finds the same model on the other runtime, for a session that borrows another's", () => {
+    const models = [{ id: "claude-sonnet-5.5" }, { id: "gpt-6.1-terra" }, { id: "anthropic/claude-sonnet-5-5" }, { id: "anthropic/claude-haiku-5-5" }];
+    expect(sameModelOn("claude-sonnet-5.5", "native", models)).toBe("anthropic/claude-sonnet-5-5");
+    expect(sameModelOn("anthropic/claude-sonnet-5-5", "copilot", models)).toBe("claude-sonnet-5.5");
+    expect(sameModelOn("claude-sonnet-5.5", "copilot", models)).toBe("claude-sonnet-5.5");
+    expect(sameModelOn("gpt-6.1-terra", "native", models)).toBeUndefined();
+    expect(sameModelOn("anthropic/claude-haiku-5-5", "copilot", models)).toBeUndefined();
+  });
 });
 
 describe("the switch (ARIA_NATIVE_RUNTIME)", () => {
   it("reads the kinds it moves, and warns about a name it doesn't know", () => {
-    expect(nativeSwitch(" Utility, conductor,utility ,", true)).toEqual({ kinds: ["utility", "conductor"], warnings: [] });
-    const odd = nativeSwitch("utility,summaries", true);
+    expect(nativeSwitch(" Utility, conductor,utility ,", SESSION_KINDS)).toEqual({ kinds: ["utility", "conductor"], warnings: [] });
+    const odd = nativeSwitch("utility,summaries", SESSION_KINDS);
     expect(odd.kinds).toEqual(["utility"]);
     expect(odd.warnings).toEqual([expect.stringContaining("summaries, which isn't a kind of session")]);
-    expect(nativeSwitch(undefined, true)).toEqual({ kinds: [], warnings: [] });
+    expect(nativeSwitch(undefined, SESSION_KINDS)).toEqual({ kinds: [], warnings: [] });
   });
 
-  it("moves nothing without a native runtime, and says so", () => {
-    expect(nativeSwitch("utility", false)).toEqual({ kinds: [], warnings: [expect.stringContaining("isn't built yet")] });
-    expect(nativeSwitch("", false)).toEqual({ kinds: [], warnings: [] });
+  it("moves only the kinds the native runtime runs so far, and says which stay on Copilot's", () => {
+    const some = nativeSwitch("utility,conductor", ["utility"]);
+    expect(some.kinds).toEqual(["utility"]);
+    expect(some.warnings).toEqual([expect.stringMatching(/moves conductor .* can't run it yet \(it runs utility so far\): it stays on Copilot's/)]);
+    expect(nativeSwitch("utility", [])).toEqual({ kinds: [], warnings: [expect.stringContaining("it runs none yet")] });
+    expect(nativeSwitch("", [])).toEqual({ kinds: [], warnings: [] });
     expect(() => new RoutingRuntime({ copilot: new FakeRuntime(), nativeKinds: ["utility"] })).toThrow(/No native runtime/);
   });
 });

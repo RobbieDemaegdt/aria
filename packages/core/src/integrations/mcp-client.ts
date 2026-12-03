@@ -195,7 +195,7 @@ export function isMcpAuthError(error: unknown): boolean {
   return /\b401\b|unauthorized|needs[- ]auth|needs signing in|bearer token|authentication required|invalid[ _]token/i.test(msg);
 }
 
-function shouldFallbackToSse(error: unknown): boolean {
+export function shouldFallbackToSse(error: unknown): boolean {
   if (error instanceof StreamableHTTPError && (error.code === 404 || error.code === 405)) {
     return true;
   }
