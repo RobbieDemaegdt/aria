@@ -1,7 +1,7 @@
 import type { CustomizePage } from "@aria/protocol";
 import { Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { CUSTOMIZE_PAGES, FIRST_CUSTOMIZE_PAGE, pageInfo, searchSettings, settingDomId, type SettingMatch } from "../settingsIndex";
+import { CUSTOMIZE_PAGES, FIRST_CUSTOMIZE_PAGE, pageInfo, searchSettings, sectionsIn, settingDomId, type SettingMatch } from "../settingsIndex";
 import { SidebarToggle } from "../sidebar";
 import { useAria } from "../store";
 import { CustomizeData } from "./CustomizeData";
@@ -156,8 +156,9 @@ export function Customize() {
   const page = useAria((s) => s.ui.customizePage ?? FIRST_CUSTOMIZE_PAGE);
   const setPage = useAria((s) => s.setCustomizePage);
   const openSetting = useAria((s) => s.openSetting);
+  const edition = useAria((s) => s.appEdition);
   const [query, setQuery] = useState("");
-  const results = useMemo(() => searchSettings(query), [query]);
+  const results = useMemo(() => searchSettings(query, 10, edition), [query, edition]);
   const highlighted = useScrollToSection();
   const info = pageInfo(page);
   const Page = PAGE_VIEWS[info.page];
@@ -178,6 +179,7 @@ export function Customize() {
               <ul className="flex flex-wrap gap-1 @4xl/customize:block @4xl/customize:space-y-0.5">
                 {CUSTOMIZE_PAGES.map((p) => {
                   const current = p.page === info.page;
+                  const sections = sectionsIn(p, edition);
                   return (
                     <li key={p.page}>
                       <button
@@ -189,9 +191,9 @@ export function Customize() {
                       >
                         {p.label}
                       </button>
-                      {current && p.sections.length > 1 && (
+                      {current && sections.length > 1 && (
                         <ul className="mb-1 mt-0.5 hidden space-y-px border-l border-line pl-2 @4xl/customize:ml-3 @4xl/customize:block" aria-label={`${p.label} sections`}>
-                          {p.sections.map((s) => (
+                          {sections.map((s) => (
                             <li key={s.id}>
                               <button
                                 type="button"

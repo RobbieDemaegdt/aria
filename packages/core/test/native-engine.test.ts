@@ -177,14 +177,19 @@ describe("the tracker drafter on ARIA's own runtime (Phase 2)", () => {
     expect(engine.dailyBudgetState().usedCredits).toBe(3);
   });
 
-  it("says so when ARIA's runtime doesn't have the Timekeeper's model", async () => {
+  it("drafts with ARIA's runtime's own default when it doesn't have the Timekeeper's model, and says so (D96)", async () => {
     const { engine, provider } = await drafting();
     engine.setTimekeeperSettings({ model: "fake-light" });
-    expect(engine.draftTrackerConfig({ server: SERVER })).toEqual({
-      error:
-        "The drafter uses the Timekeeper's model, fake-light, and ARIA's own runtime, where the drafter runs, doesn't have it. Pick a model both runtimes have (such as a Claude model) for the Timekeeper in Customize › Models, then draft again.",
+    expect(engine.nativeRuntimeState().kinds.find((k) => k.kind === "drafter")).toEqual({
+      kind: "drafter",
+      runtime: "native",
+      note: "It uses the Timekeeper's model, Fake Light, which ARIA's own runtime doesn't have: drafts there use Fake Strong (native) until the Timekeeper has a model both runtimes have.",
     });
-    expect(provider.requests).toHaveLength(0);
+    provider.script({ text: "Nothing to propose.", costUsd: 0.01 });
+    const start = engine.draftTrackerConfig({ server: SERVER });
+    if ("error" in start) throw new Error(start.error);
+    await settled(engine, start.cardId);
+    expect(provider.requests[0]).toMatchObject({ model: "fake-strong" });
   });
 });
 

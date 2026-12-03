@@ -5,7 +5,8 @@
  *
  * A session stays on the runtime that started it. Each runtime answers for its own sessions (`sessionExists`), so a
  * stored id (the Conductor's, a task's, a helper's) resumes where it was created, whatever the switch says now, and
- * ARIA's store needs no record of its own. Only a new session goes where the switch sends its kind.
+ * ARIA's store needs no record of its own. Only a new session goes where the switch sends its kind. The switch can move
+ * while ARIA runs (`setNativeKinds`, D96): each new session asks it then.
  */
 import type {
   AgentRuntime,
@@ -59,7 +60,7 @@ export function modelMismatch(model: string, runtime: RuntimeName): string | und
  */
 export function sameModelOn(model: string, runtime: RuntimeName, models: readonly { id: string }[]): string | undefined {
   if (modelRuntime(model) === runtime) return model;
-  const bare = (id: string) => (modelRuntime(id) === "native" ? id.slice(id.indexOf("/") + 1) : id).replace(/./g, "-");
+  const bare = (id: string) => (modelRuntime(id) === "native" ? id.slice(id.indexOf("/") + 1) : id).replace(/\./g, "-");
   return models.find((m) => modelRuntime(m.id) === runtime && bare(m.id) === bare(model))?.id;
 }
 
@@ -90,9 +91,15 @@ export function nativeSwitch(value: string | undefined, supported: readonly Sess
 export interface RoutingOptions {
   copilot: AgentRuntime;
   native?: AgentRuntime;
-  /** The kinds of session that start on `native` (none without it). */
+  /** The kinds of session that start on `native` (none without it), until `setNativeKinds` moves them. */
   nativeKinds?: Iterable<SessionKind>;
 }
+
+/**
+ * The kinds whose runtime is settled when the routing is made: the direct MCP calls (an approved write, a server's test)
+ * are bound to it then.
+ */
+const FIXED_KINDS: readonly SessionKind[] = ["action", "helper"];
 
 /** Puts the model check of `runtime` on a handle's model switch; the rest of the handle is the runtime's own. */
 function checkModels<H extends { setModel(model: string, reasoningEffort?: string): Promise<void> }>(handle: H, runtime: RuntimeName): H {
@@ -108,7 +115,7 @@ function checkModels<H extends { setModel(model: string, reasoningEffort?: strin
 export class RoutingRuntime implements AgentRuntime {
   private readonly copilot: AgentRuntime;
   private readonly native: AgentRuntime | undefined;
-  private readonly nativeKinds: ReadonlySet<SessionKind>;
+  private nativeKinds: ReadonlySet<SessionKind>;
 
   // Optional methods are only there when the runtime that serves them has them: callers check for them (an approved write
   // goes direct only through a runtime with callMcpToolDirect). Each one looks the method up when it's called.
@@ -148,12 +155,14 @@ export class RoutingRuntime implements AgentRuntime {
     if (c.setPluginEnabled) this.setPluginEnabled = (...args) => c.setPluginEnabled!(...args);
     if (c.setSkillEnabled) this.setSkillEnabled = (...args) => c.setSkillEnabled!(...args);
 
-    // By kind of session.
+    // By kind of session. An approved write and a server's test stay where the routing was made (FIXED_KINDS).
     const action = this.runtimeFor("action");
     if (action.callMcpToolDirect) this.callMcpToolDirect = (...args) => action.callMcpToolDirect!(...args);
     const helper = this.runtimeFor("helper");
     if (helper.testMcpServerDirect) this.testMcpServerDirect = (...args) => helper.testMcpServerDirect!(...args);
-    if (this.runtimeFor("drafter").runTrackerDrafter) {
+    // A draft and a summary go where the switch sends their kind when they start, so it can move while ARIA runs.
+    const native = this.native;
+    if (c.runTrackerDrafter || native?.runTrackerDrafter) {
       this.runTrackerDrafter = async (request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> => {
         // The engine keeps a draft on Copilot's runtime when ARIA can't reach its server itself; none moves the other way.
         const name = request.runtime === "copilot" ? "copilot" : this.nameFor("drafter");
@@ -163,14 +172,33 @@ export class RoutingRuntime implements AgentRuntime {
         return wrong ? { ok: false, error: wrong } : drafter.runTrackerDrafter(request);
       };
     }
-    const utility = this.runtimeFor("utility");
-    if (utility.runUtilitySummary) {
-      const name = this.nameFor("utility");
+    if (c.runUtilitySummary || native?.runUtilitySummary) {
       this.runUtilitySummary = async (request: UtilitySummaryRequest): Promise<UtilitySummaryResult> => {
+        const name = this.nameFor("utility");
+        const utility = this.byName(name);
+        if (!utility.runUtilitySummary) return { ok: false, error: "This runtime can't write summaries." };
         const wrong = modelMismatch(request.model, name);
-        return wrong ? { ok: false, error: wrong } : utility.runUtilitySummary!(request);
+        return wrong ? { ok: false, error: wrong } : utility.runUtilitySummary(request);
       };
     }
+  }
+
+  /**
+   * Moves kinds of session between the runtimes while ARIA runs (D96): a new session of a kind in `kinds` starts on the
+   * native runtime, any other on Copilot's. A session that's running stays where it started. `action` and `helper`
+   * keep the runtime they had when the routing was made (FIXED_KINDS).
+   */
+  setNativeKinds(kinds: Iterable<SessionKind>): void {
+    const next = new Set(kinds);
+    if (next.size && !this.native) throw new Error(`No native runtime to run ${[...next].join(", ")} on.`);
+    const fixed = FIXED_KINDS.filter((kind) => next.has(kind) !== this.nativeKinds.has(kind));
+    if (fixed.length) throw new Error(`${fixed.join(" and ")} can't move to another runtime while ARIA runs.`);
+    this.nativeKinds = next;
+  }
+
+  /** Whether there's a native runtime to move kinds of session to. */
+  hasNative(): boolean {
+    return this.native !== undefined;
   }
 
   /** The runtime a new session of this kind starts on. */
