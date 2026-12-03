@@ -9,9 +9,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Checkpointer } from "../src/store/checkpointer.ts";
 import { Store, type StoreOptions } from "../src/store/store.ts";
 
+/**
+ * Bounds the waits for the worker; only a test that fails waits that long. Here a worker starts in tens of ms and
+ * checkpoints 16 MB in about 70 ms, but on GitHub's Windows runners, beside the other test files, one took over 12 s to
+ * checkpoint 8 MB: more than the 2 s close() waits for a checkpoint that's running (`STOP_WAIT_MS`).
+ */
+const SLOW_MS = 60_000;
+const soon = { timeout: SLOW_MS };
+
 const temps: string[] = [];
 const stores: Store[] = [];
-afterEach(() => {
+/** The checkpoint workers' exits. */
+const exits: Promise<unknown>[] = [];
+afterEach(async () => {
   vi.restoreAllMocks();
   for (const store of stores.splice(0)) {
     try {
@@ -20,15 +30,33 @@ afterEach(() => {
       // Closed by the test.
     }
   }
+  // A worker can outlast its store's close(), one that stopped waiting for it: Windows won't delete a file it has open.
+  await Promise.all(exits.splice(0));
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}, SLOW_MS);
+
+/** Closed after the test, its worker waited for. */
+function track(store: Store): Store {
+  stores.push(store);
+  const checkpointer = internals(store).checkpointer;
+  if (checkpointer) {
+    const worker = threadOf(checkpointer);
+    exits.push(new Promise((resolve) => worker.once("exit", resolve)));
+  }
+  return store;
+}
+
+/** Its close() waits up to `SLOW_MS` for a checkpoint that's running, not the 2 s the app waits. */
+const patient = (options: StoreOptions = {}): StoreOptions => ({
+  ...options,
+  checkpoint: { stopWaitMs: SLOW_MS, ...options.checkpoint },
 });
 
 function open(options?: StoreOptions): { store: Store; dir: string; file: string; checkpointer: Checkpointer } {
   const dir = mkdtempSync(path.join(os.tmpdir(), "aria-checkpoint-"));
   temps.push(dir);
   const file = path.join(dir, "aria.db");
-  const store = new Store(file, options);
-  stores.push(store);
+  const store = track(new Store(file, patient(options)));
   return { store, dir, file, checkpointer: internals(store).checkpointer! };
 }
 
@@ -36,8 +64,6 @@ const internals = (store: Store) => store as unknown as { db: DatabaseSync; chec
 const threadOf = (checkpointer: Checkpointer) => (checkpointer as unknown as { worker: Worker }).worker;
 const autocheckpoint = (store: Store) =>
   (internals(store).db.prepare("PRAGMA wal_autocheckpoint").get() as { wal_autocheckpoint: number }).wal_autocheckpoint;
-/** A worker starts in tens of ms, longer with the other test files running beside this one. */
-const soon = { timeout: 10_000 };
 
 const value = "x".repeat(3500);
 /** About `mb` MB of pages into the WAL: a row of its own page in each commit. */
@@ -50,7 +76,8 @@ function fill(store: Store, mb: number): number {
 /** No checkpoint after the first, unless woken. */
 const onlyWhenWoken: StoreOptions = { checkpoint: { everyMs: 600_000, catchUpMs: 600_000 } };
 
-describe("checkpoints in a worker", () => {
+// A test can wait `SLOW_MS` for one checkpoint and still have time for the rest.
+describe("checkpoints in a worker", { timeout: 2 * SLOW_MS }, () => {
   it("are made by a worker that opens its own connection, and never in the store's commits", async () => {
     const { store, file, checkpointer } = open(onlyWhenWoken);
     expect(autocheckpoint(store)).toBe(0);
@@ -105,17 +132,18 @@ describe("checkpoints in a worker", () => {
 
     checkpointer.wake();
     const deadline = Date.now() + 10_000;
-    while (!checkpointer.checkpointing && Date.now() < deadline) {
-      // Until it's copying the 16 MB.
+    while (!checkpointer.checkpointing && checkpointer.passes === 1 && Date.now() < deadline) {
+      // Until it's copying the 16 MB (or done, should this thread not have run during any of it).
     }
     expect(checkpointer.checkpointing).toBe(true);
+    // It waits as long as the checkpoint takes (`patient`): 16 MB took more than its usual 2 s on GitHub's runners.
     store.close();
     expect(checkpointer.checkpointing).toBe(false);
     expect(checkpointer.passes).toBe(2);
     expect(checkpointer.running).toBe(false);
     expect(existsSync(`${file}-wal`)).toBe(false);
 
-    const reopened = new Store(file);
+    const reopened = track(new Store(file, patient()));
     try {
       expect(reopened.getSetting("fill.0")).toBe(value);
       expect(reopened.getSetting(`fill.${rows - 1}`)).toBe(value);
@@ -144,7 +172,8 @@ describe("checkpoints in a worker", () => {
   it("are finished by the store when writes never pause long enough for the worker to catch up", async () => {
     // Asked as soon as the WAL passes 50 pages, however many were written during the worker's last checkpoint.
     const { store, checkpointer } = open({ checkpoint: { framesBeforeHelp: 50, helpUpToFrames: Number.MAX_SAFE_INTEGER } });
-    await vi.waitFor(() => expect(checkpointer.running).toBe(true), soon);
+    // Started. Once it has caught up it checkpoints once a second: the first write below wakes it instead.
+    await vi.waitFor(() => expect(checkpointer.passes).toBeGreaterThan(0), soon);
     // The store's checkpoints, with what each found.
     const db = internals(store).db;
     const exec = db.exec.bind(db);
@@ -156,25 +185,34 @@ describe("checkpoints in a worker", () => {
     // One that copied the WAL to its end (none does when the worker's checkpoint is running at that moment).
     const finished = () => helps.some((r) => r.busy === 0 && r.log >= 50 && r.checkpointed === r.log);
 
-    const deadline = Date.now() + 10_000;
-    for (let i = 0; !finished() && Date.now() < deadline; i++) {
+    // The worker asks within a few checkpoints of the first write, however long they take on a slow disk.
+    const tries = checkpointer.passes + 50;
+    const deadline = Date.now() + SLOW_MS;
+    for (let i = 0; !finished() && checkpointer.passes < tries && Date.now() < deadline; i++) {
       // A new value each time: SQLite writes no page for a row that stays the same.
       store.setSetting(`k${i % 100}`, `${i}${value}`);
+      // Not a second later: by then 60,000 pages here, all to sync on a slow disk before it asks.
+      if (i === 0) checkpointer.wake();
       await new Promise((resolve) => setImmediate(resolve));
     }
     expect(finished()).toBe(true);
 
     // Nothing was written after it, so the next write starts the WAL over: the worker finds only that write's pages.
     store.setSetting("after", true);
+    // The store woke the worker once it had helped: that checkpoint may have started before this write. The second one
+    // from here started after it.
     const passes = checkpointer.passes;
     checkpointer.wake();
-    await vi.waitFor(() => expect(checkpointer.passes).toBeGreaterThan(passes), soon);
+    await vi.waitFor(() => {
+      expect(checkpointer.passes).toBeGreaterThanOrEqual(passes + 2);
+      // Not -1: one that found another connection checkpointing.
+      expect(checkpointer.last.log).toBeGreaterThan(0);
+    }, soon);
     expect(checkpointer.last.log).toBeLessThan(10);
   });
 
   it("aren't made for a database in memory, which has no WAL", () => {
-    const store = new Store(":memory:");
-    stores.push(store);
+    const store = track(new Store(":memory:"));
     expect(internals(store).checkpointer).toBeUndefined();
   });
 });
@@ -209,7 +247,8 @@ describe("a store that opens a file another connection has locked", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "aria-checkpoint-"));
     temps.push(dir);
     const file = path.join(dir, "aria.db");
-    const first = new Store(file);
+    // Its worker's connection closed with it, before the holder locks the file.
+    const first = track(new Store(file, patient()));
     first.setSetting("kept", "yes");
     first.close();
 
@@ -221,8 +260,7 @@ describe("a store that opens a file another connection has locked", () => {
       // The holder keeps the lock 300 ms more from here: the store's first statement comes long before that.
       Atomics.store(state, OPENING, 1);
       Atomics.notify(state, OPENING);
-      const store = new Store(file);
-      stores.push(store);
+      const store = track(new Store(file));
       // It opened only once the lock was let go.
       expect(Atomics.load(state, RELEASING)).toBe(1);
       expect(store.getSetting("kept")).toBe("yes");
