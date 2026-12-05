@@ -478,14 +478,34 @@ describe("saved Auto rules never lift a fixed rule's refusal (Part A style)", ()
 describe("the save checks (D26, concern 5)", () => {
   const problems = (match: string, extra: Partial<Parameters<typeof checkRule>[0]> = {}) => checkRule({ match, effect: "auto", ...extra }).problems;
 
-  it.each(["npm test", "npm t", "npm run build", "pnpm run lint", "yarn run typecheck", "bun test", "dotnet test", "cargo clippy", "go vet", "eslint", "prettier --write", "vitest run", "tsc -p ."])(
-    "lets `%s` be Auto without being exact",
-    (match) => {
-      expect(problems(match)).toEqual([]);
-    },
-  );
+  it.each([
+    "npm test",
+    "npm t",
+    "npm ci",
+    "npm run build",
+    "pnpm run lint",
+    "yarn run typecheck",
+    "bun test",
+    "dotnet test",
+    "cargo clippy",
+    "go vet",
+    "eslint",
+    "prettier --write",
+    "vitest run",
+    "tsc -p .",
+    "git status",
+    "git log",
+    "git fetch",
+    "git remote show",
+    "gh pr list",
+    "gh pr view",
+    "gh api",
+    "gh workflow run",
+  ])("lets `%s` be Auto without being exact", (match) => {
+    expect(problems(match)).toEqual([]);
+  });
 
-  it.each(["git", "git push", "git status", "node", "node build.js", "npm", "npm <x>", "npm run deploy", "npm run <script>", "npx vitest", "dotnet run", "cargo run", "go run", "make deploy", "make test", "make check", "curl", "gh pr list", "<x> test"])(
+  it.each(["git", "git push", "gh", "gh pr", "gh pr merge", "gh auth login", "node", "node build.js", "npm", "npm <x>", "npm run deploy", "npm run <script>", "npx vitest", "dotnet run", "cargo run", "go run", "make deploy", "make test", "make check", "curl", "<x> test"])(
     "refuses `%s` as Auto unless it's exact",
     (match) => {
       expect(problems(match).length).toBeGreaterThan(0);
@@ -537,5 +557,106 @@ describe("the save checks (D26, concern 5)", () => {
     expect(warnings("git push origin aria/x", { exact: true })).toMatch(/stay refused/);
     expect(warnings("curl https://example.com", { exact: true }, [rule("curl", "never")])).toMatch(/runs although your Never rule `curl`/);
     expect(warnings("curl https://example.com", { exact: true }, [rule("curl https://example.com", "never", { exact: true })])).toMatch(/still refuses it/);
+    expect(warnings("gh pr view", { scope: "unsandboxed" })).toMatch(/outside the sandbox/);
   });
 });
+
+describe("generic command stems and per-command unsandboxed rules", () => {
+  const blockedShell = (command: string) => shell(command, { sandboxBlock: true });
+
+  it("extracts generic git and gh command stems while preserving exactRules when plain words allow it", () => {
+    const prView = offerOf(blockedShell("gh pr view 42 --repo acme/moonrise --json title"));
+    expect(prView).toMatchObject({
+      offer: {
+        scope: "unsandboxed",
+        rules: [{ match: "gh pr view", exact: false }],
+        exactRules: [{ match: "gh pr view 42 --repo acme/moonrise --json title", exact: true }],
+      },
+    });
+
+    // Even when an argument has PowerShell punctuation (like `,` in `--json title,body`) that an exact rule can't name, the stem still offers `gh pr view`!
+    const withCommaArg = offerOf(blockedShell("gh pr view 42 --repo acme/moonrise --json title,body"));
+    expect(withCommaArg).toMatchObject({
+      offer: {
+        scope: "unsandboxed",
+        rules: [{ match: "gh pr view", exact: false }],
+      },
+    });
+
+    const withRepoFlag = offerOf(blockedShell("gh -R acme/moonrise pr diff 42"));
+    expect(withRepoFlag).toMatchObject({
+      offer: {
+        scope: "unsandboxed",
+        rules: [{ match: "gh pr diff", exact: false }],
+      },
+    });
+
+    const ghApi = offerOf(blockedShell("gh api /repos/acme/moonrise/pulls/42"));
+    expect(ghApi).toMatchObject({
+      offer: {
+        scope: "unsandboxed",
+        rules: [{ match: "gh api", exact: false }],
+        exactRules: [{ match: "gh api /repos/acme/moonrise/pulls/42", exact: true }],
+      },
+    });
+
+    const gitLog = offerOf(blockedShell("git --no-pager log -n 5 main"));
+    expect(gitLog).toMatchObject({
+      offer: {
+        scope: "unsandboxed",
+        rules: [{ match: "git log", exact: false }],
+        exactRules: [{ match: "git --no-pager log -n 5 main", exact: true }],
+      },
+    });
+    expect(offerOf(blockedShell("git --no-pager log -n 5 HEAD~1"))).toMatchObject({
+      offer: {
+        scope: "unsandboxed",
+        rules: [{ match: "git log", exact: false }],
+      },
+    });
+
+    // Commands whose broad stems aren't safe stay exact-only.
+    expect(offerOf(shell("git push origin aria/fix-login"), open)).toMatchObject({
+      offer: {
+        scope: "everywhere",
+        rules: [{ match: "git push origin aria/fix-login", exact: true }],
+      },
+    });
+    expect(offerOf(shell("npm install left-pad"))).toMatchObject({
+      offer: {
+        scope: "sandboxed",
+        rules: [{ match: "npm install left-pad", exact: true }],
+      },
+    });
+  });
+
+  it("issues repeatable task grants for sandboxBlock shell asks and auto-approves matching unsandboxed rules", () => {
+    const ask = blockedShell("gh pr view 42 --json title,body");
+    const first = decideWorker(ask, ctx());
+    expect(first.effect).toBe("ask");
+    if (first.effect !== "ask") throw new Error("expected ask");
+    expect(first.request.everyTime).toBeUndefined();
+    expect(first.request.grants.length).toBe(1);
+    const taskGrant: TaskGrant = { id: "g1", ...first.request.grants[0]!, at: 1 };
+    expect(effect(ask, { grants: [taskGrant] })).toBe("auto");
+
+    // Only scope: "unsandboxed" auto-bypasses sandboxBlock; "sandboxed" and "everywhere" still ask before leaving the sandbox.
+    expect(effect(blockedShell("gh pr view 99 --repo other/repo"), { rules: [...DEFAULT_RULES, rule("gh pr view", "auto", { scope: "sandboxed" })] })).toBe("ask");
+    expect(effect(blockedShell("gh pr view 99 --repo other/repo"), { rules: [...DEFAULT_RULES, rule("gh pr view", "auto", { scope: "everywhere" })] })).toBe("ask");
+    const unsandboxedRules = saved(ask);
+    expect(effect(blockedShell("gh pr view 99 --repo other/repo --json title"), { rules: unsandboxedRules })).toBe("auto");
+  });
+
+  it("keeps mutating gh api calls and git subcommand shell execution asking outside the sandbox under broad rules", () => {
+    const ghApiRules = [...DEFAULT_RULES, rule("gh api", "auto", { scope: "unsandboxed" })];
+    expect(effect(blockedShell("gh api /repos/acme/moonrise/pulls/42"), { rules: ghApiRules })).toBe("auto");
+    expect(effect(blockedShell("gh api graphql -f query='query { viewer { login } }'"), { rules: ghApiRules })).toBe("auto");
+    expect(effect(blockedShell("gh api -X POST /repos/acme/moonrise/issues/42/comments -f body=hi"), { rules: ghApiRules })).toBe("ask");
+    expect(effect(blockedShell("gh api /repos/acme/moonrise/merges -f base=main -f head=aria/x"), { rules: ghApiRules })).toBe("never");
+
+    const rebaseRules = [...DEFAULT_RULES, rule("git rebase", "auto", { scope: "everywhere" })];
+    expect(effect(shell("git rebase main"), { ...open, rules: rebaseRules })).toBe("auto");
+    expect(effect(shell("git rebase -x 'npm test' main"), { ...open, rules: rebaseRules })).toBe("ask");
+  });
+});
+

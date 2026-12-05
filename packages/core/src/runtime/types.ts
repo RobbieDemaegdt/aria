@@ -241,6 +241,10 @@ export interface WorkerSandbox {
   readonly: string[];
   allowedHosts: string[];
   blockedHosts: string[];
+  /** Workspace sandbox mode: outbound + loopback network open without proxy host-list filtering so intra-sandbox loopback works. */
+  unfilteredNetwork?: boolean;
+  /** Workspace sandbox mode: enable the runtime's standard developer tool grants (`allowDevToolAccess`). */
+  allowDevToolAccess?: boolean;
   /** A PowerShell script every command runs first (package caches). */
   initScript: string;
   processFlags: string[];

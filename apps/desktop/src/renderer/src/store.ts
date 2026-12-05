@@ -453,6 +453,13 @@ interface AriaStore {
   checkRule(input: { match: string; effect: PolicyRule["effect"]; exact?: boolean; scope?: PolicyRule["scope"] }): Promise<RuleCheck | null>;
   loadOffers(taskId: string): Promise<void>;
   acceptOffer(taskId: string, offerId: string, rules: Array<{ match: string; exact: boolean }>, confirmOverride: boolean): Promise<string | null>;
+  approveAndSaveOffer(
+    taskId: string,
+    permissionId: string,
+    offerId: string,
+    rules: Array<{ match: string; exact: boolean }>,
+    confirmOverride: boolean,
+  ): Promise<string | null>;
   loadYourWords(taskId: string): Promise<void>;
   saveMemory(input: z.infer<typeof SaveMemoryInput>): Promise<{ memory?: Memory; error?: string }>;
   deleteMemory(id: string): Promise<string | null>;
@@ -1667,6 +1674,20 @@ export const useAria = create<AriaStore>((set, get) => {
     async acceptOffer(taskId, offerId, rules, confirmOverride) {
       try {
         await window.aria.acceptOffer({ taskId, offerId, rules, ...(confirmOverride ? { confirmOverride: true } : {}) });
+        return null;
+      } catch (error) {
+        return errorText(error);
+      }
+    },
+    async approveAndSaveOffer(taskId, permissionId, offerId, rules, confirmOverride) {
+      try {
+        await window.aria.approveAndSaveOffer({
+          taskId,
+          permissionId,
+          offerId,
+          rules,
+          ...(confirmOverride ? { confirmOverride: true } : {}),
+        });
         return null;
       } catch (error) {
         return errorText(error);

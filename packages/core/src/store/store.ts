@@ -487,6 +487,8 @@ export class Store {
   /** Whether the last write of queued entries failed, so a failing disk is reported once rather than on every try. */
   private queueFailing = false;
   private closed = false;
+  private dbClosed = false;
+  private closing: Promise<void> | undefined;
   /** An earlier run's owners whose steps were never written, still marked as all saved: that couldn't be undone yet. */
   private unforgotten = new Set<string>();
   private queueErrorReport: ((error: unknown) => void) | undefined;
@@ -1976,28 +1978,54 @@ export class Store {
     return Number(this.db.prepare("DELETE FROM reminders WHERE id = ?").run(id).changes) > 0;
   }
 
-  close(): void {
+  private beginClose(): Checkpointer | undefined {
     clearTimeout(this.queueTimer);
     this.queueTimer = undefined;
-    try {
-      this.writeQueued();
-    } catch (error) {
-      // Dropped now, and said so even in a failing streak. Their owners are still noted as queued, so the next start has
-      // their history checked against their sessions again.
-      this.queueFailing = false;
-      this.queueFailed(error);
+    if (!this.closed) {
+      try {
+        this.writeQueued();
+      } catch (error) {
+        // Dropped now, and said so even in a failing streak. Their owners are still noted as queued, so the next start has
+        // their history checked against their sessions again.
+        this.queueFailing = false;
+        this.queueFailed(error);
+      }
+      this.queued.clear();
+      this.closed = true;
     }
-    this.queued.clear();
-    this.closed = true;
-    // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
-    this.checkpointer?.stop();
+    const checkpointer = this.checkpointer;
     this.checkpointer = undefined;
+    return checkpointer;
+  }
+
+  private finishClose(): void {
+    if (this.dbClosed) return;
+    this.dbClosed = true;
     try {
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     } catch {
       // Already closed, or it can't checkpoint now: SQLite replays the WAL at the next open.
     }
     this.db.close();
+  }
+
+  close(): void {
+    const checkpointer = this.beginClose();
+    // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
+    checkpointer?.stop();
+    this.finishClose();
+  }
+
+  async closeAsync(): Promise<void> {
+    if (this.closing) return this.closing;
+    const checkpointer = this.beginClose();
+    const run = (async () => {
+      // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
+      await checkpointer?.stopAsync();
+      this.finishClose();
+    })();
+    this.closing = run;
+    await run;
   }
 }
 
