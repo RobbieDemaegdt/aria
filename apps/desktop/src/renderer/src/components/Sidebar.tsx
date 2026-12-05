@@ -140,10 +140,20 @@ function ProjectMenu({ project, ciWatch, close, opener }: { project: Project; ci
   const watchDefaultBranch = useAria((s) => s.watchDefaultBranch);
   const unwatch = useAria((s) => s.unwatch);
   const removeProject = useAria((s) => s.removeProject);
+  const setProjectGitHubAccount = useAria((s) => s.setProjectGitHubAccount);
+  const githubAccounts = useAria((s) => s.github.accounts);
   const setPrefill = useAria((s) => s.setPrefill);
   const [error, setError] = useState<string | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const onGitHub = project.host === "github.com" && project.owner && project.repo;
+  const accountChoices = (() => {
+    const logins = (githubAccounts ?? []).map((a) => a.login);
+    if (project.githubAccount && !logins.some((l) => l.toLowerCase() === project.githubAccount!.toLowerCase())) {
+      logins.push(project.githubAccount);
+    }
+    return logins;
+  })();
+  const showAccountPicker = Boolean(onGitHub && (accountChoices.length > 1 || project.githubAccount));
   const item = "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-muted hover:bg-panel hover:text-fg focus:bg-panel focus:text-fg focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
   const items = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not([disabled])') ?? [])];
   useEffect(() => {
@@ -204,6 +214,45 @@ function ProjectMenu({ project, ciWatch, close, opener }: { project: Project; ci
           <ExternalLink className="h-3.5 w-3.5" />
           Open on GitHub
         </button>
+      )}
+      {showAccountPicker && (
+        <div className="my-1 border-t border-line pt-1" data-testid="project-menu-account">
+          <div className="px-2 py-0.5 text-[11px] text-muted">GitHub account</div>
+          <button
+            role="menuitemradio"
+            aria-checked={!project.githubAccount}
+            data-testid="project-menu-account-auto"
+            onClick={async () => {
+              const failed = await setProjectGitHubAccount(project.id, null);
+              setError(failed);
+              if (!failed) close();
+            }}
+            className={item}
+          >
+            <Check className={`h-3.5 w-3.5 ${!project.githubAccount ? "" : "invisible"}`} />
+            Automatic (match owner / org)
+          </button>
+          {accountChoices.map((login) => {
+            const selected = project.githubAccount?.toLowerCase() === login.toLowerCase();
+            return (
+              <button
+                key={login}
+                role="menuitemradio"
+                aria-checked={selected}
+                data-testid={`project-menu-account-${login}`}
+                onClick={async () => {
+                  const failed = await setProjectGitHubAccount(project.id, login);
+                  setError(failed);
+                  if (!failed) close();
+                }}
+                className={item}
+              >
+                <Check className={`h-3.5 w-3.5 ${selected ? "" : "invisible"}`} />
+                @{login}
+              </button>
+            );
+          })}
+        </div>
       )}
       <button
         role="menuitem"
@@ -513,12 +562,17 @@ function ProjectRow({ project }: { project: Project }) {
         <button
           onClick={() => setOpen(!expanded)}
           aria-expanded={expanded}
-          title={`${project.path}\n${remote}${project.defaultBranch ? ` · ${project.defaultBranch}` : ""}`}
+          title={`${project.path}\n${remote}${project.defaultBranch ? ` · ${project.defaultBranch}` : ""}${project.githubAccount ? ` · @${project.githubAccount}` : ""}`}
           className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-sm text-muted group-hover:text-fg"
         >
           {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
           <Folder className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{project.name}</span>
+          {project.githubAccount && (
+            <span className="ml-0.5 shrink-0 font-mono text-[11px] text-muted/80" data-testid="project-github-account">
+              @{project.githubAccount}
+            </span>
+          )}
           {sandboxOff && <ShieldOff className="ml-1 h-3 w-3 shrink-0 text-warn" aria-label="sandbox off" data-testid="project-sandbox-off" />}
           {marks.needsYou && <span className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-bad" aria-label="needs you" data-testid="project-needs-you" />}
           {/* A red watch isn't "needs you" (D36): a quiet ✗ when the project is collapsed, and its row when it isn't. */}

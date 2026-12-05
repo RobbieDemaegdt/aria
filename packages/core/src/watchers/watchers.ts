@@ -11,10 +11,10 @@
  * another one it's paused, not polled (so a `gh auth switch` doesn't end your watches with 404s).
  */
 import { randomUUID } from "node:crypto";
-import type { CardItem, EngineEvent, GitHubState, Watch, WatchEndReason, WatchKind, WatchUntil } from "@aria/protocol";
+import type { CardItem, EngineEvent, GitHubAccountSource, GitHubState, Watch, WatchEndReason, WatchKind, WatchUntil } from "@aria/protocol";
 import type { AttentionEvent } from "../attention/attention.ts";
 import type { Clock } from "../attention/clock.ts";
-import type { GitHubAccess } from "../github/access.ts";
+import type { GitHubAccess, GitHubAccountPool } from "../github/access.ts";
 import { GitHubFailure, type Params, type Route } from "../github/client.ts";
 import { digestText, githubText, id as asId, links, repoKey, validName } from "../github/text.ts";
 import type { Store, WatchRow } from "../store/store.ts";
@@ -44,6 +44,8 @@ export interface WatchRequest {
   pr?: number;
   until?: WatchUntil;
   hours?: number;
+  /** Explicit GitHub login for this watch when known (e.g. from PR card or My work). */
+  account?: string;
 }
 
 export type CreateOutcome =
@@ -59,6 +61,10 @@ export interface WatchersDeps {
   clock: Clock;
   /** Undefined: this run of ARIA has no GitHub (a test). */
   access: GitHubAccess | undefined;
+  /** Multi-account pool when running with multiple signed-in GitHub CLI accounts. */
+  pool?: GitHubAccountPool | undefined;
+  /** Resolves the GitHub account for a repository watch when `request.account` isn't specified. */
+  accountForRepo?: (owner: string, repo: string, repoId?: number) => { login: string | undefined; source: GitHubAccountSource };
   emit: (event: EngineEvent) => void;
   addCard: (card: CardItem) => void;
   attention: (event: AttentionEvent) => void;
@@ -148,6 +154,11 @@ export class Watchers {
     return this.deps.clock.now();
   }
 
+  private accessFor(account?: string): GitHubAccess | undefined {
+    if (this.deps.pool) return this.deps.pool.forAccount(account);
+    return this.deps.access;
+  }
+
   // ── lifecycle ─────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** Loads the active watches, prunes old ended ones, starts the inbox on the first run (D37), and starts the tick. */
@@ -193,7 +204,8 @@ export class Watchers {
     if (this.timer !== undefined) this.deps.clock.clearTimeout(this.timer);
     this.timer = undefined;
     for (const controller of this.inFlight.values()) controller.abort();
-    this.deps.access?.stop();
+    if (this.deps.pool) this.deps.pool.stop();
+    else this.deps.access?.stop();
     // Nothing is written once stopped; the polls in flight only need to let go.
     await Promise.race([Promise.allSettled([...this.polls]), new Promise((resolve) => setTimeout(resolve, 2_000))]);
   }
@@ -227,12 +239,32 @@ export class Watchers {
     if (this.stopped || !access) return;
     const now = this.now;
     this.checkClock(now);
+    const pool = this.deps.pool;
     if (!access.ready(now)) {
-      void access.ensure().then((ok) => {
-        if (ok && access.ready()) this.wake();
+      const ensurePromise = pool ? pool.ensure() : access.ensure();
+      void ensurePromise.then((ok) => {
+        if (ok && (access.ready() || pool?.availableLogins().some((l) => pool.forAccount(l).ready()))) this.wake();
       });
-      this.endStale(now);
-      return;
+      const anySecondaryReady =
+        pool !== undefined &&
+        [...this.rows.values()].some(
+          (l) => l.data.account !== undefined && pool.hasAccount(l.data.account) && pool.forAccount(l.data.account).ready(now),
+        );
+      if (!anySecondaryReady) {
+        this.endStale(now);
+        return;
+      }
+    }
+    if (pool) {
+      for (const loaded of this.rows.values()) {
+        if (!loaded.data.account || !pool.hasAccount(loaded.data.account)) continue;
+        const acctAccess = pool.forAccount(loaded.data.account);
+        if (!acctAccess.ready(now)) {
+          void acctAccess.ensure().then((ok) => {
+            if (ok && acctAccess.ready()) this.wake();
+          });
+        }
+      }
     }
     // An expired watch that's polled ends after its next poll (commit), so a result that came meanwhile beats the
     // time-out; one that isn't (paused) or whose polls fail ends now.
@@ -258,7 +290,8 @@ export class Watchers {
       loaded.data.nextPollAt += shift;
       if (loaded.data.pausedUntil !== undefined) loaded.data.pausedUntil += shift;
     }
-    this.deps.access?.clockMoved(shift);
+    if (this.deps.pool) this.deps.pool.clockMoved(shift);
+    else this.deps.access?.clockMoved(shift);
     this.deps.log(`The PC's clock went back ${Math.round(-shift / 60_000)} min: GitHub's watches keep their intervals.`);
   }
 
@@ -281,7 +314,22 @@ export class Watchers {
   /** Why a watch isn't polled now, if so. */
   private pausedFor(loaded: Loaded, now: number): string | undefined {
     const login = this.deps.access?.login;
-    if (loaded.data.account && login && loaded.data.account !== login) return `started as @${loaded.data.account}; GitHub CLI now uses @${login}`;
+    if (loaded.data.account) {
+      if (this.deps.pool) {
+        if (!this.deps.pool.hasAccount(loaded.data.account)) {
+          return login && loaded.data.account.toLowerCase() !== login.toLowerCase()
+            ? `started as @${loaded.data.account}; GitHub CLI now uses @${login}`
+            : `started as @${loaded.data.account}; not signed in to GitHub CLI`;
+        }
+        const acctAccess = this.deps.pool.forAccount(loaded.data.account);
+        const view = acctAccess.view();
+        if (!acctAccess.ready(now) && view.status !== "starting") {
+          return view.message ?? `@${loaded.data.account} isn't available right now`;
+        }
+      } else if (login && loaded.data.account !== login) {
+        return `started as @${loaded.data.account}; GitHub CLI now uses @${login}`;
+      }
+    }
     if (loaded.data.pausedUntil !== undefined && loaded.data.pausedUntil > now) return loaded.data.lastError ?? "paused for a while";
     return undefined;
   }
@@ -295,8 +343,7 @@ export class Watchers {
   }
 
   /** A read through the access, with this watch's ETags; new ones wait in `pending` until the poll commits. */
-  private api(loaded: Loaded, pending: Record<string, StoredConditional>, intervals: number[], signal: AbortSignal): PollApi {
-    const access = this.deps.access!;
+  private api(access: GitHubAccess, loaded: Loaded, pending: Record<string, StoredConditional>, intervals: number[], signal: AbortSignal): PollApi {
     return {
       get: async (key: string, route: Route, params: Params) => {
         const login = access.login;
@@ -315,7 +362,7 @@ export class Watchers {
     };
   }
 
-  private context(loaded: Loaded, now: number): PollContext {
+  private context(access: GitHubAccess, loaded: Loaded, now: number): PollContext {
     const owner = loaded.data.owner ?? "";
     const repo = loaded.data.repo ?? "";
     return {
@@ -325,7 +372,7 @@ export class Watchers {
       until: loaded.data.until,
       baselined: loaded.data.baselined,
       now,
-      you: this.deps.access?.login,
+      you: access.login ?? loaded.data.account,
       nameFor: (o, r) => this.deps.nameFor(o, r).repoName,
     };
   }
@@ -348,39 +395,57 @@ export class Watchers {
     const controller = new AbortController();
     this.inFlight.set(id, controller);
     const version = loaded.version;
-    const login = this.deps.access?.login;
+    const access = this.accessFor(loaded.data.account);
+    if (!access) {
+      this.inFlight.delete(id);
+      return;
+    }
+    if (!access.ready(this.now)) {
+      const ok = await access.ensure();
+      if (!ok || !access.ready(this.now)) {
+        this.inFlight.delete(id);
+        return;
+      }
+    }
+    const login = access.login;
     const now = this.now;
     const shifted = this.shifted;
     const pending: Record<string, StoredConditional> = {};
     const intervals: number[] = [];
-    // Ended or changed meanwhile (you stopped it, it was rebound), or GitHub CLI's account changed while it read (what it
-    // read may be another account's): this poll's result goes, and the next tick looks again.
-    const stale = () => this.stopped || this.rows.get(id) !== loaded || loaded.version !== version || this.deps.access?.login !== login;
+    // Ended or changed meanwhile (you stopped it, it was rebound), or this watch's account changed/logged out while it
+    // read (what it read may be another account's): this poll's result goes, and the next tick looks again.
+    const stale = () =>
+      this.stopped ||
+      this.rows.get(id) !== loaded ||
+      loaded.version !== version ||
+      access.login !== login ||
+      Boolean(this.deps.pool && loaded.data.account && !this.deps.pool.hasAccount(loaded.data.account));
     // Its start, on the clock as it is now (set back while it read, the clock moved its times with it: checkClock).
     const started = () => now + this.shifted - shifted;
     try {
-      const outcome = await this.kindPoll(loaded.row.kind as Kind, loaded.data, this.api(loaded, pending, intervals, controller.signal), this.context(loaded, now));
+      const outcome = await this.kindPoll(loaded.row.kind as Kind, loaded.data, this.api(access, loaded, pending, intervals, controller.signal), this.context(access, loaded, now));
       if (stale()) return;
-      this.commit(loaded, outcome, pending, intervals, started());
+      this.commit(loaded, outcome, pending, intervals, started(), access);
     } catch (error) {
       if (stale()) return;
-      this.failed(loaded, error, started());
+      this.failed(loaded, error, started(), access);
     } finally {
       this.inFlight.delete(id);
     }
   }
 
-  private interval(ms: number, pollIntervals: number[], now: number): number {
+  private interval(ms: number, pollIntervals: number[], now: number, access?: GitHubAccess): number {
     let next = Math.max(ms, ...pollIntervals, 10_000);
-    if (this.deps.access?.slow(now)) next *= 4;
+    if ((access ?? this.deps.access)?.slow(now)) next *= 4;
     const jitter = this.deps.jitter ?? 0.1;
     if (jitter > 0) next = Math.round(next * (1 + (Math.random() * 2 - 1) * jitter));
     return next;
   }
 
   /** The poll's state and the ETags it used, in one write; then what it has to tell. */
-  private commit(loaded: Loaded, outcome: PollOutcome, pending: Record<string, StoredConditional>, intervals: number[], now: number): void {
+  private commit(loaded: Loaded, outcome: PollOutcome, pending: Record<string, StoredConditional>, intervals: number[], now: number, access?: GitHubAccess): void {
     const pollIntervalMs = intervals.length ? Math.max(...intervals) : undefined;
+    const acctAccess = access ?? this.accessFor(loaded.data.account);
     const data: WatchData = {
       ...loaded.data,
       target: outcome.target ?? loaded.data.target,
@@ -390,10 +455,10 @@ export class Watchers {
       tone: outcome.tone,
       // Only what this poll used: older heads' ETags drop out.
       conditional: pending,
-      account: loaded.data.account ?? this.deps.access?.login,
+      account: loaded.data.account ?? acctAccess?.login,
       baselined: true,
       lastCheckedAt: now,
-      nextPollAt: now + this.interval(outcome.nextInMs, intervals, now),
+      nextPollAt: now + this.interval(outcome.nextInMs, intervals, now, acctAccess),
       ...(pollIntervalMs ? { pollIntervalMs } : {}),
     };
     delete data.failures;
@@ -427,7 +492,7 @@ export class Watchers {
     if (expired) this.timedOutEvent(next);
   }
 
-  private failed(loaded: Loaded, error: unknown, now: number): void {
+  private failed(loaded: Loaded, error: unknown, now: number, access?: GitHubAccess): void {
     if (!(error instanceof GitHubFailure)) {
       this.deps.log(`ARIA's watcher W-${loaded.row.id} couldn't read GitHub's answer: ${error instanceof Error ? error.name : "unknown"}`);
     }
@@ -446,7 +511,8 @@ export class Watchers {
       // before the third ends it.
       const missing = (loaded.data.missing ?? 0) + 1;
       data.missing = missing;
-      this.deps.access?.noteNotFound();
+      if (this.deps.pool) this.deps.pool.noteNotFound(loaded.data.account);
+      else (access ?? this.deps.access)?.noteNotFound();
       if (missing >= NOT_FOUND_ENDS && loaded.row.kind !== "inbox") {
         this.finish(loaded, type === "not_found" ? "not_found" : "no_access", undefined, now);
         return;
@@ -561,11 +627,40 @@ export class Watchers {
     }
     const now = this.now;
     const shifted = this.shifted;
-    const ready = access.ready(now) || ((await access.ensure()) && access.ready(this.now));
-    const unavailable = () => refused(`GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
     const names = kind === "inbox" ? undefined : this.deps.nameFor(owner, repo);
     const repoName = request.repoName ?? names?.repoName;
     const repoId = request.repoId ?? names?.repoId;
+
+    if (this.deps.pool && !access.ready(now)) {
+      await this.deps.pool.ensure();
+    }
+    const resolvedAccount =
+      kind === "inbox"
+        ? { login: request.account ?? access.login, source: "default" as GitHubAccountSource }
+        : request.account
+          ? { login: request.account, source: "project" as GitHubAccountSource }
+          : (this.deps.accountForRepo?.(owner, repo, repoId) ?? { login: access.login, source: "default" as GitHubAccountSource });
+
+    let watchAccess = this.accessFor(resolvedAccount.login) ?? access;
+    const ready = watchAccess.ready(now) || ((await watchAccess.ensure()) && watchAccess.ready(this.now));
+    const unavailable = () => refused(`GitHub can't be read right now: ${watchAccess.view().message ?? "it isn't available"}`);
+    const canProbeAlternateAccounts = () =>
+      kind !== "inbox" &&
+      !request.account &&
+      resolvedAccount.source === "default" &&
+      this.deps.pool !== undefined &&
+      this.deps.pool.availableLogins().length > 1;
+    const alternateAccesses = async (): Promise<GitHubAccess[]> => {
+      if (!this.deps.pool) return [];
+      const current = watchAccess.login?.toLowerCase();
+      const out: GitHubAccess[] = [];
+      for (const candidate of this.deps.pool.availableLogins()) {
+        if (current && candidate.toLowerCase() === current) continue;
+        const candidateAccess = this.deps.pool.forAccount(candidate);
+        if ((await candidateAccess.ensure()) && candidateAccess.ready(this.now)) out.push(candidateAccess);
+      }
+      return out;
+    };
 
     // What exactly is watched, and its key.
     let target: Record<string, unknown> = {};
@@ -580,7 +675,31 @@ export class Watchers {
       } else {
         if (!ready) return unavailable();
         if (request.branch !== undefined && !BRANCH.test(request.branch)) return refused("That isn't a branch name.");
-        const resolved = await this.resolveRun(owner, repo, request).catch((error: unknown) => refused(error instanceof GitHubFailure ? `GitHub said: ${error.message}` : "GitHub's answer couldn't be read."));
+        let resolved: { target: Record<string, unknown>; key: string; title: string } | CreateOutcome;
+        try {
+          resolved = await this.resolveRun(watchAccess, owner, repo, request);
+        } catch (error) {
+          let recovered: { access: GitHubAccess; resolved: { target: Record<string, unknown>; key: string; title: string } | CreateOutcome } | undefined;
+          if (canProbeAlternateAccounts() && error instanceof GitHubFailure && (error.type === "not_found" || error.type === "forbidden")) {
+            for (const alt of await alternateAccesses()) {
+              try {
+                const altResolved = await this.resolveRun(alt, owner, repo, request);
+                if (!("kind" in altResolved)) {
+                  recovered = { access: alt, resolved: altResolved };
+                  break;
+                }
+              } catch {
+                // Try next account.
+              }
+            }
+          }
+          if (recovered) {
+            watchAccess = recovered.access;
+            resolved = recovered.resolved;
+          } else {
+            resolved = refused(error instanceof GitHubFailure ? `GitHub said: ${error.message}` : "GitHub's answer couldn't be read.");
+          }
+        }
         if ("kind" in resolved) return resolved;
         ({ target, key, title } = resolved);
       }
@@ -593,7 +712,17 @@ export class Watchers {
       let branch = request.branch ?? request.defaultBranch;
       if (branch === undefined) {
         if (!ready) return unavailable();
-        const info = await access.get("GET /repos/{owner}/{repo}", { owner, repo }, {}).catch(() => undefined);
+        let info = await watchAccess.get("GET /repos/{owner}/{repo}", { owner, repo }, {}).catch(() => undefined);
+        if (!info && canProbeAlternateAccounts()) {
+          for (const alt of await alternateAccesses()) {
+            const altInfo = await alt.get("GET /repos/{owner}/{repo}", { owner, repo }, {}).catch(() => undefined);
+            if (altInfo?.status === 200) {
+              watchAccess = alt;
+              info = altInfo;
+              break;
+            }
+          }
+        }
         const named = info?.status === 200 ? (info.data as { default_branch?: unknown } | null)?.default_branch : undefined;
         if (typeof named !== "string") return refused("ARIA couldn't find that repository's default branch.");
         branch = named;
@@ -623,7 +752,7 @@ export class Watchers {
       status: "starting",
       tone: "waiting",
       conditional: {},
-      ...(access.login ? { account: access.login } : {}),
+      ...(watchAccess.login ? { account: watchAccess.login } : {}),
       baselined: false,
       nextPollAt: now,
     };
@@ -636,11 +765,28 @@ export class Watchers {
       const pending: Record<string, StoredConditional> = {};
       const intervals: number[] = [];
       try {
-        const outcome = await this.kindPoll(kind, data, this.api(loaded, pending, intervals, new AbortController().signal), this.context(loaded, now));
+        const outcome = await this.kindPoll(kind, data, this.api(watchAccess, loaded, pending, intervals, new AbortController().signal), this.context(watchAccess, loaded, now));
         baseline = { outcome, pending, intervals };
       } catch (error) {
+        if (canProbeAlternateAccounts() && error instanceof GitHubFailure && (error.type === "not_found" || error.type === "forbidden")) {
+          for (const alt of await alternateAccesses()) {
+            const altPending: Record<string, StoredConditional> = {};
+            const altIntervals: number[] = [];
+            try {
+              const altOutcome = await this.kindPoll(kind, data, this.api(alt, loaded, altPending, altIntervals, new AbortController().signal), this.context(alt, loaded, now));
+              watchAccess = alt;
+              if (alt.login) data.account = alt.login;
+              baseline = { outcome: altOutcome, pending: altPending, intervals: altIntervals };
+              break;
+            } catch {
+              // Try next signed-in account.
+            }
+          }
+        }
         // You and the system can start a watch that GitHub can't confirm yet (it takes its baseline later); ARIA can't.
-        if (by === "aria" || by === "task" || (kind !== "inbox" && until !== "forever")) return refused(error instanceof GitHubFailure ? `GitHub said: ${error.message}` : "GitHub's answer couldn't be read.");
+        if (!baseline && (by === "aria" || by === "task" || (kind !== "inbox" && until !== "forever"))) {
+          return refused(error instanceof GitHubFailure ? `GitHub said: ${error.message}` : "GitHub's answer couldn't be read.");
+        }
       }
     } else if (by === "aria" || by === "task" || (kind !== "inbox" && until !== "forever")) {
       return unavailable();
@@ -662,7 +808,7 @@ export class Watchers {
     const id = this.db.insertWatch({ ...row, ...(baseline?.outcome.rekey ? { targetKey: baseline.outcome.rekey } : {}) });
     loaded = { row: { ...row, id, ...(baseline?.outcome.rekey ? { targetKey: baseline.outcome.rekey } : {}) }, data, version: 0 };
     this.rows.set(id, loaded);
-    if (baseline) this.commit(loaded, baseline.outcome, baseline.pending, baseline.intervals, now + shift);
+    if (baseline) this.commit(loaded, baseline.outcome, baseline.pending, baseline.intervals, now + shift, watchAccess);
     else this.emitWatch(loaded);
     const current = this.rows.get(id) ?? loaded;
     if (kind === "inbox") {
@@ -690,8 +836,7 @@ export class Watchers {
   }
 
   /** A run by id, by workflow (its newest: an unfinished one first; or a number), or the next one to start. */
-  private async resolveRun(owner: string, repo: string, request: WatchRequest): Promise<{ target: Record<string, unknown>; key: string; title: string } | CreateOutcome> {
-    const access = this.deps.access!;
+  private async resolveRun(access: GitHubAccess, owner: string, repo: string, request: WatchRequest): Promise<{ target: Record<string, unknown>; key: string; title: string } | CreateOutcome> {
     let workflowId: string | number | undefined;
     let workflowName: string | undefined;
     if (request.workflow !== undefined) {
@@ -834,7 +979,9 @@ export class Watchers {
   loginChanged(login: string, previous: string | undefined): void {
     if (this.stopped) return;
     this.db.setSetting(SETTING_ACCOUNT, login);
-    const paused = [...this.rows.values()].filter((l) => l.data.account !== undefined && l.data.account !== login);
+    const paused = [...this.rows.values()].filter(
+      (l) => l.data.account !== undefined && l.data.account !== login && !(this.deps.pool?.hasAccount(l.data.account)),
+    );
     for (const loaded of this.rows.values()) this.emitWatch(loaded);
     if (previous === undefined || previous === login || paused.length === 0) return;
     const cardId = `github-account-${randomUUID()}`;
@@ -845,8 +992,8 @@ export class Watchers {
   }
 
   /** "Use @new for them": the paused watches go on as the login gh uses now, starting afresh (no ETags, a new baseline for the inbox). */
-  rebind(watchIds: readonly number[]): number {
-    const login = this.deps.access?.login;
+  rebind(watchIds: readonly number[], targetLogin?: string): number {
+    const login = targetLogin ?? this.deps.access?.login;
     if (!login) throw new Error("GitHub CLI's account isn't known right now.");
     let count = 0;
     const now = this.now;
@@ -866,6 +1013,33 @@ export class Watchers {
       count++;
     }
     this.wake();
+    return count;
+  }
+
+  /** Rebinds active repository watches for a project when the user changes that project's GitHub account. */
+  rebindRepo(repoId: number, targetLogin: string): number {
+    const ids = [...this.rows.values()]
+      .filter((l) => l.row.repoId === repoId && l.row.kind !== "inbox" && l.data.account !== targetLogin)
+      .map((l) => l.row.id);
+    if (ids.length === 0) return 0;
+    let count = 0;
+    const now = this.now;
+    for (const id of ids) {
+      const loaded = this.rows.get(id);
+      if (!loaded) continue;
+      const data: WatchData = { ...loaded.data, account: targetLogin, conditional: {}, nextPollAt: now };
+      delete data.failures;
+      delete data.missing;
+      delete data.lastError;
+      delete data.pausedUntil;
+      const row = { ...loaded.row, updatedAt: now, data };
+      this.db.saveWatch(row);
+      const next = { row, data, version: loaded.version + 1 };
+      this.rows.set(id, next);
+      this.emitWatch(next);
+      count++;
+    }
+    if (count > 0) this.wake();
     return count;
   }
 
@@ -896,7 +1070,9 @@ export class Watchers {
   githubState(): GitHubState {
     const access = this.deps.access;
     const inbox = [...this.rows.values()].some((l) => l.row.kind === "inbox");
-    return access ? { ...access.view(), inbox } : { status: "off", inbox: false };
+    if (!access) return { status: "off", inbox: false };
+    const accounts = this.deps.pool?.accountsState();
+    return { ...access.view(), inbox, ...(accounts && accounts.length > 0 ? { accounts } : {}) };
   }
 
   private emitGitHub(): void {
@@ -919,7 +1095,7 @@ export class Watchers {
   view(loaded: Loaded): Watch {
     const { row, data } = loaded;
     const active = row.state === "active";
-    const access = this.deps.access;
+    const access = this.accessFor(data.account);
     const now = this.now;
     const paused = !active ? undefined : (this.pausedFor(loaded, now) ?? (access && !access.ready(now) ? (access.view().message ?? "GitHub isn't available") : undefined));
     const url = this.urlOf(loaded);

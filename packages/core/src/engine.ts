@@ -166,7 +166,7 @@ import { Integrations } from "./integrations/integrations.ts";
 import { Plugins } from "./integrations/plugins.ts";
 import { serverWirePrefix } from "./integrations/scope.ts";
 import { assertForgetGrounded, assertMemoryGrounded, briefNotes, conductorMemoryBlock, conductorNotes, MEMORIES_MAX, memoryBlock, memoryProblem } from "./memory/memories.ts";
-import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
+import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, parseRemote, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
 import {
   assertReminderGrounded,
   assertRoutineGrounded,
@@ -228,6 +228,7 @@ const builtinActivity = (trackerLabel: string): Record<string, string> => ({
   grep: "Searching files",
   list_repos: "Checking your projects",
   register_repo: "Adding a project",
+  set_project_account: "Setting a project's GitHub account",
   start_task: "Starting a task",
   list_tasks: "Checking your tasks",
   get_task: "Checking a task",
@@ -747,7 +748,16 @@ export class AriaEngine {
       sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
       allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedPaths ?? [])],
       allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedHosts ?? [])],
-      refFetch: () => ({ hooksPath: this.noHooksDir(), ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}) }),
+      refFetch: (repoId) => {
+        const project = repoId !== undefined ? this.db.getRepo(repoId) : undefined;
+        const resolved = project && this.options.github?.kind === "github.com" ? this.github.resolveAccountForProject(project) : undefined;
+        const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
+        return {
+          hooksPath: this.noHooksDir(),
+          ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}),
+          ...(resolved?.login && ghPath ? { githubAccount: resolved.login, ghPath } : {}),
+        };
+      },
       fetchForTasks: () => this.policyStore.rollout().fetchForTasks,
       protectedSandboxPaths: () => [this.options.dataDir],
       persistSandboxException: (exception, repoId) => this.persistSandboxException(exception, repoId),
@@ -1818,6 +1828,17 @@ export class AriaEngine {
     return this.github.confirmWorkflowDispatch(input);
   }
 
+  setWorkflowDispatchAccount(input: {
+    cardId: string;
+    revision: number;
+    account: string;
+    rememberProject?: boolean;
+    ref?: string;
+    inputs?: Record<string, string>;
+  }): Promise<void> {
+    return this.github.setWorkflowDispatchAccount(input);
+  }
+
   dismissWorkflowDispatch(cardId: string): void {
     this.github.dismissWorkflowDispatch(cardId);
   }
@@ -2214,9 +2235,20 @@ export class AriaEngine {
   async cloneProject(url: string): Promise<Project> {
     const root = this.projectRoots[0];
     if (!root) throw new Error("No project folder is configured to clone into.");
-    const project = this.saveRepo(await cloneRepo(url, root), "url");
+    let cloneOpts: { ghPath?: string; githubAccount?: string } | undefined;
+    if (this.options.github?.kind === "github.com") {
+      const parsed = parseRemote(url.includes("://") || url.startsWith("git@") ? url : `https://github.com/${url.trim()}`);
+      const resolved = parsed.host === "github.com" ? this.github.resolveAccountForOwner(parsed.owner) : undefined;
+      const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
+      if (resolved?.login && ghPath) cloneOpts = { ghPath, githubAccount: resolved.login };
+    }
+    const project = this.saveRepo(await cloneRepo(url, root, cloneOpts), "url");
     this.emitProjects();
     return project;
+  }
+
+  setProjectGitHubAccount(repoId: number, githubAccount: string | null): Project[] {
+    return this.github.setProjectAccount(repoId, githubAccount);
   }
 
   async createProject(options: {
@@ -2448,6 +2480,12 @@ export class AriaEngine {
       tracker: () => this.tracker,
       listProjects: () => this.db.listRepos(),
       registerProject: (folder) => this.addProjectFolder(folder),
+      setProjectAccount: (repo, account) => {
+        if (this.inAutomatedTurn) throw new Error("Not updated: automated routine turns cannot change project GitHub accounts.");
+        const target = this.resolveProject(repo);
+        const list = this.github.setProjectAccount(target.id, account);
+        return list.find((p) => p.id === target.id) ?? target;
+      },
       createProject: (options) => this.createProjectTool(options),
       cloneProject: (url) => this.cloneProjectTool(url),
       tasks: this.taskToolDeps(),
@@ -3106,6 +3144,20 @@ export class AriaEngine {
   async confirmPr(input: { cardId: string; revision: number; title: string; body: string; draft: boolean; openOn: { owner: string; repo: string }; workflowsChecked: boolean }): Promise<void> {
     if (!this.prs) throw new Error("GitHub isn't set up in this run of ARIA.");
     await this.prs.confirm(input);
+  }
+
+  /** Switches the GitHub account on a `pr_confirm` card (and optionally saves it on the project). */
+  async setPrAccount(input: {
+    cardId: string;
+    revision: number;
+    account: string;
+    rememberProject?: boolean;
+    title?: string;
+    body?: string;
+    draft?: boolean;
+    openOn?: { owner: string; repo: string };
+  }): Promise<void> {
+    await this.github.setPrAccount(input);
   }
 
   dismissPr(cardId: string): void {

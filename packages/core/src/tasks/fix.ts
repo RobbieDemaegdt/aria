@@ -9,7 +9,8 @@
 import { randomUUID } from "node:crypto";
 import type { CardItem, CiCardPayload, FixPlan, FixProposalPayload, FixRecord, PrCardPayload, Profile, Project, Task, Watch } from "@aria/protocol";
 import { execa } from "execa";
-import type { GitHubAccess } from "../github/access.ts";
+import type { GitHubAccess, GitHubAccountPool } from "../github/access.ts";
+import { resolveAccountForRepo } from "../github/accounts.ts";
 import { GitHubFailure } from "../github/client.ts";
 import { fetchJobLog } from "../github/logs.ts";
 import { digestText, githubText, id as asId, validName } from "../github/text.ts";
@@ -23,6 +24,7 @@ type ProposalCard = Extract<CardItem, { cardType: "fix_proposal" }>;
 
 export interface FixDeps {
   access: GitHubAccess | undefined;
+  pool?: GitHubAccountPool | undefined;
   card(cardId: string): CardItem | undefined;
   cards(): CardItem[];
   saveCard(card: CardItem): void;
@@ -91,13 +93,35 @@ export class CiFixes {
   constructor(private readonly deps: FixDeps) {}
 
   private get access(): GitHubAccess {
+    if (this.deps.pool) return this.deps.pool.primary;
     if (!this.deps.access) throw new Error("GitHub isn't set up in this run of ARIA.");
     return this.deps.access;
   }
 
-  private async read(route: Parameters<GitHubAccess["get"]>[0], params: Record<string, string | number>): Promise<unknown> {
+  private accessForRepo(owner: string, repo: string, watchId?: number): GitHubAccess {
+    if (!this.deps.pool) return this.access;
+    const watchAccount = watchId !== undefined ? this.deps.watch(watchId)?.account : undefined;
+    if (watchAccount && this.deps.pool.hasAccount(watchAccount)) {
+      return this.deps.pool.forAccount(watchAccount);
+    }
+    const found = this.projectOf(owner, repo);
+    const resolved = resolveAccountForRepo({
+      project: found?.project,
+      owner,
+      allProjects: this.deps.projects(),
+      availableLogins: this.deps.pool.availableLogins(),
+      defaultLogin: this.deps.pool.defaultLogin,
+    });
+    return this.deps.pool.forAccount(resolved.login);
+  }
+
+  private async read(route: Parameters<GitHubAccess["get"]>[0], params: Record<string, string | number>, watchId?: number): Promise<unknown> {
+    const owner = typeof params.owner === "string" ? params.owner : undefined;
+    const repo = typeof params.repo === "string" ? params.repo : undefined;
+    const access = owner && repo ? this.accessForRepo(owner, repo, watchId) : this.access;
     try {
-      const result = await this.access.get(route, params, {}, this.controller.signal);
+      await access.ensure();
+      const result = await access.get(route, params, {}, this.controller.signal);
       return result.status === 200 ? result.data : undefined;
     } catch (error) {
       if (error instanceof GitHubFailure && error.type === "not_found") return undefined;
@@ -299,7 +323,9 @@ export class CiFixes {
       const name = cleanLine(typeof info.name === "string" ? info.name : `job ${job.id}`, 120);
       const failedSteps = (info.steps ?? []).filter((s) => typeof s.conclusion === "string" && FAILING.has(s.conclusion)).map((s) => cleanLine(String(s.name ?? "?"), 120));
       const label = `job "${name}" (id ${job.id})${failedSteps.length ? ` · failed step${failedSteps.length === 1 ? "" : "s"}: ${failedSteps.map((s) => `"${s}"`).join(", ")}` : ""}`;
-      const log = await fetchJobLog({ access: this.access, owner: p.owner, repo: p.repo, jobId: job.id, signal: this.controller.signal });
+      const access = this.accessForRepo(p.owner, p.repo, p.watchId);
+      await access.ensure();
+      const log = await fetchJobLog({ access, owner: p.owner, repo: p.repo, jobId: job.id, signal: this.controller.signal });
       if (log.status === "ok") {
         withLog++;
         parts.push({ kind: "log", label, text: jobLogText(log.cut, { truncated: log.truncated }) });
@@ -357,7 +383,7 @@ export class CiFixes {
     if (!card || card.kind !== "card" || card.cardType !== "ci") throw new Error("That card doesn't exist anymore.");
     return this.once(cardId, async () => {
       const target = await this.ciTarget(card);
-      if (target.fetch) await this.fetchFor(target);
+      if (target.fetch) await this.fetchFor(target, card.payload.watchId);
       const { parts, logs, notes, run } = await this.ciParts(card, target.sha);
       const nonce = newNonce();
       const message = ciFixMessage({ repo: `${card.payload.owner}/${card.payload.repo}`, branch: target.branch, sha: target.sha || "?", ...(run ? { run } : {}), notes: [...target.notes, ...notes], noLog: logs === "none", nonce });
@@ -401,13 +427,15 @@ export class CiFixes {
   }
 
   /** D53: the red commit into the project, the locked-down way. */
-  private async fetchFor(target: Target): Promise<void> {
+  private async fetchFor(target: Target, watchId?: number): Promise<void> {
     if (this.deps.noPush !== undefined) throw new Error(this.deps.noPush.replace("push", "fetch"));
     const project = target.project;
     const gitDir = (await git(project.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).out;
     const ghPath = this.deps.testPush ? "gh-isnt-used-in-a-test-run" : this.deps.ghPath();
     if (!ghPath) throw new Error("GitHub CLI isn't found: ARIA fetches with its sign-in.");
-    const fetchTarget = pushTarget(project.owner!, project.repo!, { ...(this.deps.testPush ? { testRoot: this.deps.testPush.root, testConfig: this.deps.testPush.config } : {}), ghPath });
+    const access = this.accessForRepo(project.owner!, project.repo!, watchId);
+    await access.ensure();
+    const fetchTarget = pushTarget(project.owner!, project.repo!, { ...(this.deps.testPush ? { testRoot: this.deps.testPush.root, testConfig: this.deps.testPush.config } : {}), ghPath, ...(access.login ? { account: access.login } : {}) });
     try {
       await fetchCommit({ gitDir, sha: target.sha, target: fetchTarget, scratchRoot: this.deps.scratchRoot, signal: this.controller.signal });
     } catch (error) {

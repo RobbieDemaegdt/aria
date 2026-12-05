@@ -8,9 +8,10 @@
  * A task in autopilot never gets here by itself (D44).
  */
 import { randomUUID } from "node:crypto";
-import type { CardItem, GitHubRepo, PrConfirmPayload, Project, Task, TaskPr } from "@aria/protocol";
+import type { CardItem, GitHubAccountPrompt, GitHubAccountSource, GitHubRepo, PrConfirmPayload, Project, Task, TaskPr } from "@aria/protocol";
 import { execa } from "execa";
-import type { GitHubAccess } from "../github/access.ts";
+import type { GitHubAccess, GitHubAccountPool } from "../github/access.ts";
+import { otherAccounts, promptReasonFromFailure, resolveAccountForRepo } from "../github/accounts.ts";
 import { GitHubFailure } from "../github/client.ts";
 import { id as asId, digestText, githubText, validName } from "../github/text.ts";
 import { openPullRequest, refusal } from "../github/write.ts";
@@ -26,6 +27,9 @@ export interface PrTaskInfo {
 
 export interface PrDeps {
   access: GitHubAccess | undefined;
+  pool?: GitHubAccountPool | undefined;
+  projects?: () => Project[];
+  setProjectAccount?: (repoId: number, account: string | null) => void;
   /** The task (throws when it was discarded), with its base commit. */
   task(taskId: string): PrTaskInfo;
   project(repoId: number): Project | undefined;
@@ -35,7 +39,7 @@ export interface PrDeps {
   saveCard(card: CardItem): void;
   setPr(taskId: string, pr: TaskPr): void;
   /** A PR watch by the task, until merged (the reserved places, item 2); its id, or why not. */
-  watchPr(input: { owner: string; repo: string; number: number; repoId: number; repoName: string; taskId: string }): Promise<{ watchId?: number; note?: string }>;
+  watchPr(input: { owner: string; repo: string; number: number; repoId: number; repoName: string; taskId: string; account?: string }): Promise<{ watchId?: number; note?: string }>;
   digest(key: string, line: string): void;
   /** A test run's bare repositories (`pushRoot`) and its git config file; unset in normal use. */
   testPush?: { root: string; config: string };
@@ -125,14 +129,26 @@ export class PullRequests {
   constructor(private readonly deps: PrDeps) {}
 
   private get access(): GitHubAccess {
+    if (this.deps.pool) return this.deps.pool.primary;
     if (!this.deps.access) throw new Error("GitHub isn't set up in this run of ARIA.");
     return this.deps.access;
   }
 
+  private accessFor(login?: string): GitHubAccess {
+    if (this.deps.pool) return this.deps.pool.forAccount(login);
+    return this.access;
+  }
+
+  private availableAccounts(): string[] {
+    if (this.deps.pool) return this.deps.pool.availableLogins();
+    const login = this.deps.access?.login;
+    return login ? [login] : [];
+  }
+
   /** A read for the card's checks; a 404 is `undefined`. */
-  private async read(route: Parameters<GitHubAccess["get"]>[0], params: Record<string, string | number>): Promise<unknown> {
+  private async read(access: GitHubAccess, route: Parameters<GitHubAccess["get"]>[0], params: Record<string, string | number>): Promise<unknown> {
     try {
-      const result = await this.access.get(route, params, {}, this.controller.signal);
+      const result = await access.get(route, params, {}, this.controller.signal);
       return result.status === 200 ? result.data : undefined;
     } catch (error) {
       if (error instanceof GitHubFailure && error.type === "not_found") return undefined;
@@ -147,6 +163,7 @@ export class PullRequests {
   private save(card: PrCard, patch: Partial<PrConfirmPayload>): PrCard {
     const next: PrCard = { ...card, payload: { ...card.payload, ...patch, revision: card.payload.revision + 1 }, updatedAt: Date.now() };
     if (patch.error === undefined && "error" in patch) delete next.payload.error;
+    if (patch.accountPrompt === undefined && "accountPrompt" in patch) delete next.payload.accountPrompt;
     this.deps.saveCard(next);
     return next;
   }
@@ -189,7 +206,12 @@ export class PullRequests {
   }
 
   /** The card's content, from the task and the project and GitHub's answers (base, branch, an open PR). */
-  private async work(taskId: string, by: "you" | "aria", proposedTitle?: string): Promise<Omit<PrConfirmPayload, "revision">> {
+  private async work(
+    taskId: string,
+    by: "you" | "aria",
+    proposedTitle?: string,
+    overrideAccount?: { login: string; source: GitHubAccountSource },
+  ): Promise<Omit<PrConfirmPayload, "revision">> {
     const { task, baseCommit } = this.deps.task(taskId);
     if (task.where === "cloud") {
       throw new Error(`This task ran in the cloud on Mission Control${task.missionControlUrl ? ` (${task.missionControlUrl})` : ""}: open or review its pull request there.`);
@@ -202,12 +224,26 @@ export class PullRequests {
     const project = this.deps.project(task.repoId);
     if (!project || project.hidden) throw new Error("The task's project isn't one of yours anymore.");
     if (project.host !== "github.com" || !validName(project.owner) || !validName(project.repo)) throw new Error(`${project.name}'s remote isn't on github.com.`);
-    const access = this.access;
-    if (!(await access.ensure()) || !access.ready() || !access.login) throw new Error(`GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
-    const login = access.login;
-    const tip = (await git(task.repoPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`])).out.trim();
-    if (!SHA.test(tip)) throw new Error("The task's branch isn't in the project anymore.");
-    const gitDir = (await git(task.repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).out.trim();
+
+    if (this.deps.pool) await this.deps.pool.ensure();
+    else await this.access.ensure();
+
+    const available = this.availableAccounts();
+    const resolved = overrideAccount
+      ? { login: this.deps.pool?.canonicalLogin(overrideAccount.login) ?? overrideAccount.login, source: overrideAccount.source }
+      : resolveAccountForRepo({
+          project,
+          allProjects: this.deps.projects?.() ?? [],
+          availableLogins: available,
+          defaultLogin: this.deps.pool?.defaultLogin ?? this.access.login,
+        });
+
+    const accountSource = resolved.source;
+    let access = this.accessFor(resolved.login);
+    const ready = (await access.ensure()) && access.ready() && Boolean(access.login);
+    if (!ready && available.length === 0) {
+      throw new Error(`GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
+    }
 
     const pushTo: GitHubRepo = { owner: project.owner!, repo: project.repo! };
     const upstream = project.upstream ? (() => {
@@ -216,6 +252,59 @@ export class PullRequests {
     })() : undefined;
     const choices = upstream && !same(upstream, pushTo) ? [pushTo, upstream] : [pushTo];
     const notes: string[] = [];
+
+    // Multi-account preflight: only when 2+ accounts exist (or an explicit project account is signed out while another
+    // account IS signed in). Single-account runs skip this extra GET completely.
+    let accountPrompt: GitHubAccountPrompt | undefined;
+    let login = access.login ?? resolved.login ?? available[0];
+    if (!ready && login && available.length > 0) {
+      const candidates = otherAccounts(login, available);
+      if (candidates.length > 0) {
+        accountPrompt = { tried: login, candidates, reason: "auth" };
+      } else {
+        throw new Error(`GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
+      }
+    } else if (!login) {
+      throw new Error(`GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
+    } else if (available.length > 1) {
+      const checkRepoAccess = async (acct: GitHubAccess): Promise<{ ok: true } | { ok: false; reason: GitHubAccountPrompt["reason"] }> => {
+        try {
+          const res = await acct.get("GET /repos/{owner}/{repo}", { owner: pushTo.owner, repo: pushTo.repo }, {}, this.controller.signal);
+          return res.status === 200 ? { ok: true } : { ok: false, reason: "not_found" };
+        } catch (error) {
+          const reason = promptReasonFromFailure(error);
+          if (reason) return { ok: false, reason };
+          throw error;
+        }
+      };
+      const initial = await checkRepoAccess(access);
+      if (!initial.ok) {
+        const candidates = otherAccounts(login, available);
+        if (accountSource === "default" && !overrideAccount) {
+          const accessible: GitHubAccess[] = [];
+          for (const candidate of candidates) {
+            const candidateAccess = this.accessFor(candidate);
+            if (!(await candidateAccess.ensure()) || !candidateAccess.ready() || !candidateAccess.login) continue;
+            const checked = await checkRepoAccess(candidateAccess).catch(() => ({ ok: false as const, reason: "not_found" as const }));
+            if (checked.ok) accessible.push(candidateAccess);
+          }
+          if (accessible.length === 1) {
+            const previous = login;
+            access = accessible[0]!;
+            login = access.login!;
+            notes.push(`Selected @${login} because @${previous} couldn't access ${pushTo.owner}/${pushTo.repo}.`);
+          } else if (candidates.length > 0) {
+            accountPrompt = { tried: login, candidates, reason: initial.reason };
+          }
+        } else if (candidates.length > 0) {
+          accountPrompt = { tried: login, candidates, reason: initial.reason };
+        }
+      }
+    }
+
+    const tip = (await git(task.repoPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`])).out.trim();
+    if (!SHA.test(tip)) throw new Error("The task's branch isn't in the project anymore.");
+    const gitDir = (await git(task.repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).out.trim();
 
     // One view of the commits for the card and the push: a scratch repository borrowing the project's objects, so
     // nothing of the project's (replace refs, grafts, config) changes what the card shows (review round 1, finding 2).
@@ -231,8 +320,8 @@ export class PullRequests {
       const deleted = task.fromText ? (await s.git(["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", baseCommit, tip])).stdout.split("\0").filter(Boolean) : [];
       // The task's PR, if it's still open: its branch is where the commits go, and only as more commits on it.
       let openPr: { number: number; remoteBranch: string; openOn: GitHubRepo } | undefined;
-      if (task.pr) {
-        const pull = (await this.read("GET /repos/{owner}/{repo}/pulls/{pull_number}", { owner: task.pr.owner, repo: task.pr.repo, pull_number: task.pr.number })) as { state?: unknown; merged?: unknown; head?: { sha?: unknown } } | undefined;
+      if (task.pr && !accountPrompt) {
+        const pull = (await this.read(access, "GET /repos/{owner}/{repo}/pulls/{pull_number}", { owner: task.pr.owner, repo: task.pr.repo, pull_number: task.pr.number })) as { state?: unknown; merged?: unknown; head?: { sha?: unknown } } | undefined;
         const prRepo = choices.find((c) => same(c, { owner: task.pr!.owner, repo: task.pr!.repo }));
         const prBranch = task.pr.head.includes(":") ? task.pr.head.slice(task.pr.head.indexOf(":") + 1) : task.pr.head;
         if (pull?.state === "open" && prRepo) {
@@ -248,7 +337,7 @@ export class PullRequests {
           notes.push(`PR #${task.pr.number} is ${pull.merged === true ? "merged" : "closed"}: this opens a new PR for the new commits.`);
         }
       }
-      const remoteBranch = openPr?.remoteBranch ?? (await this.remoteName(pushTo, branch, tip, isAncestor));
+      const remoteBranch = accountPrompt ? branch : (openPr?.remoteBranch ?? (await this.remoteName(access, pushTo, branch, tip, isAncestor)));
       return { commits, numstat, subjects, deleted, openPr, remoteBranch };
     });
 
@@ -287,19 +376,23 @@ export class PullRequests {
     // D42: a fork's PR goes to the fork itself, unless the fork's base doesn't have the task's starting commit and the
     // upstream's does (review round 1, finding 5): then the card opens on the upstream, and says why.
     let openOn = view.openPr?.openOn ?? pushTo;
-    if (!view.openPr) {
+    if (!view.openPr && !accountPrompt) {
       try {
-        await this.checkBase(pushTo, baseBranch, baseCommit);
+        await this.checkBase(access, pushTo, baseBranch, baseCommit);
       } catch (error) {
         if (!upstream || same(upstream, pushTo)) throw error;
-        await this.checkBase(upstream, baseBranch, baseCommit).catch(() => {
+        await this.checkBase(access, upstream, baseBranch, baseCommit).catch(() => {
           throw error;
         });
         openOn = upstream;
         notes.push(`${baseBranch} on your fork ${pushTo.owner}/${pushTo.repo} doesn't have the commit the task started from; ${upstream.owner}/${upstream.repo}'s does, so the PR is set to open there.`);
       }
     }
-    const found = view.openPr ? { number: view.openPr.number, url: `https://github.com/${openOn.owner}/${openOn.repo}/pull/${view.openPr.number}` } : await this.openPr(openOn, pushTo, view.remoteBranch);
+    const found = accountPrompt
+      ? undefined
+      : view.openPr
+        ? { number: view.openPr.number, url: `https://github.com/${openOn.owner}/${openOn.repo}/pull/${view.openPr.number}` }
+        : await this.openPr(access, openOn, pushTo, view.remoteBranch);
     const titleText = cleanTitle(proposedTitle !== undefined ? cleanTitle(proposedTitle, 120) : task.title) || cleanTitle(task.title);
     return {
       taskId,
@@ -317,6 +410,9 @@ export class PullRequests {
       title: titleText,
       body: prBody(task.title, task.summary, { commits: view.commits, filesChanged: paths.length, additions, deletions }),
       login,
+      ...(available.length > 1 ? { availableAccounts: available } : {}),
+      accountSource,
+      ...(accountPrompt ? { accountPrompt } : {}),
       commits: view.commits,
       filesChanged: paths.length,
       additions,
@@ -340,10 +436,10 @@ export class PullRequests {
    * this task); else `aria/<slug>-<7 of the sha>` (an old merged PR's branch stays on GitHub). `isAncestor` looks in
    * the card's scratch view.
    */
-  private async remoteName(pushTo: GitHubRepo, branch: string, tip: string, isAncestor: (sha: string) => Promise<boolean>): Promise<string> {
+  private async remoteName(access: GitHubAccess, pushTo: GitHubRepo, branch: string, tip: string, isAncestor: (sha: string) => Promise<boolean>): Promise<string> {
     const candidates = [branch, `${branch}-${tip.slice(0, 7)}`];
     for (const name of candidates) {
-      const data = (await this.read("GET /repos/{owner}/{repo}/branches/{branch}", { owner: pushTo.owner, repo: pushTo.repo, branch: name })) as { commit?: { sha?: unknown } } | undefined;
+      const data = (await this.read(access, "GET /repos/{owner}/{repo}/branches/{branch}", { owner: pushTo.owner, repo: pushTo.repo, branch: name })) as { commit?: { sha?: unknown } } | undefined;
       if (!data) return name;
       const sha = typeof data.commit?.sha === "string" ? data.commit.sha : "";
       if (sha === tip) return name;
@@ -354,19 +450,19 @@ export class PullRequests {
   }
 
   /** The base must be on the repository the PR opens on, with the task's base commit in it (else they'd be in the PR). */
-  private async checkBase(openOn: GitHubRepo, base: string, baseCommit: string): Promise<void> {
-    const branch = (await this.read("GET /repos/{owner}/{repo}/branches/{branch}", { owner: openOn.owner, repo: openOn.repo, branch: base })) as { commit?: { sha?: unknown } } | undefined;
+  private async checkBase(access: GitHubAccess, openOn: GitHubRepo, base: string, baseCommit: string): Promise<void> {
+    const branch = (await this.read(access, "GET /repos/{owner}/{repo}/branches/{branch}", { owner: openOn.owner, repo: openOn.repo, branch: base })) as { commit?: { sha?: unknown } } | undefined;
     const remote = typeof branch?.commit?.sha === "string" ? branch.commit.sha : undefined;
     if (!remote || !SHA.test(remote)) throw new Error(`${base} isn't on ${openOn.owner}/${openOn.repo}: the PR would have no base there.`);
     if (remote === baseCommit) return;
-    const compared = (await this.read("GET /repos/{owner}/{repo}/compare/{basehead}", { owner: openOn.owner, repo: openOn.repo, basehead: `${remote}...${baseCommit}` })) as { status?: unknown } | undefined;
+    const compared = (await this.read(access, "GET /repos/{owner}/{repo}/compare/{basehead}", { owner: openOn.owner, repo: openOn.repo, basehead: `${remote}...${baseCommit}` })) as { status?: unknown } | undefined;
     if (compared?.status === "behind" || compared?.status === "identical") return;
     throw new Error(`The task started from a ${base} with commits that aren't on ${openOn.owner}/${openOn.repo}'s ${base}: they'd be in the PR too. Push ${base} yourself first, or start the task from GitHub's ${base}.`);
   }
 
   /** An open PR for the branch on `openOn`, if there's one. */
-  private async openPr(openOn: GitHubRepo, pushTo: GitHubRepo, remoteBranch: string): Promise<{ number: number; url: string; base?: string; draft?: boolean } | undefined> {
-    const list = (await this.read("GET /repos/{owner}/{repo}/pulls", { owner: openOn.owner, repo: openOn.repo, head: `${pushTo.owner}:${remoteBranch}`, state: "open", per_page: 1 })) as Array<{ number?: unknown; draft?: unknown; base?: { ref?: unknown } }> | undefined;
+  private async openPr(access: GitHubAccess, openOn: GitHubRepo, pushTo: GitHubRepo, remoteBranch: string): Promise<{ number: number; url: string; base?: string; draft?: boolean } | undefined> {
+    const list = (await this.read(access, "GET /repos/{owner}/{repo}/pulls", { owner: openOn.owner, repo: openOn.repo, head: `${pushTo.owner}:${remoteBranch}`, state: "open", per_page: 1 })) as Array<{ number?: unknown; draft?: unknown; base?: { ref?: unknown } }> | undefined;
     const first = Array.isArray(list) ? list[0] : undefined;
     const number = asId(first?.number);
     if (!first || !number) return undefined;
@@ -405,21 +501,35 @@ export class PullRequests {
       const tip = (await git(task.repoPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${task.branch}^{commit}`])).out.trim();
       if (tip !== p.tip) throw new Error("The task's branch moved since this card was made: Open PR again to see what it has now.");
       // The account the card named.
-      const access = this.access;
+      if (this.deps.pool) await this.deps.pool.ensure(true);
+      const access = this.accessFor(p.login);
       await access.ensure(true);
-      if (!access.ready() || access.login !== p.login) throw new Error(access.login && access.login !== p.login ? `GitHub CLI now uses @${access.login}, not @${p.login}: Open PR again.` : `GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
-      if (!same(openOn, p.openOn)) await this.checkBase(openOn, p.base, baseCommit);
+      if (!access.ready() || !access.login || access.login.toLowerCase() !== p.login.toLowerCase()) {
+        if (access.login && access.login.toLowerCase() !== p.login.toLowerCase()) {
+          throw new Error(`GitHub CLI now uses @${access.login}, not @${p.login}: Open PR again.`);
+        }
+        if (this.deps.pool && !this.deps.pool.hasAccount(p.login)) {
+          const current = this.deps.access?.login;
+          throw new Error(
+            current && current.toLowerCase() !== p.login.toLowerCase()
+              ? `GitHub CLI now uses @${current}, not @${p.login}: Open PR again.`
+              : `@${p.login} isn't signed in to GitHub CLI anymore: Open PR again.`,
+          );
+        }
+        throw new Error(`GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
+      }
+      if (!same(openOn, p.openOn) || p.accountPrompt) await this.checkBase(access, openOn, p.base, baseCommit);
       const head = same(openOn, p.pushTo) ? p.remoteBranch : `${p.pushTo.owner}:${p.remoteBranch}`;
-      const existing = await this.openPr(openOn, p.pushTo, p.remoteBranch);
+      const existing = await this.openPr(access, openOn, p.pushTo, p.remoteBranch);
       if (existing?.base && existing.base !== p.base) throw new Error(`PR #${existing.number} is open for this branch on another base (${existing.base}).`);
 
       if (this.deps.noPush !== undefined) throw new Error(this.deps.noPush);
       const gitDir = (await git(task.repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).out.trim();
       const ghPath = this.deps.testPush ? "gh-isnt-used-in-a-test-run" : this.deps.ghPath();
       if (!ghPath) throw new Error("GitHub CLI isn't found: ARIA pushes with its sign-in.");
-      const target = pushTarget(p.pushTo.owner, p.pushTo.repo, { ...(this.deps.testPush ? { testRoot: this.deps.testPush.root, testConfig: this.deps.testPush.config } : {}), ghPath });
+      const target = pushTarget(p.pushTo.owner, p.pushTo.repo, { ...(this.deps.testPush ? { testRoot: this.deps.testPush.root, testConfig: this.deps.testPush.config } : {}), ghPath, account: access.login });
       await pushCommit({ gitDir, tip, remoteBranch: p.remoteBranch, target, scratchRoot: this.deps.scratchRoot, signal: this.controller.signal });
-      card = this.save(card, { status: "opening" });
+      card = this.save(card, { status: "opening", accountPrompt: undefined });
 
       let opened: { number: number; url: string; draft: boolean; updated?: boolean };
       if (existing) {
@@ -430,29 +540,98 @@ export class PullRequests {
         } catch (error) {
           // It exists already (made meanwhile): find it and link it, when it's on the card's base.
           if (refusal(error) !== "exists") throw error;
-          const again = await this.openPr(openOn, p.pushTo, p.remoteBranch);
+          const again = await this.openPr(access, openOn, p.pushTo, p.remoteBranch);
           if (!again || (again.base && again.base !== p.base)) throw error;
           opened = { number: again.number, url: again.url, draft: again.draft ?? input.draft, updated: true };
         }
       }
       const pr: TaskPr = { owner: openOn.owner, repo: openOn.repo, number: opened.number, url: opened.url, head, base: p.base, draft: opened.draft, openedAt: Date.now() };
-      const watched = await this.deps.watchPr({ owner: openOn.owner, repo: openOn.repo, number: opened.number, repoId: task.repoId, repoName: task.repoName, taskId: task.id });
+      const watched = await this.deps.watchPr({ owner: openOn.owner, repo: openOn.repo, number: opened.number, repoId: task.repoId, repoName: task.repoName, taskId: task.id, account: access.login });
       this.deps.setPr(task.id, { ...pr, ...(watched.watchId !== undefined ? { watchId: watched.watchId } : {}) });
       const kind = opened.draft ? "draft PR" : "PR";
       this.deps.digest(
         `pr:${task.id}`,
         `[pr] You ${opened.updated ? `pushed new commits to ${kind}` : `opened ${kind}`} #${opened.number} for ${digestText(task.title, 80)} on ${openOn.owner}/${openOn.repo}${watched.watchId !== undefined ? `; ARIA watches its checks (W-${watched.watchId})` : ""}.`,
       );
-      return this.save(card, { status: "done", title, body, draft: input.draft, openOn, result: { number: opened.number, url: opened.url, draft: opened.draft, ...(watched.watchId !== undefined ? { watchId: watched.watchId } : {}), ...(opened.updated ? { updated: true } : {}) }, ...(watched.note ? { error: watched.note } : {}) });
+      return this.save(card, { status: "done", title, body, draft: input.draft, openOn, accountPrompt: undefined, result: { number: opened.number, url: opened.url, draft: opened.draft, ...(watched.watchId !== undefined ? { watchId: watched.watchId } : {}), ...(opened.updated ? { updated: true } : {}) }, ...(watched.note ? { error: watched.note } : {}) });
     } catch (error) {
       const message = error instanceof PushRefused || error instanceof GitHubFailure || error instanceof Error ? error.message : "It didn't work.";
       const text = githubText(message.replace(/\b(?:gh[opsu]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})\b/g, "[token]"), 600);
       // Draft PRs not taken there: the card waits for your click again (switch Draft off).
       // Your edits stay on it (the card shows what the next click sends).
       if (refusal(error) === "draft") return this.save(card, { status: "pending", title, body, openOn, error: `${text} Switch Draft off to open it as a ready PR.` });
+      const available = this.availableAccounts();
+      const candidates = otherAccounts(card.payload.login, available);
+      const reason = promptReasonFromFailure(error);
+      if (reason && candidates.length > 0) {
+        return this.save(card, {
+          status: "pending",
+          title,
+          body,
+          draft: input.draft,
+          openOn,
+          availableAccounts: available,
+          accountPrompt: { tried: card.payload.login, candidates, reason },
+          error: text,
+        });
+      }
       this.deps.log(`ARIA couldn't open the PR for ${card.payload.taskId}: ${text}`);
       return this.save(card, { status: "failed", error: text });
     }
+  }
+
+  /**
+   * Switches the GitHub account on a pending or failed `pr_confirm` card, re-running branch/base checks as the selected
+   * account while keeping your edits (`title`, `body`, `draft`, `openOn`) and optionally saving the choice on the project.
+   */
+  async setAccount(input: {
+    cardId: string;
+    revision: number;
+    account: string;
+    rememberProject?: boolean;
+    title?: string;
+    body?: string;
+    draft?: boolean;
+    openOn?: GitHubRepo;
+  }): Promise<PrCard> {
+    const found = this.deps.card(input.cardId);
+    if (!found || found.kind !== "card" || found.cardType !== "pr_confirm") throw new Error("That card doesn't exist anymore.");
+    const card = found as PrCard;
+    if (card.payload.status === "pushing" || card.payload.status === "opening") throw new Error("It's on its way already.");
+    if (card.payload.status === "done" || card.payload.status === "dismissed") throw new Error("This card isn't waiting for a click: Open PR again.");
+    if (input.revision !== card.payload.revision) throw new Error("The card changed since you looked at it: look again, then click.");
+
+    if (this.deps.pool) await this.deps.pool.ensure();
+    else await this.access.ensure();
+    const available = this.availableAccounts();
+    const wanted = input.account.trim().replace(/^@/, "");
+    const canonical = available.find((login) => login.toLowerCase() === wanted.toLowerCase());
+    if (!canonical) throw new Error(`@${wanted} isn't signed in to GitHub CLI.`);
+
+    const { task } = this.deps.task(card.payload.taskId);
+    if (input.rememberProject) {
+      this.deps.setProjectAccount?.(task.repoId, canonical);
+    }
+
+    const fresh = await this.work(card.payload.taskId, card.payload.proposedBy, undefined, { login: canonical, source: "project" });
+    const title = input.title !== undefined ? cleanTitle(input.title) || fresh.title : card.payload.title;
+    const body = input.body !== undefined ? cleanText(input.body).slice(0, MAX_BODY) : card.payload.body;
+    const draft = input.draft ?? card.payload.draft;
+    const openOn =
+      (input.openOn ? fresh.choices.find((c) => same(c, input.openOn!)) : undefined) ??
+      fresh.choices.find((c) => same(c, card.payload.openOn)) ??
+      fresh.openOn;
+
+    return this.save(card, {
+      ...fresh,
+      status: "pending",
+      title,
+      body,
+      draft,
+      openOn,
+      error: undefined,
+      accountPrompt: fresh.accountPrompt,
+    });
   }
 
   dismiss(cardId: string): void {
