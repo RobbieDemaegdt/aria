@@ -2075,8 +2075,13 @@ async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sand
     });
     return;
   }
-  // An empty host list would let everything through (the runtime reads it as "no host filter"), so it means no network.
-  const network = sandbox.allowedHosts.length > 0 ? { allowOutbound: true, allowLocalNetwork: true, allowedHosts: sandbox.allowedHosts, blockedHosts: sandbox.blockedHosts } : { allowOutbound: false };
+  // Workspace sandbox mode leaves outbound and loopback unfiltered (no HTTP_PROXY host-list filter), so intra-sandbox
+  // loopback (`dotnet test`, local dev servers) works directly. In Strict mode, an empty host list means no network.
+  const network = sandbox.unfilteredNetwork
+    ? { allowOutbound: true, allowLocalNetwork: true }
+    : sandbox.allowedHosts.length > 0
+      ? { allowOutbound: true, allowLocalNetwork: true, allowedHosts: sandbox.allowedHosts, blockedHosts: sandbox.blockedHosts }
+      : { allowOutbound: false };
   const workspacePath = (session as { workspacePath?: string }).workspacePath?.trim();
   const readwritePaths = [...sandbox.readwrite];
   if (
@@ -2105,9 +2110,8 @@ async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sand
       // Bypass requests are still confined by ARIA's policy handler and return approve-once for only the pending,
       // exact request. Task and persistent scopes are ARIA-owned grants, never runtime-wide bypasses.
       allowBypass: true,
-      // Its automatic grants include writable user caches (Cargo's, scratch caches); the toolchains are granted
-      // read-only in the spec instead (sandbox.ts).
-      allowDevToolAccess: false,
+      // Workspace sandbox enables standard dev-tool grants; Strict keeps allowDevToolAccess off and relies on explicit read-only grants.
+      allowDevToolAccess: sandbox.allowDevToolAccess === true,
       sandboxMcpServers: false,
       userPolicy: {
         filesystem: { readwritePaths, readonlyPaths: sandbox.readonly },

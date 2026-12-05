@@ -15,13 +15,17 @@ const PERMISSION_DECIDED: Record<PermissionDecision | "expired", string> = {
   expired: "No longer waiting",
 };
 
-/** Approve once, for the task, a persistent sandbox resource, or reject with a note. */
+const decidedText = (decided: PermissionDecision | "expired", kind: PendingPermission["kind"]) =>
+  decided === "always" && kind === "shell" ? "Approved and added to Always allow" : PERMISSION_DECIDED[decided];
+
+/** Approve once, for the task, a persistent sandbox resource or command rule, or reject with a note. */
 export function PermissionActions({ task, pending }: { task: Task; pending: PendingPermission }) {
   const decide = useAria((s) => s.decidePermission);
   // Chats isn't a project, and while "Sandbox per project" is off (Rolling out) an exception is for every project.
   const projectName = useAria((s) => (s.policy.sandbox.rollout?.projectSandbox === false ? undefined : s.projects.find((p) => p.id === task.repoId && p.id > 0)?.name));
   const [rejecting, setRejecting] = useState(false);
   const [confirmingAlways, setConfirmingAlways] = useState(false);
+  const [allowingRule, setAllowingRule] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const act = async (decision: PermissionDecision, project?: boolean) => {
@@ -52,6 +56,11 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
             Approve for this task
           </Button>
         )}
+        {pending.offerId && !pending.everyTime && !allowingRule && (
+          <Button testId="permission-always-offer" disabled={busy} title="Approve now and save a rule so matching commands run automatically" onClick={() => setAllowingRule(true)}>
+            Always allow…
+          </Button>
+        )}
         {pending.sandbox?.persistent && !pending.everyTime && !confirmingAlways && (
           <Button testId="permission-always" disabled={busy} title="Save this exact sandbox resource, then confirm it" onClick={() => setConfirmingAlways(true)}>
             Always allow this…
@@ -63,6 +72,9 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
           </Button>
         )}
       </div>
+      {allowingRule && pending.offerId && (
+        <AlwaysAllow taskId={task.id} offerId={pending.offerId} permissionId={pending.id} initiallyOpen onCancel={() => setAllowingRule(false)} />
+      )}
       {confirmingAlways && pending.sandbox && (
         <div className="rounded-md border border-warn/40 bg-canvas p-2 text-xs text-muted" data-testid="permission-always-confirm">
           Save an exact exception for <span className="break-all font-mono text-fg">{pending.sandbox.target}</span>? It applies to future sandboxed tasks
@@ -131,7 +143,7 @@ export function PermissionCard({ card }: { card: Extract<CardItem, { cardType: "
   const decided = p.decision ?? (pending ? undefined : "expired");
   const decision = decided && (
     <span data-testid="permission-decision">
-      {PERMISSION_DECIDED[decided]}
+      {decidedText(decided, p.kind)}
       {p.note ? `: ${p.note}` : ""}
     </span>
   );
@@ -141,8 +153,8 @@ export function PermissionCard({ card }: { card: Extract<CardItem, { cardType: "
         Undo in the task's view
       </button>
     ) : null;
-  // Offered only where ARIA worked out a rule: never for a fixed rule's refusal or a destructive command.
-  const alwaysAllow = decided && p.offerId && task ? <AlwaysAllow taskId={task.id} offerId={p.offerId} /> : null;
+  // Offered only where ARIA worked out a rule (and not when already saved via Always allow): never for a fixed rule's refusal or a destructive command.
+  const alwaysAllow = decided && decided !== "always" && p.offerId && task ? <AlwaysAllow taskId={task.id} offerId={p.offerId} /> : null;
   if (decided && !expanded) {
     return (
       <Receipt

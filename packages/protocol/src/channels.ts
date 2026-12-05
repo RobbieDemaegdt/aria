@@ -52,6 +52,7 @@ export const CHANNELS = {
   checkRule: "aria:check-rule",
   ruleOffers: "aria:rule-offers",
   acceptOffer: "aria:accept-offer",
+  approveAndSaveOffer: "aria:approve-and-save-offer",
   setAttention: "aria:set-attention",
   yourWords: "aria:your-words",
   saveMemory: "aria:save-memory",

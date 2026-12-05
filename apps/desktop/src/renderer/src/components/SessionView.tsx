@@ -1069,12 +1069,12 @@ function SafetyLine({ task }: { task: Task }) {
           className="inline-flex items-center gap-1 text-ok"
           data-testid="session-sandboxed"
           title={
-            task.sandboxProfile === "local"
-              ? "It can only change its worktree, and reach the allowed hosts and services on this PC (its project allows local connections)"
-              : "It can only change its worktree, and only reach package registries"
+            task.sandboxProfile === "strict"
+              ? "Strict sandbox: it can only change its worktree, and only reach package registries and allowed hosts"
+              : "Workspace sandbox: writes stay inside its worktree while local dev tools, caches and network are open"
           }
         >
-          <ShieldCheck className="h-3 w-3" /> {task.sandboxProfile === "local" ? "Sandboxed + local connections" : "Sandboxed"}
+          <ShieldCheck className="h-3 w-3" /> {task.sandboxProfile === "strict" ? "Sandboxed (Strict)" : "Sandboxed (Workspace)"}
         </span>
       )}
       {task.sandboxed === false && task.sandboxProfile === "off" && (

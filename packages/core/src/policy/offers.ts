@@ -10,11 +10,11 @@ import type { PolicyRule, RuleOffer, RuleScope } from "@aria/protocol";
 import type { PermissionAsk } from "../runtime/types.ts";
 import { commandParts, WorkerPolicy } from "../tasks/policy.ts";
 import { checkRule } from "./breadth.ts";
-import { GLOBAL_VALUE_OPTIONS, parseCommand, type ParsedCommand } from "./command.ts";
+import { commandStem, GLOBAL_VALUE_OPTIONS, parseCommand, type ParsedCommand } from "./command.ts";
 import { ruleKey } from "./settings.ts";
 import { decideWorker, destroysOf, fixedRefusal, namesFolder, type PolicyDecision, type WorkerPolicyContext } from "./worker.ts";
 
-export type OfferDraft = Pick<RuleOffer, "rules" | "decided" | "scope" | "overrides">;
+export type OfferDraft = Pick<RuleOffer, "rules" | "exactRules" | "decided" | "scope" | "overrides">;
 export type OfferResult = { offer: OfferDraft } | { none: string };
 
 /** A word a rule can name as it is: nothing PowerShell would need quotes for, and no `@` in front (splatting). */
@@ -29,13 +29,17 @@ const globalValue = (parsed: ParsedCommand) => {
   return parsed.args.slice(0, first).some((arg) => options.includes(arg));
 };
 
+/** Options before the subcommand that relocate local paths (`git -C`, `npm --prefix`), unlike `gh -R owner/repo`. */
+const localGlobalValue = (parsed: ParsedCommand) => (parsed.program === "gh" ? false : globalValue(parsed));
+
 export function ruleOffer(ask: PermissionAsk, ctx: WorkerPolicyContext, decision: PolicyDecision): OfferResult {
   if (ask.kind !== "shell") return none("only commands have rules");
   if (decision.effect === "auto") return none("it runs on its own");
   // An offer is about every task: the task's own grants don't count.
   const base: WorkerPolicyContext = { ...ctx, grants: [] };
+  const plainAsk = ask.sandboxBlock ? { ...ask, sandboxBlock: undefined } : ask;
   // The same code that refuses it: never offered for a fixed rule's refusal.
-  if (fixedRefusal(ask, base)) return none("a fixed rule refuses it");
+  if (fixedRefusal(plainAsk, base)) return none("a fixed rule refuses it");
   const texts = commandParts(ask);
   const segments: Array<{ text: string; parsed: ParsedCommand }> = [];
   for (const text of texts) {
@@ -44,37 +48,81 @@ export function ruleOffer(ask: PermissionAsk, ctx: WorkerPolicyContext, decision
     if (parsed.unreadable) return none(`\`${text}\` can't be named exactly: ${parsed.unreadable}`);
     if (parsed.withEmpty) return none(`\`${text}\` has an empty argument`);
     if (!plainWord(parsed.programToken) || namesFolder(parsed.programToken)) return none(`\`${text}\` names its program by its folder or with quotes`);
-    if (!parsed.args.every(plainWord)) return none(`\`${text}\` has an argument a rule can't name as it is (it needs quotes)`);
-    if (globalValue(parsed)) return none(`\`${text}\` has an option before its command that takes a value`);
     segments.push({ text, parsed });
   }
   if (destroysOf(segments, ctx, ask.cwd ?? ctx.worktree).some((what) => what !== undefined)) return none("it's destructive: it asks every time");
-  if (!ctx.sandboxed) {
+  if (!ctx.sandboxed || ask.sandboxBlock) {
     // A rule could only make the program count as allowed: its arguments are still checked.
-    const why = new WorkerPolicy({ worktree: ctx.worktree, readTools: ctx.readTools, extraAllow: () => true }).check({ ...ask, segments: texts });
+    const why = new WorkerPolicy({ worktree: ctx.worktree, readTools: ctx.readTools, extraAllow: () => true }).check({ ...plainAsk, segments: texts });
     if (why) return none(`a rule couldn't make it run on its own: ${why}`);
   }
-  const scope: RuleScope = ctx.sandboxed ? "sandboxed" : "everywhere";
-  const rules: OfferDraft["rules"] = [];
+  const scope: RuleScope = ask.sandboxBlock ? "unsandboxed" : ctx.sandboxed ? "sandboxed" : "everywhere";
+  const stemRules: OfferDraft["rules"] = [];
+  const exactRules: OfferDraft["rules"] = [];
+  let canStemAll = true;
+  let canExactAll = true;
+  let exactProblem: string | undefined;
   const overrides: NonNullable<OfferDraft["overrides"]> = [];
   for (const { text, parsed } of segments) {
     // One rule per command of the line that doesn't run on its own already.
     const alone = decideWorker({ ...ask, command: text, segments: [text] }, base);
     if (alone.effect === "auto") continue;
-    const match = [parsed.programToken, ...parsed.args].join(" ");
-    const check = checkRule({ match, effect: "auto", exact: true, scope });
-    if (check.problems.length > 0) return none(check.problems[0]!);
-    if (!rules.some((r) => r.match === match)) rules.push({ match, exact: true });
+    const exactMatch = [parsed.programToken, ...parsed.args].join(" ");
+    if (!parsed.args.every(plainWord)) {
+      canExactAll = false;
+      exactProblem ??= `\`${text}\` has an argument a rule can't name as it is (it needs quotes)`;
+    } else if (globalValue(parsed)) {
+      canExactAll = false;
+      exactProblem ??= `\`${text}\` has an option before its command that takes a value`;
+    } else {
+      const check = checkRule({ match: exactMatch, effect: "auto", exact: true, scope });
+      if (check.problems.length > 0) {
+        canExactAll = false;
+        exactProblem ??= check.problems[0]!;
+      } else if (!exactRules.some((r) => r.match === exactMatch)) {
+        exactRules.push({ match: exactMatch, exact: true });
+      }
+    }
+    // Overriding a user's Never rule stays exact so their Never rule keeps blocking everything else (ruling 2).
+    const stem = alone.effect === "never" || localGlobalValue(parsed) ? undefined : commandStem(parsed);
+    if (stem && checkRule({ match: stem, effect: "auto", exact: false, scope }).problems.length === 0) {
+      if (!stemRules.some((r) => r.match === stem)) stemRules.push({ match: stem, exact: false });
+    } else {
+      canStemAll = false;
+    }
     if (alone.effect === "never" && alone.rule && !overrides.some((o) => o.ruleId === alone.rule!.id)) {
-      overrides.push({ ruleId: alone.rule.id, match: alone.rule.match, sameRule: alone.rule.exact === true && collapse(alone.rule.match) === match });
+      overrides.push({ ruleId: alone.rule.id, match: alone.rule.match, sameRule: alone.rule.exact === true && collapse(alone.rule.match) === exactMatch });
     }
   }
-  if (rules.length === 0) return none("each command in it runs on its own already");
-  const draft: OfferDraft = { rules, decided: decision.effect, scope, ...(overrides.length ? { overrides } : {}) };
-  // Checked by construction: with these rules, the same request runs on its own.
-  const after = decideWorker(ask, { ...base, rules: applyOffer(ctx.rules, draft, rules, { note: "" }) });
-  if (after.effect !== "auto") return none(after.effect === "never" ? `it would still be refused: ${after.reason}` : "it would still ask");
-  return { offer: draft };
+  if (!canStemAll && !canExactAll) return none(exactProblem ?? "a rule couldn't make it run on its own");
+  if ((canStemAll ? stemRules : exactRules).length === 0) return none("each command in it runs on its own already");
+
+  const worksWith = (candidate: OfferDraft["rules"]) => {
+    if (candidate.length === 0) return { ok: false as const, after: decideWorker(ask, base) };
+    const probe: OfferDraft = { rules: candidate, decided: decision.effect, scope, ...(overrides.length ? { overrides } : {}) };
+    const after = decideWorker(ask, { ...base, rules: applyOffer(ctx.rules, probe, candidate, { note: "" }) });
+    return { ok: after.effect === "auto", after };
+  };
+
+  const stemTry = canStemAll ? worksWith(stemRules) : undefined;
+  const exactTry = canExactAll ? worksWith(exactRules) : undefined;
+  if (stemTry?.ok) {
+    const distinctExact = exactTry?.ok && (exactRules.length !== stemRules.length || exactRules.some((r, i) => r.match !== stemRules[i]?.match || r.exact !== stemRules[i]?.exact));
+    return {
+      offer: {
+        rules: stemRules,
+        ...(distinctExact ? { exactRules } : {}),
+        decided: decision.effect,
+        scope,
+        ...(overrides.length ? { overrides } : {}),
+      },
+    };
+  }
+  if (exactTry?.ok) {
+    return { offer: { rules: exactRules, decided: decision.effect, scope, ...(overrides.length ? { overrides } : {}) } };
+  }
+  const failed = (stemTry ?? exactTry)?.after;
+  return none(failed?.effect === "never" ? `it would still be refused: ${failed.reason}` : (exactProblem ?? "it would still ask"));
 }
 
 /**

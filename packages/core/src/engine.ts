@@ -3623,7 +3623,7 @@ export class AriaEngine {
       dirs: this.dirs,
       allowedHosts: [...new Set([...settings.allowedHosts, ...(project?.allowedHosts ?? []), ...(task.allowedHosts ?? [])])],
       allowedPaths: [...settings.allowedPaths, ...(project?.allowedPaths ?? []), ...(task.allowedPaths ?? [])],
-      ...(profile === "local" ? { localConnections: true } : {}),
+      ...(profile === "workspace" ? { workspace: true } : {}),
       ...(task.sessionDir ? { sessionDir: task.sessionDir } : {}),
       ...(task.nonGit ? { nonGit: true } : {}),
       extraReadonly: this.extensionReadableRoots(),
@@ -3715,9 +3715,35 @@ export class AriaEngine {
     }
     const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
     this.policyStore.saveRules(applyOffer(existing, offer, input.rules, { note: `Allowed with “Always allow”, ${date}` }));
-    const where = offer.scope === "sandboxed" ? "every sandboxed task" : "every task";
+    const where = offer.scope === "unsandboxed" ? "every task (outside the sandbox too)" : offer.scope === "sandboxed" ? "every sandboxed task" : "every task";
     this.digest.add(`You let ${input.rules.map((r) => `\`${r.match.trim()}\``).join(" and ")} run on its own in ${where} ("Always allow this").`);
     return this.emitPolicy();
+  }
+
+  /**
+   * One-step "Approve & always allow" on a waiting permission card: validates that the request is still waiting for
+   * this offer, saves the offer's rules, and approves the waiting permission (plus any waiting siblings it now covers).
+   */
+  approveAndSaveOffer(input: {
+    taskId: string;
+    permissionId: string;
+    offerId: string;
+    rules: Array<{ match: string; exact: boolean }>;
+    confirmOverride?: boolean | undefined;
+  }): PolicySettings {
+    const task = this.tasks.get(input.taskId);
+    const waiting = task?.permissions?.find((p) => p.id === input.permissionId);
+    if (!waiting) throw new Error("That request was already decided, or the task stopped waiting for it.");
+    if (waiting.offerId !== input.offerId) throw new Error("That rule offer doesn't belong to this permission request.");
+    if (waiting.everyTime) throw new Error(`${waiting.shortId} asks every time: approve it once, or reject it.`);
+    const policy = this.acceptOffer({
+      taskId: input.taskId,
+      offerId: input.offerId,
+      rules: input.rules,
+      confirmOverride: input.confirmOverride,
+    });
+    this.tasks.approvePermissionWithSavedOffer(input.taskId, input.permissionId, input.offerId);
+    return policy;
   }
 
   // ── memory (D23 & Phase 6A: notes for task briefs and ARIA's own prompt; Customize › Memory) ────────────────
@@ -3807,7 +3833,7 @@ export class AriaEngine {
     if (!project) throw new Error("That project isn't in ARIA any more.");
     if (input.profile !== undefined) {
       const before = this.policyStore.profileFor(input.repoId);
-      const after = input.profile ?? (this.policyStore.sandbox().enabled ? "strict" : "off");
+      const after = input.profile ?? (this.policyStore.sandbox().enabled ? "workspace" : "off");
       if (SANDBOX_PROFILES.indexOf(after) > SANDBOX_PROFILES.indexOf(before) && !input.confirm) {
         throw new Error(`${SANDBOX_PROFILE_LABELS[after]} for ${project.name} needs your confirmation: ${SANDBOX_PROFILE_OPENS[after]}`);
       }

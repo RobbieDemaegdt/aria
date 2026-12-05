@@ -56,7 +56,8 @@ export function RuleCheckLines({ check, kept }: { check: RuleCheck | null | unde
   );
 }
 
-const scopeWords = (scope: RuleScope) => (scope === "sandboxed" ? "in every sandboxed task" : "in every task");
+const scopeWords = (scope: RuleScope) =>
+  scope === "unsandboxed" ? "in every task (outside the sandbox too)" : scope === "sandboxed" ? "in every sandboxed task" : "in every task";
 
 /** Escape in one of these small forms cancels it, rather than closing the session view it's in (App's Escape). */
 const escapeCancels = (cancel: () => void) => (e: KeyboardEvent) => {
@@ -66,16 +67,31 @@ const escapeCancels = (cancel: () => void) => (e: KeyboardEvent) => {
 };
 
 /**
- * "Always allow this" (§5.3): the exact rules ARIA worked out when it decided the command, editable, saved to
- * Customize › Permissions. Only where an offer exists: never for a fixed rule's refusal or a destructive command.
+ * "Always allow this" (§5.3): the reusable command stem (or exact rule) ARIA worked out when it decided the command,
+ * editable, saved to Customize › Permissions. When `permissionId` is given, saving also approves the waiting card.
  */
-export function AlwaysAllow({ taskId, offerId, offer: given }: { taskId: string; offerId?: string | undefined; offer?: RuleOffer | undefined }) {
+export function AlwaysAllow({
+  taskId,
+  offerId,
+  offer: given,
+  permissionId,
+  initiallyOpen = false,
+  onCancel,
+}: {
+  taskId: string;
+  offerId?: string | undefined;
+  offer?: RuleOffer | undefined;
+  permissionId?: string | undefined;
+  initiallyOpen?: boolean | undefined;
+  onCancel?: (() => void) | undefined;
+}) {
   const offers = useAria((s) => s.offers[taskId]);
   const loadOffers = useAria((s) => s.loadOffers);
   const acceptOffer = useAria((s) => s.acceptOffer);
+  const approveAndSaveOffer = useAria((s) => s.approveAndSaveOffer);
   const usesDefaults = useAria((s) => s.policy.usesDefaults === true);
   const openSetting = useAria((s) => s.openSetting);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [rules, setRules] = useState<Array<{ match: string; exact: boolean }> | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +122,7 @@ export function AlwaysAllow({ taskId, offerId, offer: given }: { taskId: string;
   }
   if (!open) {
     return (
-      <button ref={trigger} data-testid="always-allow" className={`${small} mt-1.5`} title="Save a rule so this exact command runs on its own from now on" onClick={() => setOpen(true)}>
+      <button ref={trigger} data-testid="always-allow" className={`${small} mt-1.5`} title="Save a rule so this command runs on its own from now on" onClick={() => setOpen(true)}>
         <ShieldCheck className="h-3 w-3" /> Always allow…
       </button>
     );
@@ -116,10 +132,14 @@ export function AlwaysAllow({ taskId, offerId, offer: given }: { taskId: string;
   }
   const overrides = offer.overrides ?? [];
   const blocked = rules.some((r) => !r.match.trim()) || checks.some((c) => (c?.problems.length ?? 0) > 0) || (overrides.length > 0 && !confirm);
+  const sameRules = (a: ReadonlyArray<{ match: string; exact: boolean }>, b: ReadonlyArray<{ match: string; exact: boolean }>) =>
+    a.length === b.length && a.every((r, i) => r.match === b[i]?.match && r.exact === b[i]?.exact);
   const save = async () => {
     setBusy(true);
     setError(null);
-    const failed = await acceptOffer(taskId, offer.id, rules, confirm);
+    const failed = permissionId
+      ? await approveAndSaveOffer(taskId, permissionId, offer.id, rules, confirm)
+      : await acceptOffer(taskId, offer.id, rules, confirm);
     setBusy(false);
     if (failed) setError(failed);
     else {
@@ -128,6 +148,10 @@ export function AlwaysAllow({ taskId, offerId, offer: given }: { taskId: string;
     }
   };
   const cancel = () => {
+    if (onCancel) {
+      onCancel();
+      return;
+    }
     focusTrigger();
     setOpen(false);
   };
@@ -141,7 +165,29 @@ export function AlwaysAllow({ taskId, offerId, offer: given }: { taskId: string;
         if (!blocked && !busy) void save();
       }}
     >
-      <div className="text-muted">A rule that lets this run on its own {scopeWords(offer.scope)}. ARIA's fixed rules still apply.</div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-muted">
+        <span>A rule that lets this run on its own {scopeWords(offer.scope)}. ARIA's fixed rules still apply.</span>
+        {offer.exactRules && (
+          <span className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="offer-preset-pattern"
+              className={`rounded border px-1.5 py-0.5 text-[11px] ${sameRules(rules, offer.rules) ? "border-accent text-fg" : "border-line text-muted hover:text-fg"}`}
+              onClick={() => setRules(offer.rules.map((r) => ({ ...r })))}
+            >
+              Command pattern
+            </button>
+            <button
+              type="button"
+              data-testid="offer-preset-exact"
+              className={`rounded border px-1.5 py-0.5 text-[11px] ${sameRules(rules, offer.exactRules) ? "border-accent text-fg" : "border-line text-muted hover:text-fg"}`}
+              onClick={() => setRules(offer.exactRules!.map((r) => ({ ...r })))}
+            >
+              Exact command
+            </button>
+          </span>
+        )}
+      </div>
       {rules.map((rule, i) => (
         <div key={i} className="space-y-1" data-testid="offer-rule">
           <div className="flex flex-wrap items-center gap-2">
@@ -185,7 +231,7 @@ export function AlwaysAllow({ taskId, offerId, offer: given }: { taskId: string;
       )}
       <div className="flex gap-1.5">
         <button type="submit" data-testid="offer-save" className={primary} disabled={blocked || busy}>
-          Save rule
+          {permissionId ? "Approve & always allow" : "Save rule"}
         </button>
         <button type="button" className={small} onClick={cancel}>
           Cancel
