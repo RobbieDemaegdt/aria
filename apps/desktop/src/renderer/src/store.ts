@@ -324,6 +324,8 @@ interface AriaStore {
   sessionFull: boolean;
   /** A task whose session composer should take the focus (Continue on a Done card), until it has. */
   composeFor: string | null;
+  /** A task whose approved grants list in the session header should open ("Undo in the task's view"), until it has. */
+  grantsOpenFor: string | null;
   /** The transcript of the task open in the session view, in pages, kept up to date live (P4: dropped when it closes). */
   transcripts: Record<string, LoadedTranscript>;
   /** A card or task to bring into view (a toast or a live-strip chip was clicked). */
@@ -369,6 +371,9 @@ interface AriaStore {
   clearError(): void;
 
   openTask(taskId: string, tab?: SessionTab, entryId?: string): void;
+  /** Opens the task's session with its approved grants list expanded, so a grant can be revoked right away. */
+  openTaskGrants(taskId: string): void;
+  grantsOpened(): void;
   /** Opens the task's session with the composer focused, to send it more instructions. */
   continueTask(taskId: string): void;
   composed(): void;
@@ -845,6 +850,7 @@ export const useAria = create<AriaStore>((set, get) => {
     sessionTab: "transcript",
     sessionFull: false,
     composeFor: null,
+    grantsOpenFor: null,
     transcripts: {},
     focus: null,
     transcriptFocus: null,
@@ -958,7 +964,7 @@ export const useAria = create<AriaStore>((set, get) => {
           set({
             tasks: get().tasks.filter((t) => t.id !== event.taskId),
             ...forget(get(), event.taskId),
-            ...(get().openTaskId === event.taskId ? { openTaskId: null, sessionFull: false } : {}),
+            ...(get().openTaskId === event.taskId ? { openTaskId: null, sessionFull: false, grantsOpenFor: null } : {}),
             ...(get().replyTo?.taskId === event.taskId ? { replyTo: null } : {}),
           });
           break;
@@ -1220,10 +1226,20 @@ export const useAria = create<AriaStore>((set, get) => {
         ...(previous !== taskId ? forget(get(), previous) : {}),
         openTaskId: taskId,
         sessionTab: tab,
+        grantsOpenFor: null,
         myWorkOpen: false,
         transcriptFocus: entryId ? { taskId, entryId, at: Date.now() } : null,
       });
       void get().loadTranscript(taskId, loaded ? undefined : entryId);
+    },
+
+    openTaskGrants(taskId) {
+      get().openTask(taskId);
+      set({ grantsOpenFor: taskId });
+    },
+
+    grantsOpened() {
+      set({ grantsOpenFor: null });
     },
 
     continueTask(taskId) {
@@ -1234,6 +1250,7 @@ export const useAria = create<AriaStore>((set, get) => {
         openTaskId: taskId,
         sessionTab: "transcript",
         composeFor: taskId,
+        grantsOpenFor: null,
         myWorkOpen: false,
         transcriptFocus: null,
       });
@@ -1246,7 +1263,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     closeTask() {
       closeInspector();
-      set({ ...forget(get(), get().openTaskId), openTaskId: null, sessionFull: false, composeFor: null, myWorkOpen: false, myWorkFocus: null, transcriptFocus: null });
+      set({ ...forget(get(), get().openTaskId), openTaskId: null, sessionFull: false, composeFor: null, grantsOpenFor: null, myWorkOpen: false, myWorkFocus: null, transcriptFocus: null });
     },
 
     openInspector(entryId) {
@@ -1261,6 +1278,7 @@ export const useAria = create<AriaStore>((set, get) => {
         ...forget(get(), get().openTaskId),
         openTaskId: null,
         composeFor: null,
+        grantsOpenFor: null,
         inspecting: true,
         inspector: { ...EMPTY_INSPECTOR, turns },
         myWorkOpen: false,
@@ -2104,7 +2122,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openMyWork(focus) {
       closeInspector();
-      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, myWorkOpen: true, ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
+      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
     },
 
     async loadMyWork(refresh) {
