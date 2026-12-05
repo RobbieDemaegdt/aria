@@ -1,4 +1,4 @@
-import type { AriaApi, RuleOffer, Task, TranscriptEntry, YourWords } from "@aria/protocol";
+import type { AriaApi, RuleOffer, Task, TaskGrant, TranscriptEntry, YourWords } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,7 +15,7 @@ vi.mock("zustand", async (importOriginal) => {
   };
 });
 
-import { Entry, followedStart, stepExtras, ToolEntry, Transcript, TRANSCRIPT_PAGE, transcriptStart, TranscriptStep } from "../src/renderer/src/components/SessionView";
+import { Entry, followedStart, SafetyLine, stepExtras, ToolEntry, Transcript, TRANSCRIPT_PAGE, transcriptStart, TranscriptStep } from "../src/renderer/src/components/SessionView";
 import { useAria, type LoadedTranscript } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
@@ -187,3 +187,48 @@ describe("what goes below each step", () => {
     for (const component of [TranscriptStep, Entry, ToolEntry]) expect((component as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for("react.memo"));
   });
 });
+
+describe("the session header's safety line and approved grants", () => {
+  const grant = (id: string, label: string): TaskGrant => ({ id, key: JSON.stringify(label), target: "C:\\wt", label, at: 1 });
+
+  beforeEach(() => {
+    useAria.setState({ grantsOpenFor: null });
+  });
+
+  it("shows nothing without sandbox state or grants, and no toggle when there are no grants", () => {
+    expect(renderToStaticMarkup(<SafetyLine task={{ ...task, sandboxed: undefined, grants: undefined }} />)).toBe("");
+    const sandboxOnly = renderToStaticMarkup(<SafetyLine task={{ ...task, sandboxed: true, grants: [] }} />);
+    expect(sandboxOnly).toContain('data-testid="session-sandboxed"');
+    expect(sandboxOnly).not.toContain('data-testid="session-grants-toggle"');
+    expect(sandboxOnly).not.toContain('data-testid="session-grants-list"');
+  });
+
+  it("collapses approved grants behind a summary toggle by default so long lists don't push the tabs down", () => {
+    const grants = Array.from({ length: 25 }, (_, i) => grant(`g${i}`, `npm run check-${i}`));
+    const html = renderToStaticMarkup(<SafetyLine task={{ ...task, sandboxed: true, grants }} />);
+    expect(html).toContain('data-testid="session-sandboxed"');
+    expect(html).toMatch(/data-testid="session-grants-toggle"[^>]*aria-expanded="false"/);
+    expect(html).toContain("Approved for this task (25)");
+    expect(html).not.toContain('data-testid="session-grants-list"');
+    expect(html).not.toContain('data-testid="session-grant"');
+    expect(html).not.toContain("npm run check-0");
+  });
+
+  it("opens a height-capped scrollable list with single-line truncated commands when opened from Undo", () => {
+    useAria.setState({ grantsOpenFor: "t1" });
+    const multiline = "python -c \"\nimport glob\nprint(glob.glob('*.ts')) # check `files`\n\"";
+    const html = renderToStaticMarkup(
+      <SafetyLine task={{ ...task, sandboxed: false, sandboxProfile: "off", grants: [grant("g1", multiline), grant("g2", "npm install left-pad")] }} />,
+    );
+    expect(html).toContain('data-testid="session-sandbox-off"');
+    expect(html).toMatch(/data-testid="session-grants-toggle"[^>]*aria-expanded="true"/);
+    expect(html).toContain("Approved for this task (2)");
+    expect(html).toMatch(/class="[^"]*max-h-32[^"]*overflow-y-auto[^"]*"[^>]*data-testid="session-grants-list"/);
+    expect(html.match(/data-testid="session-grant"/g)).toHaveLength(2);
+    // Flattens line breaks onto a single truncated line without stripping literal shell characters (*, `, #).
+    expect(html).toContain("python -c &quot; import glob print(glob.glob(&#x27;*.ts&#x27;)) # check `files` &quot;");
+    expect(html).toContain("title=\"python -c &quot;\nimport glob\nprint(glob.glob(&#x27;*.ts&#x27;)) # check `files`\n&quot;\"");
+    expect(html).toContain('aria-label="Ask again for npm install left-pad"');
+  });
+});
+

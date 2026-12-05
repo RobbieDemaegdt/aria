@@ -9,6 +9,7 @@ import type {
 } from "@aria/protocol";
 import os from "node:os";
 import path from "node:path";
+import { toTranscriptAttachments, type RuntimeAttachment } from "../attachments.ts";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
@@ -59,6 +60,8 @@ export interface FakeReply {
 export interface FakeSession {
   config: ConductorConfig;
   prompts: string[];
+  /** Attachments passed with each `send`, aligned by index with `prompts`. */
+  promptAttachments: Array<RuntimeAttachment[] | undefined>;
   model: string;
   reasoningEffort?: string;
   /** What the inspector reads (kept across a resume, like the runtime's session store). */
@@ -956,6 +959,7 @@ export class FakeRuntime implements AgentRuntime {
     const session: FakeSession = {
       config,
       prompts: existing?.prompts ?? [],
+      promptAttachments: existing?.promptAttachments ?? [],
       model: config.model,
       ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
       transcript,
@@ -966,10 +970,17 @@ export class FakeRuntime implements AgentRuntime {
     // Ids stay unique across a resume (the transcript keeps the earlier ones).
     let counter = transcript.size;
 
-    const play = async (prompt: string) => {
+    const play = async (prompt: string, attachments?: RuntimeAttachment[]) => {
       const emit = (e: RuntimeEvent) => session.config.onEvent(e);
       const reply: FakeReply = this.replyFor?.(prompt) ?? this.replies.shift() ?? { text: (p) => `echo: ${p}` };
-      record({ kind: "user", id: `user-${session.config.sessionId}-${++counter}`, at: Date.now(), text: this.recordedPrompt?.(prompt) ?? prompt });
+      const mappedAttachments = toTranscriptAttachments(attachments);
+      record({
+        kind: "user",
+        id: `user-${session.config.sessionId}-${++counter}`,
+        at: Date.now(),
+        text: this.recordedPrompt?.(prompt) ?? prompt,
+        ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
+      });
       emit({ type: "turn_start" });
       if (reply.error) {
         record({ kind: "info", id: `error-${session.config.sessionId}-${++counter}`, at: Date.now(), level: "error", text: reply.error });
@@ -1027,13 +1038,14 @@ export class FakeRuntime implements AgentRuntime {
     return {
       sessionId: config.sessionId,
       resumed: existing !== undefined,
-      send: async (text) => {
+      send: async (text, attachments) => {
         if (this.failNextSend) {
           this.failNextSend = false;
           throw new Error("fake: the message didn't reach the session");
         }
         session.prompts.push(text);
-        setTimeout(() => void play(text), 0);
+        session.promptAttachments.push(attachments);
+        setTimeout(() => void play(text, attachments), 0);
       },
       getTranscript: async () => {
         this.conductorTranscriptReads++;

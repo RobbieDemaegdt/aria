@@ -116,12 +116,14 @@ export interface TaskRecord extends Omit<Task, "slug" | "question" | "permission
   costNano: number;
   /** Whether the worker got its brief (a session can exist without it if ARIA closed right after opening it). */
   briefSent?: boolean;
+  /** Images, files, or directories attached when the task was created, sent alongside the initial brief. */
+  attachments?: import("@aria/protocol").AttachmentItem[];
   /**
    * Messages for the worker that it hasn't got yet (sent while it waited, Continue, Retry), delivered in order when it
    * runs; each one leaves (by its id) only once the session has it, so none is lost to a restart or a failed send, and
    * none is sent twice when a Retry puts a note in front of it meanwhile.
    */
-  outbox?: Array<{ id: string; text: string; untrusted?: string }>;
+  outbox?: Array<{ id: string; text: string; untrusted?: string; attachments?: import("@aria/protocol").AttachmentItem[] }>;
   /**
    * Item 4: someone else's text (a CI log, a review) for the worker, fenced, sent after the rendered brief (and on an
    * outbox entry, `untrusted`, after its text). Never in `brief` or `Task`, so ARIA never reads it and it's never

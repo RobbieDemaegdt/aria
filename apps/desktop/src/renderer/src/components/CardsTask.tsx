@@ -26,6 +26,7 @@ import {
 import { useState } from "react";
 import { selectAgents, useHasTracker, useAria, useTracker } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
+import { AttachmentButton, AttachmentStrip, toWireAttachments, useAttachments } from "./AttachmentStrip";
 import { SaveMemory } from "./Flow";
 import { Markdown } from "./Markdown";
 import { credits, elapsed, isActive, modelLabel, StateChip, useNow } from "./tasks";
@@ -96,43 +97,70 @@ export function TaskReplyForm({ task }: { task: Task }) {
   const setReplyTo = useAria((s) => s.setReplyTo);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
+  const attachments = useAttachments();
+  const hasAttachments = attachments.items.length > 0;
   const submit = async () => {
     const value = reply.trim();
-    if (busy || !value) return;
+    if (busy || attachments.busy || (!value && !hasAttachments)) return;
     setBusy(true);
     if (useAria.getState().replyTo?.taskId !== task.id) {
       const question = task.question;
       setReplyTo({ taskId: task.id, title: task.title, ...(question ? { question: { id: question.id, shortId: question.shortId } } : {}) });
     }
-    if (await sendReply(value)) setReply((current) => (current.trim() === value ? "" : current));
+    const taken = attachments.take();
+    const wire = toWireAttachments(taken);
+    if (await sendReply(value, wire)) {
+      setReply((current) => (current.trim() === value ? "" : current));
+    } else {
+      attachments.restore(taken);
+    }
     setBusy(false);
   };
   return (
     <form
-      className="mt-2 flex gap-1.5"
+      {...attachments.dragProps}
+      className={`mt-2 space-y-1.5 rounded-md transition-colors ${
+        attachments.dragging ? "ring-2 ring-accent/40" : ""
+      }`}
       data-testid="task-reply-form"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
     >
-      <input
-        data-testid="task-reply-input"
-        aria-label={`Message ${task.title}`}
-        value={reply}
-        onChange={(e) => setReply(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            setReplyTo(null);
-          }
-        }}
-        placeholder={task.question ? `Answer ${task.question.shortId} for ${task.title}…` : `Message ${task.title}…`}
-        className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
+      <AttachmentStrip
+        items={attachments.items}
+        onRemove={attachments.remove}
+        busy={attachments.busy}
+        error={attachments.error}
+        onDismissError={attachments.clearError}
+        compact
       />
-      <Button testId="task-reply-send" type="submit" primary disabled={busy || !reply.trim()}>
-        <MessageSquareReply className="h-3 w-3" /> Send
-      </Button>
+      <div className="flex items-center gap-1.5">
+        <AttachmentButton
+          compact
+          disabled={busy || attachments.busy}
+          onClick={() => void attachments.pickFiles()}
+        />
+        <input
+          data-testid="task-reply-input"
+          aria-label={`Message ${task.title}`}
+          value={reply}
+          onPaste={attachments.onPaste}
+          onChange={(e) => setReply(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setReplyTo(null);
+            }
+          }}
+          placeholder={task.question ? `Answer ${task.question.shortId} for ${task.title}…` : `Message ${task.title}…`}
+          className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
+        />
+        <Button testId="task-reply-send" type="submit" primary disabled={busy || attachments.busy || (!reply.trim() && !hasAttachments)}>
+          <MessageSquareReply className="h-3 w-3" /> Send
+        </Button>
+      </div>
     </form>
   );
 }
@@ -334,18 +362,32 @@ export function QuestionForm({ task, question }: { task: Task; question: Pending
   const answerQuestion = useAria((s) => s.answerQuestion);
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
+  const attachments = useAttachments();
+  const hasAttachments = attachments.items.length > 0;
   const submit = async (value: string, wasFreeform: boolean) => {
-    if (busy || !value.trim()) return;
+    const trimmed = value.trim();
+    if (busy || attachments.busy || (!trimmed && (!wasFreeform || !hasAttachments))) return;
     setBusy(true);
-    if (await answerQuestion(task.id, question.id, value.trim(), wasFreeform)) setReply((current) => (current.trim() === value.trim() ? "" : current));
+    const taken = attachments.take();
+    const wire = toWireAttachments(taken);
+    if (await answerQuestion(task.id, question.id, trimmed, wasFreeform, wire)) {
+      if (wasFreeform) setReply((current) => (current.trim() === trimmed ? "" : current));
+    } else {
+      attachments.restore(taken);
+    }
     setBusy(false);
   };
   return (
-    <div className="mt-2 space-y-2">
+    <div
+      {...attachments.dragProps}
+      className={`mt-2 space-y-2 rounded-md transition-colors ${
+        attachments.dragging ? "ring-2 ring-accent/40" : ""
+      }`}
+    >
       {question.choices && question.choices.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {question.choices.map((choice) => (
-            <Button key={choice} testId="question-choice" disabled={busy} onClick={() => void submit(choice, false)}>
+            <Button key={choice} testId="question-choice" disabled={busy || attachments.busy} onClick={() => void submit(choice, false)}>
               {choice}
             </Button>
           ))}
@@ -353,23 +395,39 @@ export function QuestionForm({ task, question }: { task: Task; question: Pending
       )}
       {question.allowFreeform && (
         <form
-          className="flex gap-1.5"
+          className="space-y-1.5"
           onSubmit={(e) => {
             e.preventDefault();
             void submit(reply, true);
           }}
         >
-          <input
-            data-testid="question-reply"
-            aria-label="Your answer"
-            value={reply}
-            onChange={(e) => setReply(e.target.value)}
-            placeholder="Your answer…"
-            className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
+          <AttachmentStrip
+            items={attachments.items}
+            onRemove={attachments.remove}
+            busy={attachments.busy}
+            error={attachments.error}
+            onDismissError={attachments.clearError}
+            compact
           />
-          <Button testId="question-send" type="submit" primary disabled={busy || !reply.trim()}>
-            <MessageSquareReply className="h-3 w-3" /> Answer
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <AttachmentButton
+              compact
+              disabled={busy || attachments.busy}
+              onClick={() => void attachments.pickFiles()}
+            />
+            <input
+              data-testid="question-reply"
+              aria-label="Your answer"
+              value={reply}
+              onPaste={attachments.onPaste}
+              onChange={(e) => setReply(e.target.value)}
+              placeholder="Your answer…"
+              className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
+            />
+            <Button testId="question-send" type="submit" primary disabled={busy || attachments.busy || (!reply.trim() && !hasAttachments)}>
+              <MessageSquareReply className="h-3 w-3" /> Answer
+            </Button>
+          </div>
         </form>
       )}
     </div>

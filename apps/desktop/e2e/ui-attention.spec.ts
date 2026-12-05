@@ -234,6 +234,13 @@ test("ARIA in the loop: questions at once, a permission, a plan, prompts, a prop
   await expect(page.getByTestId("card-permission")).toHaveCount(1);
   await card(page, "card-task", "Permission task").getByTestId("task-open").click();
   await expect(view.getByTestId("session-sandboxed")).toBeVisible();
+  await expect(view.getByTestId("session-grants-toggle")).toContainText("Approved for this task (1)");
+  await expect(view.getByTestId("session-grant")).toHaveCount(0);
+  await view.getByTestId("session-grants-toggle").click();
+  await expect(view.getByTestId("session-grant")).toContainText("npm install left-pad");
+  await view.getByTestId("session-close").click();
+  // "Undo in the task's view" on the decided permission card opens the session with its grants list already expanded.
+  await permission.getByTestId("permission-undo").click();
   await expect(view.getByTestId("session-grant")).toContainText("npm install left-pad");
   await view.getByTestId("session-close").click();
 

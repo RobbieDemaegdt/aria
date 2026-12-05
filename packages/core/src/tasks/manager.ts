@@ -19,6 +19,7 @@ import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+  AttachmentItem,
   CardItem,
   EncodingDamage,
   EngineEvent,
@@ -46,6 +47,7 @@ import type {
   YourWords,
 } from "@aria/protocol";
 import { encodingDamageText } from "@aria/protocol";
+import { appendAttachmentNote, EMPTY_ATTACHMENT_PROMPT, toRuntimeAttachments } from "../attachments.ts";
 import { GIT_COMMANDS, readGhAliases } from "../policy/aliases.ts";
 import { canonicalPath, parseCommand } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
@@ -332,6 +334,8 @@ export interface StartTaskOptions {
   extraContext?: string;
   /** Files provided or attached as context when starting the session. */
   files?: string[];
+  /** Multimodal images, files, or directories attached to the initial brief. */
+  attachments?: AttachmentItem[];
 }
 
 interface OpenPermission {
@@ -613,6 +617,7 @@ export class TaskManager {
       worktreeRoot: _root,
       sessionId: _session,
       briefSent: _brief,
+      attachments: _attachments,
       outbox: _outbox,
       offers: _offers,
       yours: _yours,
@@ -748,11 +753,55 @@ export class TaskManager {
     if (this.live.get(id)?.discarding) throw new Error("That task is being discarded.");
   }
 
-  /** Adds messages to the task's outbox: at the end, or before the others (`first`). `untrusted`: for the last one. */
-  private toOutbox(id: string, texts: string[], first = false, untrusted?: string): void {
-    const entries = texts.map((text, i) => ({ id: randomUUID(), text, ...(untrusted && i === texts.length - 1 ? { untrusted } : {}) }));
+  /** Adds messages to the task's outbox: at the end, or before the others (`first`). `untrusted` / `attachments`: for the last one. */
+  private toOutbox(id: string, texts: string[], first = false, untrusted?: string, attachments?: AttachmentItem[]): void {
+    const entries = texts.map((text, i) => ({
+      id: randomUUID(),
+      text,
+      ...(untrusted && i === texts.length - 1 ? { untrusted } : {}),
+      ...(attachments?.length && i === texts.length - 1 ? { attachments } : {}),
+    }));
     const outbox = this.record(id).outbox ?? [];
     this.update(id, { outbox: first ? [...entries, ...outbox] : [...outbox, ...entries] });
+  }
+
+  /** Synchronously records newly granted read paths on the task; returns true when `allowedPaths` grew. */
+  private grantTaskPathsSync(id: string, paths: readonly string[]): boolean {
+    const newPaths = sanitizeAllowedPaths(paths);
+    if (newPaths.length === 0) return false;
+    const record = this.record(id);
+    const prev = record.allowedPaths ?? [];
+    const merged = sanitizeAllowedPaths([...prev, ...newPaths]);
+    const changed = merged.length !== prev.length || merged.some((p, i) => p !== prev[i]);
+    if (changed) {
+      this.update(id, { allowedPaths: merged });
+    }
+    return changed;
+  }
+
+  /** Refreshes the OS sandbox on an already-open local worker session after `allowedPaths` changed. */
+  private async refreshLiveSandbox(id: string): Promise<void> {
+    const record = this.deps.db().getTask(id);
+    const handle = this.live.get(id)?.handle;
+    if (!record || !handle?.updateSandbox || !record.sandboxed || record.where === "cloud" || !record.worktreePath) return;
+    const sessionId = record.sessionId ?? `aria-task-${record.id}`;
+    const sessionDir = path.join(os.homedir(), ".copilot", "session-state", sessionId);
+    const isNonGit = record.kind === "chat" || record.kind === "folder";
+    try {
+      const sandbox = await this.deps.sandboxFor({
+        repoPath: record.repoPath,
+        worktreePath: record.worktreePath,
+        repoId: record.repoId,
+        ...(record.sandboxProfile ? { profile: record.sandboxProfile } : {}),
+        sessionDir,
+        ...(record.allowedPaths?.length ? { allowedPaths: record.allowedPaths } : {}),
+        ...(record.allowedHosts?.length ? { allowedHosts: record.allowedHosts } : {}),
+        ...(isNonGit ? { nonGit: true } : {}),
+      });
+      if (sandbox) await handle.updateSandbox(sandbox);
+    } catch (error) {
+      this.deps.log?.(`task ${id}: couldn't update the sandbox of its session: ${message(error)}`);
+    }
   }
 
   // ── starting and the queue ────────────────────────────────────────────────────────────────────────────────────
@@ -806,7 +855,7 @@ export class TaskManager {
       start = await resolveStart({ repoPath: project.path, base: options.baseBranch.trim(), ...(defaultBranch ? { defaultBranch } : {}), fetch: fetchOptions });
       baseBranch = start.baseBranch;
     }
-    const title = options.title?.trim() || titleFrom(options.brief);
+    const title = options.title?.trim() || titleFrom(options.brief || options.attachments?.[0]?.name || "");
     let trackerTaskId: string | undefined;
     let trackerTaskManual: boolean | undefined;
     // Whose the task ID is: the tracker in use's, except one a continued task carries from its own tracker.
@@ -831,7 +880,8 @@ export class TaskManager {
     }
     const now = Date.now();
     const agent = options.agent?.trim() || profile.agent?.trim() || from?.agent;
-    const resolvedAllowedPaths = sanitizeAllowedPaths([...(options.allowedPaths ?? []), ...(from?.allowedPaths ?? [])]);
+    const attachmentPaths = (options.attachments ?? []).map((a) => a.path);
+    const resolvedAllowedPaths = sanitizeAllowedPaths([...(options.allowedPaths ?? []), ...attachmentPaths, ...(from?.allowedPaths ?? [])]);
     const record: TaskRecord = {
       id: randomUUID(),
       title,
@@ -858,6 +908,7 @@ export class TaskManager {
       ...(resolvedAllowedPaths.length > 0 ? { allowedPaths: resolvedAllowedPaths } : {}),
       ...(options.extraContext?.trim() ? { extraContext: options.extraContext.trim() } : {}),
       ...(options.files?.length ? { files: options.files } : {}),
+      ...(options.attachments?.length ? { attachments: options.attachments } : {}),
       stretch: 1,
       stretchStartedAt: now,
       mode: options.mode ?? profile.mode,
@@ -987,11 +1038,13 @@ export class TaskManager {
     live.completeSummary = undefined;
     live.lastMessage = undefined;
     live.idle = undefined;
-    const send = async (text: string) => {
+    const send = async (text: string, items?: AttachmentItem[]) => {
       // It's busy again: an earlier idle's settle mustn't end it.
       this.clearSettle(live);
       live.activity++;
-      await session.send(text);
+      const runtimeAttachments = toRuntimeAttachments(items, { cloud: this.record(id).where === "cloud" });
+      const wirePrompt = text.trim() ? text : (runtimeAttachments.length ? EMPTY_ATTACHMENT_PROMPT : text);
+      await session.send(wirePrompt, runtimeAttachments.length ? { attachments: runtimeAttachments } : undefined);
     };
     try {
       // The brief once ever; again only when the session it went to is gone (deleted, or lost by the runtime), since
@@ -1000,7 +1053,7 @@ export class TaskManager {
         const rendered = this.briefFor(record);
         // Someone else's text (item 4) comes after everything of yours and ARIA's, between its markers.
         const brief = record.untrustedBrief ? `${rendered}\n\n${record.untrustedBrief}` : rendered;
-        await send(before.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief);
+        await send(before.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief, record.attachments);
         live.history = true;
         // Delivered, whatever happened meanwhile: it must never be sent twice.
         this.update(id, { briefSent: true });
@@ -1011,7 +1064,7 @@ export class TaskManager {
         if (!current()) return;
         const next = this.record(id).outbox?.[0];
         if (!next) return;
-        await send(outboxText(next));
+        await send(outboxText(next), next.attachments);
         // Delivered: it leaves the outbox wherever it is by now (a Retry may have put a note in front of it).
         const outbox = this.record(id).outbox ?? [];
         if (outbox.some((m) => m.id === next.id)) {
@@ -1900,12 +1953,14 @@ export class TaskManager {
    * An answer to the task's question, by you (the window) or by ARIA (its answer_question tool). Whether it's in the
    * answerer's own words is worked out here (it isn't one of the choices, in any letter case), not taken from the window.
    */
-  answer(id: string, questionId: string, answer: string, wasFreeform: boolean, by: "you" | "aria"): void {
+  answer(id: string, questionId: string, answer: string, wasFreeform: boolean, by: "you" | "aria", attachments?: AttachmentItem[]): void | Promise<void> {
     const live = this.live.get(id);
     const open = live?.question;
     if (!open || open.pending.id !== questionId) throw new Error("That question was already answered, or the task stopped waiting for it.");
+    const hasAttachments = Boolean(attachments?.length);
     if (!open.pending.allowFreeform && !open.pending.choices?.includes(answer)) throw new Error(`Pick one of: ${open.pending.choices?.join(", ")}.`);
-    const freeform = !(open.pending.choices ?? []).some((choice) => choice.trim().toLowerCase() === answer.trim().toLowerCase());
+    const freeform = hasAttachments || !(open.pending.choices ?? []).some((choice) => choice.trim().toLowerCase() === answer.trim().toLowerCase());
+    const shownAnswer = answer.trim() || (hasAttachments ? `Attached: ${attachments!.map((a) => a.name).join(", ")}` : answer);
     this.deps.addCard({
       kind: "card",
       id: open.cardId,
@@ -1916,15 +1971,28 @@ export class TaskManager {
         shortId: open.pending.shortId,
         question: open.pending.question,
         ...(open.pending.choices ? { choices: open.pending.choices } : {}),
-        answer,
+        answer: shownAnswer,
         answeredBy: by,
         ...(freeform ? { freeform: true } : {}),
       },
       createdAt: open.pending.askedAt,
       updatedAt: Date.now(),
     });
-    open.resolve({ answer, wasFreeform });
-    this.refreshWaiting(id);
+    if (!hasAttachments) {
+      open.resolve({ answer, wasFreeform });
+      this.refreshWaiting(id);
+      return;
+    }
+    const added = this.grantTaskPathsSync(id, attachments!.map((a) => a.path));
+    const effectiveAnswer = appendAttachmentNote(answer, attachments);
+    return (async () => {
+      if (added) await this.refreshLiveSandbox(id);
+      open.resolve({ answer: effectiveAnswer, wasFreeform: true });
+      this.refreshWaiting(id);
+      if (this.deps.db().getTask(id)?.where === "cloud") {
+        await this.message(id, answer.trim() || EMPTY_ATTACHMENT_PROMPT, false, undefined, [], attachments);
+      }
+    })();
   }
 
   /** A request the policy can't decide on its own (§4.8): a permission card, and the task waits; never a timeout. */
@@ -1971,7 +2039,7 @@ export class TaskManager {
    * Your decision on a permission request. "task" also remembers the operation and its target for the rest of the task
    * (D21), which lets other requests waiting for the same thing through as well.
    */
-  decidePermission(id: string, permissionId: string, decision: PermissionDecision, note?: string, options?: { project?: boolean }): void {
+  decidePermission(id: string, permissionId: string, decision: PermissionDecision, note?: string, options?: { project?: boolean; attachments?: AttachmentItem[] }): void | Promise<void> {
     const live = this.live.get(id);
     const open = live?.permissions.get(permissionId);
     if (!live || !open) throw new Error("That request was already decided, or the task stopped waiting for it.");
@@ -1995,7 +2063,21 @@ export class TaskManager {
       if (added.length) this.update(id, { grants });
     }
     const trimmed = note?.trim();
-    this.closePermissionCard(id, open, decision, trimmed, record.sandboxed === true);
+    const rejectAttachments = decision === "reject" && options?.attachments?.length ? options.attachments : undefined;
+    const shownNote = trimmed || (rejectAttachments ? `Attached: ${rejectAttachments.map((a) => a.name).join(", ")}` : undefined);
+    this.closePermissionCard(id, open, decision, shownNote, record.sandboxed === true);
+    if (rejectAttachments) {
+      const added = this.grantTaskPathsSync(id, rejectAttachments.map((a) => a.path));
+      const fullNote = appendAttachmentNote(trimmed ?? "", rejectAttachments);
+      return (async () => {
+        if (added) await this.refreshLiveSandbox(id);
+        open.resolve({ approve: false, reason: `The user said no: ${fullNote}` });
+        this.refreshWaiting(id);
+        if (this.deps.db().getTask(id)?.where === "cloud") {
+          await this.message(id, trimmed || EMPTY_ATTACHMENT_PROMPT, false, undefined, [], rejectAttachments);
+        }
+      })();
+    }
     open.resolve(
       decision === "reject"
         ? { approve: false, reason: trimmed ? `The user said no: ${trimmed}` : "The user said no. Carry on without it, and mention it in your summary if it mattered." }
@@ -2096,12 +2178,14 @@ export class TaskManager {
    * Your review of a plan: approve it to continue in autopilot or interactive mode (the task keeps that mode), ask for
    * a revision with what to change, or cancel the task.
    */
-  async reviewPlan(id: string, planId: string, decision: PlanDecision, feedback?: string): Promise<void> {
+  async reviewPlan(id: string, planId: string, decision: PlanDecision, feedback?: string, attachments?: AttachmentItem[]): Promise<void> {
     const live = this.live.get(id);
     const open = live?.plan;
     if (!open || open.pending.id !== planId) throw new Error("That plan was already reviewed, or the task stopped waiting for it.");
     const trimmed = feedback?.trim();
-    if (decision === "revise" && !trimmed) throw new Error("Say what to change in the plan.");
+    const reviseAttachments = decision === "revise" && attachments?.length ? attachments : undefined;
+    if (decision === "revise" && !trimmed && !reviseAttachments) throw new Error("Say what to change in the plan.");
+    const shownFeedback = trimmed || (reviseAttachments ? `Attached: ${reviseAttachments.map((a) => a.name).join(", ")}` : undefined);
     this.deps.addCard({
       kind: "card",
       id: open.cardId,
@@ -2113,7 +2197,7 @@ export class TaskManager {
         summary: open.pending.summary,
         ...(open.pending.plan ? { plan: open.pending.plan } : {}),
         decision,
-        ...(trimmed ? { feedback: trimmed } : {}),
+        ...(shownFeedback ? { feedback: shownFeedback } : {}),
       },
       createdAt: open.pending.askedAt,
       updatedAt: Date.now(),
@@ -2131,10 +2215,24 @@ export class TaskManager {
       }
       return;
     } else if (decision === "revise") {
-      open.resolve({ approved: false, feedback: trimmed! });
-      this.refreshWaiting(id);
+      if (reviseAttachments) {
+        const added = this.grantTaskPathsSync(id, reviseAttachments.map((a) => a.path));
+        if (added) await this.refreshLiveSandbox(id);
+      }
       if (open.fromIdle) {
-        await this.message(id, `Please revise the plan in plan.md with this feedback, then call exit_plan_mode:\n\n${trimmed!}`, false);
+        open.resolve({ approved: false, feedback: trimmed || EMPTY_ATTACHMENT_PROMPT });
+        this.refreshWaiting(id);
+        const prompt = trimmed
+          ? `Please revise the plan in plan.md with this feedback, then call exit_plan_mode:\n\n${trimmed}`
+          : "Please revise the plan in plan.md based on the attached file(s), then call exit_plan_mode.";
+        await this.message(id, prompt, false, undefined, [], reviseAttachments);
+      } else {
+        const effectiveFeedback = reviseAttachments ? appendAttachmentNote(trimmed ?? "", reviseAttachments) : trimmed!;
+        open.resolve({ approved: false, feedback: effectiveFeedback });
+        this.refreshWaiting(id);
+        if (reviseAttachments && this.deps.db().getTask(id)?.where === "cloud") {
+          await this.message(id, trimmed || EMPTY_ATTACHMENT_PROMPT, false, undefined, [], reviseAttachments);
+        }
       }
       return;
     } else {
@@ -2209,14 +2307,15 @@ export class TaskManager {
    * for you inside its turn gets it after the turn goes on (the runtime queues it). `paths`: what it may read from now
    * on; the caller decides, since nothing in the text itself can grant that.
    */
-  async message(id: string, text: string, steer: boolean, untrusted?: string, paths: readonly string[] = []): Promise<MessageOutcome> {
-    const record = this.record(id);
+  async message(id: string, text: string, steer: boolean, untrusted?: string, paths: readonly string[] = [], attachments?: AttachmentItem[]): Promise<MessageOutcome> {
+    let record = this.record(id);
     const live = this.liveOf(id);
     this.assertNotDiscarding(id);
     if (record.adoptedBy) throw new Error("Another task took over this task's branch (Fix it): message that one.");
-    const newPaths = sanitizeAllowedPaths(paths);
-    if (newPaths.length > 0) {
-      this.update(id, { allowedPaths: sanitizeAllowedPaths([...(record.allowedPaths ?? []), ...newPaths]) });
+    const grantCandidates = [...paths, ...(attachments ?? []).map((a) => a.path)];
+    if (this.grantTaskPathsSync(id, grantCandidates)) {
+      await this.refreshLiveSandbox(id);
+      record = this.record(id);
     }
     if (inTurn(record.state)) {
       if (!live.handle && record.where === "cloud" && record.sessionId) {
@@ -2229,7 +2328,7 @@ export class TaskManager {
       if (!live.handle) throw new Error("The task's session isn't open yet.");
       // Messages from before are still being delivered: this one goes after them.
       if (record.outbox?.length) {
-        this.toOutbox(id, [text], false, untrusted);
+        this.toOutbox(id, [text], false, untrusted, attachments);
         return "queued";
       }
       // It's busy again: a settle that already started mustn't end it.
@@ -2248,8 +2347,8 @@ export class TaskManager {
         await this.chain(live, "open-ended", async () => {
           const handle = live.handle;
           const now = this.deps.db().getTask(id);
-          if (live.run !== run || live.stopping || !inTurn(now?.state) || this.stopped || !handle) {
-            this.toOutbox(id, [text], false, untrusted);
+          if (!now || live.run !== run || live.stopping || !inTurn(now.state) || this.stopped || !handle) {
+            this.toOutbox(id, [text], false, untrusted, attachments);
             const state = this.record(id).state;
             if (state === "done" || state === "failed" || state === "interrupted") {
               this.requeue(id);
@@ -2259,7 +2358,10 @@ export class TaskManager {
             }
             return;
           }
-          await handle.send(outboxText({ text, ...(untrusted ? { untrusted } : {}) }), { steer });
+          const runtimeAttachments = toRuntimeAttachments(attachments, { cloud: now.where === "cloud" });
+          const body = outboxText({ text, ...(untrusted ? { untrusted } : {}) });
+          const wirePrompt = body.trim() ? body : (runtimeAttachments.length ? EMPTY_ATTACHMENT_PROMPT : body);
+          await handle.send(wirePrompt, { steer, ...(runtimeAttachments.length ? { attachments: runtimeAttachments } : {}) });
           sent = true;
         });
       } finally {
@@ -2273,11 +2375,12 @@ export class TaskManager {
     if (record.state === "done" || record.state === "failed" || record.state === "cancelled" || record.state === "interrupted") {
       assertCanContinue(record);
       // Its branch has an open PR: the worker adds commits, it doesn't rewrite what's been pushed.
-      this.toOutbox(id, [record.pr ? `${PR_NOTE}\n\n${text}` : text], false, untrusted);
+      const queuedText = record.pr ? (text.trim() ? `${PR_NOTE}\n\n${text}` : PR_NOTE) : text;
+      this.toOutbox(id, [queuedText], false, untrusted, attachments);
       this.requeue(id);
       return "continuing";
     }
-    this.toOutbox(id, [text], false, untrusted);
+    this.toOutbox(id, [text], false, untrusted, attachments);
     return record.state === "waiting_budget" ? "held" : "queued";
   }
 
