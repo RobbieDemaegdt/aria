@@ -116,12 +116,14 @@ export interface TaskRecord extends Omit<Task, "slug" | "question" | "permission
   costNano: number;
   /** Whether the worker got its brief (a session can exist without it if ARIA closed right after opening it). */
   briefSent?: boolean;
+  /** Images, files, or directories attached when the task was created, sent alongside the initial brief. */
+  attachments?: import("@aria/protocol").AttachmentItem[];
   /**
    * Messages for the worker that it hasn't got yet (sent while it waited, Continue, Retry), delivered in order when it
    * runs; each one leaves (by its id) only once the session has it, so none is lost to a restart or a failed send, and
    * none is sent twice when a Retry puts a note in front of it meanwhile.
    */
-  outbox?: Array<{ id: string; text: string; untrusted?: string }>;
+  outbox?: Array<{ id: string; text: string; untrusted?: string; attachments?: import("@aria/protocol").AttachmentItem[] }>;
   /**
    * Item 4: someone else's text (a CI log, a review) for the worker, fenced, sent after the rendered brief (and on an
    * outbox entry, `untrusted`, after its text). Never in `brief` or `Task`, so ARIA never reads it and it's never
@@ -487,6 +489,8 @@ export class Store {
   /** Whether the last write of queued entries failed, so a failing disk is reported once rather than on every try. */
   private queueFailing = false;
   private closed = false;
+  private dbClosed = false;
+  private closing: Promise<void> | undefined;
   /** An earlier run's owners whose steps were never written, still marked as all saved: that couldn't be undone yet. */
   private unforgotten = new Set<string>();
   private queueErrorReport: ((error: unknown) => void) | undefined;
@@ -1985,28 +1989,54 @@ export class Store {
     return Number(this.db.prepare("DELETE FROM reminders WHERE id = ?").run(id).changes) > 0;
   }
 
-  close(): void {
+  private beginClose(): Checkpointer | undefined {
     clearTimeout(this.queueTimer);
     this.queueTimer = undefined;
-    try {
-      this.writeQueued();
-    } catch (error) {
-      // Dropped now, and said so even in a failing streak. Their owners are still noted as queued, so the next start has
-      // their history checked against their sessions again.
-      this.queueFailing = false;
-      this.queueFailed(error);
+    if (!this.closed) {
+      try {
+        this.writeQueued();
+      } catch (error) {
+        // Dropped now, and said so even in a failing streak. Their owners are still noted as queued, so the next start has
+        // their history checked against their sessions again.
+        this.queueFailing = false;
+        this.queueFailed(error);
+      }
+      this.queued.clear();
+      this.closed = true;
     }
-    this.queued.clear();
-    this.closed = true;
-    // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
-    this.checkpointer?.stop();
+    const checkpointer = this.checkpointer;
     this.checkpointer = undefined;
+    return checkpointer;
+  }
+
+  private finishClose(): void {
+    if (this.dbClosed) return;
+    this.dbClosed = true;
     try {
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     } catch {
       // Already closed, or it can't checkpoint now: SQLite replays the WAL at the next open.
     }
     this.db.close();
+  }
+
+  close(): void {
+    const checkpointer = this.beginClose();
+    // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
+    checkpointer?.stop();
+    this.finishClose();
+  }
+
+  async closeAsync(): Promise<void> {
+    if (this.closing) return this.closing;
+    const checkpointer = this.beginClose();
+    const run = (async () => {
+      // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
+      await checkpointer?.stopAsync();
+      this.finishClose();
+    })();
+    this.closing = run;
+    await run;
   }
 }
 

@@ -59,7 +59,7 @@ describe("the stored switches", () => {
     expect(policy.taskProfile(7)).toBe("off");
     expect(policy.activeProjectSandbox(7)?.allowedHosts).toEqual(["pkgs.example.com"]);
     policy.setRollout({ projectSandbox: false });
-    expect(policy.taskProfile(7)).toBe("strict");
+    expect(policy.taskProfile(7)).toBe("workspace");
     expect(policy.activeProjectSandbox(7)).toBeUndefined();
     expect(policy.projectSandbox(7)).toEqual({ repoId: 7, profile: "off", allowedHosts: ["pkgs.example.com"], allowedPaths: [] });
     policy.setRollout({ projectSandbox: true });
@@ -141,7 +141,7 @@ describe("what a task gets with each switch", () => {
     runtime.workerScripts.push({ steps: [{ complete: "ok" }] });
     const started = await engine.startTask({ repoId: project().id, brief: "Restore." });
     await until(() => task(started.id)?.state === "done");
-    expect(task(started.id)).toMatchObject({ sandboxed: true, sandboxProfile: "strict" });
+    expect(task(started.id)).toMatchObject({ sandboxed: true, sandboxProfile: "workspace" });
     expect(runtime.lastWorkerConfig?.sandbox?.allowedHosts).not.toContain("pkgs.example.com");
     expect(engine.policySettings().sandbox.projects).toEqual([{ repoId: project().id, profile: "off", allowedHosts: ["pkgs.example.com"], allowedPaths: [] }]);
   });

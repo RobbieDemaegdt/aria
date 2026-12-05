@@ -6,6 +6,32 @@ import { z } from "zod";
 import type { EncodingDamage } from "./encoding.ts";
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS } from "./transcript.ts";
 
+// ── Attachments ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type AttachmentKind = "image" | "file" | "directory";
+
+export interface AttachmentItem {
+  id: string;
+  kind: AttachmentKind;
+  name: string;
+  path: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface ResolvedAttachment extends AttachmentItem {
+  /** Bounded inline data URL (`data:image/...;base64,...`) for image thumbnails in the renderer. */
+  previewDataUrl?: string;
+}
+
+export interface TranscriptAttachment {
+  kind: AttachmentKind;
+  name: string;
+  path?: string;
+  mimeType?: string;
+  size?: number;
+}
+
 // ── Timeline ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A chat message from you or ARIA. Only final assistant text is stored; streaming deltas are transient. */
@@ -15,6 +41,8 @@ export interface ChatItem {
   role: "user" | "assistant";
   content: string;
   createdAt: number;
+  /** Images, files, or directories attached to a user message. */
+  attachments?: AttachmentItem[];
   /** Model that produced an assistant message, when known. */
   model?: string;
   /** Your message went straight to a task (reply-to or @mention), not to ARIA (PLAN.md §4.5). `choice`: it answered by picking one of the choices. */
@@ -1372,6 +1400,8 @@ export interface PendingPermission {
    * action to approve once, so it's for this task or always.
    */
   standing?: boolean;
+  /** "Always allow this" offer worked out for this command, so you can approve and save a rule in one step. */
+  offerId?: string;
   askedAt: number;
 }
 
@@ -1528,8 +1558,11 @@ export type ProfilePolicy = "me" | "aria" | "ask";
 
 export type RuleEffect = "auto" | "ask" | "never";
 
-/** Which tasks a rule applies to (D27): all of them, or only tasks in the sandbox. */
-export type RuleScope = "everywhere" | "sandboxed";
+/**
+ * Which tasks a rule applies to (D27): all of them, only tasks in the sandbox, or also single-command sandbox bypass
+ * requests (`requestSandboxBypass` / `sandboxBlock`).
+ */
+export type RuleScope = "everywhere" | "sandboxed" | "unsandboxed";
 
 /** A rule for workers' shell commands: `match` is the command and any arguments it must have ("git reset --hard"); a
  * `<package>` (or any `<…>`) word stands for one argument, and more may follow ("npm install <package>"). */
@@ -1567,6 +1600,11 @@ export interface RuleOffer {
   /** What the task got: it asked you, or your rule refused it. */
   decided: "ask" | "never";
   rules: Array<{ match: string; exact: boolean }>;
+  /**
+   * When `rules` is a generic command pattern (`exact: false`, e.g. `gh pr view`), the exact-command form (`exact: true`)
+   * if the command's arguments can also be written as an exact rule.
+   */
+  exactRules?: Array<{ match: string; exact: boolean }>;
   /**
    * Your Never rules that refuse this command now: saving makes it run anyway, so it needs your confirmation. `sameRule`:
    * the rule is exactly this command, and saving turns it into a rule that lets it run.
@@ -1866,33 +1904,35 @@ export const SANDBOX_ROLLOUT_LABELS: Record<keyof SandboxRollout, { label: strin
 };
 
 /**
- * A project's sandbox (docs/sandbox-access-plan.md, C1). "strict": the sandbox as the settings above make it. "local":
- * the same, and its tasks may also reach services on this PC (loopback) through the sandbox's proxy. "off": its tasks
- * run without the runtime's sandbox; your rules and the hard rules still decide each command.
+ * A project's sandbox (docs/sandbox-access-plan.md, C1). "strict": host-filtered network and minimal read-write grants.
+ * "workspace" (default when sandboxed): filesystem confined to the task's worktree while outbound and loopback network
+ * and dev-tool caches work directly (so `dotnet test` and local dev servers run inside the sandbox, and commands needing
+ * outside access ask to run unsandboxed). "off": tasks run without the runtime's sandbox; your rules and the hard rules
+ * still decide each command.
  */
-export type SandboxProfile = "strict" | "local" | "off";
+export type SandboxProfile = "strict" | "workspace" | "off";
 
 /** Looser to the right: a step to the right needs your confirmation. */
-export const SANDBOX_PROFILES: readonly SandboxProfile[] = ["strict", "local", "off"];
+export const SANDBOX_PROFILES: readonly SandboxProfile[] = ["strict", "workspace", "off"];
 
 export const SANDBOX_PROFILE_LABELS: Record<SandboxProfile, string> = {
   strict: "Strict",
-  local: "Strict + local connections",
+  workspace: "Workspace",
   off: "Off",
 };
 
 /** What a profile opens beyond Strict, in the words its confirmation uses. */
 export const SANDBOX_PROFILE_OPENS: Record<SandboxProfile, string> = {
   strict: "Tasks can only change their worktree, and their network only reaches the allowed hosts.",
-  local:
-    "Tasks can also reach services on this PC (anything listening on 127.0.0.1 or ::1, on any port: dev servers, local databases, other apps' local APIs) through the sandbox. Not the LAN. Processes inside the sandbox still can't connect to each other, so `dotnet test` and a dev server the task starts itself don't run there: those need Off.",
+  workspace:
+    "Tasks stay confined to their worktree on disk (credential folders, git hooks and outside folders remain protected), while local loopback (`dotnet test`, local dev servers), outbound network and standard dev-tool caches work directly. Commands that need outside access (such as signed-in `gh`) ask before running unsandboxed.",
   off: "Tasks run without the sandbox: they can change files outside their worktree and reach any host, with your access to this PC. Your rules still decide each command: anything outside the worktree or on the network asks you first, and the hard rules (no pushing to a default branch, no merging) still hold.",
 };
 
 /** One project's own sandbox (C1, C2). */
 export interface ProjectSandbox {
   repoId: number;
-  /** Unset: follows "Run tasks in the sandbox" (Strict when it's on, Off when it's off). */
+  /** Unset: follows "Run tasks in the sandbox" (Workspace when it's on, Off when it's off). */
   profile?: SandboxProfile;
   /** Hosts this project's sandboxed tasks may reach, on top of everyone's (C2). */
   allowedHosts: string[];
@@ -1946,6 +1986,8 @@ export type TranscriptEntry =
       at: number;
       text: string;
       textCut?: number;
+      /** Images, files, or directories sent alongside this user message. */
+      attachments?: TranscriptAttachment[];
       /** In ARIA's own session: the `<updates>`/`<pending>` block that was sent in front of your words (`text`). */
       digest?: string;
       /** Set when the runtime added the message itself (e.g. "system"); a message you typed has none. */
@@ -2448,7 +2490,34 @@ export interface TimesheetCardPayload {
 
 // ── Inputs (UI → core), validated in main ───────────────────────────────────────────────────────────────────────
 
-export const SendMessageInput = z.object({ text: z.string().trim().min(1).max(50_000) });
+export const AttachmentKindSchema = z.enum(["image", "file", "directory"]);
+export const AttachmentItemSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  kind: AttachmentKindSchema,
+  name: z.string().trim().min(1).max(300),
+  path: z.string().trim().min(1).max(1_000),
+  mimeType: z.string().trim().max(200).optional(),
+  size: z.number().int().nonnegative().max(200 * 1024 * 1024).optional(),
+});
+
+export const SavePastedAttachmentInput = z.object({
+  dataBase64: z.string().min(1).max(35 * 1024 * 1024),
+  mimeType: z.string().trim().min(1).max(200),
+  fileName: z.string().trim().max(300).optional(),
+});
+export const ResolveFilePathsInput = z.object({
+  paths: z.array(z.string().trim().min(1).max(1_000)).min(1).max(50),
+});
+export const GetAttachmentPreviewInput = z.object({
+  path: z.string().trim().min(1).max(1_000),
+});
+
+export const SendMessageInput = z
+  .object({
+    text: z.string().trim().max(50_000),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.text.length > 0 || (v.attachments?.length ?? 0) > 0, "Message text or attachment is required");
 export const SetConductorModelInput = z.object({
   model: z.string().min(1).max(200),
   reasoningEffort: z.string().min(1).max(20).optional(),
@@ -2515,29 +2584,42 @@ export const TaskFileInput = z.object({
   taskId,
   path: z.string().trim().min(1).max(1_000),
 });
-export const StartTaskInput = z.object({
-  repoId: z.number().int().nonnegative(),
-  brief: z.string().trim().min(1).max(20_000),
-  title: z.string().trim().min(1).max(120).optional(),
-  profileId: z.string().min(1).max(100).optional(),
-  agent: z.string().trim().min(1).max(200).optional(),
-  mode: taskMode.optional(),
-  baseBranch: baseRef.optional(),
-  trackerTaskId: z.string().trim().max(300).optional(),
-  rerunOf: taskId.optional(),
-  where: z.enum(["local", "cloud"]).optional(),
-  remote: z.boolean().optional(),
-  allowedPaths: z.array(z.string().trim().max(1_000)).max(50).optional(),
-  extraContext: z.string().trim().max(50_000).optional(),
-  files: z.array(z.string().trim().max(1_000)).max(100).optional(),
-});
-export const MessageTaskInput = z.object({ taskId, text: z.string().trim().min(1).max(20_000), steer: z.boolean() });
-export const AnswerQuestionInput = z.object({
-  taskId,
-  questionId: z.string().min(1).max(100),
-  answer: z.string().trim().min(1).max(5_000),
-  wasFreeform: z.boolean(),
-});
+export const StartTaskInput = z
+  .object({
+    repoId: z.number().int().nonnegative(),
+    brief: z.string().trim().max(20_000),
+    title: z.string().trim().min(1).max(120).optional(),
+    profileId: z.string().min(1).max(100).optional(),
+    agent: z.string().trim().min(1).max(200).optional(),
+    mode: taskMode.optional(),
+    baseBranch: baseRef.optional(),
+    trackerTaskId: z.string().trim().max(300).optional(),
+    rerunOf: taskId.optional(),
+    where: z.enum(["local", "cloud"]).optional(),
+    remote: z.boolean().optional(),
+    allowedPaths: z.array(z.string().trim().max(1_000)).max(50).optional(),
+    extraContext: z.string().trim().max(50_000).optional(),
+    files: z.array(z.string().trim().max(1_000)).max(100).optional(),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.brief.length > 0 || (v.attachments?.length ?? 0) > 0, "Task brief or attachment is required");
+export const MessageTaskInput = z
+  .object({
+    taskId,
+    text: z.string().trim().max(20_000),
+    steer: z.boolean(),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.text.length > 0 || (v.attachments?.length ?? 0) > 0, "Message text or attachment is required");
+export const AnswerQuestionInput = z
+  .object({
+    taskId,
+    questionId: z.string().min(1).max(100),
+    answer: z.string().trim().max(5_000),
+    wasFreeform: z.boolean(),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.answer.length > 0 || (v.attachments?.length ?? 0) > 0, "Answer or attachment is required");
 export const SetTaskModelInput = z.object({ taskId, model: modelId, reasoningEffort: effort.optional() });
 export const SetTaskAgentInput = z.object({ taskId, agent: z.string().trim().max(200).nullable() });
 export const ContinueBudgetInput = z.object({ taskId, addCredits: z.number().positive().max(10_000) });
@@ -2567,20 +2649,25 @@ export const DecidePermissionInput = z.object({
   note: z.string().trim().max(2_000).optional(),
   /** With "always": save the sandbox exception for the task's project only (C2), not for every project. */
   project: z.boolean().optional(),
+  attachments: z.array(AttachmentItemSchema).max(25).optional(),
 });
 export const ReviewPlanInput = z.object({
   taskId,
   planId: itemId,
   decision: z.enum(["autopilot", "interactive", "revise", "cancel"]),
   feedback: z.string().trim().max(5_000).optional(),
+  attachments: z.array(AttachmentItemSchema).max(25).optional(),
 });
 /** A message straight to a task (reply-to): what it does depends on what the task is waiting for (PLAN.md §4.5). */
-export const ReplyInput = z.object({
-  taskId,
-  /** The card's pending item, if it was a question, permission or plan card. */
-  item: z.object({ kind: z.enum(["question", "permission", "plan"]), id: itemId }).optional(),
-  text: z.string().trim().min(1).max(20_000),
-});
+export const ReplyInput = z
+  .object({
+    taskId,
+    /** The card's pending item, if it was a question, permission or plan card. */
+    item: z.object({ kind: z.enum(["question", "permission", "plan"]), id: itemId }).optional(),
+    text: z.string().trim().max(20_000),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.text.length > 0 || (v.attachments?.length ?? 0) > 0, "Reply text or attachment is required");
 export const ProposalInput = z.object({
   cardId: itemId,
   profileId: z.string().min(1).max(100).optional(),
@@ -2654,7 +2741,7 @@ export const PromptNameInput = z.object({ name: promptName });
 export const SavePromptInput = z.object({ name: promptName, text: z.string().max(50_000), note: z.string().trim().max(200).optional() });
 export const RollbackPromptInput = z.object({ name: promptName, version: z.number().int().positive() });
 
-const ruleScope = z.enum(["everywhere", "sandboxed"]);
+const ruleScope = z.enum(["everywhere", "sandboxed", "unsandboxed"]);
 const ruleMatch = z.string().trim().min(1).max(200);
 export const PolicyRuleInput = z.object({
   id: z.string().min(1).max(100).optional(),
@@ -2668,6 +2755,15 @@ export const CheckRuleInput = z.object({ match: ruleMatch, effect: z.enum(["auto
 /** Saving an "Always allow" offer: its rules as you edited them; the scope comes from the offer. */
 export const AcceptOfferInput = z.object({
   taskId,
+  offerId: itemId,
+  rules: z.array(z.object({ match: ruleMatch, exact: z.boolean() })).min(1).max(10),
+  /** You confirmed that it runs past your Never rule. */
+  confirmOverride: z.boolean().optional(),
+});
+/** Approving a waiting permission card and saving its "Always allow" rule in one step. */
+export const ApproveAndSaveOfferInput = z.object({
+  taskId,
+  permissionId: itemId,
   offerId: itemId,
   rules: z.array(z.object({ match: ruleMatch, exact: z.boolean() })).min(1).max(10),
   /** You confirmed that it runs past your Never rule. */
@@ -2854,7 +2950,7 @@ export const SetSandboxInput = z.object({
  */
 export const SetProjectSandboxInput = z.object({
   repoId: z.number().int().positive(),
-  profile: z.enum(["strict", "local", "off"]).nullable().optional(),
+  profile: z.enum(["strict", "workspace", "off"]).nullable().optional(),
   allowedHosts: z.array(host).max(100).optional(),
   allowedPaths: z.array(z.string().trim().max(1_000)).max(100).optional(),
   confirm: z.boolean().optional(),
@@ -3294,7 +3390,7 @@ export { CHANNELS } from "./channels.ts";
 export interface AriaApi {
   /** Everything the window shows, including the model catalog. Later changes arrive as events (`onEvent`). */
   getState(): Promise<AppState>;
-  sendMessage(text: string): Promise<void>;
+  sendMessage(text: string, attachments?: AttachmentItem[]): Promise<void>;
   setConductorModel(input: z.infer<typeof SetConductorModelInput>): Promise<void>;
   /** Tries again after ARIA couldn't connect to the Copilot runtime. How it went arrives as `status` events. */
   reconnect(): Promise<void>;
@@ -3309,6 +3405,16 @@ export interface AriaApi {
   pickProjectRoot(): Promise<string[] | null>;
   /** Opens a file picker in the main process to select files to provide as context. */
   pickFiles?(): Promise<string[]>;
+  /** Returns the OS path of a native File from paste or drag-and-drop (`""` for in-memory blobs). */
+  getPathForFile?(file: File): string;
+  /** Saves an in-memory pasted image/file blob to ARIA's attachment directory and returns resolved metadata. */
+  savePastedAttachment?(input: z.infer<typeof SavePastedAttachmentInput>): Promise<ResolvedAttachment>;
+  /** Validates and stats local file/directory paths for attachment chips and optional image thumbnails. */
+  resolveFilePaths?(input: z.infer<typeof ResolveFilePathsInput>): Promise<ResolvedAttachment[]>;
+  /** Returns a bounded inline image data URL for a previously attached image path, or null if unavailable. */
+  getAttachmentPreview?(input: z.infer<typeof GetAttachmentPreviewInput>): Promise<string | null>;
+  /** Reads OS clipboard files/images in the main process when renderer clipboardData did not expose them. */
+  readClipboardFiles?(): Promise<ResolvedAttachment[]>;
   createProject(input: z.infer<typeof CreateProjectInput>): Promise<Project>;
   cloneProject(url: string): Promise<Project>;
   setUiState(patch: z.infer<typeof UiPatchInput>): Promise<void>;
@@ -3367,6 +3473,7 @@ export interface AriaApi {
   /** "Always allow this" offers stored on the task, newest first. */
   ruleOffers(taskId: string): Promise<RuleOffer[]>;
   acceptOffer(input: z.infer<typeof AcceptOfferInput>): Promise<PolicySettings>;
+  approveAndSaveOffer(input: z.infer<typeof ApproveAndSaveOfferInput>): Promise<PolicySettings>;
   resetPolicyRules(): Promise<PolicySettings>;
   setSandbox(input: z.infer<typeof SetSandboxInput>): Promise<PolicySettings>;
   setProjectSandbox(input: z.infer<typeof SetProjectSandboxInput>): Promise<PolicySettings>;

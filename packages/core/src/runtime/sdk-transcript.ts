@@ -3,8 +3,10 @@
  * view and ARIA's inspector (PLAN.md §5.3). The same mapper runs live and over `getEvents()`, so both give the same
  * entries with the same ids (an entry with a known id replaces the earlier one).
  */
-import type { TranscriptEntry } from "@aria/protocol";
+import path from "node:path";
+import type { TranscriptAttachment, TranscriptEntry } from "@aria/protocol";
 import type { PermissionRequest, SessionEvent } from "@github/copilot-sdk";
+import { inferAttachmentKind, inferMimeType, isImageMime } from "../attachments.ts";
 
 const MAX_TEXT = 4_000;
 /** Bookkeeping tools the session view doesn't need to show as steps. */
@@ -98,7 +100,38 @@ export class TranscriptMapper {
         const source = event.data.source?.trim();
         // What the runtime adds itself can be long (a skill's text): it's cut like a tool's result.
         const text = cut(event.data.content, source ? this.toolMax : this.messageMax)!;
-        return this.put({ kind: "user", id: event.id, at, ...withCut("text", text), ...(source ? { source } : {}) });
+        const rawAttachments = event.data.attachments ?? [];
+        const attachments: TranscriptAttachment[] = [];
+        for (const item of rawAttachments) {
+          if (item.type === "directory") {
+            attachments.push({
+              kind: "directory",
+              name: item.displayName || path.basename(item.path) || item.path,
+              path: item.path,
+            });
+          } else if (item.type === "file") {
+            attachments.push({
+              kind: inferAttachmentKind(item.path, undefined, false),
+              name: item.displayName || path.basename(item.path) || item.path,
+              path: item.path,
+              mimeType: inferMimeType(item.path),
+            });
+          } else if (item.type === "blob") {
+            attachments.push({
+              kind: isImageMime(item.mimeType) ? "image" : "file",
+              name: item.displayName || (isImageMime(item.mimeType) ? "image" : "attachment"),
+              mimeType: item.mimeType,
+            });
+          }
+        }
+        return this.put({
+          kind: "user",
+          id: event.id,
+          at,
+          ...withCut("text", text),
+          ...(attachments.length ? { attachments } : {}),
+          ...(source ? { source } : {}),
+        });
       }
       case "assistant.message":
         return event.data.content.trim() ? this.put({ kind: "assistant", id: event.data.messageId, at, ...withCut("text", cut(event.data.content, this.messageMax)!) }) : [];

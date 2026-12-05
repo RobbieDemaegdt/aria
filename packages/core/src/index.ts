@@ -1,4 +1,22 @@
 export { AriaEngine, DEFAULT_CONDUCTOR_SESSION_ID, type EngineOptions } from "./engine.ts";
+export {
+  appendAttachmentNote,
+  EMPTY_ATTACHMENT_PROMPT,
+  inferAttachmentKind,
+  inferMimeType,
+  isImageMime,
+  MAX_CLOUD_BLOB_BYTES,
+  MAX_PASTED_BYTES,
+  MAX_PREVIEW_BYTES,
+  readAttachmentPreviewDataUrl,
+  resolveAttachmentPaths,
+  sanitizeAttachmentFileName,
+  sanitizeIncomingAttachments,
+  savePastedAttachmentFile,
+  toRuntimeAttachments,
+  toTranscriptAttachments,
+  type RuntimeAttachment,
+} from "./attachments.ts";
 export { ManualClock, realClock, type Clock } from "./attention/clock.ts";
 export { CLOUD_START_TIMEOUT_MS, CopilotRuntime, extractMissionControlUrl, findCopilotCli, runtimeEnv } from "./runtime/copilot.ts";
 export {

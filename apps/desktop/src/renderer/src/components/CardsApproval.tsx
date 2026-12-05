@@ -3,6 +3,7 @@ import type { CardItem, PendingPermission, PendingPlan, PermissionDecision, Plan
 import { Check, CircleMinus, ClipboardList, ShieldAlert, Square } from "lucide-react";
 import { useState } from "react";
 import { useAria } from "../store";
+import { AttachmentButton, AttachmentStrip, toWireAttachments, useAttachments } from "./AttachmentStrip";
 import { AlwaysAllow } from "./Flow";
 import { Markdown } from "./Markdown";
 import { Button, oneLine, Receipt, Shell, ShortId, useTask } from "./CardParts";
@@ -15,20 +16,28 @@ const PERMISSION_DECIDED: Record<PermissionDecision | "expired", string> = {
   expired: "No longer waiting",
 };
 
-/** Approve once, for the task, a persistent sandbox resource, or reject with a note. */
+const decidedText = (decided: PermissionDecision | "expired", kind: PendingPermission["kind"]) =>
+  decided === "always" && kind === "shell" ? "Approved and added to Always allow" : PERMISSION_DECIDED[decided];
+
+/** Approve once, for the task, a persistent sandbox resource or command rule, or reject with a note. */
 export function PermissionActions({ task, pending }: { task: Task; pending: PendingPermission }) {
   const decide = useAria((s) => s.decidePermission);
   // Chats isn't a project, and while "Sandbox per project" is off (Rolling out) an exception is for every project.
   const projectName = useAria((s) => (s.policy.sandbox.rollout?.projectSandbox === false ? undefined : s.projects.find((p) => p.id === task.repoId && p.id > 0)?.name));
   const [rejecting, setRejecting] = useState(false);
   const [confirmingAlways, setConfirmingAlways] = useState(false);
+  const [allowingRule, setAllowingRule] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const attachments = useAttachments();
   const act = async (decision: PermissionDecision, project?: boolean) => {
-    if (busy) return;
+    if (busy || attachments.busy) return;
     setBusy(true);
+    const taken = decision === "reject" ? attachments.take() : [];
+    const wire = decision === "reject" ? toWireAttachments(taken) : undefined;
     // On success the request goes away (and these buttons with it).
-    await decide(task.id, pending.id, decision, decision === "reject" ? note : undefined, project);
+    const ok = await decide(task.id, pending.id, decision, decision === "reject" ? note : undefined, project, wire);
+    if (!ok && taken.length > 0) attachments.restore(taken);
     setBusy(false);
   };
   return (
@@ -52,6 +61,11 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
             Approve for this task
           </Button>
         )}
+        {pending.offerId && !pending.everyTime && !allowingRule && (
+          <Button testId="permission-always-offer" disabled={busy} title="Approve now and save a rule so matching commands run automatically" onClick={() => setAllowingRule(true)}>
+            Always allow…
+          </Button>
+        )}
         {pending.sandbox?.persistent && !pending.everyTime && !confirmingAlways && (
           <Button testId="permission-always" disabled={busy} title="Save this exact sandbox resource, then confirm it" onClick={() => setConfirmingAlways(true)}>
             Always allow this…
@@ -63,6 +77,9 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
           </Button>
         )}
       </div>
+      {allowingRule && pending.offerId && (
+        <AlwaysAllow taskId={task.id} offerId={pending.offerId} permissionId={pending.id} initiallyOpen onCancel={() => setAllowingRule(false)} />
+      )}
       {confirmingAlways && pending.sandbox && (
         <div className="rounded-md border border-warn/40 bg-canvas p-2 text-xs text-muted" data-testid="permission-always-confirm">
           Save an exact exception for <span className="break-all font-mono text-fg">{pending.sandbox.target}</span>? It applies to future sandboxed tasks
@@ -82,32 +99,51 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
       )}
       {rejecting && (
         <form
-          className="flex gap-1.5"
+          {...attachments.dragProps}
+          className={`space-y-1.5 rounded-md transition-colors ${
+            attachments.dragging ? "ring-2 ring-accent/40" : ""
+          }`}
           onSubmit={(e) => {
             e.preventDefault();
             void act("reject");
           }}
         >
-          <input
-            data-testid="permission-note"
-            aria-label="What it should do instead (optional)"
-            autoFocus
-            value={note}
-            maxLength={2000}
-            onChange={(e) => setNote(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setRejecting(false);
-              }
-            }}
-            placeholder="What it should do instead (optional)"
-            className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
+          <AttachmentStrip
+            items={attachments.items}
+            onRemove={attachments.remove}
+            busy={attachments.busy}
+            error={attachments.error}
+            onDismissError={attachments.clearError}
+            compact
           />
-          <Button testId="permission-reject-confirm" type="submit" disabled={busy}>
-            Reject
-          </Button>
-          <Button onClick={() => setRejecting(false)}>Back</Button>
+          <div className="flex items-center gap-1.5">
+            <AttachmentButton
+              compact
+              disabled={busy || attachments.busy}
+              onClick={() => void attachments.pickFiles()}
+            />
+            <input
+              data-testid="permission-note"
+              aria-label="What it should do instead (optional)"
+              autoFocus
+              value={note}
+              maxLength={2000}
+              onPaste={attachments.onPaste}
+              onChange={(e) => setNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setRejecting(false);
+                }
+              }}
+              placeholder="What it should do instead (optional)"
+              className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
+            />
+            <Button testId="permission-reject-confirm" type="submit" disabled={busy || attachments.busy}>
+              Reject
+            </Button>
+            <Button onClick={() => setRejecting(false)}>Back</Button>
+          </div>
         </form>
       )}
       {pending.everyTime ? (
@@ -124,25 +160,25 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
 /** A worker wants to do something the policy doesn't allow on its own (§4.8): what, where, why, and your decision. */
 export function PermissionCard({ card }: { card: Extract<CardItem, { cardType: "task_permission" }> }) {
   const task = useTask(card.payload.taskId);
-  const openTask = useAria((s) => s.openTask);
+  const openTaskGrants = useAria((s) => s.openTaskGrants);
   const p = card.payload;
   const [expanded, setExpanded] = useState(false);
   const pending = task?.permissions?.find((x) => x.id === p.permissionId);
   const decided = p.decision ?? (pending ? undefined : "expired");
   const decision = decided && (
     <span data-testid="permission-decision">
-      {PERMISSION_DECIDED[decided]}
+      {decidedText(decided, p.kind)}
       {p.note ? `: ${p.note}` : ""}
     </span>
   );
   const undo =
     decided === "task" && task && !task.cleanedUp && task.grants?.length ? (
-      <button data-testid="permission-undo" className="ml-2 shrink-0 text-accent hover:underline" onClick={() => openTask(task.id)}>
+      <button data-testid="permission-undo" className="ml-2 shrink-0 text-accent hover:underline" onClick={() => openTaskGrants(task.id)}>
         Undo in the task's view
       </button>
     ) : null;
-  // Offered only where ARIA worked out a rule: never for a fixed rule's refusal or a destructive command.
-  const alwaysAllow = decided && p.offerId && task ? <AlwaysAllow taskId={task.id} offerId={p.offerId} /> : null;
+  // Offered only where ARIA worked out a rule (and not when already saved via Always allow): never for a fixed rule's refusal or a destructive command.
+  const alwaysAllow = decided && decided !== "always" && p.offerId && task ? <AlwaysAllow taskId={task.id} offerId={p.offerId} /> : null;
   if (decided && !expanded) {
     return (
       <Receipt
@@ -213,10 +249,16 @@ export function PlanActions({ task, plan }: { task: Task; plan: PendingPlan }) {
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
+  const attachments = useAttachments();
+  const hasAttachments = attachments.items.length > 0;
+  const canRevise = Boolean(feedback.trim()) || hasAttachments;
   const act = async (decision: PlanDecision) => {
-    if (busy) return;
+    if (busy || attachments.busy) return;
     setBusy(true);
-    await review(task.id, plan.id, decision, decision === "revise" ? feedback : undefined);
+    const taken = decision === "revise" ? attachments.take() : [];
+    const wire = decision === "revise" ? toWireAttachments(taken) : undefined;
+    const ok = await review(task.id, plan.id, decision, decision === "revise" ? feedback : undefined, wire);
+    if (!ok && taken.length > 0) attachments.restore(taken);
     setBusy(false);
   };
   return (
@@ -239,12 +281,23 @@ export function PlanActions({ task, plan }: { task: Task; plan: PendingPlan }) {
       </div>
       {revising && (
         <form
-          className="space-y-1.5"
+          {...attachments.dragProps}
+          className={`space-y-1.5 rounded-md transition-colors ${
+            attachments.dragging ? "ring-2 ring-accent/40" : ""
+          }`}
           onSubmit={(e) => {
             e.preventDefault();
-            if (feedback.trim()) void act("revise");
+            if (canRevise) void act("revise");
           }}
         >
+          <AttachmentStrip
+            items={attachments.items}
+            onRemove={attachments.remove}
+            busy={attachments.busy}
+            error={attachments.error}
+            onDismissError={attachments.clearError}
+            compact
+          />
           <textarea
             data-testid="plan-feedback"
             aria-label="What to change in the plan"
@@ -252,6 +305,7 @@ export function PlanActions({ task, plan }: { task: Task; plan: PendingPlan }) {
             rows={2}
             value={feedback}
             maxLength={5000}
+            onPaste={attachments.onPaste}
             onChange={(e) => setFeedback(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -259,14 +313,19 @@ export function PlanActions({ task, plan }: { task: Task; plan: PendingPlan }) {
                 setRevising(false);
               } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (feedback.trim()) void act("revise");
+                if (canRevise) void act("revise");
               }
             }}
-            placeholder="What to change in the plan (Enter to send, Shift+Enter for new line)"
+            placeholder="What to change in the plan (Enter to send, Shift+Enter for new line, or paste/drop files)"
             className="w-full resize-y rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
           />
-          <div className="flex gap-1.5">
-            <Button testId="plan-revise-send" type="submit" primary disabled={busy || !feedback.trim()}>
+          <div className="flex items-center gap-1.5">
+            <AttachmentButton
+              compact
+              disabled={busy || attachments.busy}
+              onClick={() => void attachments.pickFiles()}
+            />
+            <Button testId="plan-revise-send" type="submit" primary disabled={busy || attachments.busy || !canRevise}>
               Send for revision
             </Button>
             <Button onClick={() => setRevising(false)}>Back</Button>

@@ -4,6 +4,7 @@ import type {
   Activity,
   AppEdition,
   AppState,
+  AttachmentItem,
   AttentionSettings,
   AvailableUpdateInfo,
   ConductorSettings,
@@ -323,6 +324,8 @@ interface AriaStore {
   sessionFull: boolean;
   /** A task whose session composer should take the focus (Continue on a Done card), until it has. */
   composeFor: string | null;
+  /** A task whose approved grants list in the session header should open ("Undo in the task's view"), until it has. */
+  grantsOpenFor: string | null;
   /** The transcript of the task open in the session view, in pages, kept up to date live (P4: dropped when it closes). */
   transcripts: Record<string, LoadedTranscript>;
   /** A card or task to bring into view (a toast or a live-strip chip was clicked). */
@@ -348,7 +351,7 @@ interface AriaStore {
 
   load(): Promise<void>;
   apply(event: EngineEvent): void;
-  send(text: string): Promise<boolean>;
+  send(text: string, attachments?: AttachmentItem[]): Promise<boolean>;
   setView(view: UiState["view"]): void;
   setCustomizePage(page: CustomizePage, editingProfileId?: string | null): void;
   /** Opens a Customize page at one of its sections (D81), or the view a setting is in. */
@@ -369,6 +372,9 @@ interface AriaStore {
   clearError(): void;
 
   openTask(taskId: string, tab?: SessionTab, entryId?: string): void;
+  /** Opens the task's session with its approved grants list expanded, so a grant can be revoked right away. */
+  openTaskGrants(taskId: string): void;
+  grantsOpened(): void;
   /** Opens the task's session with the composer focused, to send it more instructions. */
   continueTask(taskId: string): void;
   composed(): void;
@@ -400,8 +406,8 @@ interface AriaStore {
   pickFiles(): Promise<string[]>;
 
   startTask(input: z.infer<typeof StartTaskInput>): Promise<Task | null>;
-  messageTask(taskId: string, text: string, steer: boolean): Promise<boolean>;
-  answerQuestion(taskId: string, questionId: string, answer: string, wasFreeform: boolean): Promise<boolean>;
+  messageTask(taskId: string, text: string, steer: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
+  answerQuestion(taskId: string, questionId: string, answer: string, wasFreeform: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
   cancelTask(taskId: string): Promise<boolean>;
   /** R1: the Done and PR cards' "Ask it to repair" (ARIA's message from the task's record, not your words). */
   repairEncoding(taskId: string): Promise<boolean>;
@@ -422,10 +428,10 @@ interface AriaStore {
   /** Reply on a card: your next chat message goes straight to that task (or answers its question). */
   setReplyTo(target: ReplyTarget | null): void;
   /** Sends text to the reply target; the target stays until it went, so a failed send can be tried again. */
-  sendReply(text: string): Promise<boolean>;
+  sendReply(text: string, attachments?: AttachmentItem[]): Promise<boolean>;
   /** `project`: with "always", save the sandbox exception for the task's project only (C2). */
-  decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string, project?: boolean): Promise<boolean>;
-  reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string): Promise<boolean>;
+  decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string, project?: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
+  reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string, attachments?: AttachmentItem[]): Promise<boolean>;
   revokeGrant(taskId: string, grantId: string): Promise<boolean>;
   startProposal(cardId: string, profileId?: string, agent?: string | null): Promise<boolean>;
   dismissProposal(cardId: string): Promise<boolean>;
@@ -448,6 +454,13 @@ interface AriaStore {
   checkRule(input: { match: string; effect: PolicyRule["effect"]; exact?: boolean; scope?: PolicyRule["scope"] }): Promise<RuleCheck | null>;
   loadOffers(taskId: string): Promise<void>;
   acceptOffer(taskId: string, offerId: string, rules: Array<{ match: string; exact: boolean }>, confirmOverride: boolean): Promise<string | null>;
+  approveAndSaveOffer(
+    taskId: string,
+    permissionId: string,
+    offerId: string,
+    rules: Array<{ match: string; exact: boolean }>,
+    confirmOverride: boolean,
+  ): Promise<string | null>;
   loadYourWords(taskId: string): Promise<void>;
   saveMemory(input: z.infer<typeof SaveMemoryInput>): Promise<{ memory?: Memory; error?: string }>;
   deleteMemory(id: string): Promise<string | null>;
@@ -848,6 +861,7 @@ export const useAria = create<AriaStore>((set, get) => {
     sessionTab: "transcript",
     sessionFull: false,
     composeFor: null,
+    grantsOpenFor: null,
     transcripts: {},
     focus: null,
     transcriptFocus: null,
@@ -961,7 +975,7 @@ export const useAria = create<AriaStore>((set, get) => {
           set({
             tasks: get().tasks.filter((t) => t.id !== event.taskId),
             ...forget(get(), event.taskId),
-            ...(get().openTaskId === event.taskId ? { openTaskId: null, sessionFull: false } : {}),
+            ...(get().openTaskId === event.taskId ? { openTaskId: null, sessionFull: false, grantsOpenFor: null } : {}),
             ...(get().replyTo?.taskId === event.taskId ? { replyTo: null } : {}),
           });
           break;
@@ -1079,7 +1093,7 @@ export const useAria = create<AriaStore>((set, get) => {
       }
     },
 
-    async send(text) {
+    async send(text, attachments) {
       const cmd = text.trim().toLowerCase();
       if (cmd === "/tour") {
         get().startTour(0);
@@ -1088,7 +1102,7 @@ export const useAria = create<AriaStore>((set, get) => {
       } else if (cmd === "/whats-new" || cmd === "/changelog") {
         get().openWhatsNewModal();
       }
-      return ok(() => window.aria.sendMessage(text));
+      return ok(() => window.aria.sendMessage(text, ...(attachments?.length ? [attachments] : [])));
     },
 
     setView(view) {
@@ -1233,10 +1247,20 @@ export const useAria = create<AriaStore>((set, get) => {
         ...(previous !== taskId ? forget(get(), previous) : {}),
         openTaskId: taskId,
         sessionTab: tab,
+        grantsOpenFor: null,
         myWorkOpen: false,
         transcriptFocus: entryId ? { taskId, entryId, at: Date.now() } : null,
       });
       void get().loadTranscript(taskId, loaded ? undefined : entryId);
+    },
+
+    openTaskGrants(taskId) {
+      get().openTask(taskId);
+      set({ grantsOpenFor: taskId });
+    },
+
+    grantsOpened() {
+      set({ grantsOpenFor: null });
     },
 
     continueTask(taskId) {
@@ -1247,6 +1271,7 @@ export const useAria = create<AriaStore>((set, get) => {
         openTaskId: taskId,
         sessionTab: "transcript",
         composeFor: taskId,
+        grantsOpenFor: null,
         myWorkOpen: false,
         transcriptFocus: null,
       });
@@ -1259,7 +1284,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     closeTask() {
       closeInspector();
-      set({ ...forget(get(), get().openTaskId), openTaskId: null, sessionFull: false, composeFor: null, myWorkOpen: false, myWorkFocus: null, transcriptFocus: null });
+      set({ ...forget(get(), get().openTaskId), openTaskId: null, sessionFull: false, composeFor: null, grantsOpenFor: null, myWorkOpen: false, myWorkFocus: null, transcriptFocus: null });
     },
 
     openInspector(entryId) {
@@ -1274,6 +1299,7 @@ export const useAria = create<AriaStore>((set, get) => {
         ...forget(get(), get().openTaskId),
         openTaskId: null,
         composeFor: null,
+        grantsOpenFor: null,
         inspecting: true,
         inspector: { ...EMPTY_INSPECTOR, turns },
         myWorkOpen: false,
@@ -1483,14 +1509,18 @@ export const useAria = create<AriaStore>((set, get) => {
     async startTask(input) {
       return attempt(() => window.aria.startTask(input), null);
     },
-    async messageTask(taskId, text, steer) {
-      const sent = await ok(() => window.aria.messageTask({ taskId, text, steer }));
+    async messageTask(taskId, text, steer, attachments) {
+      const sent = await ok(() =>
+        window.aria.messageTask({ taskId, text, steer, ...(attachments?.length ? { attachments } : {}) }),
+      );
       // Your words to it: the session view offers "Save as memory" on them.
       if (sent && get().yours[taskId]) void get().loadYourWords(taskId);
       return sent;
     },
-    async answerQuestion(taskId, questionId, answer, wasFreeform) {
-      const sent = await ok(() => window.aria.answerQuestion({ taskId, questionId, answer, wasFreeform }));
+    async answerQuestion(taskId, questionId, answer, wasFreeform, attachments) {
+      const sent = await ok(() =>
+        window.aria.answerQuestion({ taskId, questionId, answer, wasFreeform, ...(attachments?.length ? { attachments } : {}) }),
+      );
       if (sent && get().yours[taskId]) void get().loadYourWords(taskId);
       return sent;
     },
@@ -1541,20 +1571,44 @@ export const useAria = create<AriaStore>((set, get) => {
     setReplyTo(target) {
       set({ replyTo: target, composerFocus: get().composerFocus + 1, ...(target ? { ui: { ...get().ui, view: "chat" as const } } : {}) });
     },
-    async sendReply(text) {
+    async sendReply(text, attachments) {
       const target = get().replyTo;
       if (!target) return false;
-      const sent = await ok(() => window.aria.reply({ taskId: target.taskId, ...(target.question ? { item: { kind: "question" as const, id: target.question.id } } : {}), text }));
+      const sent = await ok(() =>
+        window.aria.reply({
+          taskId: target.taskId,
+          ...(target.question ? { item: { kind: "question" as const, id: target.question.id } } : {}),
+          text,
+          ...(attachments?.length ? { attachments } : {}),
+        }),
+      );
       // Only once it went: a failed reply keeps its target, so it can't end up with ARIA by accident.
       if (sent && get().replyTo === target) set({ replyTo: null });
       if (sent && get().yours[target.taskId]) void get().loadYourWords(target.taskId);
       return sent;
     },
-    async decidePermission(taskId, permissionId, decision, note, project) {
-      return ok(() => window.aria.decidePermission({ taskId, permissionId, decision, ...(note?.trim() ? { note: note.trim() } : {}), ...(project ? { project: true } : {}) }));
+    async decidePermission(taskId, permissionId, decision, note, project, attachments) {
+      return ok(() =>
+        window.aria.decidePermission({
+          taskId,
+          permissionId,
+          decision,
+          ...(note?.trim() ? { note: note.trim() } : {}),
+          ...(project ? { project: true } : {}),
+          ...(attachments?.length ? { attachments } : {}),
+        }),
+      );
     },
-    async reviewPlan(taskId, planId, decision, feedback) {
-      return ok(() => window.aria.reviewPlan({ taskId, planId, decision, ...(feedback?.trim() ? { feedback: feedback.trim() } : {}) }));
+    async reviewPlan(taskId, planId, decision, feedback, attachments) {
+      return ok(() =>
+        window.aria.reviewPlan({
+          taskId,
+          planId,
+          decision,
+          ...(feedback?.trim() ? { feedback: feedback.trim() } : {}),
+          ...(attachments?.length ? { attachments } : {}),
+        }),
+      );
     },
     async revokeGrant(taskId, grantId) {
       return ok(() => window.aria.revokeGrant({ taskId, grantId }));
@@ -1634,6 +1688,20 @@ export const useAria = create<AriaStore>((set, get) => {
     async acceptOffer(taskId, offerId, rules, confirmOverride) {
       try {
         await window.aria.acceptOffer({ taskId, offerId, rules, ...(confirmOverride ? { confirmOverride: true } : {}) });
+        return null;
+      } catch (error) {
+        return errorText(error);
+      }
+    },
+    async approveAndSaveOffer(taskId, permissionId, offerId, rules, confirmOverride) {
+      try {
+        await window.aria.approveAndSaveOffer({
+          taskId,
+          permissionId,
+          offerId,
+          rules,
+          ...(confirmOverride ? { confirmOverride: true } : {}),
+        });
         return null;
       } catch (error) {
         return errorText(error);
@@ -2095,7 +2163,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openMyWork(focus) {
       closeInspector();
-      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, myWorkOpen: true, ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
+      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
     },
 
     async loadMyWork(refresh) {
