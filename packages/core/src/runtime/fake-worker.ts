@@ -4,6 +4,7 @@
  * question, report usage, finish or fail. No Copilot runtime, no model calls.
  */
 import type { TaskMode, TranscriptEntry } from "@aria/protocol";
+import { toTranscriptAttachments, type RuntimeAttachment } from "../attachments.ts";
 import type { PermissionAsk, WorkerConfig, WorkerEvent, WorkerHandle, WorkerPlanDecision, WorkerSandbox } from "./types.ts";
 
 export type FakeWorkerToolStep = { tool: string; args?: Record<string, unknown>; ask?: PermissionAsk | ((cwd: string) => PermissionAsk); run?: (cwd: string) => unknown | Promise<unknown> };
@@ -41,6 +42,8 @@ export interface FakeWorkerScript {
 export interface FakeWorkerSession {
   config: WorkerConfig;
   prompts: string[];
+  /** Attachments passed with each `send`, aligned by index with `prompts`. */
+  promptAttachments: Array<RuntimeAttachment[] | undefined>;
   /** The session's model when each prompt arrived. */
   promptModels: string[];
   /** The session's active agent when each prompt arrived. */
@@ -102,6 +105,7 @@ export function openFakeWorker(options: {
   const session: FakeWorkerSession = {
     config,
     prompts: existing?.prompts ?? [],
+    promptAttachments: existing?.promptAttachments ?? [],
     promptModels: existing?.promptModels ?? [],
     promptAgents: existing?.promptAgents ?? [],
     model: config.model,
@@ -184,9 +188,16 @@ export function openFakeWorker(options: {
     entry({ kind: "tool", id, at, name: step.custom, args: JSON.stringify(args), success: !error, ms: Date.now() - at, ...(error ? { error } : { result: result ?? "" }) });
   };
 
-  const play = async (prompt: string) => {
+  const play = async (prompt: string, attachments?: RuntimeAttachment[]) => {
     session.aborted = false;
-    entry({ kind: "user", id: nextId("user"), at: Date.now(), text: prompt });
+    const mappedAttachments = toTranscriptAttachments(attachments);
+    entry({
+      kind: "user",
+      id: nextId("user"),
+      at: Date.now(),
+      text: prompt,
+      ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
+    });
     emit({ type: "activity" });
     const script = options.nextScript(prompt) ?? { steps: [{ message: `echo: ${prompt}` }] };
     for (const step of script.steps) {
@@ -260,7 +271,7 @@ export function openFakeWorker(options: {
   return {
     sessionId: config.sessionId,
     resumed,
-    send: async (text) => {
+    send: async (text, sendOptions) => {
       await options.beforeSend?.(text);
       if (isCloud) {
         const blocked = options.cloudPolicyBlocked?.();
@@ -286,9 +297,10 @@ export function openFakeWorker(options: {
         }
       }
       session.prompts.push(text);
+      session.promptAttachments.push(sendOptions?.attachments);
       session.promptModels.push(session.model);
       session.promptAgents.push(session.agent);
-      turns = turns.then(() => play(text)).catch(() => {
+      turns = turns.then(() => play(text, sendOptions?.attachments)).catch(() => {
         // A scripted turn that throws is the test's own doing, and the next turn still plays.
       });
     },

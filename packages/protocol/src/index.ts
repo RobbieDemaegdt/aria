@@ -6,6 +6,32 @@ import { z } from "zod";
 import type { EncodingDamage } from "./encoding.ts";
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS } from "./transcript.ts";
 
+// ── Attachments ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type AttachmentKind = "image" | "file" | "directory";
+
+export interface AttachmentItem {
+  id: string;
+  kind: AttachmentKind;
+  name: string;
+  path: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface ResolvedAttachment extends AttachmentItem {
+  /** Bounded inline data URL (`data:image/...;base64,...`) for image thumbnails in the renderer. */
+  previewDataUrl?: string;
+}
+
+export interface TranscriptAttachment {
+  kind: AttachmentKind;
+  name: string;
+  path?: string;
+  mimeType?: string;
+  size?: number;
+}
+
 // ── Timeline ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A chat message from you or ARIA. Only final assistant text is stored; streaming deltas are transient. */
@@ -15,6 +41,8 @@ export interface ChatItem {
   role: "user" | "assistant";
   content: string;
   createdAt: number;
+  /** Images, files, or directories attached to a user message. */
+  attachments?: AttachmentItem[];
   /** Model that produced an assistant message, when known. */
   model?: string;
   /** Your message went straight to a task (reply-to or @mention), not to ARIA (PLAN.md §4.5). `choice`: it answered by picking one of the choices. */
@@ -1911,6 +1939,8 @@ export type TranscriptEntry =
       at: number;
       text: string;
       textCut?: number;
+      /** Images, files, or directories sent alongside this user message. */
+      attachments?: TranscriptAttachment[];
       /** In ARIA's own session: the `<updates>`/`<pending>` block that was sent in front of your words (`text`). */
       digest?: string;
       /** Set when the runtime added the message itself (e.g. "system"); a message you typed has none. */
@@ -2413,7 +2443,34 @@ export interface TimesheetCardPayload {
 
 // ── Inputs (UI → core), validated in main ───────────────────────────────────────────────────────────────────────
 
-export const SendMessageInput = z.object({ text: z.string().trim().min(1).max(50_000) });
+export const AttachmentKindSchema = z.enum(["image", "file", "directory"]);
+export const AttachmentItemSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  kind: AttachmentKindSchema,
+  name: z.string().trim().min(1).max(300),
+  path: z.string().trim().min(1).max(1_000),
+  mimeType: z.string().trim().max(200).optional(),
+  size: z.number().int().nonnegative().max(200 * 1024 * 1024).optional(),
+});
+
+export const SavePastedAttachmentInput = z.object({
+  dataBase64: z.string().min(1).max(35 * 1024 * 1024),
+  mimeType: z.string().trim().min(1).max(200),
+  fileName: z.string().trim().max(300).optional(),
+});
+export const ResolveFilePathsInput = z.object({
+  paths: z.array(z.string().trim().min(1).max(1_000)).min(1).max(50),
+});
+export const GetAttachmentPreviewInput = z.object({
+  path: z.string().trim().min(1).max(1_000),
+});
+
+export const SendMessageInput = z
+  .object({
+    text: z.string().trim().max(50_000),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.text.length > 0 || (v.attachments?.length ?? 0) > 0, "Message text or attachment is required");
 export const SetConductorModelInput = z.object({
   model: z.string().min(1).max(200),
   reasoningEffort: z.string().min(1).max(20).optional(),
@@ -2480,29 +2537,42 @@ export const TaskFileInput = z.object({
   taskId,
   path: z.string().trim().min(1).max(1_000),
 });
-export const StartTaskInput = z.object({
-  repoId: z.number().int().nonnegative(),
-  brief: z.string().trim().min(1).max(20_000),
-  title: z.string().trim().min(1).max(120).optional(),
-  profileId: z.string().min(1).max(100).optional(),
-  agent: z.string().trim().min(1).max(200).optional(),
-  mode: taskMode.optional(),
-  baseBranch: baseRef.optional(),
-  trackerTaskId: z.string().trim().max(300).optional(),
-  rerunOf: taskId.optional(),
-  where: z.enum(["local", "cloud"]).optional(),
-  remote: z.boolean().optional(),
-  allowedPaths: z.array(z.string().trim().max(1_000)).max(50).optional(),
-  extraContext: z.string().trim().max(50_000).optional(),
-  files: z.array(z.string().trim().max(1_000)).max(100).optional(),
-});
-export const MessageTaskInput = z.object({ taskId, text: z.string().trim().min(1).max(20_000), steer: z.boolean() });
-export const AnswerQuestionInput = z.object({
-  taskId,
-  questionId: z.string().min(1).max(100),
-  answer: z.string().trim().min(1).max(5_000),
-  wasFreeform: z.boolean(),
-});
+export const StartTaskInput = z
+  .object({
+    repoId: z.number().int().nonnegative(),
+    brief: z.string().trim().max(20_000),
+    title: z.string().trim().min(1).max(120).optional(),
+    profileId: z.string().min(1).max(100).optional(),
+    agent: z.string().trim().min(1).max(200).optional(),
+    mode: taskMode.optional(),
+    baseBranch: baseRef.optional(),
+    trackerTaskId: z.string().trim().max(300).optional(),
+    rerunOf: taskId.optional(),
+    where: z.enum(["local", "cloud"]).optional(),
+    remote: z.boolean().optional(),
+    allowedPaths: z.array(z.string().trim().max(1_000)).max(50).optional(),
+    extraContext: z.string().trim().max(50_000).optional(),
+    files: z.array(z.string().trim().max(1_000)).max(100).optional(),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.brief.length > 0 || (v.attachments?.length ?? 0) > 0, "Task brief or attachment is required");
+export const MessageTaskInput = z
+  .object({
+    taskId,
+    text: z.string().trim().max(20_000),
+    steer: z.boolean(),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.text.length > 0 || (v.attachments?.length ?? 0) > 0, "Message text or attachment is required");
+export const AnswerQuestionInput = z
+  .object({
+    taskId,
+    questionId: z.string().min(1).max(100),
+    answer: z.string().trim().max(5_000),
+    wasFreeform: z.boolean(),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.answer.length > 0 || (v.attachments?.length ?? 0) > 0, "Answer or attachment is required");
 export const SetTaskModelInput = z.object({ taskId, model: modelId, reasoningEffort: effort.optional() });
 export const SetTaskAgentInput = z.object({ taskId, agent: z.string().trim().max(200).nullable() });
 export const ContinueBudgetInput = z.object({ taskId, addCredits: z.number().positive().max(10_000) });
@@ -2532,20 +2602,25 @@ export const DecidePermissionInput = z.object({
   note: z.string().trim().max(2_000).optional(),
   /** With "always": save the sandbox exception for the task's project only (C2), not for every project. */
   project: z.boolean().optional(),
+  attachments: z.array(AttachmentItemSchema).max(25).optional(),
 });
 export const ReviewPlanInput = z.object({
   taskId,
   planId: itemId,
   decision: z.enum(["autopilot", "interactive", "revise", "cancel"]),
   feedback: z.string().trim().max(5_000).optional(),
+  attachments: z.array(AttachmentItemSchema).max(25).optional(),
 });
 /** A message straight to a task (reply-to): what it does depends on what the task is waiting for (PLAN.md §4.5). */
-export const ReplyInput = z.object({
-  taskId,
-  /** The card's pending item, if it was a question, permission or plan card. */
-  item: z.object({ kind: z.enum(["question", "permission", "plan"]), id: itemId }).optional(),
-  text: z.string().trim().min(1).max(20_000),
-});
+export const ReplyInput = z
+  .object({
+    taskId,
+    /** The card's pending item, if it was a question, permission or plan card. */
+    item: z.object({ kind: z.enum(["question", "permission", "plan"]), id: itemId }).optional(),
+    text: z.string().trim().max(20_000),
+    attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  })
+  .refine((v) => v.text.length > 0 || (v.attachments?.length ?? 0) > 0, "Reply text or attachment is required");
 export const ProposalInput = z.object({
   cardId: itemId,
   profileId: z.string().min(1).max(100).optional(),
@@ -3233,7 +3308,7 @@ export { CHANNELS } from "./channels.ts";
 export interface AriaApi {
   /** Everything the window shows, including the model catalog. Later changes arrive as events (`onEvent`). */
   getState(): Promise<AppState>;
-  sendMessage(text: string): Promise<void>;
+  sendMessage(text: string, attachments?: AttachmentItem[]): Promise<void>;
   setConductorModel(input: z.infer<typeof SetConductorModelInput>): Promise<void>;
   /** Tries again after ARIA couldn't connect to the Copilot runtime. How it went arrives as `status` events. */
   reconnect(): Promise<void>;
@@ -3247,6 +3322,16 @@ export interface AriaApi {
   pickProjectRoot(): Promise<string[] | null>;
   /** Opens a file picker in the main process to select files to provide as context. */
   pickFiles?(): Promise<string[]>;
+  /** Returns the OS path of a native File from paste or drag-and-drop (`""` for in-memory blobs). */
+  getPathForFile?(file: File): string;
+  /** Saves an in-memory pasted image/file blob to ARIA's attachment directory and returns resolved metadata. */
+  savePastedAttachment?(input: z.infer<typeof SavePastedAttachmentInput>): Promise<ResolvedAttachment>;
+  /** Validates and stats local file/directory paths for attachment chips and optional image thumbnails. */
+  resolveFilePaths?(input: z.infer<typeof ResolveFilePathsInput>): Promise<ResolvedAttachment[]>;
+  /** Returns a bounded inline image data URL for a previously attached image path, or null if unavailable. */
+  getAttachmentPreview?(input: z.infer<typeof GetAttachmentPreviewInput>): Promise<string | null>;
+  /** Reads OS clipboard files/images in the main process when renderer clipboardData did not expose them. */
+  readClipboardFiles?(): Promise<ResolvedAttachment[]>;
   createProject(input: z.infer<typeof CreateProjectInput>): Promise<Project>;
   cloneProject(url: string): Promise<Project>;
   setUiState(patch: z.infer<typeof UiPatchInput>): Promise<void>;

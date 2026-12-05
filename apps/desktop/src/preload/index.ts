@@ -1,13 +1,13 @@
 /**
  * Preload (sandboxed, CommonJS): exposes the typed `window.aria` API and nothing else. No Node APIs reach the page.
  */
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import { CHANNELS } from "@aria/protocol/channels";
 import type { EngineEvent, AriaApi } from "@aria/protocol";
 
 const api: AriaApi = {
   getState: () => ipcRenderer.invoke(CHANNELS.getState),
-  sendMessage: (text) => ipcRenderer.invoke(CHANNELS.sendMessage, { text }),
+  sendMessage: (text, attachments) => ipcRenderer.invoke(CHANNELS.sendMessage, attachments?.length ? { text, attachments } : { text }),
   setConductorModel: (input) => ipcRenderer.invoke(CHANNELS.setConductorModel, input),
   reconnect: () => ipcRenderer.invoke(CHANNELS.reconnect),
   rescanProjects: () => ipcRenderer.invoke(CHANNELS.rescanProjects),
@@ -17,6 +17,17 @@ const api: AriaApi = {
   removeProjectRoot: (input) => ipcRenderer.invoke(CHANNELS.removeProjectRoot, input),
   pickProjectRoot: () => ipcRenderer.invoke(CHANNELS.pickProjectRoot),
   pickFiles: () => ipcRenderer.invoke(CHANNELS.pickFiles),
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return "";
+    }
+  },
+  savePastedAttachment: (input) => ipcRenderer.invoke(CHANNELS.savePastedAttachment, input),
+  resolveFilePaths: (input) => ipcRenderer.invoke(CHANNELS.resolveFilePaths, input),
+  getAttachmentPreview: (input) => ipcRenderer.invoke(CHANNELS.getAttachmentPreview, input),
+  readClipboardFiles: () => ipcRenderer.invoke(CHANNELS.readClipboardFiles),
   createProject: (input) => ipcRenderer.invoke(CHANNELS.createProject, input),
   cloneProject: (url) => ipcRenderer.invoke(CHANNELS.cloneProject, { url }),
   setUiState: (patch) => ipcRenderer.invoke(CHANNELS.setUiState, patch),

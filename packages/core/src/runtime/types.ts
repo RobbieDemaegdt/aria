@@ -13,6 +13,7 @@ import type {
   TranscriptEntry,
 } from "@aria/protocol";
 import type { z } from "zod";
+import type { RuntimeAttachment } from "../attachments.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
 import type { ServerEntry, ToolEntry } from "../integrations/scope.ts";
@@ -112,7 +113,7 @@ export interface ConductorHandle {
   readonly sessionId: string;
   /** True when an existing session was resumed rather than created. */
   readonly resumed: boolean;
-  send(text: string): Promise<void>;
+  send(text: string, attachments?: RuntimeAttachment[]): Promise<void>;
   /** Everything the session did so far, read from the runtime's session store (no model call). The messages you typed
    * are whole; tool arguments and results are cut at a size limit. */
   getTranscript(): Promise<TranscriptEntry[]>;
@@ -318,7 +319,7 @@ export interface WorkerHandle {
   readonly sessionId: string;
   readonly resumed: boolean;
   /** `steer` delivers it into the running turn ("immediate"); otherwise it's queued after the current work. */
-  send(text: string, options?: { steer?: boolean }): Promise<void>;
+  send(text: string, options?: { steer?: boolean; attachments?: RuntimeAttachment[] }): Promise<void>;
   /** Validated by the caller. Also narrows the session's allowed models to this one, so it can't fall back silently. */
   setModel(model: string, reasoningEffort?: string): Promise<void>;
   /** Selects a custom/plugin agent for subsequent turns, or returns to the default coding agent when null. */

@@ -29,6 +29,14 @@ import { diffPreviewContent, extractJsonStringField, extractToolFilePreview, par
 import { offerFor, refusedBy, yourWordsIn } from "../flow";
 import { errorText, selectAgents, useHasTracker, useAria, useTracker } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
+import {
+  AttachmentButton,
+  AttachmentGallery,
+  AttachmentStrip,
+  toWireAttachments,
+  useAttachments,
+  type UseAttachmentsResult,
+} from "./AttachmentStrip";
 import { OpenPrButton, PermissionActions, PlanActions, PrConfirmCard, QuestionForm, ShortId, TaskPrLink } from "./Cards";
 import { FilePreview } from "./FilePreview";
 import { AlwaysAllow, SaveMemory } from "./Flow";
@@ -185,7 +193,18 @@ export const Entry = memo(function Entry({
             {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             {entry.source ? `Added by the runtime (${entry.source})` : first ? "Brief" : "Message"}
           </button>
-          {open ? <div className="mt-1 whitespace-pre-wrap wrap-anywhere">{entry.text}</div> : <div className="mt-1 truncate text-muted">{entry.text.split(/\r?\n/)[0]}</div>}
+          {entry.attachments && entry.attachments.length > 0 && (
+            <div className="mt-1.5">
+              <AttachmentGallery attachments={entry.attachments} />
+            </div>
+          )}
+          {entry.text ? (
+            open ? (
+              <div className="mt-1 whitespace-pre-wrap wrap-anywhere">{entry.text}</div>
+            ) : (
+              <div className="mt-1 truncate text-muted">{entry.text.split(/\r?\n/)[0]}</div>
+            )
+          ) : null}
           {open && <CutNote chars={entry.textCut} what="message" />}
         </div>
       );
@@ -752,7 +771,17 @@ const COMPOSER: Partial<Record<Task["state"], { placeholder: string; button: str
 };
 
 /** The draft lives in SessionFooter, so the budget bar's Continue can send it along with the raise. */
-function SessionComposer({ task, text, setText }: { task: Task; text: string; setText: (update: (current: string) => string) => void }) {
+function SessionComposer({
+  task,
+  text,
+  setText,
+  attachments,
+}: {
+  task: Task;
+  text: string;
+  setText: (update: (current: string) => string) => void;
+  attachments: UseAttachmentsResult;
+}) {
   const messageTask = useAria((s) => s.messageTask);
   const composeFor = useAria((s) => s.composeFor);
   const composed = useAria((s) => s.composed);
@@ -763,6 +792,7 @@ function SessionComposer({ task, text, setText }: { task: Task; text: string; se
   const canSteer = task.state === "running";
   // A question has to be answered first: a message wouldn't reach the worker while it waits for the answer.
   const blocked = Boolean(task.question);
+  const hasAttachments = attachments.items.length > 0;
   const copy = COMPOSER[task.state] ?? (working ? { placeholder: "Message this session…", button: "Queue" } : { placeholder: "Ask for more: the task continues in its worktree…", button: "Continue" });
   useEffect(() => {
     if (composeFor !== task.id) return;
@@ -771,15 +801,38 @@ function SessionComposer({ task, text, setText }: { task: Task; text: string; se
   }, [composeFor, task.id, composed]);
   const submit = async (steer: boolean) => {
     const value = text.trim();
-    if (!value || blocked) return;
+    if ((!value && !hasAttachments) || blocked || busy || attachments.busy) return;
     setBusy(true);
+    const taken = attachments.take();
+    const wire = toWireAttachments(taken);
     // Clears only what was sent, not something typed since.
-    if (await messageTask(task.id, value, steer)) setText((current) => (current.trim() === value ? "" : current));
+    if (await messageTask(task.id, value, steer, wire)) {
+      setText((current) => (current.trim() === value ? "" : current));
+    } else {
+      attachments.restore(taken);
+    }
     setBusy(false);
   };
-  const disabled = busy || blocked || !text.trim();
+  const disabled = busy || attachments.busy || blocked || (!text.trim() && !hasAttachments);
   return (
-    <div className="border-t border-line p-2">
+    <div
+      {...attachments.dragProps}
+      className={`border-t p-2 transition-colors ${
+        attachments.dragging ? "border-accent bg-accent/10" : "border-line"
+      }`}
+    >
+      {(attachments.items.length > 0 || attachments.busy || attachments.error) && (
+        <div className="mb-1.5">
+          <AttachmentStrip
+            items={attachments.items}
+            onRemove={attachments.remove}
+            busy={attachments.busy}
+            error={attachments.error}
+            onDismissError={attachments.clearError}
+            compact
+          />
+        </div>
+      )}
       <textarea
         ref={input}
         data-testid="session-composer"
@@ -787,6 +840,7 @@ function SessionComposer({ task, text, setText }: { task: Task; text: string; se
         rows={2}
         value={text}
         disabled={blocked}
+        onPaste={attachments.onPaste}
         onChange={(e) => {
           const value = e.target.value;
           setText(() => value);
@@ -800,21 +854,28 @@ function SessionComposer({ task, text, setText }: { task: Task; text: string; se
         placeholder={copy.placeholder}
         className="w-full resize-none rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-50"
       />
-      <div className="mt-1 flex justify-end gap-1.5 text-xs">
-        {canSteer && (
-          <button data-testid="session-steer" disabled={disabled} onClick={() => void submit(true)} className="rounded border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40" title="Deliver it into the current step right away">
-            Steer now
+      <div className="mt-1 flex items-center justify-between gap-1.5 text-xs">
+        <AttachmentButton
+          compact
+          disabled={blocked || busy || attachments.busy}
+          onClick={() => void attachments.pickFiles()}
+        />
+        <div className="flex items-center gap-1.5">
+          {canSteer && (
+            <button data-testid="session-steer" disabled={disabled} onClick={() => void submit(true)} className="rounded border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40" title="Deliver it into the current step right away">
+              Steer now
+            </button>
+          )}
+          <button
+            data-testid={copy.button === "Continue" ? "session-continue" : "session-queue"}
+            disabled={disabled}
+            onClick={() => void submit(false)}
+            className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40"
+            title={working ? "After the current step" : undefined}
+          >
+            {copy.button}
           </button>
-        )}
-        <button
-          data-testid={copy.button === "Continue" ? "session-continue" : "session-queue"}
-          disabled={disabled}
-          onClick={() => void submit(false)}
-          className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40"
-          title={working ? "After the current step" : undefined}
-        >
-          {copy.button}
-        </button>
+        </div>
       </div>
     </div>
   );
@@ -969,18 +1030,32 @@ function PlanBar({ task, plan, savedDraft }: { task: Task; plan: PendingPlan; sa
   );
 }
 
-function BudgetBar({ task, draft, sent }: { task: Task; draft: string; sent: (text: string) => void }) {
+function BudgetBar({
+  task,
+  draft,
+  attachments,
+  sent,
+}: {
+  task: Task;
+  draft: string;
+  attachments: UseAttachmentsResult;
+  sent: (text: string) => void;
+}) {
   const continueBudget = useAria((s) => s.continueBudget);
   const messageTask = useAria((s) => s.messageTask);
   const cancelTask = useAria((s) => s.cancelTask);
   const [busy, setBusy] = useState(false);
   const add = Math.max(1, task.budgetCredits ?? 0);
   const text = draft.trim();
+  const hasPayload = Boolean(text) || attachments.items.length > 0;
   const resume = async () => {
     setBusy(true);
-    // What you typed goes with it: it waits in the task's outbox and follows the note about the raise.
-    if (text) {
-      if (!(await messageTask(task.id, text, false))) {
+    // What you typed (and attached) goes with it: it waits in the task's outbox and follows the note about the raise.
+    if (hasPayload) {
+      const taken = attachments.take();
+      const wire = toWireAttachments(taken);
+      if (!(await messageTask(task.id, text, false, wire))) {
+        attachments.restore(taken);
         setBusy(false);
         return;
       }
@@ -998,8 +1073,8 @@ function BudgetBar({ task, draft, sent }: { task: Task; draft: string; sent: (te
       <button disabled={busy} onClick={() => void cancelTask(task.id)} className="rounded border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40">
         Stop
       </button>
-      <button data-testid="session-budget-continue" disabled={busy} onClick={() => void resume()} className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40">
-        {text ? "Send and continue" : "Continue"} (+{credits(add)})
+      <button data-testid="session-budget-continue" disabled={busy || attachments.busy} onClick={() => void resume()} className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40">
+        {hasPayload ? "Send and continue" : "Continue"} (+{credits(add)})
       </button>
     </div>
   );
@@ -1009,6 +1084,13 @@ const sessionDrafts = new Map<string, string>();
 
 function SessionFooter({ task }: { task: Task }) {
   const [draft, setDraftState] = useState(() => sessionDrafts.get(task.id) ?? "");
+  const attachments = useAttachments();
+  useEffect(() => {
+    setDraftState(sessionDrafts.get(task.id) ?? "");
+    attachments.clear();
+    // Reset draft and staged attachments when switching between tasks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id]);
   const setDraft = (update: (current: string) => string) => {
     setDraftState((current) => {
       const next = update(current);
@@ -1052,8 +1134,8 @@ function SessionFooter({ task }: { task: Task }) {
       {task.plan && <PlanBar task={task} plan={task.plan} savedDraft={draft.trim() || undefined} />}
       {task.permissions && task.permissions.length > 0 && <PermissionBar task={task} permissions={task.permissions} />}
       {task.question && <QuestionBar task={task} question={task.question} />}
-      {task.state === "waiting_budget" && <BudgetBar task={task} draft={draft} sent={(text) => setDraft((current) => (current.trim() === text ? "" : current))} />}
-      {!task.plan && <SessionComposer task={task} text={draft} setText={setDraft} />}
+      {task.state === "waiting_budget" && <BudgetBar task={task} draft={draft} attachments={attachments} sent={(text) => setDraft((current) => (current.trim() === text ? "" : current))} />}
+      {!task.plan && <SessionComposer task={task} text={draft} setText={setDraft} attachments={attachments} />}
     </>
   );
 }

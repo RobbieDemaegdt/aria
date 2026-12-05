@@ -1033,8 +1033,11 @@ export class CopilotRuntime implements AgentRuntime {
     return {
       sessionId: session.sessionId,
       resumed,
-      send: async (text) => {
-        await session.send({ prompt: text });
+      send: async (text, attachments) => {
+        await session.send({
+          prompt: text,
+          ...(attachments?.length ? { attachments } : {}),
+        });
       },
       getTranscript: async () => {
         // A fresh mapper per read; what arrived live meanwhile is merged with it by entry id.
@@ -1985,7 +1988,11 @@ export class CopilotRuntime implements AgentRuntime {
             }
           }
         }
-        await live.send({ prompt: text, mode: options?.steer ? "immediate" : "enqueue" });
+        await live.send({
+          prompt: text,
+          mode: options?.steer ? "immediate" : "enqueue",
+          ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
+        });
       },
       setModel: async (model, reasoningEffort) => {
         // Widen the allowlist to the new model first; otherwise the switch is silently substituted (Phase 0).
