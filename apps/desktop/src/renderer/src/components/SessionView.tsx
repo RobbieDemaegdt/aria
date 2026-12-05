@@ -485,7 +485,7 @@ export function Transcript({ task }: { task: Task }) {
     <div
       ref={scroller}
       tabIndex={-1}
-      className="flex-1 overflow-y-auto outline-none"
+      className="min-h-0 flex-1 overflow-y-auto outline-none"
       onScroll={(e) => {
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
@@ -629,7 +629,7 @@ function Diff({ task }: { task: Task }) {
   }, [task.id, task.state, task.commits]);
   const files = useMemo(() => (diff ? parseDiff(diff.text) : []), [diff]);
   return (
-    <div className="flex-1 overflow-y-auto p-3" data-testid="diff">
+    <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="diff">
       <div className="mb-2 flex items-center gap-2 text-xs text-muted">
         <span>
           {files.length} file{files.length === 1 ? "" : "s"} changed since {task.baseBranch ?? "the base"}
@@ -1059,46 +1059,95 @@ function SessionFooter({ task }: { task: Task }) {
 }
 
 /** Whether its session runs in the runtime's sandbox (D20), and what you approved for the rest of the task (D21). */
-function SafetyLine({ task }: { task: Task }) {
+export function SafetyLine({ task }: { task: Task }) {
   const revokeGrant = useAria((s) => s.revokeGrant);
-  if (task.sandboxed === undefined && !task.grants?.length) return null;
+  const grantsOpenFor = useAria((s) => s.grantsOpenFor);
+  const grantsOpened = useAria((s) => s.grantsOpened);
+  const grants = task.grants ?? [];
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(() => grantsOpenFor === task.id);
+  useEffect(() => {
+    if (grantsOpenFor !== task.id) return;
+    setOpen(true);
+    toggleRef.current?.focus();
+    grantsOpened();
+  }, [grantsOpenFor, task.id, grantsOpened]);
+  useEffect(() => {
+    if (grants.length === 0) setOpen(false);
+  }, [grants.length]);
+  if (task.sandboxed === undefined && grants.length === 0) return null;
+  const expanded = open && grants.length > 0;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" data-testid="session-safety">
-      {task.sandboxed === true && (
-        <span
-          className="inline-flex items-center gap-1 text-ok"
-          data-testid="session-sandboxed"
-          title={
-            task.sandboxProfile === "local"
-              ? "It can only change its worktree, and reach the allowed hosts and services on this PC (its project allows local connections)"
-              : "It can only change its worktree, and only reach package registries"
-          }
-        >
-          <ShieldCheck className="h-3 w-3" /> {task.sandboxProfile === "local" ? "Sandboxed + local connections" : "Sandboxed"}
-        </span>
-      )}
-      {task.sandboxed === false && task.sandboxProfile === "off" && (
-        <span
-          className="inline-flex items-center gap-1 rounded bg-warn/15 px-1.5 py-px font-medium text-warn"
-          data-testid="session-sandbox-off"
-          title="The sandbox is off for this project (Customize › Permissions): your rules still decide each command, and anything outside the safe list asks you first"
-        >
-          <ShieldOff className="h-3 w-3" /> Sandbox off
-        </span>
-      )}
-      {task.sandboxed === false && task.sandboxProfile !== "off" && (
-        <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title="This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first">
-          <ShieldOff className="h-3 w-3" /> Not sandboxed
-        </span>
-      )}
-      {task.grants?.map((g) => (
-        <span key={g.id} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-px" data-testid="session-grant">
-          Approved for this task: <span className="font-mono">{g.label}</span>
-          <button aria-label={`Ask again for ${g.label}`} title="Ask again next time" onClick={() => void revokeGrant(task.id, g.id)} className="hover:text-fg">
-            <X className="h-3 w-3" />
+    <div className="space-y-1.5 text-xs text-muted" data-testid="session-safety">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {task.sandboxed === true && (
+          <span
+            className="inline-flex items-center gap-1 text-ok"
+            data-testid="session-sandboxed"
+            title={
+              task.sandboxProfile === "local"
+                ? "It can only change its worktree, and reach the allowed hosts and services on this PC (its project allows local connections)"
+                : "It can only change its worktree, and only reach package registries"
+            }
+          >
+            <ShieldCheck className="h-3 w-3" /> {task.sandboxProfile === "local" ? "Sandboxed + local connections" : "Sandboxed"}
+          </span>
+        )}
+        {task.sandboxed === false && task.sandboxProfile === "off" && (
+          <span
+            className="inline-flex items-center gap-1 rounded bg-warn/15 px-1.5 py-px font-medium text-warn"
+            data-testid="session-sandbox-off"
+            title="The sandbox is off for this project (Customize › Permissions): your rules still decide each command, and anything outside the safe list asks you first"
+          >
+            <ShieldOff className="h-3 w-3" /> Sandbox off
+          </span>
+        )}
+        {task.sandboxed === false && task.sandboxProfile !== "off" && (
+          <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title="This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first">
+            <ShieldOff className="h-3 w-3" /> Not sandboxed
+          </span>
+        )}
+        {grants.length > 0 && (
+          <button
+            ref={toggleRef}
+            type="button"
+            data-testid="session-grants-toggle"
+            aria-expanded={expanded}
+            onClick={() => setOpen(!expanded)}
+            className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-px text-muted hover:border-accent/60 hover:text-fg"
+          >
+            {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+            <span>Approved for this task ({grants.length})</span>
           </button>
-        </span>
-      ))}
+        )}
+      </div>
+      {expanded && (
+        <div
+          className="max-h-32 space-y-1 overflow-y-auto rounded border border-line bg-panel/60 p-1.5"
+          data-testid="session-grants-list"
+        >
+          {grants.map((g) => (
+            <div
+              key={g.id}
+              className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-raised"
+              data-testid="session-grant"
+            >
+              <span className="min-w-0 flex-1 truncate font-mono text-fg/90" title={g.label}>
+                {g.label.replace(/\s+/g, " ").trim()}
+              </span>
+              <button
+                type="button"
+                aria-label={`Ask again for ${g.label}`}
+                title="Ask again next time"
+                onClick={() => void revokeGrant(task.id, g.id)}
+                className="shrink-0 rounded p-0.5 text-muted hover:text-fg"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1314,7 +1363,7 @@ export function SessionView() {
   );
   return (
     <div className="flex h-full flex-col bg-canvas" data-testid="session-view" data-task-id={task.id}>
-      <header className="space-y-1.5 border-b border-line px-3 py-2">
+      <header className="shrink-0 space-y-1.5 border-b border-line px-3 py-2">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1 truncate font-semibold" data-testid="session-title">
             {task.title} <span className="font-normal text-muted">· {task.repoName}</span>
@@ -1474,10 +1523,10 @@ export function SessionView() {
             })}
           </div>
         )}
-        <SafetyLine task={task} />
+        <SafetyLine key={task.id} task={task} />
         {task.error && <div className="text-xs text-bad">{task.error}</div>}
       </header>
-      <div className="flex gap-1 border-b border-line px-2">
+      <div className="flex shrink-0 gap-1 border-b border-line px-2">
         {tabButton("transcript", "Transcript", "session-tab-transcript")}
         {(hasPlan || tab === "plan") && tabButton("plan", "Plan", "session-tab-plan")}
         {task.kind !== "chat" && task.kind !== "folder" && tabButton("diff", "Diff", "session-tab-diff")}

@@ -124,7 +124,7 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
 /** A worker wants to do something the policy doesn't allow on its own (§4.8): what, where, why, and your decision. */
 export function PermissionCard({ card }: { card: Extract<CardItem, { cardType: "task_permission" }> }) {
   const task = useTask(card.payload.taskId);
-  const openTask = useAria((s) => s.openTask);
+  const openTaskGrants = useAria((s) => s.openTaskGrants);
   const p = card.payload;
   const [expanded, setExpanded] = useState(false);
   const pending = task?.permissions?.find((x) => x.id === p.permissionId);
@@ -137,7 +137,7 @@ export function PermissionCard({ card }: { card: Extract<CardItem, { cardType: "
   );
   const undo =
     decided === "task" && task && !task.cleanedUp && task.grants?.length ? (
-      <button data-testid="permission-undo" className="ml-2 shrink-0 text-accent hover:underline" onClick={() => openTask(task.id)}>
+      <button data-testid="permission-undo" className="ml-2 shrink-0 text-accent hover:underline" onClick={() => openTaskGrants(task.id)}>
         Undo in the task's view
       </button>
     ) : null;
