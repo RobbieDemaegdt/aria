@@ -362,6 +362,7 @@ interface AriaStore {
   rescanProjects(): Promise<void>;
   addProjectFolder(): Promise<void>;
   removeProject(repoId: number): Promise<string | null>;
+  setProjectGitHubAccount(repoId: number, githubAccount: string | null): Promise<string | null>;
   addProjectRoot(path: string): Promise<string | null>;
   removeProjectRoot(path: string): Promise<string | null>;
   pickProjectRoot(): Promise<string | null>;
@@ -522,6 +523,8 @@ interface AriaStore {
   proposePr(taskId: string): Promise<string | null>;
   /** Push and open: exactly the card at `revision`, with your edits. */
   confirmPr(input: { cardId: string; revision: number; title: string; body: string; draft: boolean; openOn: { owner: string; repo: string }; workflowsChecked: boolean }): Promise<string | null>;
+  /** Switch the GitHub account on a `pr_confirm` card (optionally saving it on the project). */
+  setPrAccount(input: { cardId: string; revision: number; account: string; rememberProject?: boolean; title?: string; body?: string; draft?: boolean; openOn?: { owner: string; repo: string } }): Promise<string | null>;
   dismissPr(cardId: string): Promise<string | null>;
 
   // Fix it and Address comments (item 4, D45–D53): these return the error text, or null.
@@ -537,6 +540,7 @@ interface AriaStore {
 
   // Workflow dispatch cards: return the error text, or null.
   confirmWorkflowDispatch(input: { cardId: string; revision: number; ref?: string; inputs?: Record<string, string> }): Promise<string | null>;
+  setWorkflowDispatchAccount(input: { cardId: string; revision: number; account: string; rememberProject?: boolean; ref?: string; inputs?: Record<string, string> }): Promise<string | null>;
   dismissWorkflowDispatch(cardId: string): Promise<string | null>;
 
   // Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14)
@@ -1161,6 +1165,16 @@ export const useAria = create<AriaStore>((set, get) => {
           ...(get().searchRepoId === repoId ? { searchRepoId: null } : {}),
           ...(get().newSession?.projectId === repoId ? { newSession: null } : {}),
         });
+        return null;
+      } catch (error) {
+        return errorText(error);
+      }
+    },
+
+    async setProjectGitHubAccount(repoId, githubAccount) {
+      try {
+        const projects = await window.aria.setProjectGitHubAccount({ repoId, githubAccount });
+        set({ projects });
         return null;
       } catch (error) {
         return errorText(error);
@@ -1934,6 +1948,9 @@ export const useAria = create<AriaStore>((set, get) => {
     async confirmPr(input) {
       return failure(() => window.aria.confirmPr(input));
     },
+    async setPrAccount(input) {
+      return failure(() => window.aria.setPrAccount(input));
+    },
     async dismissPr(cardId) {
       return failure(() => window.aria.dismissPr({ cardId }));
     },
@@ -1963,6 +1980,9 @@ export const useAria = create<AriaStore>((set, get) => {
 
     async confirmWorkflowDispatch(input) {
       return failure(() => window.aria.confirmWorkflowDispatch(input));
+    },
+    async setWorkflowDispatchAccount(input) {
+      return failure(() => window.aria.setWorkflowDispatchAccount(input));
     },
     async dismissWorkflowDispatch(cardId) {
       return failure(() => window.aria.dismissWorkflowDispatch({ cardId }));

@@ -263,14 +263,29 @@ export {
 export { parseRemote, readFolderInfo, scanRoots, isGitRepo } from "./memory/repos.ts";
 export { Store } from "./store/store.ts";
 export {
+  ghAccounts,
   ghSwitchAccount,
   ghToken,
+  ghTokenForUser,
+  GitHubAccountPool,
+  parseGhAccountsJson,
+  parseGhAccountsText,
+  type AccountsResult,
+  type AccountsSource,
   type AccountSwitcher,
+  type GhAccountEntry,
   type GitHubOptions,
   type SwitchOutcome,
   type TokenResult,
   type TokenSource,
+  type UserTokenSource,
 } from "./github/access.ts";
+export {
+  otherAccounts,
+  promptReasonFromFailure,
+  resolveAccountForRepo,
+  type ResolvedAccount,
+} from "./github/accounts.ts";
 export type { FetchLike } from "./github/fetch.ts";
 export { MAX_CONFIG_BYTES } from "./trackers/config/load.ts";
 export { DRAFT_EXAMPLE } from "./trackers/draft/prompt.ts";

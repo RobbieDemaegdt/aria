@@ -437,6 +437,14 @@ export interface ActionRequestPayload {
   completedAt?: number;
 }
 
+export type GitHubAccountSource = "project" | "org" | "owner" | "default";
+
+export interface GitHubAccountPrompt {
+  tried: string;
+  candidates: string[];
+  reason: "not_found" | "no_permission" | "auth" | "sso";
+}
+
 export interface WorkflowDispatchPayload {
   /** WD-1, WD-2… */
   shortId: string;
@@ -456,6 +464,12 @@ export interface WorkflowDispatchPayload {
   edited?: boolean;
   /** GitHub CLI's login that will trigger the run. */
   login: string;
+  /** Signed-in GitHub CLI accounts that can be chosen on this card. */
+  availableAccounts?: string[];
+  /** How `login` was picked for this card. */
+  accountSource?: GitHubAccountSource;
+  /** Recovery prompt when `login` couldn't trigger the workflow and other accounts are signed in. */
+  accountPrompt?: GitHubAccountPrompt;
   note?: string;
   status: "pending" | "dispatching" | "done" | "failed" | "cancelled";
   revision: number;
@@ -568,6 +582,12 @@ export interface PrConfirmPayload {
   body: string;
   /** GitHub CLI's login: the push and the PR are made as it. */
   login: string;
+  /** Signed-in GitHub CLI accounts that can be chosen on this card. */
+  availableAccounts?: string[];
+  /** How `login` was picked for this card. */
+  accountSource?: GitHubAccountSource;
+  /** Recovery prompt when the tried account couldn't see the repo or push/open the PR, and other accounts are signed in. */
+  accountPrompt?: GitHubAccountPrompt;
   commits: number;
   filesChanged: number;
   additions: number;
@@ -999,6 +1019,8 @@ export interface Project {
   /** A fork's `upstream` remote, "owner/repo", only when it's on github.com. */
   upstream?: string;
   defaultBranch?: string;
+  /** GitHub CLI login explicitly chosen for this project (pushes, PRs, watches, My work, fetch_ref). */
+  githubAccount?: string;
   /** "git" (default) for a git repository, or "folder" for a plain local directory without git. */
   kind?: "git" | "folder";
   addedVia: "scan" | "local" | "url";
@@ -1182,6 +1204,8 @@ export interface MyWorkItem {
   url: string;
   /** An active PR watch on it. */
   watchId?: number;
+  /** The GitHub login that found this item (set when 2+ accounts are signed in). */
+  account?: string;
 }
 
 /**
@@ -1268,6 +1292,15 @@ export interface MyWorkState {
 
 export type GitHubStatus = "off" | "starting" | "ok" | "no_cli" | "signed_out" | "token_refused" | "offline" | "rate_limited" | "unavailable";
 
+export interface GitHubAccountState {
+  login: string;
+  /** True when this login is GitHub CLI's globally active account (`gh auth status`). */
+  active: boolean;
+  status: GitHubStatus;
+  message?: string;
+  pausedUntil?: number;
+}
+
 export interface GitHubState {
   /**
    * off: this run of ARIA has no GitHub (a test); starting: not checked yet; unavailable: GitHub didn't confirm whose
@@ -1285,6 +1318,8 @@ export interface GitHubState {
   pausedUntil?: number;
   /** The inbox watch is on (D37). */
   inbox: boolean;
+  /** All github.com accounts signed into GitHub CLI (`gh auth status`), active first. */
+  accounts?: GitHubAccountState[];
 }
 
 // ── Background tasks (Phase 2, PLAN.md §4.4) ────────────────────────────────────────────────────────────────────
@@ -2885,8 +2920,16 @@ export const SetSkillEnabledInput = z.object({
 export const DirectoryPathInput = z.object({
   path: z.string().trim().min(1).max(1_000),
 });
+const githubLogin = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/, "Invalid GitHub username");
 export const RemoveProjectInput = z.object({
   repoId: z.number().int().positive(),
+});
+export const SetProjectGitHubAccountInput = z.object({
+  repoId: z.number().int().positive(),
+  githubAccount: githubLogin.nullable(),
 });
 export const SavePolicyRulesInput = z.object({ rules: z.array(PolicyRuleInput).max(200) });
 const host = z
@@ -2935,6 +2978,16 @@ export const ConfirmPrInput = z.object({
   openOn: z.object({ owner: repoName, repo: repoName }),
   workflowsChecked: z.boolean(),
 });
+export const SetPrAccountInput = z.object({
+  cardId: itemId,
+  revision: z.number().int().nonnegative(),
+  account: githubLogin,
+  rememberProject: z.boolean().optional(),
+  title: z.string().max(1_000).optional(),
+  body: z.string().max(70_000).optional(),
+  draft: z.boolean().optional(),
+  openOn: z.object({ owner: repoName, repo: repoName }).optional(),
+});
 export const DismissPrInput = z.object({ cardId: itemId });
 export const CardIdInput = z.object({ cardId: itemId });
 /** Import on a tracker draft card (D83): the draft of this revision; `replace` imports it over a file of the same name. */
@@ -2955,6 +3008,14 @@ export const ConfirmActionInput = z.object({
 export const ConfirmWorkflowDispatchInput = z.object({
   cardId: itemId,
   revision: z.number().int().nonnegative(),
+  ref: z.string().trim().min(1).max(250).optional(),
+  inputs: z.record(z.string().min(1).max(100), z.string().max(1_000)).optional(),
+});
+export const SetWorkflowDispatchAccountInput = z.object({
+  cardId: itemId,
+  revision: z.number().int().nonnegative(),
+  account: githubLogin,
+  rememberProject: z.boolean().optional(),
   ref: z.string().trim().min(1).max(250).optional(),
   inputs: z.record(z.string().min(1).max(100), z.string().max(1_000)).optional(),
 });
@@ -3338,6 +3399,7 @@ export interface AriaApi {
   /** Opens a folder picker in the main process; null when cancelled. */
   addProjectFolder(): Promise<Project | null>;
   removeProject(input: z.infer<typeof RemoveProjectInput>): Promise<Project[]>;
+  setProjectGitHubAccount(input: z.infer<typeof SetProjectGitHubAccountInput>): Promise<Project[]>;
   addProjectRoot(input: z.infer<typeof DirectoryPathInput>): Promise<string[]>;
   removeProjectRoot(input: z.infer<typeof DirectoryPathInput>): Promise<string[]>;
   pickProjectRoot(): Promise<string[] | null>;
@@ -3506,6 +3568,8 @@ export interface AriaApi {
   proposePr(input: z.infer<typeof ProposePrInput>): Promise<void>;
   /** Push and open, as the card (at that revision) shows it with your edits. */
   confirmPr(input: z.infer<typeof ConfirmPrInput>): Promise<void>;
+  /** Switches the GitHub account a PR card pushes and opens as, optionally saving it on the project. */
+  setPrAccount(input: z.infer<typeof SetPrAccountInput>): Promise<void>;
   dismissPr(input: z.infer<typeof DismissPrInput>): Promise<void>;
   /** Fix it on a red CI card (item 4, D45–D49, D53). */
   fixCi(input: z.infer<typeof FixInput>): Promise<void>;
@@ -3523,6 +3587,7 @@ export interface AriaApi {
 
   // Workflow dispatch cards
   confirmWorkflowDispatch(input: z.infer<typeof ConfirmWorkflowDispatchInput>): Promise<void>;
+  setWorkflowDispatchAccount(input: z.infer<typeof SetWorkflowDispatchAccountInput>): Promise<void>;
   dismissWorkflowDispatch(input: z.infer<typeof CardIdInput>): Promise<void>;
 
   // Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14)

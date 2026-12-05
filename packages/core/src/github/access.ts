@@ -6,7 +6,7 @@
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { GitHubState, GitHubStatus } from "@aria/protocol";
+import type { GitHubAccountState, GitHubState, GitHubStatus } from "@aria/protocol";
 import { execa } from "execa";
 import type { Clock } from "../attention/clock.ts";
 import { GitHubClient, GitHubFailure, type Conditional, type GetResult, type Params, type Route } from "./client.ts";
@@ -15,6 +15,15 @@ import { login as asLogin } from "./text.ts";
 
 export type TokenResult = { ok: true; token: string; source: string; ignored?: string[] } | { ok: false; reason: "no_cli" | "signed_out"; message: string };
 export type TokenSource = () => Promise<TokenResult>;
+export type UserTokenSource = (user: string) => Promise<TokenResult>;
+export interface GhAccountEntry {
+  login: string;
+  active: boolean;
+}
+export type AccountsResult =
+  | { ok: true; accounts: GhAccountEntry[]; ignored?: string[] }
+  | { ok: false; reason: "no_cli" | "signed_out"; message: string };
+export type AccountsSource = () => Promise<AccountsResult>;
 export type SwitchOutcome = { ok: true } | { ok: false; message: string };
 export type AccountSwitcher = (user: string) => Promise<SwitchOutcome>;
 
@@ -23,7 +32,14 @@ export type AccountSwitcher = (user: string) => Promise<SwitchOutcome>;
  * the fetch is always given (Chromium's in the desktop app), and gh's token never comes with a test's address.
  */
 export type GitHubOptions =
-  | { kind: "github.com"; token: TokenSource; fetch: FetchLike; switchAccount?: AccountSwitcher }
+  | {
+      kind: "github.com";
+      token: TokenSource;
+      fetch: FetchLike;
+      accounts?: AccountsSource;
+      tokenFor?: UserTokenSource;
+      switchAccount?: AccountSwitcher;
+    }
   /**
    * A test's GitHub. `pushRoot`: a folder of bare repositories (`<owner>/<repo>.git`) a test's pushes go to, through
    * git configuration (tasks/push.ts), never another command; without it a test run can't push.
@@ -36,6 +52,8 @@ export type GitHubOptions =
       pushRoot?: string;
       /** The origins a job log's second hop may go to in a test (loopback only: github/logs.ts checks). */
       logHosts?: string[];
+      accounts?: AccountsSource;
+      tokenFor?: UserTokenSource;
       switchAccount?: AccountSwitcher;
     };
 
@@ -108,6 +126,7 @@ export function ghInstallPaths(source: NodeJS.ProcessEnv, platform: NodeJS.Platf
 export interface ExecOutcome {
   exitCode?: number;
   stdout: string;
+  stderr?: string;
   /** The program isn't there. */
   notFound: boolean;
   timedOut: boolean;
@@ -121,7 +140,13 @@ export type ExecLike = (file: string, args: string[], options: { env: Record<str
 export const execGh: ExecLike = async (file, args, { env, timeoutMs }) => {
   const result = await execa(file, args, { env, extendEnv: false, timeout: timeoutMs, reject: false, windowsHide: true, stdin: "ignore" });
   const code = (result as { code?: unknown }).code;
-  return { ...(typeof result.exitCode === "number" ? { exitCode: result.exitCode } : {}), stdout: typeof result.stdout === "string" ? result.stdout : "", notFound: code === "ENOENT", timedOut: result.timedOut === true };
+  return {
+    ...(typeof result.exitCode === "number" ? { exitCode: result.exitCode } : {}),
+    stdout: typeof result.stdout === "string" ? result.stdout : "",
+    ...(typeof result.stderr === "string" && result.stderr ? { stderr: result.stderr } : {}),
+    notFound: code === "ENOENT",
+    timedOut: result.timedOut === true,
+  };
 };
 
 const NO_CLI =
@@ -129,11 +154,77 @@ const NO_CLI =
 const SIGNED_OUT = "GitHub CLI isn't signed in. Run `gh auth login` in a terminal, then press Try again.";
 const TOKEN_SHAPE = /^[A-Za-z0-9_]{20,255}$/;
 
+function dedupeAccounts(entries: GhAccountEntry[]): GhAccountEntry[] {
+  const map = new Map<string, GhAccountEntry>();
+  for (const entry of entries) {
+    const key = entry.login.toLowerCase();
+    const existing = map.get(key);
+    if (!existing) map.set(key, entry);
+    else if (entry.active && !existing.active) map.set(key, { login: existing.login, active: true });
+  }
+  return [...map.values()].sort((a, b) => Number(b.active) - Number(a.active));
+}
+
+/** Parses `gh auth status --hostname github.com --json hosts`; undefined when gh doesn't support `--json`. */
+export function parseGhAccountsJson(stdout: string): GhAccountEntry[] | undefined {
+  const trimmed = stdout.trim();
+  if (!trimmed.startsWith("{")) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || !("hosts" in parsed)) return undefined;
+  const hosts = (parsed as { hosts?: unknown }).hosts;
+  if (!hosts || typeof hosts !== "object") return [];
+  const rawList = (hosts as Record<string, unknown>)["github.com"];
+  if (!Array.isArray(rawList)) return [];
+  const entries: GhAccountEntry[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const login = asLogin((item as { login?: unknown }).login);
+    if (!login) continue;
+    entries.push({ login, active: (item as { active?: unknown }).active === true });
+  }
+  return dedupeAccounts(entries);
+}
+
+/** Fallback parser for older `gh auth status --hostname github.com` text output (validates logins only). */
+export function parseGhAccountsText(text: string): GhAccountEntry[] {
+  const entries: GhAccountEntry[] = [];
+  let current: GhAccountEntry | undefined;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const accountMatch = /(?:Logged in to|Failed to log in to)\s+github\.com\s+account\s+([A-Za-z0-9-]+)\b/i.exec(rawLine);
+    if (accountMatch) {
+      const login = asLogin(accountMatch[1]);
+      if (login) {
+        current = { login, active: false };
+        entries.push(current);
+      } else {
+        current = undefined;
+      }
+      continue;
+    }
+    if (current) {
+      const activeMatch = /Active account:\s*(true|false)/i.exec(rawLine);
+      if (activeMatch) {
+        current.active = activeMatch[1]!.toLowerCase() === "true";
+        current = undefined;
+      }
+    }
+  }
+  return dedupeAccounts(entries);
+}
+
 /**
- * `gh auth token --hostname github.com`, by gh's full path (on PATH, then gh's usual folders). Only the token's text is
- * kept; gh's output and execa's error text (which holds the output) never reach a message.
+ * Lists all github.com accounts signed into GitHub CLI (`gh auth status --hostname github.com --json hosts`, falling
+ * back to text `gh auth status` on older gh releases). Never passes `--show-token` and never includes raw gh output in
+ * messages; only validated GitHub logins and their active flag leave this function.
  */
-export function ghToken(deps: { exec?: ExecLike; env?: NodeJS.ProcessEnv; exists?: (file: string) => boolean; platform?: NodeJS.Platform } = {}): TokenSource {
+export function ghAccounts(
+  deps: { exec?: ExecLike; env?: NodeJS.ProcessEnv; exists?: (file: string) => boolean; platform?: NodeJS.Platform } = {},
+): AccountsSource {
   return async () => {
     const source = deps.env ?? process.env;
     const { env, ignored } = ghEnvironment(source);
@@ -142,19 +233,83 @@ export function ghToken(deps: { exec?: ExecLike; env?: NodeJS.ProcessEnv; exists
     for (const file of candidates) {
       let outcome: ExecOutcome;
       try {
-        outcome = await exec(file, ["auth", "token", "--hostname", "github.com"], { env, timeoutMs: 15_000 });
+        outcome = await exec(file, ["auth", "status", "--hostname", "github.com", "--json", "hosts"], { env, timeoutMs: 15_000 });
+      } catch {
+        continue;
+      }
+      if (outcome.notFound) continue;
+      if (outcome.timedOut) {
+        return { ok: false, reason: "signed_out", message: "GitHub CLI didn't answer within 15 seconds. Check `gh auth status` in a terminal, then press Try again." };
+      }
+      const fromJson = parseGhAccountsJson(outcome.stdout);
+      if (fromJson !== undefined) {
+        if (fromJson.length === 0) return { ok: false, reason: "signed_out", message: SIGNED_OUT };
+        return { ok: true, accounts: fromJson, ...(ignored.length ? { ignored } : {}) };
+      }
+      let fallback: ExecOutcome;
+      try {
+        fallback = await exec(file, ["auth", "status", "--hostname", "github.com"], { env, timeoutMs: 15_000 });
+      } catch {
+        return { ok: false, reason: "signed_out", message: SIGNED_OUT };
+      }
+      if (fallback.timedOut) {
+        return { ok: false, reason: "signed_out", message: "GitHub CLI didn't answer within 15 seconds. Check `gh auth status` in a terminal, then press Try again." };
+      }
+      const fromText = parseGhAccountsText(`${fallback.stdout}\n${fallback.stderr ?? ""}`);
+      if (fromText.length === 0) return { ok: false, reason: "signed_out", message: SIGNED_OUT };
+      return { ok: true, accounts: fromText, ...(ignored.length ? { ignored } : {}) };
+    }
+    return { ok: false, reason: "no_cli", message: NO_CLI };
+  };
+}
+
+/**
+ * `gh auth token --hostname github.com` (optionally `--user <login>`), by gh's full path (on PATH, then gh's usual
+ * folders). Only the token's text is kept; gh's output and execa's error text never reach a message.
+ */
+export function ghToken(
+  deps: { exec?: ExecLike; env?: NodeJS.ProcessEnv; exists?: (file: string) => boolean; platform?: NodeJS.Platform; user?: string } = {},
+): TokenSource {
+  return async () => {
+    const rawUser = deps.user?.trim().replace(/^@/, "");
+    const target = rawUser !== undefined && rawUser !== "" ? asLogin(rawUser) : undefined;
+    if (rawUser !== undefined && rawUser !== "" && !target) {
+      return { ok: false, reason: "signed_out", message: "Give a valid GitHub username (for example 'octocat-work')." };
+    }
+    const source = deps.env ?? process.env;
+    const { env, ignored } = ghEnvironment(source);
+    const exec = deps.exec ?? execGh;
+    const candidates = findGh(source, deps.exists ?? existsSync, deps.platform);
+    const args = target ? ["auth", "token", "--hostname", "github.com", "--user", target] : ["auth", "token", "--hostname", "github.com"];
+    for (const file of candidates) {
+      let outcome: ExecOutcome;
+      try {
+        outcome = await exec(file, args, { env, timeoutMs: 15_000 });
       } catch {
         continue;
       }
       if (outcome.notFound) continue;
       if (outcome.timedOut) return { ok: false, reason: "signed_out", message: "GitHub CLI didn't answer within 15 seconds. Check `gh auth status` in a terminal, then press Try again." };
-      if (outcome.exitCode !== 0) return { ok: false, reason: "signed_out", message: SIGNED_OUT };
+      if (outcome.exitCode !== 0) {
+        return {
+          ok: false,
+          reason: "signed_out",
+          message: target ? `GitHub CLI isn't signed in as @${target}. Run \`gh auth login\` in a terminal, then press Try again.` : SIGNED_OUT,
+        };
+      }
       const token = outcome.stdout.trim();
       if (!TOKEN_SHAPE.test(token)) return { ok: false, reason: "signed_out", message: "GitHub CLI gave ARIA something that isn't a token. Check `gh auth status` in a terminal, then press Try again." };
       return { ok: true, token, source: "GitHub CLI's sign-in", ...(ignored.length ? { ignored } : {}) };
     }
     return { ok: false, reason: "no_cli", message: NO_CLI };
   };
+}
+
+/** Per-account `gh auth token --hostname github.com --user <login>` source for `GitHubAccountPool`. */
+export function ghTokenForUser(
+  deps: { exec?: ExecLike; env?: NodeJS.ProcessEnv; exists?: (file: string) => boolean; platform?: NodeJS.Platform } = {},
+): UserTokenSource {
+  return (user: string) => ghToken({ ...deps, user })();
 }
 
 /**
@@ -227,6 +382,8 @@ export interface AccessDeps {
   loginChanged: (login: string, previous: string | undefined) => void;
   /** The login ARIA saw last time it ran. */
   storedLogin: () => string | undefined;
+  /** User-scoped access in `GitHubAccountPool`: refuses a token whose `/user` login doesn't match `expectedLogin`. */
+  expectedLogin?: string;
   retryBaseMs?: number;
   timeoutMs?: number;
   /** The repositories My work may search (your projects, lowercased "owner/name"): the fetch guard checks every query. */
@@ -387,6 +544,14 @@ export class GitHubAccess {
       const name = user.status === 200 ? asLogin((user.data as { login?: unknown } | null)?.login) : this.currentLogin;
       if (!name) {
         this.set("token_refused", "GitHub didn't say whose token this is. Run `gh auth status` in a terminal, then press Try again.");
+        return false;
+      }
+      if (this.deps.expectedLogin && name.toLowerCase() !== this.deps.expectedLogin.toLowerCase()) {
+        this.currentLogin = undefined;
+        this.set(
+          "token_refused",
+          `GitHub CLI's token for @${this.deps.expectedLogin} answered as @${name}. Run \`gh auth status\` in a terminal, then press Try again.`,
+        );
         return false;
       }
       const previous = this.currentLogin ?? this.deps.storedLogin();
@@ -587,3 +752,224 @@ export class GitHubAccess {
     this.client = undefined;
   }
 }
+
+/**
+ * Multi-account pool over GitHub CLI's keyring. `primary` follows gh's active account (and single-account `TokenSource`
+ * tests); `forAccount(login)` returns an independent `GitHubAccess` for any signed-in `@login` (`gh auth token --user`),
+ * with its own rate limits, ETags, and pauses, and without running `gh auth switch`.
+ */
+export class GitHubAccountPool {
+  readonly primary: GitHubAccess;
+  private readonly byUser = new Map<string, GitHubAccess>();
+  private discovered: GhAccountEntry[] = [];
+  private lastAccountsAt = Number.NEGATIVE_INFINITY;
+  private discovering: Promise<void> | undefined;
+  private stopped = false;
+
+  constructor(
+    private readonly options: GitHubOptions,
+    private readonly deps: AccessDeps,
+  ) {
+    this.primary = new GitHubAccess(options, deps);
+  }
+
+  get baseUrl(): string {
+    return this.primary.baseUrl;
+  }
+
+  get defaultLogin(): string | undefined {
+    return this.primary.login ?? this.discovered.find((a) => a.active)?.login ?? this.discovered[0]?.login;
+  }
+
+  /** All signed-in github.com logins currently known (active first), preserving GitHub's casing when known. */
+  availableLogins(): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const push = (raw: string | undefined) => {
+      if (!raw) return;
+      const key = raw.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(raw);
+    };
+    const activeDiscovered = this.discovered.filter((a) => a.active);
+    for (const entry of activeDiscovered) {
+      const resolved =
+        this.primary.login?.toLowerCase() === entry.login.toLowerCase()
+          ? this.primary.login
+          : (this.byUser.get(entry.login.toLowerCase())?.login ?? entry.login);
+      push(resolved);
+    }
+    if (this.primary.login) push(this.primary.login);
+    for (const entry of this.discovered) {
+      const resolved =
+        this.primary.login?.toLowerCase() === entry.login.toLowerCase()
+          ? this.primary.login
+          : (this.byUser.get(entry.login.toLowerCase())?.login ?? entry.login);
+      push(resolved);
+    }
+    return out;
+  }
+
+  hasAccount(login: string): boolean {
+    const key = login.toLowerCase();
+    return this.availableLogins().some((l) => l.toLowerCase() === key);
+  }
+
+  canonicalLogin(login: string): string | undefined {
+    const clean = asLogin(login.trim().replace(/^@/, ""));
+    if (!clean) return undefined;
+    return this.availableLogins().find((l) => l.toLowerCase() === clean.toLowerCase()) ?? clean;
+  }
+
+  /** Returns the `GitHubAccess` for `account` (or `primary` when unset or matching `primary.login`). */
+  forAccount(account: string | undefined): GitHubAccess {
+    if (!account) return this.primary;
+    const clean = asLogin(account.trim().replace(/^@/, ""));
+    if (!clean) return this.primary;
+    if (this.primary.login && this.primary.login.toLowerCase() === clean.toLowerCase()) return this.primary;
+    const key = clean.toLowerCase();
+    const existing = this.byUser.get(key);
+    if (existing) return existing;
+    if (!this.options.tokenFor) return this.primary;
+    const canonical = this.availableLogins().find((l) => l.toLowerCase() === key) ?? clean;
+    const userOptions: GitHubOptions =
+      this.options.kind === "github.com"
+        ? {
+            kind: "github.com",
+            token: () => this.options.tokenFor!(canonical),
+            fetch: this.options.fetch,
+            ...(this.options.switchAccount ? { switchAccount: this.options.switchAccount } : {}),
+          }
+        : {
+            kind: "test",
+            baseUrl: this.options.baseUrl,
+            token: () => this.options.tokenFor!(canonical),
+            fetch: this.options.fetch,
+            ...(this.options.pushRoot ? { pushRoot: this.options.pushRoot } : {}),
+            ...(this.options.logHosts ? { logHosts: this.options.logHosts } : {}),
+            ...(this.options.switchAccount ? { switchAccount: this.options.switchAccount } : {}),
+          };
+    const access = new GitHubAccess(userOptions, {
+      ...this.deps,
+      expectedLogin: canonical,
+      loginChanged: () => undefined,
+      storedLogin: () => canonical,
+    });
+    this.byUser.set(key, access);
+    return access;
+  }
+
+  /** Snapshot of all signed-in accounts for `GitHubState.accounts`. */
+  accountsState(): GitHubAccountState[] | undefined {
+    const logins = this.availableLogins();
+    if (logins.length === 0) return undefined;
+    const activeKey =
+      this.discovered.find((a) => a.active)?.login.toLowerCase() ?? this.primary.login?.toLowerCase();
+    return logins.map((login) => {
+      const key = login.toLowerCase();
+      const active = key === activeKey;
+      const access =
+        this.primary.login?.toLowerCase() === key ? this.primary : this.byUser.get(key);
+      if (!access) {
+        return { login, active, status: "ok" as const };
+      }
+      const v = access.view();
+      return {
+        login: access.login ?? login,
+        active,
+        status: v.status,
+        ...(v.message ? { message: v.message } : {}),
+        ...(v.pausedUntil !== undefined ? { pausedUntil: v.pausedUntil } : {}),
+      };
+    });
+  }
+
+  redact = (text: string): string => {
+    let out = this.primary.redact(text);
+    for (const access of this.byUser.values()) out = access.redact(out);
+    return out;
+  };
+
+  async discover(force = false): Promise<void> {
+    if (this.stopped || !this.options.accounts) return;
+    if (this.discovering) return this.discovering;
+    const now = this.deps.clock.now();
+    const interval = this.discovered.length > 0 ? TOKEN_CHECK_MS : RETRY_GH_MS;
+    if (!force && now - this.lastAccountsAt < interval) return;
+    const run = (async () => {
+      this.lastAccountsAt = now;
+      let result: AccountsResult;
+      try {
+        result = await this.options.accounts!();
+      } catch {
+        return;
+      }
+      if (this.stopped) return;
+      const next = result.ok ? result.accounts : [];
+      const prevKey = this.discovered.map((a) => `${a.login}:${a.active ? "1" : "0"}`).join(",");
+      const nextKey = next.map((a) => `${a.login}:${a.active ? "1" : "0"}`).join(",");
+      this.discovered = next;
+      // Drop cached secondary clients whose accounts were signed out of gh.
+      const keepKeys = new Set(next.map((a) => a.login.toLowerCase()));
+      for (const [key, access] of this.byUser.entries()) {
+        if (!keepKeys.has(key)) {
+          access.stop();
+          this.byUser.delete(key);
+        }
+      }
+      if (prevKey !== nextKey) this.deps.changed();
+    })().finally(() => {
+      if (this.discovering === run) this.discovering = undefined;
+    });
+    this.discovering = run;
+    return run;
+  }
+
+  async ensure(force = false): Promise<boolean> {
+    if (this.stopped) return false;
+    const [ok] = await Promise.all([this.primary.ensure(force), this.discover(force)]);
+    if (force) {
+      await Promise.all([...this.byUser.values()].map((access) => access.ensure(true)));
+    }
+    return ok;
+  }
+
+  noteNotFound(account?: string): void {
+    const now = this.deps.clock.now();
+    if (now - this.lastAccountsAt >= NOT_FOUND_RECHECK_MS) {
+      void this.discover(true);
+    }
+    this.forAccount(account).noteNotFound();
+  }
+
+  async retry(): Promise<boolean> {
+    this.lastAccountsAt = Number.NEGATIVE_INFINITY;
+    await this.discover(true);
+    const [ok] = await Promise.all([
+      this.primary.retry(),
+      ...[...this.byUser.values()].map((access) => access.retry()),
+    ]);
+    return ok;
+  }
+
+  async switchAccount(rawUser: string): Promise<void> {
+    await this.primary.switchAccount(rawUser);
+    this.lastAccountsAt = Number.NEGATIVE_INFINITY;
+    await this.discover(true);
+  }
+
+  clockMoved(shift: number): void {
+    this.lastAccountsAt += shift;
+    this.primary.clockMoved(shift);
+    for (const access of this.byUser.values()) access.clockMoved(shift);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.primary.stop();
+    for (const access of this.byUser.values()) access.stop();
+    this.byUser.clear();
+  }
+}
+

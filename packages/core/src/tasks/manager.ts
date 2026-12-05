@@ -253,7 +253,7 @@ export interface TaskManagerDeps {
    * How ARIA fetches a branch or a pull request for a task (docs/sandbox-access-plan.md, B2 and B3): its empty hooks
    * folder. Without it, tasks get no `fetch_ref` and a base that isn't here isn't fetched.
    */
-  refFetch?: () => RefFetchOptions;
+  refFetch?: (repoId?: number) => RefFetchOptions;
   /**
    * Phase D's switch for B2–B4 (docs/sandbox-access-plan.md): off, tasks get neither `fetch_ref` nor `request_access`,
    * and a base that isn't here isn't fetched. Unset: on.
@@ -354,6 +354,7 @@ type TaskPolicy = PolicyDecider & { decide(ask: PermissionAsk, options?: { stand
 
 /** Where a local task's session runs, for the tools ARIA gives it (Phase B). */
 interface AccessContext {
+  repoId: number;
   repoPath: string;
   worktree: string;
   sessionDir: string;
@@ -849,7 +850,7 @@ export class TaskManager {
     // B3 (docs/sandbox-access-plan.md): a base that isn't here yet is fetched now, before the task's first turn: a branch
     // on origin or upstream, a link to a branch or a pull request, `<remote>/<branch>`, `pr:<n>`.
     let start: StartPoint | undefined;
-    const fetchOptions = this.fetchesForTasks() ? this.deps.refFetch?.() : undefined;
+    const fetchOptions = this.fetchesForTasks() ? this.deps.refFetch?.(project.id) : undefined;
     if (!isNonGit && where === "local" && !from && options.baseBranch?.trim() && !options.baseCommit && fetchOptions) {
       const defaultBranch = project.defaultBranch ?? (await currentBranch(project.path));
       start = await resolveStart({ repoPath: project.path, base: options.baseBranch.trim(), ...(defaultBranch ? { defaultBranch } : {}), fetch: fetchOptions });
@@ -1315,7 +1316,7 @@ export class TaskManager {
       record = this.update(id, { sandboxed: sandbox !== undefined, sandboxProfile: ranWith });
     }
     const policy = this.policyFor(id, wtPath!, sandbox !== undefined, new Set(scope.readTools), false, sessionDir);
-    const tools = this.workerToolsFor(id, { repoPath: record.repoPath, worktree: wtPath!, sessionDir, sandboxed: sandbox !== undefined, nonGit: isNonGit, policy });
+    const tools = this.workerToolsFor(id, { repoId: record.repoId, repoPath: record.repoPath, worktree: wtPath!, sessionDir, sandboxed: sandbox !== undefined, nonGit: isNonGit, policy });
     const handle = await this.deps.runtime.openWorker({
       sessionId,
       name: sanitizeSessionName(`ARIA · ${record.title}`),
@@ -1459,9 +1460,11 @@ export class TaskManager {
   /** ARIA's own tools for a local task's session (docs/sandbox-access-plan.md, Phase B). */
   private workerToolsFor(id: string, at: AccessContext): AnyAriaTool[] {
     if (!this.fetchesForTasks()) return [];
-    const fetchOptions = this.deps.refFetch?.();
+    const fetchOptions = this.deps.refFetch?.(at.repoId);
     return workerTools({
-      ...(!at.nonGit && fetchOptions ? { fetchRef: (target: string) => fetchRef(at.repoPath, target, fetchOptions) } : {}),
+      ...(!at.nonGit && fetchOptions
+        ? { fetchRef: (target: string) => fetchRef(at.repoPath, target, this.deps.refFetch?.(at.repoId) ?? fetchOptions) }
+        : {}),
       ...(at.sandboxed
         ? {
             requestPath: (target: string, why: string) => this.requestPath(id, at, target, why),

@@ -187,6 +187,7 @@ interface RepoRow {
   repo: string | null;
   upstream: string | null;
   default_branch: string | null;
+  github_account: string | null;
   kind: string | null;
   added_via: string;
   pinned: number;
@@ -202,6 +203,7 @@ const toProject = (r: RepoRow): Project => ({
   ...(r.repo ? { repo: r.repo } : {}),
   ...(r.upstream ? { upstream: r.upstream } : {}),
   ...(r.default_branch ? { defaultBranch: r.default_branch } : {}),
+  ...(r.github_account ? { githubAccount: r.github_account } : {}),
   ...(r.kind === "folder" ? { kind: "folder" as const } : {}),
   addedVia: r.added_via as Project["addedVia"],
   pinned: r.pinned === 1,
@@ -918,15 +920,17 @@ export class Store {
     return row ? toProject(row) : undefined;
   }
 
-  /** Inserts or refreshes a repo by folder; keeps the first path spelling, the user's pinned/hidden/sort choices (unless explicitly re-added) and how it was added. */
+  /** Inserts or refreshes a repo by folder; keeps the first path spelling, the user's pinned/hidden/sort/account choices (unless explicitly re-added) and how it was added. */
   upsertRepo(project: NewProject): Project {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO repos (name, path, path_key, host, owner, repo, upstream, default_branch, kind, added_via, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO repos (name, path, path_key, host, owner, repo, upstream, default_branch, github_account, kind, added_via, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (path_key) DO UPDATE SET name = excluded.name, host = excluded.host, owner = excluded.owner, repo = excluded.repo,
-           upstream = excluded.upstream, default_branch = excluded.default_branch, kind = excluded.kind,
+           upstream = excluded.upstream, default_branch = excluded.default_branch,
+           github_account = COALESCE(excluded.github_account, repos.github_account),
+           kind = excluded.kind,
            hidden = CASE WHEN excluded.added_via = 'scan' THEN repos.hidden ELSE 0 END,
            updated_at = excluded.updated_at`,
       )
@@ -939,6 +943,7 @@ export class Store {
         project.repo ?? null,
         project.upstream ?? null,
         project.defaultBranch ?? null,
+        project.githubAccount ?? null,
         project.kind === "folder" ? "folder" : null,
         project.addedVia,
         now,
@@ -950,6 +955,12 @@ export class Store {
   setRepoHidden(id: number, hidden: boolean): Project | undefined {
     const now = Date.now();
     this.db.prepare("UPDATE repos SET hidden = ?, updated_at = ? WHERE id = ?").run(hidden ? 1 : 0, now, id);
+    return this.getRepo(id);
+  }
+
+  setRepoGitHubAccount(id: number, account: string | null): Project | undefined {
+    const now = Date.now();
+    this.db.prepare("UPDATE repos SET github_account = ?, updated_at = ? WHERE id = ?").run(account, now, id);
     return this.getRepo(id);
   }
 
