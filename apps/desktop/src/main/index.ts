@@ -12,6 +12,7 @@ import {
   AcceptOfferInput,
   AddMarketplaceInput,
   AnswerQuestionInput,
+  ApproveAndSaveOfferInput,
   BrowseMarketplaceInput,
   CardIdInput,
   CHANNELS,
@@ -1036,6 +1037,7 @@ function registerIpc(): void {
   handle(CHANNELS.checkRule, (_e, arg) => engine.checkRule(CheckRuleInput.parse(arg)));
   handle(CHANNELS.ruleOffers, (_e, arg) => engine.ruleOffers(taskIdOf(arg)));
   handle(CHANNELS.acceptOffer, (_e, arg) => engine.acceptOffer(AcceptOfferInput.parse(arg)));
+  handle(CHANNELS.approveAndSaveOffer, (_e, arg) => engine.approveAndSaveOffer(ApproveAndSaveOfferInput.parse(arg)));
   handle(CHANNELS.yourWords, (_e, arg) => engine.yourWords(taskIdOf(arg)));
   handle(CHANNELS.saveMemory, (_e, arg) => engine.saveMemory(SaveMemoryInput.parse(arg)));
   handle(CHANNELS.deleteMemory, (_e, arg) => engine.deleteMemory(MemoryIdInput.parse(arg).id));

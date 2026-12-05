@@ -267,13 +267,13 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
             <ShieldOff className="h-3 w-3" /> Sandbox off
           </span>
         )}
-        {task.sandboxProfile === "local" && task.sandboxed === true && (
+        {task.sandboxProfile === "strict" && task.sandboxed === true && (
           <span
-            data-testid="task-local-connections"
+            data-testid="task-strict-sandbox"
             className="inline-flex items-center gap-1 rounded bg-raised px-1.5 py-0.5 text-[11px] font-medium text-muted"
-            title="Sandboxed, and its project allows local connections: it can reach services on this PC"
+            title="Strict sandbox: network restricted to allowed package registries and hosts"
           >
-            <Plug className="h-3 w-3" /> Local connections
+            <Plug className="h-3 w-3" /> Strict
           </span>
         )}
         {task.where !== "cloud" && task.remote && (

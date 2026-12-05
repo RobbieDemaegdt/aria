@@ -69,6 +69,7 @@ const api: AriaApi = {
   checkRule: (input) => ipcRenderer.invoke(CHANNELS.checkRule, input),
   ruleOffers: (taskId) => ipcRenderer.invoke(CHANNELS.ruleOffers, { taskId }),
   acceptOffer: (input) => ipcRenderer.invoke(CHANNELS.acceptOffer, input),
+  approveAndSaveOffer: (input) => ipcRenderer.invoke(CHANNELS.approveAndSaveOffer, input),
   yourWords: (taskId) => ipcRenderer.invoke(CHANNELS.yourWords, { taskId }),
   saveMemory: (input) => ipcRenderer.invoke(CHANNELS.saveMemory, input),
   deleteMemory: (input) => ipcRenderer.invoke(CHANNELS.deleteMemory, input),

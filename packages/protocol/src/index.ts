@@ -1365,6 +1365,8 @@ export interface PendingPermission {
    * action to approve once, so it's for this task or always.
    */
   standing?: boolean;
+  /** "Always allow this" offer worked out for this command, so you can approve and save a rule in one step. */
+  offerId?: string;
   askedAt: number;
 }
 
@@ -1521,8 +1523,11 @@ export type ProfilePolicy = "me" | "aria" | "ask";
 
 export type RuleEffect = "auto" | "ask" | "never";
 
-/** Which tasks a rule applies to (D27): all of them, or only tasks in the sandbox. */
-export type RuleScope = "everywhere" | "sandboxed";
+/**
+ * Which tasks a rule applies to (D27): all of them, only tasks in the sandbox, or also single-command sandbox bypass
+ * requests (`requestSandboxBypass` / `sandboxBlock`).
+ */
+export type RuleScope = "everywhere" | "sandboxed" | "unsandboxed";
 
 /** A rule for workers' shell commands: `match` is the command and any arguments it must have ("git reset --hard"); a
  * `<package>` (or any `<…>`) word stands for one argument, and more may follow ("npm install <package>"). */
@@ -1560,6 +1565,11 @@ export interface RuleOffer {
   /** What the task got: it asked you, or your rule refused it. */
   decided: "ask" | "never";
   rules: Array<{ match: string; exact: boolean }>;
+  /**
+   * When `rules` is a generic command pattern (`exact: false`, e.g. `gh pr view`), the exact-command form (`exact: true`)
+   * if the command's arguments can also be written as an exact rule.
+   */
+  exactRules?: Array<{ match: string; exact: boolean }>;
   /**
    * Your Never rules that refuse this command now: saving makes it run anyway, so it needs your confirmation. `sameRule`:
    * the rule is exactly this command, and saving turns it into a rule that lets it run.
@@ -1859,33 +1869,35 @@ export const SANDBOX_ROLLOUT_LABELS: Record<keyof SandboxRollout, { label: strin
 };
 
 /**
- * A project's sandbox (docs/sandbox-access-plan.md, C1). "strict": the sandbox as the settings above make it. "local":
- * the same, and its tasks may also reach services on this PC (loopback) through the sandbox's proxy. "off": its tasks
- * run without the runtime's sandbox; your rules and the hard rules still decide each command.
+ * A project's sandbox (docs/sandbox-access-plan.md, C1). "strict": host-filtered network and minimal read-write grants.
+ * "workspace" (default when sandboxed): filesystem confined to the task's worktree while outbound and loopback network
+ * and dev-tool caches work directly (so `dotnet test` and local dev servers run inside the sandbox, and commands needing
+ * outside access ask to run unsandboxed). "off": tasks run without the runtime's sandbox; your rules and the hard rules
+ * still decide each command.
  */
-export type SandboxProfile = "strict" | "local" | "off";
+export type SandboxProfile = "strict" | "workspace" | "off";
 
 /** Looser to the right: a step to the right needs your confirmation. */
-export const SANDBOX_PROFILES: readonly SandboxProfile[] = ["strict", "local", "off"];
+export const SANDBOX_PROFILES: readonly SandboxProfile[] = ["strict", "workspace", "off"];
 
 export const SANDBOX_PROFILE_LABELS: Record<SandboxProfile, string> = {
   strict: "Strict",
-  local: "Strict + local connections",
+  workspace: "Workspace",
   off: "Off",
 };
 
 /** What a profile opens beyond Strict, in the words its confirmation uses. */
 export const SANDBOX_PROFILE_OPENS: Record<SandboxProfile, string> = {
   strict: "Tasks can only change their worktree, and their network only reaches the allowed hosts.",
-  local:
-    "Tasks can also reach services on this PC (anything listening on 127.0.0.1 or ::1, on any port: dev servers, local databases, other apps' local APIs) through the sandbox. Not the LAN. Processes inside the sandbox still can't connect to each other, so `dotnet test` and a dev server the task starts itself don't run there: those need Off.",
+  workspace:
+    "Tasks stay confined to their worktree on disk (credential folders, git hooks and outside folders remain protected), while local loopback (`dotnet test`, local dev servers), outbound network and standard dev-tool caches work directly. Commands that need outside access (such as signed-in `gh`) ask before running unsandboxed.",
   off: "Tasks run without the sandbox: they can change files outside their worktree and reach any host, with your access to this PC. Your rules still decide each command: anything outside the worktree or on the network asks you first, and the hard rules (no pushing to a default branch, no merging) still hold.",
 };
 
 /** One project's own sandbox (C1, C2). */
 export interface ProjectSandbox {
   repoId: number;
-  /** Unset: follows "Run tasks in the sandbox" (Strict when it's on, Off when it's off). */
+  /** Unset: follows "Run tasks in the sandbox" (Workspace when it's on, Off when it's off). */
   profile?: SandboxProfile;
   /** Hosts this project's sandboxed tasks may reach, on top of everyone's (C2). */
   allowedHosts: string[];
@@ -2694,7 +2706,7 @@ export const PromptNameInput = z.object({ name: promptName });
 export const SavePromptInput = z.object({ name: promptName, text: z.string().max(50_000), note: z.string().trim().max(200).optional() });
 export const RollbackPromptInput = z.object({ name: promptName, version: z.number().int().positive() });
 
-const ruleScope = z.enum(["everywhere", "sandboxed"]);
+const ruleScope = z.enum(["everywhere", "sandboxed", "unsandboxed"]);
 const ruleMatch = z.string().trim().min(1).max(200);
 export const PolicyRuleInput = z.object({
   id: z.string().min(1).max(100).optional(),
@@ -2708,6 +2720,15 @@ export const CheckRuleInput = z.object({ match: ruleMatch, effect: z.enum(["auto
 /** Saving an "Always allow" offer: its rules as you edited them; the scope comes from the offer. */
 export const AcceptOfferInput = z.object({
   taskId,
+  offerId: itemId,
+  rules: z.array(z.object({ match: ruleMatch, exact: z.boolean() })).min(1).max(10),
+  /** You confirmed that it runs past your Never rule. */
+  confirmOverride: z.boolean().optional(),
+});
+/** Approving a waiting permission card and saving its "Always allow" rule in one step. */
+export const ApproveAndSaveOfferInput = z.object({
+  taskId,
+  permissionId: itemId,
   offerId: itemId,
   rules: z.array(z.object({ match: ruleMatch, exact: z.boolean() })).min(1).max(10),
   /** You confirmed that it runs past your Never rule. */
@@ -2886,7 +2907,7 @@ export const SetSandboxInput = z.object({
  */
 export const SetProjectSandboxInput = z.object({
   repoId: z.number().int().positive(),
-  profile: z.enum(["strict", "local", "off"]).nullable().optional(),
+  profile: z.enum(["strict", "workspace", "off"]).nullable().optional(),
   allowedHosts: z.array(host).max(100).optional(),
   allowedPaths: z.array(z.string().trim().max(1_000)).max(100).optional(),
   confirm: z.boolean().optional(),
@@ -3390,6 +3411,7 @@ export interface AriaApi {
   /** "Always allow this" offers stored on the task, newest first. */
   ruleOffers(taskId: string): Promise<RuleOffer[]>;
   acceptOffer(input: z.infer<typeof AcceptOfferInput>): Promise<PolicySettings>;
+  approveAndSaveOffer(input: z.infer<typeof ApproveAndSaveOfferInput>): Promise<PolicySettings>;
   resetPolicyRules(): Promise<PolicySettings>;
   setSandbox(input: z.infer<typeof SetSandboxInput>): Promise<PolicySettings>;
   setProjectSandbox(input: z.infer<typeof SetProjectSandboxInput>): Promise<PolicySettings>;

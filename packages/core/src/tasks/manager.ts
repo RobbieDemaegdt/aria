@@ -342,6 +342,8 @@ interface OpenPermission {
   pending: PendingPermission;
   cardId: string;
   request: PermissionRequestDetails;
+  ask?: PermissionAsk;
+  context?: WorkerPolicyContext;
   /** Its "Always allow this" offer, if there is one. */
   offerId?: string;
   resolve: (verdict: PermissionVerdict) => void;
@@ -1436,17 +1438,17 @@ export class TaskManager {
         if (decision.effect === "auto") return { approve: true };
         const offerId = this.storeOffer(id, effectiveAsk, context, decision);
         if (decision.effect === "never") return { approve: false, reason: `Not allowed: ${period(decision.reason)} Carry on without it.` };
-        return this.requestPermission(id, options?.standing ? { ...decision.request, standing: true } : decision.request, offerId);
+        return this.requestPermission(id, options?.standing ? { ...decision.request, standing: true } : decision.request, offerId, effectiveAsk, context);
       },
     };
   }
 
   /** Which of ARIA's own tools a task's session gets, for its brief (as `workerToolsFor` gives them). */
-  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; localConnections: boolean } {
+  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; workspaceSandbox: boolean } {
     const local = record.where !== "cloud";
     const nonGit = record.kind === "chat" || record.kind === "folder";
     const on = this.fetchesForTasks();
-    return { fetchRef: on && local && !nonGit && this.deps.refFetch !== undefined, requestAccess: on && local && record.sandboxed === true, localConnections: record.sandboxed === true && record.sandboxProfile === "local" };
+    return { fetchRef: on && local && !nonGit && this.deps.refFetch !== undefined, requestAccess: on && local && record.sandboxed === true, workspaceSandbox: record.sandboxed === true && record.sandboxProfile === "workspace" };
   }
 
   /** Phase D's switch for what ARIA fetches and asks for tasks (B2–B4): on unless you turned it off. */
@@ -1493,7 +1495,7 @@ export class TaskManager {
   private async requestHost(id: string, at: AccessContext, target: string, why: string): Promise<string> {
     const host = hostName(target);
     if (!host) return `${target} isn't a host name: give one like pkgs.example.com.`;
-    const refused = refusedHost(host, this.record(id).sandboxProfile === "local");
+    const refused = refusedHost(host, this.record(id).sandboxProfile === "workspace");
     if (refused) return `Not allowed: ${refused}`;
     const open = [...(this.deps.allowedSandboxHosts?.(this.record(id).repoId) ?? []), ...(this.record(id).allowedHosts ?? [])].map((h) => h.toLowerCase());
     if (open.some((h) => h === host || (h.startsWith("*.") && host.endsWith(h.slice(1))))) return `${host} is already open to this task's sandbox.`;
@@ -1994,19 +1996,27 @@ export class TaskManager {
   }
 
   /** A request the policy can't decide on its own (§4.8): a permission card, and the task waits; never a timeout. */
-  private requestPermission(id: string, request: PermissionRequestDetails, offerId?: string): Promise<PermissionVerdict> {
+  private requestPermission(
+    id: string,
+    request: PermissionRequestDetails,
+    offerId?: string,
+    ask?: PermissionAsk,
+    context?: WorkerPolicyContext,
+  ): Promise<PermissionVerdict> {
     const live = this.liveOf(id);
     const refused = this.cannotAsk(id, live);
     if (refused) return Promise.resolve({ approve: false, reason: refused });
     return new Promise<PermissionVerdict>((resolve) => {
       const record = this.record(id);
       const { grants: _grants, ...shown } = request;
-      const pending: PendingPermission = { id: randomUUID(), shortId: this.nextShortId("P"), ...shown, askedAt: Date.now() };
+      const pending: PendingPermission = { id: randomUUID(), shortId: this.nextShortId("P"), ...shown, ...(offerId ? { offerId } : {}), askedAt: Date.now() };
       const cardId = `permission-${pending.id}`;
       live.permissions.set(pending.id, {
         pending,
         cardId,
         request,
+        ...(ask ? { ask } : {}),
+        ...(context ? { context } : {}),
         ...(offerId ? { offerId } : {}),
         resolve: (verdict) => {
           live.permissions.delete(pending.id);
@@ -2093,6 +2103,31 @@ export class TaskManager {
       createdAt: open.pending.askedAt,
       updatedAt: Date.now(),
     });
+  }
+
+  /**
+   * Approves a waiting permission card after its "Always allow" rule offer was saved, and resolves any other waiting
+   * requests on this task that are now automatically allowed by your updated rules.
+   */
+  approvePermissionWithSavedOffer(id: string, permissionId: string, offerId: string): void {
+    const live = this.live.get(id);
+    const open = live?.permissions.get(permissionId);
+    if (!live || !open) throw new Error("That request was already decided, or the task stopped waiting for it.");
+    if (open.offerId !== offerId) throw new Error("That rule offer doesn't belong to this permission request.");
+    if (open.request.everyTime) throw new Error(`${open.pending.shortId} asks every time: approve it once, or reject it.`);
+    const record = this.record(id);
+    const rules = this.deps.policyRules();
+    const sandboxed = record.sandboxed === true;
+    this.closePermissionCard(id, open, "always", undefined, sandboxed);
+    open.resolve({ approve: true });
+    for (const other of [...live.permissions.values()]) {
+      if (!other.ask || !other.context) continue;
+      const rechecked = decideWorker(other.ask, { ...other.context, rules, grants: this.record(id).grants ?? [] });
+      if (rechecked.effect !== "auto") continue;
+      this.closePermissionCard(id, other, "always", `Covered by your saved rule from ${open.pending.shortId}.`, sandboxed);
+      other.resolve({ approve: true });
+    }
+    this.refreshWaiting(id);
   }
 
   /** Forgets an "Approve for this task" grant: the same operation asks again from now on. */
