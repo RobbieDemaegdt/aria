@@ -1158,8 +1158,9 @@ export class AriaEngine {
     // A clean-up of transcripts stops at its next batch, before the store closes (D1).
     await this.retention?.finish();
     // Before the log closes: closing writes the session steps still queued, and a failure to is logged (P5).
-    this.store?.close();
+    const store = this.store;
     this.store = undefined;
+    await store?.closeAsync();
     this.fileLogger?.info("engine", "Stopped AriaEngine");
     this.fileLogger?.close();
     this.fileLogger = undefined;
