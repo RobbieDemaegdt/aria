@@ -11,7 +11,7 @@ import type { TranscriptEntry } from "@aria/protocol";
 import type { AnyAriaTool, PermissionAsk, PermissionVerdict, PolicyDecider, RuntimeEvent } from "../types.ts";
 import type { McpTool } from "./mcp.ts";
 import type { ModelAnswer, ModelMessage, ModelPart, ModelProvider, ModelToolCall, ModelToolSpec } from "./model.ts";
-import { parseInput, resultText, toolSpec } from "./tools.ts";
+import { parseInput, resultText, toolSpec, type AnyBuiltinTool } from "./tools.ts";
 
 /** Where a tool's arguments, result and error are cut in the transcript (as the Copilot adapter cuts them). */
 const MAX_TOOL_TEXT = 4_000;
@@ -34,7 +34,12 @@ export interface TurnOptions {
   /** How many tokens the conversation fills after each answer, when the provider says (`ModelAnswer.tokens`). */
   onTokens?: (tokens: number) => void;
   tools: readonly AnyAriaTool[];
-  /** The MCP servers' tools in the session's scope; an ARIA tool of the same name wins. */
+  /**
+   * The runtime's own tools (`view`, `glob`, `grep`, `skill`: builtins.ts). Each asks the policy for every path it reads
+   * (`{ kind: "read", path }`); the transcript shows only a refusal, as Copilot's runtime asks only outside its folder.
+   */
+  builtins?: readonly AnyBuiltinTool[];
+  /** The MCP servers' tools in the session's scope; an ARIA tool or a built-in one of the same name wins. */
   mcpTools?: readonly McpTool[];
   /**
    * Asked before a tool that changes something runs (a read-only one runs without asking), and before every MCP call,
@@ -87,8 +92,14 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
   options.signal?.addEventListener("abort", onAbort, { once: true });
   if (options.signal?.aborted) deadline.abort();
   const ariaNames = new Set(options.tools.map((t) => t.name));
-  const mcpTools = (options.mcpTools ?? []).filter((t) => !ariaNames.has(t.name));
-  const specs: ModelToolSpec[] = [...options.tools.map(toolSpec), ...mcpTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))];
+  const builtins = (options.builtins ?? []).filter((t) => !ariaNames.has(t.name));
+  const ownNames = new Set([...ariaNames, ...builtins.map((t) => t.name)]);
+  const mcpTools = (options.mcpTools ?? []).filter((t) => !ownNames.has(t.name));
+  const specs: ModelToolSpec[] = [
+    ...options.tools.map(toolSpec),
+    ...builtins.map(toolSpec),
+    ...mcpTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+  ];
 
   const fail = (error: string): TurnResult => {
     record({ kind: "info", id: newId("error"), at: Date.now(), level: "error", text: error });
@@ -145,7 +156,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
 
       const results: ModelPart[] = [];
       for (const toolCall of answer.toolCalls) {
-        results.push(await runTool(toolCall, options, mcpTools, deadline.signal));
+        results.push(await runTool(toolCall, options, builtins, mcpTools, deadline.signal));
       }
       addUser(options, results);
     }
@@ -158,13 +169,14 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
 }
 
 /**
- * One tool call: the schema check, the policy (for a tool that changes something, and for every MCP call), then the
- * tool. An MCP tool shows as `<server>/<tool>` in the transcript, as on Copilot's runtime.
+ * One tool call: the schema check, the policy (for a tool that changes something, for every MCP call, and for each path
+ * a built-in tool reads), then the tool. An MCP tool shows as `<server>/<tool>` in the transcript, as on Copilot's runtime.
  */
-async function runTool(call: ModelToolCall, options: TurnOptions, mcpTools: readonly McpTool[], signal: AbortSignal): Promise<ModelPart> {
+async function runTool(call: ModelToolCall, options: TurnOptions, builtins: readonly AnyBuiltinTool[], mcpTools: readonly McpTool[], signal: AbortSignal): Promise<ModelPart> {
   const { emit, record } = options;
   const tool = options.tools.find((t) => t.name === call.name);
-  const mcp = tool ? undefined : mcpTools.find((t) => t.name === call.name);
+  const builtin = tool ? undefined : builtins.find((t) => t.name === call.name);
+  const mcp = tool || builtin ? undefined : mcpTools.find((t) => t.name === call.name);
   const at = Date.now();
   const step: TranscriptEntry = { kind: "tool", id: call.id, at, name: mcp ? `${mcp.server}/${mcp.tool}` : call.name, ...cut("args", JSON.stringify(call.input ?? null, null, 1)) };
   record(step);
@@ -198,6 +210,23 @@ async function runTool(call: ModelToolCall, options: TurnOptions, mcpTools: read
       }
     }
     return finish(!result.isError, result.text);
+  }
+
+  if (builtin) {
+    const input = parseInput(builtin, call.input);
+    if (!input.ok) return finish(false, input.error);
+    const mayRead = async (target: string): Promise<string | undefined> => {
+      const verdict: PermissionVerdict = options.policy ? await options.policy.decide({ kind: "read", path: target }) : { approve: false, reason: "Nothing can approve it here." };
+      if (verdict.approve) return undefined;
+      record({ kind: "permission", id: `permission-${call.id}`, at: Date.now(), detail: `Read ${target}`, approved: false, reason: verdict.reason, toolCallId: call.id });
+      return verdict.unavailable ? "The user isn't available to approve it." : `Not allowed: ${verdict.reason}`;
+    };
+    try {
+      return finish(true, await builtin.run(input.args, { mayRead, signal }));
+    } catch (error) {
+      if (signal.aborted) return finish(false, "Cancelled.");
+      return finish(false, error instanceof Error ? error.message : String(error));
+    }
   }
 
   if (!tool) return finish(false, `There's no tool named ${call.name}.`);

@@ -76,6 +76,13 @@ export interface PolicyDecider {
   decide(ask: PermissionAsk): PermissionVerdict | Promise<PermissionVerdict>;
 }
 
+/** A skill as a runtime of ARIA's own offers it: its name, what it's for, and its SKILL.md (or the folder that has it). */
+export interface SkillRef {
+  name: string;
+  description: string;
+  path: string;
+}
+
 export interface ConductorConfig {
   sessionId: string;
   name: string;
@@ -91,6 +98,11 @@ export interface ConductorConfig {
   skillDirectories?: string[];
   agentDirectories?: string[];
   disabledSkills?: string[];
+  /**
+   * The skills a runtime of ARIA's own offers through its `skill` tool (docs/standalone-harness-plan.md, Phase 3), read
+   * at each turn: the ones in Customize › Plugins & skills that you haven't turned off. Copilot's runtime finds its own.
+   */
+  skills?: () => SkillRef[];
   policy: PolicyDecider;
   /**
    * Summarizes the conversation (`conversation`, as text) when a runtime of ARIA's own makes room in it

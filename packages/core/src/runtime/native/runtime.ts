@@ -26,6 +26,7 @@ import type {
 } from "../types.ts";
 import type { SessionKind } from "../routing.ts";
 import { AnthropicProvider } from "./anthropic.ts";
+import { builtinTools } from "./builtins.ts";
 import { CONTEXT_SUMMARY_PROMPT, renderConversation, SUMMARIZE_ACTIVITY, summaryMessage } from "./context.ts";
 import { creditsPerUsd, usdToNano } from "./credits.ts";
 import { runTurn } from "./loop.ts";
@@ -324,6 +325,7 @@ export class NativeRuntime implements AgentRuntime {
             this.save(session, [{ type: "tokens", tokens }]);
           },
           tools: current.tools,
+          builtins: builtinTools(current),
           mcpTools: mcp.tools,
           policy: current.policy,
           signal: turn.signal,
