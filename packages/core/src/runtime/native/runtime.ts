@@ -34,6 +34,7 @@ import { creditsPerUsd, usdToNano } from "./credits.ts";
 import { runTurn } from "./loop.ts";
 import { openMcpTools, type McpToolSet, type McpTransportFactory } from "./mcp.ts";
 import type { ModelMessage, ModelProvider, ModelToolCall } from "./model.ts";
+import { conductorSystemPrompt } from "./prompt.ts";
 import { MemorySessionStore, replay, type NativeSessionStore, type SessionEvent } from "./sessions.ts";
 
 /** The kinds of session ARIA's own runtime runs so far (what `ARIA_NATIVE_RUNTIME` can move to it). */
@@ -315,13 +316,15 @@ export class NativeRuntime implements AgentRuntime {
         await this.compactIfFull(session, target, turn.signal, emit, newId);
         session.mcp ??= this.openMcp(current, (message) => emit({ type: "warning", warningType: "mcp", message }));
         const mcp = await session.mcp;
+        const builtins = builtinTools(current);
         await runTurn(text, {
           provider,
           model: id,
           // What you attached goes in your message: a picture as a picture, a PDF as a document, a text file as text.
           ...(attachments.length ? { attachmentParts: await attachmentParts(attachments), attachments: toTranscriptAttachments(attachments) } : {}),
           ...(current.reasoningEffort ? { effort: current.reasoningEffort } : {}),
-          system: current.systemPrompt,
+          // ARIA's prompt, with the part Copilot's runtime writes there before it (how tools work, files, safety) and the date after.
+          system: conductorSystemPrompt(current.systemPrompt, { builtins: builtins.map((tool) => tool.name), workingDirectory: current.workingDirectory }),
           history: session.history,
           onHistory: (change) => this.save(session, [change]),
           onTokens: (tokens) => {
@@ -329,7 +332,7 @@ export class NativeRuntime implements AgentRuntime {
             this.save(session, [{ type: "tokens", tokens }]);
           },
           tools: current.tools,
-          builtins: builtinTools(current),
+          builtins,
           mcpTools: mcp.tools,
           policy: current.policy,
           signal: turn.signal,

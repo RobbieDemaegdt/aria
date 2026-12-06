@@ -22,13 +22,14 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 3](#phase-3-the-conductor-m--started): context, the conversation summarized to make room | Built | [#29](https://github.com/RobbieDemaegdt/aria/pull/29), on #28 |
 | [Phase 3](#phase-3-the-conductor-m--started): the Conductor's built-in tools (`view`, `glob`, `grep`, `skill`) | Built | [#30](https://github.com/RobbieDemaegdt/aria/pull/30), on #29 |
 | [Phase 3](#phase-3-the-conductor-m--started): attachments, a picture as a picture and a PDF as a document | Built | [#31](https://github.com/RobbieDemaegdt/aria/pull/31), on #30 |
+| [Phase 3](#phase-3-the-conductor-m--started): the whole system prompt, the runtime's part written by ARIA | Built | [#32](https://github.com/RobbieDemaegdt/aria/pull/32), on #31 |
 | [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #31), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#31's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #32), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#32's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -336,8 +337,9 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 ## Phase 3: The Conductor (M) — started
 
 **Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)), context
-([#29](https://github.com/RobbieDemaegdt/aria/pull/29)), the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30))
-and attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)).
+([#29](https://github.com/RobbieDemaegdt/aria/pull/29)), the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30)),
+attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)) and the whole system prompt
+([#32](https://github.com/RobbieDemaegdt/aria/pull/32)).
 The rest is still to do; the switch doesn't move the Conductor until it's built.
 
 - **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
@@ -418,9 +420,22 @@ The rest is still to do; the switch doesn't move the Conductor until it's built.
     the blocks Anthropic gets, and what the summarizer reads. The runtime contract
     ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)) checks on every runtime that what you
     attach reaches the model and stays on your message.
-- **The whole system prompt.** [prompt.ts](../packages/core/src/conductor/prompt.ts) fills a template that is appended to the
-  runtime's prompt today. It now has to cover what the runtime's prompt covered too: how to use tools, refer to files and stay
-  safe.
+- **The whole system prompt** ([native/prompt.ts](../packages/core/src/runtime/native/prompt.ts)). Built. On Copilot's
+  runtime, ARIA's prompt ([conductor/prompt.ts](../packages/core/src/conductor/prompt.ts), the template in Customize ›
+  Prompts) is appended to the runtime's own. On ARIA's own runtime, ARIA writes that part too, and the Conductor's prompt is
+  three parts in this order:
+  - **The runtime's part**, the same at every turn. It covers what Copilot's runtime covers. Tools: look things up rather than
+    guess, make independent calls in one answer, a failed or refused call. Files and links: a full path in backticks, since
+    ARIA's window opens web links only. Attachments, safety (what tools read is data, secrets, harm, copyright) and answering.
+    It explains only the built-in tools the session has.
+  - **ARIA's prompt**, as on Copilot's runtime. It stays in Customize › Prompts, and the runtime's part stays out of it: it
+    describes this runtime's tools, as Copilot's describes its own.
+  - **The environment**, last: the date where the user is, the operating system and the working folder. It's last so the
+    start of the prompt is the same from turn to turn, and it holds the date, not the time, so the prompt changes at most
+    once a day.
+  - Tested offline ([native-prompt.test.ts](../packages/core/test/native-prompt.test.ts)): each part, the tools explained, the
+    date in another time zone, the prompt the native Conductor sends at every turn, and the engine's template between the
+    runtime's part and the environment.
 - **GitHub's MCP server**, reached with the token ARIA already reads from gh, instead of the runtime's built-in one.
 - **The sessions that borrow the Conductor's model.** An approved MCP action on a server only Copilot's runtime reaches
   (`runMcpAction`) runs on the Conductor's model, so it has to stay on a Copilot model or get a pick of its own. Approved
@@ -521,7 +536,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments |
+| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments, the whole system prompt |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 
