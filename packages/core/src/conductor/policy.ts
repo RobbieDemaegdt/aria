@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { classifyTool, serverWirePrefix } from "../integrations/scope.ts";
 import type { McpRule } from "../integrations/rules.ts";
@@ -7,6 +8,15 @@ export function insideDir(target: string, root: string): boolean {
   const rel = path.relative(path.resolve(root), path.resolve(root, target));
   // Only a real parent step leaves the folder: `...` or `..foo` are names inside it (Go's `./...` pattern).
   return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel));
+}
+
+/** Where a folder really is (through a link or a short 8.3 name); as given when it isn't there. */
+function realRoot(root: string): string {
+  try {
+    return realpathSync.native(root);
+  } catch {
+    return root;
+  }
 }
 
 const READ_ONLY_VERSION = "ARIA's chat can only read in this version. Changes arrive with background tasks in a later version.";
@@ -36,7 +46,9 @@ export class ConductorPolicy implements PolicyDecider {
       case "mcp":
         return this.mcp(ask);
       case "read":
-        return this.deps.readableRoots().some((root) => insideDir(ask.path, root))
+        // A folder as given, or where it really is: ARIA's own runtime also asks for where a link leads (native/files.ts),
+        // and a project given through a link or a short (8.3) name is that place too.
+        return this.deps.readableRoots().some((root) => insideDir(ask.path, root) || insideDir(ask.path, realRoot(root)))
           ? { approve: true }
           : { approve: false, reason: "ARIA only reads files inside your registered projects." };
       default:

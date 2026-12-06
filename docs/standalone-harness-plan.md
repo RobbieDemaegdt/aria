@@ -20,13 +20,14 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): a week of drafts on both runtimes, compared | Not started | |
 | [Phase 3](#phase-3-the-conductor-m--started): sessions in ARIA's store | Built | [#28](https://github.com/RobbieDemaegdt/aria/pull/28), on #23 |
 | [Phase 3](#phase-3-the-conductor-m--started): context, the conversation summarized to make room | Built | [#29](https://github.com/RobbieDemaegdt/aria/pull/29), on #28 |
+| [Phase 3](#phase-3-the-conductor-m--started): the Conductor's built-in tools (`view`, `glob`, `grep`, `skill`) | Built | [#30](https://github.com/RobbieDemaegdt/aria/pull/30), on #29 |
 | [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #29), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#29's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #30), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#30's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -333,9 +334,9 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 
 ## Phase 3: The Conductor (M) — started
 
-**Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)) and context
-([#29](https://github.com/RobbieDemaegdt/aria/pull/29)). The rest is still to do; the switch doesn't move the Conductor until
-it's built.
+**Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)), context
+([#29](https://github.com/RobbieDemaegdt/aria/pull/29)) and the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30)).
+The rest is still to do; the switch doesn't move the Conductor until it's built.
 
 - **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
   log of events in ARIA's store (`native_session_events`): that it was made, each change to the conversation as the model gets
@@ -377,8 +378,26 @@ it's built.
     model's limit and the size read from `usage`, no summary below the limit or in the middle of a turn, the engine's summary
     and the model's own, a failed summary, a stop during it, a resume from the summary after a restart, and the engine with
     Utility summaries on and off.
-- **Tools**: `view`, `glob` and `grep` (every read is a `read` ask to the policy), and `skill` (reads a skill's `SKILL.md` from
-  the skill folders).
+- **Tools** ([builtins.ts](../packages/core/src/runtime/native/builtins.ts)). Built. `view`, `glob`, `grep` and `skill`, each
+  offered when the session's scope names it (`builtin:view` and so on, `CONDUCTOR_BUILTINS`), with the arguments Copilot's
+  tools of those names take, so ARIA's prompt and the model's habits carry over.
+  - **Every read is asked of the policy** (`{ kind: "read", path }`): the file viewed, each folder searched, the skill's
+    `SKILL.md`, and, for a link, where it leads too, so a link inside a project can't read outside it. The transcript shows
+    only a refused read, as Copilot's runtime asks only outside its folder. The Conductor's policy now also takes a path inside
+    where a project really is (registered through a link or a short 8.3 name).
+  - **`view`** ([files.ts](../packages/core/src/runtime/native/files.ts)) numbers the lines, cuts a file at 20KB and says how
+    to read on (`view_range`, or `forceReadLargeFiles` up to 400KB), and lists a folder. It can't show an image yet: that comes
+    with attachments.
+  - **`glob` and `grep`** list a repository's files as git does (`git ls-files`, so ignored files are left out), and walk
+    another folder without `.git` and `node_modules`. `grep` is JavaScript's regular expressions over each text file under
+    2 MB, with ripgrep's output (`path:line:text`, context lines, counts) and its filters (`glob`, `type`, `-i`, `multiline`).
+    Neither needs ripgrep, which Copilot's tools run.
+  - **`skill`** lists the skills the engine gives (`ConductorConfig.skills`: those in Customize › Plugins & skills that are
+    on and on disk, read at each turn) and gives the model the one it picks: its `SKILL.md` without the front matter, and
+    the folder its other files are in. While Copilot's runtime is there, it's what finds the skills.
+  - Tested offline ([native-builtins.test.ts](../packages/core/test/native-builtins.test.ts)) on real files: each tool's
+    output and limits, git's ignored files, a refused read and a link out of a project, the tools a session's scope names,
+    the arguments the model sees, and the engine's skills.
 - **Attachments.** Since ARIA v0.5.1 a message can carry pasted or attached images and files (`send(text, attachments)`). The
   native runtime's `send` ignores them today. That does no harm while only the Utility summaries, the drafter and the
   Timekeeper run on it, since none of them gets any, but the Conductor does. An image goes to the model as an image, a PDF
@@ -487,7 +506,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context |
+| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 

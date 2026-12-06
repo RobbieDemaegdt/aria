@@ -199,7 +199,7 @@ import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
 import { modelRuntime, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
-import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
+import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, SkillRef, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
 import { CONTEXT_SUMMARY_PROMPT, SUMMARIZE_ACTIVITY } from "./runtime/native/context.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
@@ -246,6 +246,7 @@ const builtinActivity = (trackerLabel: string): Record<string, string> => ({
   view: "Reading a file",
   glob: "Looking for files",
   grep: "Searching files",
+  skill: "Reading a skill",
   list_repos: "Checking your projects",
   register_repo: "Adding a project",
   set_project_account: "Setting a project's GitHub account",
@@ -1240,7 +1241,8 @@ export class AriaEngine {
       ...(mcpConfigState.skillDirectories?.length ? { skillDirectories: mcpConfigState.skillDirectories } : {}),
       ...(mcpConfigState.agentDirectories?.length ? { agentDirectories: mcpConfigState.agentDirectories } : {}),
       ...(mcpConfigState.disabledSkills?.length ? { disabledSkills: mcpConfigState.disabledSkills } : {}),
-      // On ARIA's own runtime, the conversation is summarized by the Utility model when it's on (Phase 3).
+      // On ARIA's own runtime, the skills its `skill` tool offers, and the conversation summarized by the Utility model (Phase 3).
+      skills: () => this.conductorSkills(),
       summarize: (conversation: string, signal: AbortSignal) => this.summarizeConversation(conversation, signal),
       // Your rules are read on every request: a tool you turn off is refused at once, also before the reopen.
       policy: new ConductorPolicy({
@@ -2153,6 +2155,17 @@ export class AriaEngine {
 
   budgetSettings(): BudgetSettings {
     return this.dailyBudget.budgetSettings();
+  }
+
+  /**
+   * The skills ARIA's own runtime offers the Conductor (docs/standalone-harness-plan.md, Phase 3): the ones in
+   * Customize › Plugins & skills that you haven't turned off and that are on disk (a path to read their SKILL.md from).
+   */
+  private conductorSkills(): SkillRef[] {
+    const disabled = new Set(this.mcpConfigStore?.getState().disabledSkills ?? []);
+    return (this.catalog.skills ?? []).flatMap((skill) =>
+      skill.enabled !== false && !disabled.has(skill.name) && skill.path ? [{ name: skill.name, description: skill.description, path: skill.path }] : [],
+    );
   }
 
   /**
