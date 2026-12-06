@@ -18,7 +18,21 @@ import { BASELINE, BASELINE_VERSION, LATEST_VERSION, MIGRATIONS } from "../src/s
 import { backupRoom, type StoreOptions } from "../src/store/store.ts";
 import "./no-network.ts";
 
-const SCHEMA_V15 = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/schema-v15.json", import.meta.url)), "utf8")) as unknown;
+const SCHEMA_V15 = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/schema-v15.json", import.meta.url)), "utf8")) as {
+  version: number;
+  tables: Array<{ name: string; columns: unknown[]; indexes: unknown[] }>;
+};
+const SCHEMA_LATEST = {
+  version: LATEST_VERSION,
+  tables: SCHEMA_V15.tables.map((t) =>
+    t.name === "repos"
+      ? {
+          ...t,
+          columns: [...t.columns, { name: "github_account", type: "TEXT", notNull: false, default: null, primaryKey: 0 }],
+        }
+      : t,
+  ),
+};
 const DATE = "2026-10-23";
 const MB = 1024 * 1024;
 
@@ -165,17 +179,20 @@ const noRoom = (file: string): string =>
   `ARIA needs about ${Math.ceil(roomBytes(file) / MB)} MB free ${driveName(file)} to back up its database before updating it. Free some space and start ARIA again; your data hasn't changed.`;
 
 describe("the baseline and the numbering", () => {
-  it("is version 14 with one step after it, so the latest is 15", () => {
+  it("is version 14 with steps 15 and 16 after it, so the latest is 16", () => {
     expect(BASELINE_VERSION).toBe(14);
-    expect(MIGRATIONS.map((m) => [m.name, m.backup])).toEqual([["tracker ids", true]]);
-    expect(LATEST_VERSION).toBe(15);
+    expect(MIGRATIONS.map((m) => [m.name, m.backup])).toEqual([
+      ["tracker ids", true],
+      ["project github account", undefined],
+    ]);
+    expect(LATEST_VERSION).toBe(16);
   });
 
-  it("gives a new database the version-15 schema in one go: every table, column and index, with no backup", () => {
+  it("gives a new database the latest schema in one go: every table, column and index, with no backup", () => {
     const file = path.join(tempDir(), "aria.db");
     const store = open(file);
-    expect(describeSchema(file)).toEqual(SCHEMA_V15);
-    expect(userVersion(file)).toBe(15);
+    expect(describeSchema(file)).toEqual(SCHEMA_LATEST);
+    expect(userVersion(file)).toBe(LATEST_VERSION);
     expect(existsSync(`${file}.pre-v15.bak`)).toBe(false);
     expect(namedBackups(file)).toEqual([]);
     // Nothing to stamp: no tracker was ever used.
@@ -189,17 +206,41 @@ describe("the baseline and the numbering", () => {
     memory.close();
     // The file one is the reference; the in-memory one must open at all, with the same steps.
     open(file);
-    expect(describeSchema(file)).toEqual(SCHEMA_V15);
+    expect(describeSchema(file)).toEqual(SCHEMA_LATEST);
   });
 
-  it("migrates a version-14 database the baseline wrote to 15, keeping what is in it (not read as a newer ARIA's)", () => {
+  it("migrates a version-14 database the baseline wrote to the latest version, keeping what is in it (not read as a newer ARIA's)", () => {
     const file = path.join(tempDir(), "aria.db");
     baselineDb(file, `INSERT INTO settings (key, value_json) VALUES ('kept', '{"yes":true}'); INSERT INTO memories (id, scope, text, created_at, updated_at) VALUES ('m', 'global', 'kept', 1, 1);`);
     const store = open(file);
-    expect(userVersion(file)).toBe(15);
+    expect(userVersion(file)).toBe(LATEST_VERSION);
     expect(store.getSetting("kept")).toEqual({ yes: true });
     expect(store.listMemories()).toMatchObject([{ id: "m", scope: "global", text: "kept" }]);
-    expect(describeSchema(file)).toEqual(SCHEMA_V15);
+    expect(describeSchema(file)).toEqual(SCHEMA_LATEST);
+  });
+
+  it("migrates a version-15 database to 16 without creating a pre-v16 backup, adding github_account on repos", () => {
+    const dir = tempDir();
+    const file = path.join(dir, "aria.db");
+    const repoPath = path.join(dir, "acme");
+    const repoKey = path.resolve(repoPath).toLowerCase();
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA journal_mode = WAL");
+    BASELINE.run(db, []);
+    MIGRATIONS[0]!.run(db, []);
+    db.prepare(`INSERT INTO repos (name, path, path_key, added_via, created_at, updated_at) VALUES ('acme', ?, ?, 'local', 1, 1)`).run(repoPath, repoKey);
+    db.exec(`PRAGMA user_version = 15`);
+    db.close();
+    const store = open(file);
+    expect(userVersion(file)).toBe(LATEST_VERSION);
+    expect(describeSchema(file)).toEqual(SCHEMA_LATEST);
+    expect(existsSync(`${file}.pre-v16.bak`)).toBe(false);
+    expect(store.migrationNotes).toEqual([]);
+    const repo = store.listRepos()[0]!;
+    expect(repo.githubAccount).toBeUndefined();
+    expect(store.setRepoGitHubAccount(repo.id, "octocat-work")?.githubAccount).toBe("octocat-work");
+    expect(store.upsertRepo({ name: "acme", path: repoPath, addedVia: "scan" }).githubAccount).toBe("octocat-work");
+    expect(store.setRepoGitHubAccount(repo.id, null)?.githubAccount).toBeUndefined();
   });
 
   it.each([1, 3, 7, 13])("refuses a version-%i database, which this version can't update, naming no release, and leaves it as it was", (version) => {
@@ -222,12 +263,12 @@ describe("the baseline and the numbering", () => {
     db.exec(`PRAGMA user_version = ${LATEST_VERSION + 1}`);
     db.close();
     expect(openError(file).message).toBe(
-      `This database is version 16, written by a newer ARIA (this one knows up to version 15). Update ARIA, or restore a backup from before the update.`,
+      `This database is version ${LATEST_VERSION + 1}, written by a newer ARIA (this one knows up to version ${LATEST_VERSION}). Update ARIA, or restore a backup from before the update.`,
     );
-    expect(userVersion(file)).toBe(16);
+    expect(userVersion(file)).toBe(LATEST_VERSION + 1);
   });
 
-  it("leaves a database at 15 as it is", () => {
+  it("leaves a database at the latest version as it is", () => {
     const file = path.join(tempDir(), "aria.db");
     open(file).close();
     stores.pop();
@@ -434,7 +475,7 @@ describe("the copy before migration 15", () => {
     const backup = `${file}.pre-v15.bak`;
     mkdirSync(path.join(backup, "inside"), { recursive: true });
     const store = open(file);
-    expect(userVersion(file)).toBe(15);
+    expect(userVersion(file)).toBe(LATEST_VERSION);
     const [named, ...more] = namedBackups(file);
     expect(more).toEqual([]);
     expect(userVersion(named!)).toBe(14);
@@ -453,7 +494,7 @@ describe("the copy before migration 15", () => {
     chmodSync(backup, 0o444);
     try {
       const store = open(file);
-      expect(userVersion(file)).toBe(15);
+      expect(userVersion(file)).toBe(LATEST_VERSION);
       expect(readFileSync(backup, "utf8")).toBe("an older backup");
       const [named] = namedBackups(file);
       expect(userVersion(named!)).toBe(14);
@@ -469,7 +510,7 @@ describe("the copy before migration 15", () => {
     try {
       holder.exec("CREATE TABLE older (x)");
       const store = open(other);
-      expect(userVersion(other)).toBe(15);
+      expect(userVersion(other)).toBe(LATEST_VERSION);
       const [named] = namedBackups(other);
       expect(userVersion(named!)).toBe(14);
       expect(store.migrationNotes[0]).toMatch(new RegExp(`^Backed up the database to ${escapeRe(named!)} before migration 15, since .+ couldn't be replaced: `));
@@ -493,7 +534,7 @@ describe("the copy before migration 15", () => {
         vi.useRealTimers();
       }
     })();
-    expect(userVersion(file)).toBe(15);
+    expect(userVersion(file)).toBe(LATEST_VERSION);
     expect(userVersion(`${backup}.tmp`)).toBe(14);
     expect(dump(`${backup}.tmp`).tracker_tasks_cache).toHaveLength(2);
     expect(store.migrationNotes[0]).toMatch(
@@ -534,7 +575,7 @@ describe("the copy before migration 15", () => {
     // A byte short of that room isn't enough either; that room is.
     expect(openError(file, { backup: { freeBytes: () => roomBytes(file) - 1 } }).message).toBe(noRoom(file));
     expect(open(file, { backup: { freeBytes: () => roomBytes(file) } }).migrationNotes[0]).toBe(`Backed up the database to ${file}.pre-v15.bak before migration 15.`);
-    expect(userVersion(file)).toBe(15);
+    expect(userVersion(file)).toBe(LATEST_VERSION);
   });
 
   it("says how much to free when migration 15 fills the drive after the backup, and rolls it back", () => {
@@ -559,7 +600,7 @@ describe("the copy before migration 15", () => {
       const file = path.join(tempDir(), "aria.db");
       baselineDb(file, SEED);
       expect(open(file, { backup: { freeBytes } }).migrationNotes[0]).toBe(`Backed up the database to ${file}.pre-v15.bak before migration 15.`);
-      expect(userVersion(file)).toBe(15);
+      expect(userVersion(file)).toBe(LATEST_VERSION);
     }
   });
 

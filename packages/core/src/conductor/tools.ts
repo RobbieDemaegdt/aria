@@ -37,6 +37,7 @@ export interface ConductorToolDeps {
   tracker(): TaskTracker;
   listProjects(): Project[];
   registerProject(folder: string): Promise<Project>;
+  setProjectAccount?(repo: string, account: string | null): Project;
   createProject?(options: {
     name: string;
     visibility?: "private" | "public" | "internal";
@@ -284,13 +285,21 @@ const createRepoArgs = z.object({
 const cloneRepoArgs = z.object({
   url: z.string().min(3).max(1000).describe("The repository clone URL (HTTPS, SSH, or GitHub 'owner/repo')"),
 });
+const setProjectAccountArgs = z.object({
+  repo: z.string().min(1).max(200).describe("The project, by its name from list_repos or its GitHub owner/repo"),
+  account: z
+    .string()
+    .max(100)
+    .nullable()
+    .describe("GitHub username to bind to this project for pushes, PRs, workflow runs and watches (e.g. 'octocat-work'), or null to clear and use automatic matching"),
+});
 
 export function conductorTools(deps: ConductorToolDeps): AnyAriaTool[] {
   const tracker = deps.tracker();
   const listRepos: AriaTool<z.infer<typeof listReposArgs>> = {
     name: "list_repos",
     description:
-      "List the user's projects (local git repositories): name, folder path, GitHub owner/repo (or the remote on another host) and default branch. " +
+      "List the user's projects (local git repositories): name, folder path, GitHub owner/repo (or the remote on another host), bound GitHub account (when set), and default branch. " +
       "Use it to find out which project the user means.",
     parameters: listReposArgs,
     readOnly: true,
@@ -303,6 +312,7 @@ export function conductorTools(deps: ConductorToolDeps): AnyAriaTool[] {
         path: p.path,
         // Only a github.com remote is GitHub: another host (GitLab, an Enterprise server, an SSH alias) is named with it.
         ...(p.owner && p.repo ? (p.host === "github.com" ? { github: `${p.owner}/${p.repo}` } : { remote: p.host ? `${p.host}/${p.owner}/${p.repo}` : `${p.owner}/${p.repo}` }) : {}),
+        ...(p.githubAccount ? { githubAccount: p.githubAccount } : {}),
         ...(p.defaultBranch ? { defaultBranch: p.defaultBranch } : {}),
       }));
     },
@@ -359,9 +369,26 @@ export function conductorTools(deps: ConductorToolDeps): AnyAriaTool[] {
     },
   };
 
+  const setProjectAccount: AriaTool<z.infer<typeof setProjectAccountArgs>> = {
+    name: "set_project_account",
+    description:
+      "Bind a project to a specific GitHub account (or pass null to return to automatic owner/org matching) so pushes, PRs, workflow runs, watches and fetch_ref on that project use that GitHub account without switching GitHub CLI globally.",
+    parameters: setProjectAccountArgs,
+    readOnly: true,
+    handler: ({ repo, account }) => {
+      const project = deps.setProjectAccount!(repo, account);
+      return {
+        project: project.name,
+        ...(project.owner && project.repo ? { github: `${project.owner}/${project.repo}` } : {}),
+        githubAccount: project.githubAccount ?? null,
+      };
+    },
+  };
+
   return [
     listRepos,
     registerRepo,
+    ...(deps.setProjectAccount ? [setProjectAccount] : []),
     ...(deps.createProject ? [createRepo] : []),
     ...(deps.cloneProject ? [cloneRepoTool] : []),
     ...(deps.tasks ? taskTools(deps.tasks, tracker) : []),

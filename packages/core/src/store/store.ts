@@ -116,12 +116,14 @@ export interface TaskRecord extends Omit<Task, "slug" | "question" | "permission
   costNano: number;
   /** Whether the worker got its brief (a session can exist without it if ARIA closed right after opening it). */
   briefSent?: boolean;
+  /** Images, files, or directories attached when the task was created, sent alongside the initial brief. */
+  attachments?: import("@aria/protocol").AttachmentItem[];
   /**
    * Messages for the worker that it hasn't got yet (sent while it waited, Continue, Retry), delivered in order when it
    * runs; each one leaves (by its id) only once the session has it, so none is lost to a restart or a failed send, and
    * none is sent twice when a Retry puts a note in front of it meanwhile.
    */
-  outbox?: Array<{ id: string; text: string; untrusted?: string }>;
+  outbox?: Array<{ id: string; text: string; untrusted?: string; attachments?: import("@aria/protocol").AttachmentItem[] }>;
   /**
    * Item 4: someone else's text (a CI log, a review) for the worker, fenced, sent after the rendered brief (and on an
    * outbox entry, `untrusted`, after its text). Never in `brief` or `Task`, so ARIA never reads it and it's never
@@ -185,6 +187,7 @@ interface RepoRow {
   repo: string | null;
   upstream: string | null;
   default_branch: string | null;
+  github_account: string | null;
   kind: string | null;
   added_via: string;
   pinned: number;
@@ -200,6 +203,7 @@ const toProject = (r: RepoRow): Project => ({
   ...(r.repo ? { repo: r.repo } : {}),
   ...(r.upstream ? { upstream: r.upstream } : {}),
   ...(r.default_branch ? { defaultBranch: r.default_branch } : {}),
+  ...(r.github_account ? { githubAccount: r.github_account } : {}),
   ...(r.kind === "folder" ? { kind: "folder" as const } : {}),
   addedVia: r.added_via as Project["addedVia"],
   pinned: r.pinned === 1,
@@ -485,6 +489,8 @@ export class Store {
   /** Whether the last write of queued entries failed, so a failing disk is reported once rather than on every try. */
   private queueFailing = false;
   private closed = false;
+  private dbClosed = false;
+  private closing: Promise<void> | undefined;
   /** An earlier run's owners whose steps were never written, still marked as all saved: that couldn't be undone yet. */
   private unforgotten = new Set<string>();
   private queueErrorReport: ((error: unknown) => void) | undefined;
@@ -914,15 +920,17 @@ export class Store {
     return row ? toProject(row) : undefined;
   }
 
-  /** Inserts or refreshes a repo by folder; keeps the first path spelling, the user's pinned/hidden/sort choices (unless explicitly re-added) and how it was added. */
+  /** Inserts or refreshes a repo by folder; keeps the first path spelling, the user's pinned/hidden/sort/account choices (unless explicitly re-added) and how it was added. */
   upsertRepo(project: NewProject): Project {
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO repos (name, path, path_key, host, owner, repo, upstream, default_branch, kind, added_via, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO repos (name, path, path_key, host, owner, repo, upstream, default_branch, github_account, kind, added_via, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (path_key) DO UPDATE SET name = excluded.name, host = excluded.host, owner = excluded.owner, repo = excluded.repo,
-           upstream = excluded.upstream, default_branch = excluded.default_branch, kind = excluded.kind,
+           upstream = excluded.upstream, default_branch = excluded.default_branch,
+           github_account = COALESCE(excluded.github_account, repos.github_account),
+           kind = excluded.kind,
            hidden = CASE WHEN excluded.added_via = 'scan' THEN repos.hidden ELSE 0 END,
            updated_at = excluded.updated_at`,
       )
@@ -935,6 +943,7 @@ export class Store {
         project.repo ?? null,
         project.upstream ?? null,
         project.defaultBranch ?? null,
+        project.githubAccount ?? null,
         project.kind === "folder" ? "folder" : null,
         project.addedVia,
         now,
@@ -946,6 +955,12 @@ export class Store {
   setRepoHidden(id: number, hidden: boolean): Project | undefined {
     const now = Date.now();
     this.db.prepare("UPDATE repos SET hidden = ?, updated_at = ? WHERE id = ?").run(hidden ? 1 : 0, now, id);
+    return this.getRepo(id);
+  }
+
+  setRepoGitHubAccount(id: number, account: string | null): Project | undefined {
+    const now = Date.now();
+    this.db.prepare("UPDATE repos SET github_account = ?, updated_at = ? WHERE id = ?").run(account, now, id);
     return this.getRepo(id);
   }
 
@@ -1974,28 +1989,54 @@ export class Store {
     return Number(this.db.prepare("DELETE FROM reminders WHERE id = ?").run(id).changes) > 0;
   }
 
-  close(): void {
+  private beginClose(): Checkpointer | undefined {
     clearTimeout(this.queueTimer);
     this.queueTimer = undefined;
-    try {
-      this.writeQueued();
-    } catch (error) {
-      // Dropped now, and said so even in a failing streak. Their owners are still noted as queued, so the next start has
-      // their history checked against their sessions again.
-      this.queueFailing = false;
-      this.queueFailed(error);
+    if (!this.closed) {
+      try {
+        this.writeQueued();
+      } catch (error) {
+        // Dropped now, and said so even in a failing streak. Their owners are still noted as queued, so the next start has
+        // their history checked against their sessions again.
+        this.queueFailing = false;
+        this.queueFailed(error);
+      }
+      this.queued.clear();
+      this.closed = true;
     }
-    this.queued.clear();
-    this.closed = true;
-    // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
-    this.checkpointer?.stop();
+    const checkpointer = this.checkpointer;
     this.checkpointer = undefined;
+    return checkpointer;
+  }
+
+  private finishClose(): void {
+    if (this.dbClosed) return;
+    this.dbClosed = true;
     try {
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     } catch {
       // Already closed, or it can't checkpoint now: SQLite replays the WAL at the next open.
     }
     this.db.close();
+  }
+
+  close(): void {
+    const checkpointer = this.beginClose();
+    // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
+    checkpointer?.stop();
+    this.finishClose();
+  }
+
+  async closeAsync(): Promise<void> {
+    if (this.closing) return this.closing;
+    const checkpointer = this.beginClose();
+    const run = (async () => {
+      // Its connection closes first: the checkpoint below then isn't refused, and the files can be deleted after this.
+      await checkpointer?.stopAsync();
+      this.finishClose();
+    })();
+    this.closing = run;
+    await run;
   }
 }
 
