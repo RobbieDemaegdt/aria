@@ -117,18 +117,37 @@ export function compileRules(rules: readonly PolicyRule[]): CompiledRule[] {
 /** A program named by its folder (`.\npm.cmd`, `C:\wt\…\node.exe`, `C:npm`): a task can put its own program there. */
 export const namesFolder = (programToken: string) => /[\\/:]/.test(programToken);
 
+/** A rule with an explicit task-boundary scope (`sandboxed` or `unsandboxed`) is narrower than an everywhere default. */
+const scopedRule = (rule: PolicyRule) => rule.scope === "sandboxed" || rule.scope === "unsandboxed";
+
+function beatsEqualWeight(candidate: PolicyRule, best: PolicyRule): boolean {
+  if (candidate.effect === "never" || best.effect === "never") {
+    return STRICTNESS[candidate.effect] > STRICTNESS[best.effect];
+  }
+  if (scopedRule(candidate) !== scopedRule(best)) return scopedRule(candidate);
+  return STRICTNESS[candidate.effect] > STRICTNESS[best.effect];
+}
+
 /**
- * The rule for a command: the most specific match, the strictest one among equally specific ones. A sandboxed-only
- * rule doesn't apply to a task without the sandbox (D27), and an Auto rule never to a program named by its folder.
+ * The rule for a command: the most specific match, the strictest one among equally specific ones (with an explicit
+ * `sandboxed` or `unsandboxed` rule beating an unscoped default `Ask` rule of the same weight). A sandboxed-only rule
+ * doesn't apply to a task without the sandbox (D27), and an Auto rule never to a program named by its folder.
  */
-export function ruleFor(rules: readonly CompiledRule[], parsed: ParsedCommand | undefined, sandboxed: boolean): PolicyRule | undefined {
+export function ruleFor(rules: readonly CompiledRule[], parsed: ParsedCommand | undefined, sandboxed: boolean, unsandboxedBypass = false): PolicyRule | undefined {
   if (!parsed) return undefined;
   let best: CompiledRule | undefined;
   for (const candidate of rules) {
-    if (candidate.rule.scope === "sandboxed" && !sandboxed) continue;
+    if (unsandboxedBypass) {
+      if (candidate.rule.effect === "auto" && candidate.rule.scope !== "unsandboxed") continue;
+      if (candidate.rule.scope === "sandboxed" && !sandboxed) continue;
+    } else {
+      if (candidate.rule.scope === "sandboxed" && !sandboxed) continue;
+    }
     if (candidate.rule.effect === "auto" && namesFolder(parsed.programToken)) continue;
     if (!ruleMatches(candidate.shape, parsed)) continue;
-    if (!best || candidate.weight > best.weight || (candidate.weight === best.weight && STRICTNESS[candidate.rule.effect] > STRICTNESS[best.rule.effect])) best = candidate;
+    if (!best || candidate.weight > best.weight || (candidate.weight === best.weight && beatsEqualWeight(candidate.rule, best.rule))) {
+      best = candidate;
+    }
   }
   return best?.rule;
 }
@@ -190,7 +209,7 @@ const CONFIG_HOMES = /env:(?:XDG_CONFIG_HOME|HOME|USERPROFILE|APPDATA)\s*=/i;
 const ITEM_WRITERS = new Set(["set-item", "si", "new-item", "ni"]);
 /** git settings that change what a push sends or where, what a git command stands for, or what programs/hooks git executes (Phase 9, D77). */
 const PUSH_SETTINGS =
-  /^(?:alias\.|include\.|includeif\.|remote\..+\.(?:push|mirror)$|push\.default$|branch\..+\.merge$|core\.(?:hookspath|fsmonitor|sshcommand|askpass|editor|pager|gitproxy)$|credential\.|protocol\.(?:allow$|[^=]+\.allow$)|uploadpack\.|receivepack\.|(?:transfer|fetch)\.fsckobjects$|filter\.[^=]+\.(?:clean|smudge|process)$|diff\.[^=]+\.(?:command|textconv)$|maintenance\.)/i;
+  /^(?:alias\.|include\.|includeif\.|remote\..+\.(?:push|mirror)$|push\.default$|branch\..+\.merge$|core\.(?:hookspath|fsmonitor|sshcommand|askpass|editor|pager|gitproxy)$|sequence\.editor$|(?:gpg|mergetool|difftool)\.|credential\.|protocol\.(?:allow$|[^=]+\.allow$)|uploadpack\.|receivepack\.|(?:transfer|fetch)\.fsckobjects$|filter\.[^=]+\.(?:clean|smudge|process)$|diff\.[^=]+\.(?:command|textconv)$|maintenance\.)/i;
 /** push.default values that push only the branch that's checked out, under its own name (or nothing). */
 const SAFE_PUSH_DEFAULTS = new Set(["simple", "current", "nothing"]);
 /** gh api endpoints that change branches, rulesets, branch protection, secrets, keys or hooks (Phase 9, D77). */
@@ -210,7 +229,7 @@ const API_VALUE_LONG = new Set(["--field", "--raw-field", "--header", "--method"
 const API_BODY = new Set(["-F", "-f", "--field", "--raw-field", "--input"]);
 /** Settings for one git command (`-c key=value`, `--config-env=key=VAR`) that define aliases, include config, execute programs/hooks, or change pushes. */
 const INLINE_SETTINGS =
-  /^(?:alias\.|include\.|includeif\.|remote\.[^=]*\.(?:push|mirror)(?:=|$)|push\.default(?:=|$)|branch\.[^=]*\.merge(?:=|$)|core\.(?:hookspath|fsmonitor|sshcommand|askpass|editor|pager|gitproxy)(?:=|$)|credential\.|protocol\.(?:allow(?:=|$)|[^=]*\.allow(?:=|$))|uploadpack\.|receivepack\.|(?:transfer|fetch)\.fsckobjects(?:=|$)|filter\.[^=]*\.(?:clean|smudge|process)(?:=|$)|diff\.[^=]*\.(?:command|textconv)(?:=|$)|maintenance\.)/i;
+  /^(?:alias\.|include\.|includeif\.|remote\.[^=]*\.(?:push|mirror)(?:=|$)|push\.default(?:=|$)|branch\.[^=]*\.merge(?:=|$)|core\.(?:hookspath|fsmonitor|sshcommand|askpass|editor|pager|gitproxy)(?:=|$)|sequence\.editor(?:=|$)|(?:gpg|mergetool|difftool)\.|credential\.|protocol\.(?:allow(?:=|$)|[^=]*\.allow(?:=|$))|uploadpack\.|receivepack\.|(?:transfer|fetch)\.fsckobjects(?:=|$)|filter\.[^=]*\.(?:clean|smudge|process)(?:=|$)|diff\.[^=]*\.(?:command|textconv)(?:=|$)|maintenance\.)/i;
 /** git commands that push without being `git push`. */
 const OTHER_PUSHES = new Set(["send-pack", "http-push"]);
 
@@ -566,6 +585,41 @@ function ghApiWorkflowAsk(parsed: ParsedCommand | undefined): string | undefined
   return undefined;
 }
 
+/** Whether an unsandboxed `gh api` command mutates remote state (non-GET/HEAD, excluding read-only GraphQL queries). */
+function ghApiUnsandboxedWriteAsk(parsed: ParsedCommand | undefined): string | undefined {
+  if (!parsed || parsed.program !== "gh" || parsed.words[0] !== "api") return undefined;
+  const flags = apiFlags(parsed.args);
+  if (!apiWrites(flags)) return undefined;
+  const decoded = decodedApiArgs(parsed.args);
+  const text = [...parsed.args, ...decoded].join(" ");
+  const valuesOf = (...names: string[]) => flags.filter((f) => names.includes(f.flag)).map((f) => f.value);
+  const unreadBody = valuesOf("--input").length > 0 || valuesOf("-F", "--field").some((value) => value.includes("=@"));
+  if (decoded.some((arg) => GRAPHQL.test(arg)) && !/mutation/i.test(text) && !unreadBody) return undefined;
+  return ghApiWorkflowAsk(parsed) ?? "Changes data on GitHub through gh api.";
+}
+
+/** Whether a `git` command executes an arbitrary shell command (`git rebase -x`, `git bisect run`, `git submodule foreach`, `git filter-branch`). */
+function runsGitSubcommandShell(parsed: ParsedCommand | undefined): string | undefined {
+  if (!parsed || parsed.program !== "git") return undefined;
+  const [word, sub] = parsed.words;
+  if (word === "rebase") {
+    const tail = parsed.args.slice(parsed.positionalAt[0] ?? 0);
+    if (tail.some((arg) => (arg.startsWith("--") ? longOption(arg, "--exec") : /^-[A-Za-z0-9]*x/.test(arg)))) {
+      return "Runs a shell command during git rebase (-x/--exec).";
+    }
+  }
+  if ((word === "bisect" && sub === "run") || (word === "submodule" && sub === "foreach") || word === "filter-branch") {
+    return `Runs a shell command through \`git ${word}${sub ? ` ${sub}` : ""}\`.`;
+  }
+  if (word === "difftool" || word === "mergetool") {
+    const tail = parsed.args.slice(parsed.positionalAt[0] ?? 0);
+    if (tail.some((arg) => (arg.startsWith("--") ? longOption(arg, "--extcmd") || longOption(arg, "--tool") : /^-[A-Za-z0-9]*x/.test(arg)))) {
+      return `Runs an external tool through \`git ${word}\`.`;
+    }
+  }
+  return undefined;
+}
+
 /** gh api's arguments the way GitHub reads them, an endpoint's escaped letters too. */
 function decodedApiArgs(args: readonly string[]): string[] {
   return args.map((arg) => {
@@ -726,16 +780,93 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
       break;
     }
     case "shell": {
-      const cwd = canonicalPath(ask.cwd ?? ctx.worktree, ctx.worktree);
-      const candidates = ask.possiblePaths.map((p) => path.resolve(ask.cwd ?? ctx.worktree, p));
+      const runDir = ask.cwd ?? ctx.worktree;
+      const cwd = canonicalPath(runDir, ctx.worktree);
+      const candidates = ask.possiblePaths.map((p) => path.resolve(runDir, p));
       if (candidates.some((p) => reachesSecrets(p, ctx.protectedDirs))) return never(`the command would cross a protected path`);
-      const resolvedHints = candidates.map((p) => grantablePaths([p], ctx.protectedDirs)[0]);
-      oneTimeOnly = candidates.length === 0 || resolvedHints.some((p) => !p);
+      const outsideCandidates = candidates.filter((p) => !insideWorktree(p, ctx.worktree));
+      const resolvedHints = outsideCandidates.map((p) => grantablePaths([p], ctx.protectedDirs)[0]);
+      const texts = commandParts(plain as ShellAsk);
+      const segments = texts.map((text) => ({ text, parsed: parseCommand(text) }));
+      const destroys = destroysOf(segments, ctx, runDir);
+      const unreadable = segments.some((s) => !s.parsed || s.parsed.unreadable !== undefined);
+      oneTimeOnly = resolvedHints.some((p) => !p) || unreadable || destroys.some((d) => d !== undefined);
+
+      const compiled = compileRules(ctx.rules);
+      const bypassRuleOf = (parsed: ParsedCommand | undefined) =>
+        readingsOf(parsed)
+          .map((reading) => ruleFor(compiled, reading, ctx.sandboxed, true))
+          .reduce((a, b) => (strictness(b) > strictness(a) ? b : a));
+      const bypassRuled = segments.map((segment, i) => ({
+        ...segment,
+        rule: bypassRuleOf(segment.parsed),
+        destroys: destroys[i],
+        ghWriteAsk: readingsOf(segment.parsed).map(ghApiUnsandboxedWriteAsk).find(Boolean),
+        gitExecAsk: readingsOf(segment.parsed).map(runsGitSubcommandShell).find(Boolean),
+      }));
+      const bypassRefused = bypassRuled.find((s) => s.rule?.effect === "never");
+      if (bypassRefused) {
+        return {
+          effect: "never",
+          reason: `\`${bypassRefused.text}\` isn't allowed in tasks${bypassRefused.rule!.note ? ` (${bypassRefused.rule!.note})` : ""}`,
+          rule: bypassRefused.rule!,
+        };
+      }
+      if (
+        !oneTimeOnly &&
+        !(ordinary.effect === "ask" && ordinary.request.everyTime === true) &&
+        bypassRuled.length > 0 &&
+        bypassRuled.every(
+          (s) =>
+            s.rule?.effect === "auto" &&
+            s.rule.scope === "unsandboxed" &&
+            (s.rule.exact === true || (s.ghWriteAsk === undefined && s.gitExecAsk === undefined)),
+        )
+      ) {
+        const why = new WorkerPolicy({ worktree: ctx.worktree, readTools: ctx.readTools, extraAllow: () => true }).check({
+          ...(plain as ShellAsk),
+          segments: texts,
+        });
+        if (why === undefined) return AUTO;
+      }
+
       const resources = [...resolvedHints.filter((p): p is string => Boolean(p)).map((p) => canonicalPath(p, ctx.worktree)), ...ask.possibleUrls.map((url) => hostOf(url))];
-      const target = `${cwd}\n${ask.command.trim()}\n${resources.join("\n")}`;
-      sandbox = { access: "execute", target, label: `allow ${ask.command.trim()} through the sandbox in ${cwd}` };
-      identity = { key: "sandbox-shell", target, label: sandbox.label };
-      break;
+      const target = resources.length > 0 ? `${cwd}\n${ask.command.trim()}\n${resources.join("\n")}` : `${cwd}\n${ask.command.trim()}`;
+      const shellSandbox: SandboxPermission = { access: "execute", target, label: `run ${ask.command.trim()} outside the sandbox` };
+      const everyTime = oneTimeOnly || (ordinary.effect === "ask" && ordinary.request.everyTime === true);
+      const shellIdentities = everyTime
+        ? []
+        : segments.map((s) => {
+            const id = s.parsed ? commandIdentity(s.parsed, runDir) : { key: JSON.stringify(s.text), target: cwd };
+            return { key: `sandbox-shell:${id.key}`, target: id.target, label: `run ${s.text} outside the sandbox` };
+          });
+      const combined = everyTime ? [] : ordinary.effect === "ask" ? [...ordinary.request.grants, ...shellIdentities] : shellIdentities;
+      if (combined.length > 0 && combined.every((item) => granted(ctx.grants, item))) return AUTO;
+      const writeReason = bypassRuled.map((s) => s.ghWriteAsk ?? s.gitExecAsk).find(Boolean);
+      if (ordinary.effect === "ask") {
+        return {
+          effect: "ask",
+          request: {
+            ...ordinary.request,
+            sandbox: shellSandbox,
+            reason: `${ordinary.request.reason}; needs to run outside the sandbox`,
+            scope: `${ordinary.request.scope} outside the sandbox`,
+            grants: combined,
+            ...(everyTime ? { everyTime: true } : {}),
+          },
+        };
+      }
+      return askFor(ctx, {
+        kind: "shell",
+        what: ask.command.trim(),
+        ...(ask.cwd ? { where: ask.cwd } : {}),
+        ...(ask.intention ? { why: ask.intention } : {}),
+        reason: writeReason ?? "Needs to run outside the sandbox (for example to use your host credentials or tools).",
+        scope: shellSandbox.label,
+        sandbox: shellSandbox,
+        identities: combined,
+        ...(everyTime ? { everyTime: true } : {}),
+      });
     }
     default:
       return never(`ARIA can't safely grant this ${ask.kind} sandbox request`);
@@ -759,9 +890,8 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
   }
   return askFor(ctx, {
     kind: ask.kind as PermissionKind,
-    what: ask.kind === "shell" ? ask.command.trim() : ask.kind === "read" || ask.kind === "write" ? ask.path : ask.url,
-    ...(ask.kind === "shell" && ask.cwd ? { where: ask.cwd } : {}),
-    ...(ask.kind === "shell" || ask.kind === "read" || ask.kind === "write" || ask.kind === "url" ? (ask.intention ? { why: ask.intention } : {}) : {}),
+    what: ask.kind === "read" || ask.kind === "write" ? ask.path : ask.url,
+    ...(ask.intention ? { why: ask.intention } : {}),
     reason: "the runtime sandbox blocks this otherwise-allowed access",
     scope: sandbox.label,
     sandbox,
@@ -979,19 +1109,28 @@ function shell(ask: ShellAsk, ctx: WorkerPolicyContext): PolicyDecision {
     rule: ruleOf(segment.parsed),
     destroys: destroys[i],
     ghAsk: readingsOf(segment.parsed).map(ghApiWorkflowAsk).find(Boolean),
+    gitExecAsk: ctx.sandboxed ? undefined : readingsOf(segment.parsed).map(runsGitSubcommandShell).find(Boolean),
   }));
   const refused = ruled.find((segment) => segment.rule?.effect === "never");
   if (refused) return { effect: "never", reason: `\`${refused.text}\` isn't allowed in tasks${refused.rule!.note ? ` (${refused.rule!.note})` : ""}`, rule: refused.rule! };
 
+  const coversWorkflow = (rule: PolicyRule | undefined) =>
+    rule?.effect === "auto" && (rule.exact === true || /^gh\s+workflow\s+run\b/i.test(rule.match.trim()));
   // A destructive command asks, sandboxed or not, whatever an Auto rule says (a Never rule still refuses: above).
-  let asking = ruled.filter((segment) => segment.rule?.effect === "ask" || segment.destroys !== undefined || (segment.ghAsk !== undefined && segment.rule?.effect !== "auto"));
+  let asking = ruled.filter(
+    (segment) =>
+      segment.rule?.effect === "ask" ||
+      segment.destroys !== undefined ||
+      (segment.ghAsk !== undefined && !coversWorkflow(segment.rule)) ||
+      (segment.gitExecAsk !== undefined && !(segment.rule?.effect === "auto" && segment.rule.exact === true)),
+  );
   let reason = asking
     .map((segment) =>
       segment.rule?.effect === "ask"
         ? (segment.rule.note ?? `\`${segment.rule.match}\` needs your approval`)
         : segment.destroys !== undefined
           ? `\`${segment.text}\` ${segment.destroys}.`
-          : segment.ghAsk!,
+          : (segment.ghAsk ?? segment.gitExecAsk!),
     )
     .join(" ");
   const everyTime = ruled.some((segment) => segment.destroys !== undefined);

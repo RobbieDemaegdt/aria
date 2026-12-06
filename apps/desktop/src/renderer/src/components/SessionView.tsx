@@ -30,6 +30,14 @@ import { offerFor, refusedBy, yourWordsIn } from "../flow";
 import { offeredTo } from "../models";
 import { errorText, selectAgents, useHasTracker, useAria, useTracker } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
+import {
+  AttachmentButton,
+  AttachmentGallery,
+  AttachmentStrip,
+  toWireAttachments,
+  useAttachments,
+  type UseAttachmentsResult,
+} from "./AttachmentStrip";
 import { OpenPrButton, PermissionActions, PlanActions, PrConfirmCard, QuestionForm, ShortId, TaskPrLink } from "./Cards";
 import { FilePreview } from "./FilePreview";
 import { AlwaysAllow, SaveMemory } from "./Flow";
@@ -186,7 +194,18 @@ export const Entry = memo(function Entry({
             {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             {entry.source ? `Added by the runtime (${entry.source})` : first ? "Brief" : "Message"}
           </button>
-          {open ? <div className="mt-1 whitespace-pre-wrap wrap-anywhere">{entry.text}</div> : <div className="mt-1 truncate text-muted">{entry.text.split(/\r?\n/)[0]}</div>}
+          {entry.attachments && entry.attachments.length > 0 && (
+            <div className="mt-1.5">
+              <AttachmentGallery attachments={entry.attachments} />
+            </div>
+          )}
+          {entry.text ? (
+            open ? (
+              <div className="mt-1 whitespace-pre-wrap wrap-anywhere">{entry.text}</div>
+            ) : (
+              <div className="mt-1 truncate text-muted">{entry.text.split(/\r?\n/)[0]}</div>
+            )
+          ) : null}
           {open && <CutNote chars={entry.textCut} what="message" />}
         </div>
       );
@@ -486,7 +505,7 @@ export function Transcript({ task }: { task: Task }) {
     <div
       ref={scroller}
       tabIndex={-1}
-      className="flex-1 overflow-y-auto outline-none"
+      className="min-h-0 flex-1 overflow-y-auto outline-none"
       onScroll={(e) => {
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
@@ -630,7 +649,7 @@ function Diff({ task }: { task: Task }) {
   }, [task.id, task.state, task.commits]);
   const files = useMemo(() => (diff ? parseDiff(diff.text) : []), [diff]);
   return (
-    <div className="flex-1 overflow-y-auto p-3" data-testid="diff">
+    <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="diff">
       <div className="mb-2 flex items-center gap-2 text-xs text-muted">
         <span>
           {files.length} file{files.length === 1 ? "" : "s"} changed since {task.baseBranch ?? "the base"}
@@ -753,7 +772,17 @@ const COMPOSER: Partial<Record<Task["state"], { placeholder: string; button: str
 };
 
 /** The draft lives in SessionFooter, so the budget bar's Continue can send it along with the raise. */
-function SessionComposer({ task, text, setText }: { task: Task; text: string; setText: (update: (current: string) => string) => void }) {
+function SessionComposer({
+  task,
+  text,
+  setText,
+  attachments,
+}: {
+  task: Task;
+  text: string;
+  setText: (update: (current: string) => string) => void;
+  attachments: UseAttachmentsResult;
+}) {
   const messageTask = useAria((s) => s.messageTask);
   const composeFor = useAria((s) => s.composeFor);
   const composed = useAria((s) => s.composed);
@@ -764,6 +793,7 @@ function SessionComposer({ task, text, setText }: { task: Task; text: string; se
   const canSteer = task.state === "running";
   // A question has to be answered first: a message wouldn't reach the worker while it waits for the answer.
   const blocked = Boolean(task.question);
+  const hasAttachments = attachments.items.length > 0;
   const copy = COMPOSER[task.state] ?? (working ? { placeholder: "Message this session…", button: "Queue" } : { placeholder: "Ask for more: the task continues in its worktree…", button: "Continue" });
   useEffect(() => {
     if (composeFor !== task.id) return;
@@ -772,15 +802,38 @@ function SessionComposer({ task, text, setText }: { task: Task; text: string; se
   }, [composeFor, task.id, composed]);
   const submit = async (steer: boolean) => {
     const value = text.trim();
-    if (!value || blocked) return;
+    if ((!value && !hasAttachments) || blocked || busy || attachments.busy) return;
     setBusy(true);
+    const taken = attachments.take();
+    const wire = toWireAttachments(taken);
     // Clears only what was sent, not something typed since.
-    if (await messageTask(task.id, value, steer)) setText((current) => (current.trim() === value ? "" : current));
+    if (await messageTask(task.id, value, steer, wire)) {
+      setText((current) => (current.trim() === value ? "" : current));
+    } else {
+      attachments.restore(taken);
+    }
     setBusy(false);
   };
-  const disabled = busy || blocked || !text.trim();
+  const disabled = busy || attachments.busy || blocked || (!text.trim() && !hasAttachments);
   return (
-    <div className="border-t border-line p-2">
+    <div
+      {...attachments.dragProps}
+      className={`border-t p-2 transition-colors ${
+        attachments.dragging ? "border-accent bg-accent/10" : "border-line"
+      }`}
+    >
+      {(attachments.items.length > 0 || attachments.busy || attachments.error) && (
+        <div className="mb-1.5">
+          <AttachmentStrip
+            items={attachments.items}
+            onRemove={attachments.remove}
+            busy={attachments.busy}
+            error={attachments.error}
+            onDismissError={attachments.clearError}
+            compact
+          />
+        </div>
+      )}
       <textarea
         ref={input}
         data-testid="session-composer"
@@ -788,6 +841,7 @@ function SessionComposer({ task, text, setText }: { task: Task; text: string; se
         rows={2}
         value={text}
         disabled={blocked}
+        onPaste={attachments.onPaste}
         onChange={(e) => {
           const value = e.target.value;
           setText(() => value);
@@ -801,21 +855,28 @@ function SessionComposer({ task, text, setText }: { task: Task; text: string; se
         placeholder={copy.placeholder}
         className="w-full resize-none rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-50"
       />
-      <div className="mt-1 flex justify-end gap-1.5 text-xs">
-        {canSteer && (
-          <button data-testid="session-steer" disabled={disabled} onClick={() => void submit(true)} className="rounded border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40" title="Deliver it into the current step right away">
-            Steer now
+      <div className="mt-1 flex items-center justify-between gap-1.5 text-xs">
+        <AttachmentButton
+          compact
+          disabled={blocked || busy || attachments.busy}
+          onClick={() => void attachments.pickFiles()}
+        />
+        <div className="flex items-center gap-1.5">
+          {canSteer && (
+            <button data-testid="session-steer" disabled={disabled} onClick={() => void submit(true)} className="rounded border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40" title="Deliver it into the current step right away">
+              Steer now
+            </button>
+          )}
+          <button
+            data-testid={copy.button === "Continue" ? "session-continue" : "session-queue"}
+            disabled={disabled}
+            onClick={() => void submit(false)}
+            className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40"
+            title={working ? "After the current step" : undefined}
+          >
+            {copy.button}
           </button>
-        )}
-        <button
-          data-testid={copy.button === "Continue" ? "session-continue" : "session-queue"}
-          disabled={disabled}
-          onClick={() => void submit(false)}
-          className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40"
-          title={working ? "After the current step" : undefined}
-        >
-          {copy.button}
-        </button>
+        </div>
       </div>
     </div>
   );
@@ -970,18 +1031,32 @@ function PlanBar({ task, plan, savedDraft }: { task: Task; plan: PendingPlan; sa
   );
 }
 
-function BudgetBar({ task, draft, sent }: { task: Task; draft: string; sent: (text: string) => void }) {
+function BudgetBar({
+  task,
+  draft,
+  attachments,
+  sent,
+}: {
+  task: Task;
+  draft: string;
+  attachments: UseAttachmentsResult;
+  sent: (text: string) => void;
+}) {
   const continueBudget = useAria((s) => s.continueBudget);
   const messageTask = useAria((s) => s.messageTask);
   const cancelTask = useAria((s) => s.cancelTask);
   const [busy, setBusy] = useState(false);
   const add = Math.max(1, task.budgetCredits ?? 0);
   const text = draft.trim();
+  const hasPayload = Boolean(text) || attachments.items.length > 0;
   const resume = async () => {
     setBusy(true);
-    // What you typed goes with it: it waits in the task's outbox and follows the note about the raise.
-    if (text) {
-      if (!(await messageTask(task.id, text, false))) {
+    // What you typed (and attached) goes with it: it waits in the task's outbox and follows the note about the raise.
+    if (hasPayload) {
+      const taken = attachments.take();
+      const wire = toWireAttachments(taken);
+      if (!(await messageTask(task.id, text, false, wire))) {
+        attachments.restore(taken);
         setBusy(false);
         return;
       }
@@ -999,8 +1074,8 @@ function BudgetBar({ task, draft, sent }: { task: Task; draft: string; sent: (te
       <button disabled={busy} onClick={() => void cancelTask(task.id)} className="rounded border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40">
         Stop
       </button>
-      <button data-testid="session-budget-continue" disabled={busy} onClick={() => void resume()} className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40">
-        {text ? "Send and continue" : "Continue"} (+{credits(add)})
+      <button data-testid="session-budget-continue" disabled={busy || attachments.busy} onClick={() => void resume()} className="rounded bg-accent px-2 py-1 text-white disabled:opacity-40">
+        {hasPayload ? "Send and continue" : "Continue"} (+{credits(add)})
       </button>
     </div>
   );
@@ -1010,6 +1085,13 @@ const sessionDrafts = new Map<string, string>();
 
 function SessionFooter({ task }: { task: Task }) {
   const [draft, setDraftState] = useState(() => sessionDrafts.get(task.id) ?? "");
+  const attachments = useAttachments();
+  useEffect(() => {
+    setDraftState(sessionDrafts.get(task.id) ?? "");
+    attachments.clear();
+    // Reset draft and staged attachments when switching between tasks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id]);
   const setDraft = (update: (current: string) => string) => {
     setDraftState((current) => {
       const next = update(current);
@@ -1053,53 +1135,102 @@ function SessionFooter({ task }: { task: Task }) {
       {task.plan && <PlanBar task={task} plan={task.plan} savedDraft={draft.trim() || undefined} />}
       {task.permissions && task.permissions.length > 0 && <PermissionBar task={task} permissions={task.permissions} />}
       {task.question && <QuestionBar task={task} question={task.question} />}
-      {task.state === "waiting_budget" && <BudgetBar task={task} draft={draft} sent={(text) => setDraft((current) => (current.trim() === text ? "" : current))} />}
-      {!task.plan && <SessionComposer task={task} text={draft} setText={setDraft} />}
+      {task.state === "waiting_budget" && <BudgetBar task={task} draft={draft} attachments={attachments} sent={(text) => setDraft((current) => (current.trim() === text ? "" : current))} />}
+      {!task.plan && <SessionComposer task={task} text={draft} setText={setDraft} attachments={attachments} />}
     </>
   );
 }
 
 /** Whether its session runs in the runtime's sandbox (D20), and what you approved for the rest of the task (D21). */
-function SafetyLine({ task }: { task: Task }) {
+export function SafetyLine({ task }: { task: Task }) {
   const revokeGrant = useAria((s) => s.revokeGrant);
-  if (task.sandboxed === undefined && !task.grants?.length) return null;
+  const grantsOpenFor = useAria((s) => s.grantsOpenFor);
+  const grantsOpened = useAria((s) => s.grantsOpened);
+  const grants = task.grants ?? [];
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(() => grantsOpenFor === task.id);
+  useEffect(() => {
+    if (grantsOpenFor !== task.id) return;
+    setOpen(true);
+    toggleRef.current?.focus();
+    grantsOpened();
+  }, [grantsOpenFor, task.id, grantsOpened]);
+  useEffect(() => {
+    if (grants.length === 0) setOpen(false);
+  }, [grants.length]);
+  if (task.sandboxed === undefined && grants.length === 0) return null;
+  const expanded = open && grants.length > 0;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" data-testid="session-safety">
-      {task.sandboxed === true && (
-        <span
-          className="inline-flex items-center gap-1 text-ok"
-          data-testid="session-sandboxed"
-          title={
-            task.sandboxProfile === "local"
-              ? "It can only change its worktree, and reach the allowed hosts and services on this PC (its project allows local connections)"
-              : "It can only change its worktree, and only reach package registries"
-          }
-        >
-          <ShieldCheck className="h-3 w-3" /> {task.sandboxProfile === "local" ? "Sandboxed + local connections" : "Sandboxed"}
-        </span>
-      )}
-      {task.sandboxed === false && task.sandboxProfile === "off" && (
-        <span
-          className="inline-flex items-center gap-1 rounded bg-warn/15 px-1.5 py-px font-medium text-warn"
-          data-testid="session-sandbox-off"
-          title="The sandbox is off for this project (Customize › Permissions): your rules still decide each command, and anything outside the safe list asks you first"
-        >
-          <ShieldOff className="h-3 w-3" /> Sandbox off
-        </span>
-      )}
-      {task.sandboxed === false && task.sandboxProfile !== "off" && (
-        <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title="This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first">
-          <ShieldOff className="h-3 w-3" /> Not sandboxed
-        </span>
-      )}
-      {task.grants?.map((g) => (
-        <span key={g.id} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-px" data-testid="session-grant">
-          Approved for this task: <span className="font-mono">{g.label}</span>
-          <button aria-label={`Ask again for ${g.label}`} title="Ask again next time" onClick={() => void revokeGrant(task.id, g.id)} className="hover:text-fg">
-            <X className="h-3 w-3" />
+    <div className="space-y-1.5 text-xs text-muted" data-testid="session-safety">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {task.sandboxed === true && (
+          <span
+            className="inline-flex items-center gap-1 text-ok"
+            data-testid="session-sandboxed"
+            title={
+              task.sandboxProfile === "strict"
+                ? "Strict sandbox: it can only change its worktree, and only reach package registries and allowed hosts"
+                : "Workspace sandbox: writes stay inside its worktree while local dev tools, caches and network are open"
+            }
+          >
+            <ShieldCheck className="h-3 w-3" /> {task.sandboxProfile === "strict" ? "Sandboxed (Strict)" : "Sandboxed (Workspace)"}
+          </span>
+        )}
+        {task.sandboxed === false && task.sandboxProfile === "off" && (
+          <span
+            className="inline-flex items-center gap-1 rounded bg-warn/15 px-1.5 py-px font-medium text-warn"
+            data-testid="session-sandbox-off"
+            title="The sandbox is off for this project (Customize › Permissions): your rules still decide each command, and anything outside the safe list asks you first"
+          >
+            <ShieldOff className="h-3 w-3" /> Sandbox off
+          </span>
+        )}
+        {task.sandboxed === false && task.sandboxProfile !== "off" && (
+          <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title="This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first">
+            <ShieldOff className="h-3 w-3" /> Not sandboxed
+          </span>
+        )}
+        {grants.length > 0 && (
+          <button
+            ref={toggleRef}
+            type="button"
+            data-testid="session-grants-toggle"
+            aria-expanded={expanded}
+            onClick={() => setOpen(!expanded)}
+            className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-px text-muted hover:border-accent/60 hover:text-fg"
+          >
+            {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+            <span>Approved for this task ({grants.length})</span>
           </button>
-        </span>
-      ))}
+        )}
+      </div>
+      {expanded && (
+        <div
+          className="max-h-32 space-y-1 overflow-y-auto rounded border border-line bg-panel/60 p-1.5"
+          data-testid="session-grants-list"
+        >
+          {grants.map((g) => (
+            <div
+              key={g.id}
+              className="flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-raised"
+              data-testid="session-grant"
+            >
+              <span className="min-w-0 flex-1 truncate font-mono text-fg/90" title={g.label}>
+                {g.label.replace(/\s+/g, " ").trim()}
+              </span>
+              <button
+                type="button"
+                aria-label={`Ask again for ${g.label}`}
+                title="Ask again next time"
+                onClick={() => void revokeGrant(task.id, g.id)}
+                className="shrink-0 rounded p-0.5 text-muted hover:text-fg"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1315,7 +1446,7 @@ export function SessionView() {
   );
   return (
     <div className="flex h-full flex-col bg-canvas" data-testid="session-view" data-task-id={task.id}>
-      <header className="space-y-1.5 border-b border-line px-3 py-2">
+      <header className="shrink-0 space-y-1.5 border-b border-line px-3 py-2">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1 truncate font-semibold" data-testid="session-title">
             {task.title} <span className="font-normal text-muted">· {task.repoName}</span>
@@ -1475,10 +1606,10 @@ export function SessionView() {
             })}
           </div>
         )}
-        <SafetyLine task={task} />
+        <SafetyLine key={task.id} task={task} />
         {task.error && <div className="text-xs text-bad">{task.error}</div>}
       </header>
-      <div className="flex gap-1 border-b border-line px-2">
+      <div className="flex shrink-0 gap-1 border-b border-line px-2">
         {tabButton("transcript", "Transcript", "session-tab-transcript")}
         {(hasPlan || tab === "plan") && tabButton("plan", "Plan", "session-tab-plan")}
         {task.kind !== "chat" && task.kind !== "folder" && tabButton("diff", "Diff", "session-tab-diff")}

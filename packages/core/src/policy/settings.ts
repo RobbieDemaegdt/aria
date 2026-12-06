@@ -12,7 +12,7 @@ const SANDBOX_KEY = "sandbox.settings";
 const PROJECT_SANDBOX_KEY = "sandbox.projects";
 /** docs/sandbox-access-plan.md's rollout switches (Phase D): only the ones turned off are stored as false. */
 const ROLLOUT_KEY = "sandbox.rollout";
-const PROFILES: readonly SandboxProfile[] = ["strict", "local", "off"];
+const PROFILES: readonly SandboxProfile[] = ["strict", "workspace", "off"];
 /**
  * Host lists ARIA shipped as its defaults: a stored list that is still one of them is the defaults, and follows them.
  * The first had only the package registries; the second added GitHub's hosts, which B5 took out again
@@ -139,13 +139,14 @@ export class PolicyStore {
     return next;
   }
 
-  /** Projects with a sandbox setting or exceptions of their own; a stored value ARIA doesn't know is left out. */
+  /** Projects with a sandbox setting or exceptions of their own; a stored `"local"` value migrates to `"workspace"`. */
   projectSandboxes(): ProjectSandbox[] {
     const stored = this.deps.db().getSetting<StoredProjects>(PROJECT_SANDBOX_KEY) ?? {};
     return Object.entries(stored).flatMap(([key, value]): ProjectSandbox[] => {
       const repoId = Number(key);
       if (!Number.isInteger(repoId) || repoId <= 0 || !value || typeof value !== "object") return [];
-      const profile = PROFILES.find((p) => p === value.profile);
+      const mapped = value.profile === "local" ? "workspace" : value.profile;
+      const profile = PROFILES.find((p) => p === mapped);
       const allowedHosts = Array.isArray(value.allowedHosts) ? cleanHosts(value.allowedHosts) : [];
       const allowedPaths = Array.isArray(value.allowedPaths) ? cleanPaths(value.allowedPaths) : [];
       if (!profile && !allowedHosts.length && !allowedPaths.length) return [];
@@ -158,12 +159,12 @@ export class PolicyStore {
   }
 
   /**
-   * The sandbox a project's tasks get: its own setting, else the switch's (Strict when it's on, Off when it's off).
+   * The sandbox a project's tasks get: its own setting, else the switch's (Workspace when it's on, Off when it's off).
    * Whether this PC can run the sandbox is the engine's to add.
    */
   profileFor(repoId: number | undefined): SandboxProfile {
     const own = repoId !== undefined ? this.projectSandbox(repoId)?.profile : undefined;
-    return own ?? (this.sandbox().enabled ? "strict" : "off");
+    return own ?? (this.sandbox().enabled ? "workspace" : "off");
   }
 
   setProjectSandbox(repoId: number, patch: ProjectSandboxPatch): ProjectSandbox | undefined {

@@ -47,19 +47,21 @@ describe("the stored setting (C1, C2)", () => {
     return { db, policy: new PolicyStore({ db: () => db }) };
   }
 
-  it("follows the switch until a project has its own, and goes back to it with null", () => {
-    const { policy } = policyStore();
-    expect(policy.profileFor(7)).toBe("strict");
+  it("follows the switch until a project has its own, migrates legacy 'local', and goes back to it with null", () => {
+    const { db, policy } = policyStore();
+    expect(policy.profileFor(7)).toBe("workspace");
     policy.setSandbox({ enabled: false });
     expect(policy.profileFor(7)).toBe("off");
-    policy.setProjectSandbox(7, { profile: "local" });
-    expect(policy.profileFor(7)).toBe("local");
+    policy.setProjectSandbox(7, { profile: "workspace" });
+    expect(policy.profileFor(7)).toBe("workspace");
     expect(policy.profileFor(8)).toBe("off");
     expect(policy.profileFor(undefined)).toBe("off");
     policy.setProjectSandbox(7, { profile: null });
     expect(policy.profileFor(7)).toBe("off");
     // Nothing of its own left: it isn't listed.
     expect(policy.projectSandboxes()).toEqual([]);
+    db.setSetting("sandbox.projects", { "9": { profile: "local" } });
+    expect(policy.profileFor(9)).toBe("workspace");
   });
 
   it("keeps a project's hosts and paths apart from the profile, and cleans them", () => {
@@ -75,12 +77,12 @@ describe("the stored setting (C1, C2)", () => {
     const { db, policy } = policyStore();
     db.setSetting("sandbox.projects", { "4": { profile: "wide-open" }, nope: { profile: "off" }, "5": { profile: "off", allowedHosts: "x" } });
     expect(policy.projectSandboxes()).toEqual([{ repoId: 5, profile: "off", allowedHosts: [], allowedPaths: [] }]);
-    expect(policy.profileFor(4)).toBe("strict");
+    expect(policy.profileFor(4)).toBe("workspace");
   });
 });
 
-describe("local connections in the sandbox's spec (C1)", () => {
-  it("stops blocking loopback only when the project allows local connections", async () => {
+describe("workspace vs strict in the sandbox's spec (C1)", () => {
+  it("opens network, loopback and dev-tool access only in Workspace mode while keeping Strict locked down", async () => {
     const base = tempDir();
     const dirs = ariaDirs(path.join(base, "wt"));
     prepareAriaDirs(dirs);
@@ -88,10 +90,12 @@ describe("local connections in the sandbox's spec (C1)", () => {
     mkdirSync(folder);
     const strict = await sandboxSpec({ repoPath: folder, worktree: folder, dirs, allowedHosts: ["registry.npmjs.org"], nonGit: true });
     expect(strict.blockedHosts).toEqual(["localhost", "127.0.0.1", "::1"]);
-    const local = await sandboxSpec({ repoPath: folder, worktree: folder, dirs, allowedHosts: ["registry.npmjs.org"], nonGit: true, localConnections: true });
-    expect(local.blockedHosts).toEqual([]);
-    // The rest is the same sandbox: the allowed hosts stay a filter, so the LAN and other hosts stay blocked (spike 17).
-    expect({ ...local, blockedHosts: strict.blockedHosts }).toEqual(strict);
+    expect(strict.unfilteredNetwork).toBeUndefined();
+    expect(strict.allowDevToolAccess).toBeUndefined();
+    const workspace = await sandboxSpec({ repoPath: folder, worktree: folder, dirs, allowedHosts: ["registry.npmjs.org"], nonGit: true, workspace: true });
+    expect(workspace.blockedHosts).toEqual([]);
+    expect(workspace.unfilteredNetwork).toBe(true);
+    expect(workspace.allowDevToolAccess).toBe(true);
   });
 });
 
@@ -119,7 +123,7 @@ describe("a project's sandbox for its tasks (C1, C2)", () => {
     return { base, runtime, engine, task, worker, project };
   }
 
-  it("runs a project set to Off without the sandbox, and says so on the task; the others keep it", async () => {
+  it("runs a project set to Off without the sandbox, and says so on the task; the others default to Workspace", async () => {
     const { engine, runtime, task, project } = engineSetup();
     await engine.start();
     engine.setProjectSandbox({ repoId: project("Moonrise").id, profile: "off", confirm: true });
@@ -128,10 +132,11 @@ describe("a project's sandbox for its tasks (C1, C2)", () => {
     await until(() => task(off.id)?.state === "done");
     expect(runtime.lastWorkerConfig?.sandbox).toBeUndefined();
     expect(task(off.id)).toMatchObject({ sandboxed: false, sandboxProfile: "off" });
-    const strict = await engine.startTask({ repoId: project("Other").id, brief: "Run it." });
-    await until(() => task(strict.id)?.state === "done");
-    expect(runtime.lastWorkerConfig?.sandbox?.blockedHosts).toEqual(["localhost", "127.0.0.1", "::1"]);
-    expect(task(strict.id)).toMatchObject({ sandboxed: true, sandboxProfile: "strict" });
+    const workspaceTask = await engine.startTask({ repoId: project("Other").id, brief: "Run it." });
+    await until(() => task(workspaceTask.id)?.state === "done");
+    expect(runtime.lastWorkerConfig?.sandbox?.blockedHosts).toEqual([]);
+    expect(runtime.lastWorkerConfig?.sandbox?.unfilteredNetwork).toBe(true);
+    expect(task(workspaceTask.id)).toMatchObject({ sandboxed: true, sandboxProfile: "workspace" });
   });
 
   it("sandboxes a project set to Strict while the switch is off", async () => {
@@ -142,23 +147,22 @@ describe("a project's sandbox for its tasks (C1, C2)", () => {
     runtime.workerScripts.push({ steps: [{ complete: "ok" }] });
     const started = await engine.startTask({ repoId: project("Moonrise").id, brief: "Run it." });
     await until(() => task(started.id)?.state === "done");
-    expect(runtime.lastWorkerConfig?.sandbox).toBeDefined();
+    expect(runtime.lastWorkerConfig?.sandbox?.blockedHosts).toEqual(["localhost", "127.0.0.1", "::1"]);
     expect(task(started.id)).toMatchObject({ sandboxed: true, sandboxProfile: "strict" });
   });
 
-  it("opens loopback for a project with local connections, and the brief and request_access say what that means", async () => {
+  it("opens loopback for a Workspace-sandboxed project, and the brief and request_access say what that means", async () => {
     const { engine, runtime, task, worker, project } = engineSetup();
     await engine.start();
-    engine.setProjectSandbox({ repoId: project("Moonrise").id, profile: "local", confirm: true });
     const ask: FakeWorkerStep = { custom: "request_access", args: { kind: "host", target: "localhost:5000", why: "Call the API" } };
     runtime.workerScripts.push({ steps: [ask, { complete: "ok" }] });
     const started = await engine.startTask({ repoId: project("Moonrise").id, brief: "Call the local API." });
     await until(() => task(started.id)?.state === "done");
     expect(runtime.lastWorkerConfig?.sandbox?.blockedHosts).toEqual([]);
-    expect(runtime.lastWorkerConfig?.sandbox?.allowedHosts.length).toBeGreaterThan(0);
-    expect(task(started.id)).toMatchObject({ sandboxed: true, sandboxProfile: "local" });
-    expect(worker(started).prompts[0]).toContain("This project allows local connections");
-    expect(worker(started).customResults[0]!.result).toMatch(/^Not allowed: Local connections are already open for this project/);
+    expect(runtime.lastWorkerConfig?.sandbox?.unfilteredNetwork).toBe(true);
+    expect(task(started.id)).toMatchObject({ sandboxed: true, sandboxProfile: "workspace" });
+    expect(worker(started).prompts[0]).toContain("workspace sandbox");
+    expect(worker(started).customResults[0]!.result).toMatch(/^Not allowed: Local connections and loopback are already open for this project/);
   });
 
   it("asks for your confirmation before a looser setting, with what it opens, and not before a stricter one", async () => {
@@ -166,11 +170,11 @@ describe("a project's sandbox for its tasks (C1, C2)", () => {
     await engine.start();
     const id = project("Moonrise").id;
     expect(() => engine.setProjectSandbox({ repoId: id, profile: "off" })).toThrow(/^Off for Moonrise needs your confirmation: Tasks run without the sandbox/);
-    expect(() => engine.setProjectSandbox({ repoId: id, profile: "local" })).toThrow(/Strict \+ local connections for Moonrise needs your confirmation: .*services on this PC/);
-    expect(engine.policySettings().sandbox.projects).toEqual([]);
+    engine.setProjectSandbox({ repoId: id, profile: "strict" });
+    expect(() => engine.setProjectSandbox({ repoId: id, profile: "workspace" })).toThrow(/Workspace for Moonrise needs your confirmation:/);
     engine.setProjectSandbox({ repoId: id, profile: "off", confirm: true });
-    // Back to Strict, or to the switch's Strict, is stricter: no confirmation.
-    expect(engine.setProjectSandbox({ repoId: id, profile: "local" }).sandbox.projects).toEqual([{ repoId: id, profile: "local", allowedHosts: [], allowedPaths: [] }]);
+    // Back to Workspace or Strict is stricter: no confirmation.
+    expect(engine.setProjectSandbox({ repoId: id, profile: "workspace" }).sandbox.projects).toEqual([{ repoId: id, profile: "workspace", allowedHosts: [], allowedPaths: [] }]);
     expect(engine.setProjectSandbox({ repoId: id, profile: null }).sandbox.projects).toEqual([]);
     // With the switch off, the default is Off: going back to it from Strict is looser.
     engine.setSandbox({ enabled: false });
@@ -217,14 +221,14 @@ describe("a project's sandbox for its tasks (C1, C2)", () => {
 });
 
 describe("what a task is told (C1)", () => {
-  it("names local connections in a sandboxed brief only when the project allows them", () => {
-    expect(environmentRules(true, { localConnections: true })).toContain("This project allows local connections");
-    expect(environmentRules(true, {})).not.toContain("local connections");
-    expect(environmentRules(false, { localConnections: true })).not.toContain("local connections");
+  it("names the workspace sandbox in a sandboxed brief only when Workspace mode is active", () => {
+    expect(environmentRules(true, { workspaceSandbox: true })).toContain("workspace sandbox");
+    expect(environmentRules(true, {})).not.toContain("workspace sandbox");
+    expect(environmentRules(false, { workspaceSandbox: true })).not.toContain("workspace sandbox");
   });
 
   it("answers request_access for loopback by the project's setting", () => {
-    expect(refusedHost("localhost")).toMatch(/aren't open to this project's tasks: the user can allow them for the project in Customize › Permissions/);
+    expect(refusedHost("localhost")).toMatch(/aren't open to this project's tasks in the Strict sandbox: the user can switch this project to Workspace sandbox in Customize › Permissions/);
     expect(refusedHost("127.0.0.1", true)).toMatch(/already open for this project/);
     expect(refusedHost("pkgs.example.com", true)).toBeUndefined();
   });

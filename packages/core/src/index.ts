@@ -1,4 +1,22 @@
 export { AriaEngine, DEFAULT_CONDUCTOR_SESSION_ID, type EngineOptions } from "./engine.ts";
+export {
+  appendAttachmentNote,
+  EMPTY_ATTACHMENT_PROMPT,
+  inferAttachmentKind,
+  inferMimeType,
+  isImageMime,
+  MAX_CLOUD_BLOB_BYTES,
+  MAX_PASTED_BYTES,
+  MAX_PREVIEW_BYTES,
+  readAttachmentPreviewDataUrl,
+  resolveAttachmentPaths,
+  sanitizeAttachmentFileName,
+  sanitizeIncomingAttachments,
+  savePastedAttachmentFile,
+  toRuntimeAttachments,
+  toTranscriptAttachments,
+  type RuntimeAttachment,
+} from "./attachments.ts";
 export { ManualClock, realClock, type Clock } from "./attention/clock.ts";
 export { CLOUD_START_TIMEOUT_MS, CopilotRuntime, extractMissionControlUrl, findCopilotCli, runtimeEnv } from "./runtime/copilot.ts";
 export {
@@ -264,14 +282,29 @@ export {
 export { parseRemote, readFolderInfo, scanRoots, isGitRepo } from "./memory/repos.ts";
 export { Store } from "./store/store.ts";
 export {
+  ghAccounts,
   ghSwitchAccount,
   ghToken,
+  ghTokenForUser,
+  GitHubAccountPool,
+  parseGhAccountsJson,
+  parseGhAccountsText,
+  type AccountsResult,
+  type AccountsSource,
   type AccountSwitcher,
+  type GhAccountEntry,
   type GitHubOptions,
   type SwitchOutcome,
   type TokenResult,
   type TokenSource,
+  type UserTokenSource,
 } from "./github/access.ts";
+export {
+  otherAccounts,
+  promptReasonFromFailure,
+  resolveAccountForRepo,
+  type ResolvedAccount,
+} from "./github/accounts.ts";
 export type { FetchLike } from "./github/fetch.ts";
 export { MAX_CONFIG_BYTES } from "./trackers/config/load.ts";
 export { DRAFT_EXAMPLE } from "./trackers/draft/prompt.ts";

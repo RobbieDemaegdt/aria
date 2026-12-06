@@ -22,7 +22,7 @@ export function ProjectSandboxSettings({ busy, run }: { busy: boolean; run: (act
   const repoId = picked !== undefined && projects.some((p) => p.id === picked) ? picked : (own[0]?.repoId ?? projects[0]?.id);
   const project = projects.find((p) => p.id === repoId);
   const mine = own.find((o) => o.repoId === repoId);
-  const fallback: SandboxProfile = sandbox.enabled ? "strict" : "off";
+  const fallback: SandboxProfile = sandbox.enabled ? "workspace" : "off";
   const current = mine?.profile ?? fallback;
   const [confirming, setConfirming] = useState<Choice | null>(null);
   const savedHosts = (mine?.allowedHosts ?? []).join("\n");
@@ -64,9 +64,9 @@ export function ProjectSandboxSettings({ busy, run }: { busy: boolean; run: (act
       <div>
         <div className="font-medium">Sandbox per project</div>
         <div className="text-xs text-muted">
-          A project follows <b>Run tasks in the sandbox</b> above unless you choose otherwise here. <b>Strict + local connections</b> also lets its tasks reach
-          services on this PC; <b>Off</b> runs them without the sandbox, and your rules below still decide each command. Hosts and paths here are for this project's
-          tasks only, on top of the ones above.
+          A project follows <b>Run tasks in the sandbox</b> above (<b>Workspace</b> by default) unless you choose otherwise here. <b>Workspace</b> confines writes to
+          the worktree while opening local dev tools, caches and network; <b>Strict</b> restricts outbound network to allowed registries/hosts; <b>Off</b> runs tasks
+          without the sandbox, and your rules below still decide each command.
         </div>
         {sandbox.rollout?.projectSandbox === false && (
           <div className="mt-1 text-xs text-warn" data-testid="project-sandbox-paused">
@@ -127,7 +127,7 @@ export function ProjectSandboxSettings({ busy, run }: { busy: boolean; run: (act
                   onClick={() => apply(confirming, true)}
                   className="rounded-md bg-accent px-3 py-1 text-xs text-white disabled:opacity-40"
                 >
-                  {profileOf(confirming) === "off" ? "Turn the sandbox off" : "Allow local connections"}
+                  {profileOf(confirming) === "off" ? "Turn the sandbox off" : "Use Workspace sandbox"}
                 </button>
                 <button onClick={() => setConfirming(null)} className="rounded-md border border-line px-3 py-1 text-xs text-muted hover:text-fg">
                   Back
@@ -135,7 +135,7 @@ export function ProjectSandboxSettings({ busy, run }: { busy: boolean; run: (act
               </div>
             </div>
           ) : (
-            current !== "strict" && (
+            mine?.profile !== undefined && (
               <div className={`text-xs ${current === "off" ? "text-warn" : "text-muted"}`} data-testid="project-sandbox-opens">
                 {SANDBOX_PROFILE_OPENS[current]}
               </div>
@@ -175,7 +175,7 @@ export function ProjectSandboxSettings({ busy, run }: { busy: boolean; run: (act
                     className={`inline-flex items-center gap-1 rounded border px-1.5 py-px hover:text-fg ${o.repoId === repoId ? "border-accent text-fg" : "border-line"}`}
                   >
                     {o.profile === "off" && <ShieldOff className="h-3 w-3 text-warn" />}
-                    {o.profile === "local" && <Plug className="h-3 w-3" />}
+                    {o.profile === "workspace" && <Plug className="h-3 w-3" />}
                     {name}
                     {o.profile ? `: ${SANDBOX_PROFILE_LABELS[o.profile]}` : ""}
                     {extras > 0 ? ` (+${extras})` : ""}

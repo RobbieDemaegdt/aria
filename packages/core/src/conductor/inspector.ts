@@ -5,6 +5,7 @@
  */
 import type { ConductorTranscript, EngineEvent, TranscriptEntry } from "@aria/protocol";
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, startsTurn } from "@aria/protocol";
+import { EMPTY_ATTACHMENT_PROMPT, type RuntimeAttachment } from "../attachments.ts";
 import { withDigest } from "../attention/digest.ts";
 import type { ConductorHandle } from "../runtime/types.ts";
 import type { Store } from "../store/store.ts";
@@ -32,6 +33,7 @@ export interface SentPrompt {
   prompt: string;
   text: string;
   digest?: string;
+  attachments?: RuntimeAttachment[];
 }
 
 export interface ConductorInspectorDeps {
@@ -180,8 +182,17 @@ export class ConductorInspector {
     if (!entries.some((e) => e.kind === "user" && startsTurn(e))) return entries;
     const sent = new Map<string, { text: string; digest: string }>();
     for (const item of this.deps.db().listSentDigests(DIGEST_LOOKUP)) {
-      const prompt = withDigest(item.content, item.digest);
-      if (item.digest && !sent.has(prompt)) sent.set(prompt, { text: item.content, digest: item.digest });
+      if (!item.digest) continue;
+      const directPrompt = withDigest(item.content, item.digest);
+      if (!sent.has(directPrompt)) sent.set(directPrompt, { text: item.content, digest: item.digest });
+      if (item.attachments?.length) {
+        const lines = item.attachments.map((a) => `- ${a.name}: ${a.path}`).join("\n");
+        const baseText = item.content.trim() || EMPTY_ATTACHMENT_PROMPT;
+        const withNotePrompt = withDigest(`${baseText}\n\n<attached_files>\n${lines}\n</attached_files>`, item.digest);
+        if (!sent.has(withNotePrompt)) sent.set(withNotePrompt, { text: item.content, digest: item.digest });
+        const emptyPrompt = withDigest(baseText, item.digest);
+        if (!sent.has(emptyPrompt)) sent.set(emptyPrompt, { text: item.content, digest: item.digest });
+      }
     }
     return entries.map((entry) => {
       if (entry.kind !== "user" || !startsTurn(entry)) return entry;

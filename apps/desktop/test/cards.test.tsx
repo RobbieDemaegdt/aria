@@ -590,6 +590,88 @@ describe("Cards & Reply GUI", () => {
       const doneHtml = renderToStaticMarkup(<Card card={doneCard} />);
       expect(doneHtml).toContain('data-testid="workflow-dispatch-result"');
       expect(doneHtml).toContain("ARIA watches for the run (W-7)");
+
+      const multiCard: CardItem = {
+        ...pendingCard,
+        id: "wd-3",
+        payload: {
+          ...pendingCard.payload,
+          availableAccounts: ["sam", "sam-work"],
+        },
+      };
+      const multiHtml = renderToStaticMarkup(<Card card={multiCard} />);
+      expect(multiHtml).toContain('data-testid="workflow-dispatch-account-picker"');
+      expect(multiHtml).toContain("@sam-work");
+
+      const promptCard: CardItem = {
+        ...pendingCard,
+        id: "wd-4",
+        payload: {
+          ...pendingCard.payload,
+          availableAccounts: ["sam", "sam-work"],
+          accountPrompt: { tried: "sam", candidates: ["sam-work"], reason: "no_permission" },
+        },
+      };
+      const promptHtml = renderToStaticMarkup(<Card card={promptCard} />);
+      expect(promptHtml).toContain('data-testid="workflow-dispatch-account-prompt"');
+      expect(promptHtml).toContain('data-testid="workflow-dispatch-use-account-sam-work"');
+      expect(promptHtml).toContain("Use @sam-work");
+    });
+
+    it("renders multi-account picker and fallback accountPrompt on PrConfirmCard", () => {
+      const prBase: Extract<CardItem, { cardType: "pr_confirm" }> = {
+        kind: "card",
+        id: "pr-multi-1",
+        cardType: "pr_confirm",
+        payload: {
+          taskId: "t1",
+          taskTitle: "Fix login",
+          repoName: "WorkApp",
+          proposedBy: "you",
+          status: "pending",
+          revision: 1,
+          tip: "abcdef1234567890abcdef1234567890abcdef12",
+          remoteBranch: "aria/fix-login",
+          pushTo: { owner: "acme-corp", repo: "work-app" },
+          openOn: { owner: "acme-corp", repo: "work-app" },
+          choices: [{ owner: "acme-corp", repo: "work-app" }],
+          base: "main",
+          login: "sam",
+          availableAccounts: ["sam", "sam-work"],
+          commits: 1,
+          subjects: ["Fix login"],
+          paths: ["src/auth.ts"],
+          filesChanged: 1,
+          additions: 5,
+          deletions: 1,
+          flagged: [],
+          workflows: [],
+          uncommitted: 0,
+          title: "Fix login",
+          body: "Fixes login.",
+          draft: true,
+        },
+        createdAt: 1000,
+      };
+      const pickerHtml = renderToStaticMarkup(<Card card={prBase} />);
+      expect(pickerHtml).toContain('data-testid="pr-confirm-account-picker"');
+      expect(pickerHtml).toContain("@sam-work");
+
+      const promptHtml = renderToStaticMarkup(
+        <Card
+          card={{
+            ...prBase,
+            id: "pr-multi-2",
+            payload: {
+              ...prBase.payload,
+              accountPrompt: { tried: "sam", candidates: ["sam-work"], reason: "not_found" },
+            },
+          }}
+        />,
+      );
+      expect(promptHtml).toContain('data-testid="pr-confirm-account-prompt"');
+      expect(promptHtml).toContain('data-testid="pr-confirm-use-account-sam-work"');
+      expect(promptHtml).toContain("Always use the selected account for WorkApp");
     });
 
     it("renders a tracker draft card while it drafts, ready with its draft and report, failed and imported (D83)", () => {

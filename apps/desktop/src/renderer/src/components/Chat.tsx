@@ -11,6 +11,7 @@ import { needsYou as needsYouTargets, nextTarget, SESSION_COLORS, sessionColorIn
 import { prefilledText, trackerLabel } from "../tracker";
 import { usePushToTalk } from "../voice";
 import { Card } from "./Cards";
+import { AttachmentButton, AttachmentGallery, AttachmentStrip, toWireAttachments, useAttachments } from "./AttachmentStrip";
 import { SaveMemory } from "./Flow";
 import { Markdown } from "./Markdown";
 import { WatchIcon } from "./MyWork";
@@ -209,11 +210,19 @@ const Item = memo(function Item({ item }: { item: TimelineItem; day: string }) {
   if (item.kind === "chat") {
     if (item.role === "user") {
       const routed = item.routedTo;
+      const hasAtt = Boolean(item.attachments && item.attachments.length > 0);
       return (
-        <div className="flex flex-col items-end gap-0.5" data-card-id={item.id}>
-          <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-br-sm border border-accent/30 bg-accent/15 px-3.5 py-2" data-testid="msg-user">
-            {item.content}
-          </div>
+        <div className="flex flex-col items-end gap-1" data-card-id={item.id}>
+          {hasAtt && (
+            <div className="max-w-[80%]" data-testid={!item.content ? "msg-user" : undefined}>
+              <AttachmentGallery attachments={item.attachments} align="right" />
+            </div>
+          )}
+          {(item.content || !hasAtt) && (
+            <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-br-sm border border-accent/30 bg-accent/15 px-3.5 py-2" data-testid="msg-user">
+              {item.content}
+            </div>
+          )}
           <div className="flex items-center gap-1.5 px-1 text-[11px] text-muted">
             {item.via === "telegram" && (
               <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted" data-testid="chat-via-telegram">
@@ -500,7 +509,9 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const [mentionsClosedFor, setMentionsClosedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  const isSlash = !replyTo && text.trimStart().startsWith("/");
+  const attachments = useAttachments();
+  const hasAttachments = attachments.items.length > 0;
+  const isSlash = !replyTo && !hasAttachments && text.trimStart().startsWith("/");
   // A reply goes straight to its task, and deterministic /slash commands run in plain code, so both work while ARIA itself isn't ready.
   const disabled = !replyTo && !isSlash && (status.state === "starting" || status.state === "error");
   const mentions = useMemo(() => (replyTo || text === mentionsClosedFor ? [] : mentionCandidates(tasks, text)), [tasks, text, replyTo, mentionsClosedFor]);
@@ -534,13 +545,19 @@ function Composer({ onSent }: { onSent?: () => void }) {
 
   const submit = async () => {
     const value = text.trim();
-    if (!value || disabled || busy) return;
+    if ((!value && !hasAttachments) || disabled || busy || attachments.busy) return;
     setBusy(true);
+    const taken = attachments.take();
+    const wire = toWireAttachments(taken);
     setText("");
-    const ok = replyTo ? await sendReply(value) : await send(value);
-    // A failed send keeps your words (and the reply target) so you can try again.
-    if (!ok) setText((current) => (current ? current : value));
-    else onSent?.();
+    const ok = replyTo ? await sendReply(value, wire) : await send(value, wire);
+    // A failed send keeps your words, attachments (and the reply target) so you can try again.
+    if (!ok) {
+      setText((current) => (current ? current : value));
+      attachments.restore(taken);
+    } else {
+      onSent?.();
+    }
     setBusy(false);
   };
 
@@ -635,13 +652,39 @@ function Composer({ onSent }: { onSent?: () => void }) {
             ))}
           </div>
         )}
-        <div className={`flex items-end gap-2 rounded-xl border bg-panel px-3 py-2 focus-within:border-accent ${replyTo ? "border-accent/60 ring-1 ring-accent/30" : "border-line"}`}>
+        {attachments.items.length > 0 || attachments.busy || attachments.error ? (
+          <div className="mb-2">
+            <AttachmentStrip
+              items={attachments.items}
+              onRemove={attachments.remove}
+              busy={attachments.busy}
+              error={attachments.error}
+              onDismissError={attachments.clearError}
+            />
+          </div>
+        ) : null}
+        <div
+          {...attachments.dragProps}
+          className={`flex items-end gap-2 rounded-xl border bg-panel px-3 py-2 transition-colors focus-within:border-accent ${
+            attachments.dragging
+              ? "border-accent bg-accent/10 ring-2 ring-accent/40"
+              : replyTo
+                ? "border-accent/60 ring-1 ring-accent/30"
+                : "border-line"
+          }`}
+        >
+          <AttachmentButton
+            compact
+            disabled={disabled || busy || attachments.busy}
+            onClick={() => void attachments.pickFiles()}
+          />
           <textarea
             ref={input}
             data-testid="composer"
             rows={1}
             value={text}
             disabled={disabled}
+            onPaste={attachments.onPaste}
             placeholder={
               replyTo
                 ? replyTo.question
@@ -749,7 +792,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
             data-testid="send"
             title={replyTo ? `Send to ${replyTo.title}` : "Send"}
             onClick={() => void submit()}
-            disabled={disabled || busy || !text.trim()}
+            disabled={disabled || busy || attachments.busy || (!text.trim() && !hasAttachments)}
             className={
               replyTo
                 ? "flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-white hover:bg-accent/90 disabled:opacity-50"
