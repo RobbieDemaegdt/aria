@@ -6,7 +6,7 @@
  * they test the chat and tasks, not GitHub). Only a development build reads any of them. Pure (no Electron), so its unit
  * test holds it to that.
  */
-import type { FetchLike, GitHubOptions, TokenSource } from "@aria/core";
+import type { AccountsSource, FetchLike, GitHubOptions, TokenSource, UserTokenSource } from "@aria/core";
 
 /** The fake token a test's GitHub server takes (the specs' mock is set to it). */
 export const TEST_GITHUB_TOKEN = "gho_ariaScriptedRuntimeFakeToken000000";
@@ -31,11 +31,23 @@ export interface GitHubChoice {
   testLogHost?: string | undefined;
   /** GitHub CLI's token source; made only for github.com. */
   ghToken: () => TokenSource;
+  /** GitHub CLI's signed-in accounts source; made only for github.com. */
+  ghAccounts?: () => AccountsSource;
+  /** Per-account GitHub CLI token source (`gh auth token --user <login>`); made only for github.com. */
+  ghTokenForUser?: () => UserTokenSource;
   fetch: FetchLike;
 }
 
-export function githubOptions({ testRun, testServer, testPushRoot, testLogHost, ghToken, fetch }: GitHubChoice): GitHubOptions | undefined {
-  if (!testRun) return { kind: "github.com", token: ghToken(), fetch };
+export function githubOptions({ testRun, testServer, testPushRoot, testLogHost, ghToken, ghAccounts, ghTokenForUser, fetch }: GitHubChoice): GitHubOptions | undefined {
+  if (!testRun) {
+    return {
+      kind: "github.com",
+      token: ghToken(),
+      ...(ghAccounts ? { accounts: ghAccounts() } : {}),
+      ...(ghTokenForUser ? { tokenFor: ghTokenForUser() } : {}),
+      fetch,
+    };
+  }
   if (!testServer) return undefined;
   return {
     kind: "test",

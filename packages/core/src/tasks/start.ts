@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { CardItem, Profile, Project, ProposalCardPayload, SandboxRollout, Task, TaskLocation, TaskMode, TimelineItem } from "@aria/protocol";
+import type { AttachmentItem, CardItem, Profile, Project, ProposalCardPayload, SandboxRollout, Task, TaskLocation, TaskMode, TimelineItem } from "@aria/protocol";
 import { namesPath } from "../policy/sandbox.ts";
 import type { Store } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
@@ -16,6 +16,7 @@ export interface TaskStartsDeps {
   addToTimeline: (item: TimelineItem) => void;
   digest: (line: string) => void;
   yourPaths: (text: string) => string[];
+  sanitizeAttachments?: (items: readonly AttachmentItem[] | undefined) => AttachmentItem[];
   chatProject?: () => Project;
   /** docs/sandbox-access-plan.md's rollout switches (Phase D). Unset: all on. */
   rollout?: () => SandboxRollout;
@@ -49,7 +50,14 @@ export class TaskStarts {
     allowedPaths?: string[] | undefined;
     extraContext?: string | undefined;
     files?: string[] | undefined;
+    attachments?: AttachmentItem[] | undefined;
   }): Promise<Task> {
+    const cleanAttachments = input.attachments !== undefined
+      ? (this.deps.sanitizeAttachments ? this.deps.sanitizeAttachments(input.attachments) : input.attachments)
+      : undefined;
+    if (!input.brief.trim() && !(cleanAttachments?.length)) {
+      throw new Error("Write a task brief or attach a file first.");
+    }
     const project = this.resolveProjectById(input.repoId);
     if (!project) throw new Error("That project doesn't exist anymore.");
     // Chats is an empty folder: a brief about a repository's code starts in its project (docs/sandbox-access-plan.md, A3).
@@ -68,6 +76,7 @@ export class TaskStarts {
     let sourcePaths: string[] = [];
     let sourceExtraContext: string | undefined;
     let sourceFiles: string[] = [];
+    let sourceAttachments: AttachmentItem[] | undefined;
     if (input.rerunOf) {
       const source = this.deps.db().getTask(input.rerunOf);
       if (!source || source.archived || source.repoId !== project.id) {
@@ -88,6 +97,7 @@ export class TaskStarts {
       sourcePaths = source.allowedPaths ?? [];
       sourceExtraContext = source.extraContext;
       sourceFiles = source.files ?? [];
+      sourceAttachments = source.attachments;
       if (!baseBranch || baseBranch === source.baseBranch) {
         baseBranch = source.baseBranch;
         baseCommit = source.baseCommit;
@@ -95,12 +105,17 @@ export class TaskStarts {
     }
     const effectiveAgent = input.agent?.trim() || profile.agent?.trim() || sourceAgent;
     const extraContext = input.extraContext !== undefined ? input.extraContext : sourceExtraContext;
-    const files = input.files !== undefined ? input.files : (sourceFiles.length ? sourceFiles : undefined);
+    const rawFiles = input.files !== undefined ? input.files : (sourceFiles.length ? sourceFiles : undefined);
+    const attachments = cleanAttachments !== undefined ? cleanAttachments : sourceAttachments;
     const extraContextPaths = extraContext ? this.deps.yourPaths(extraContext) : [];
-    const filePaths = (files ?? []).filter((p) => path.isAbsolute(p));
+    const filePaths = (rawFiles ?? []).filter((p) => path.isAbsolute(p));
+    const attachmentPaths = (attachments ?? []).map((a) => a.path).filter((p) => path.isAbsolute(p));
+    const mergedFiles = [...new Set([...(rawFiles ?? []), ...attachmentPaths])];
+    const files = mergedFiles.length > 0 ? mergedFiles : undefined;
     const allowedPaths = [
       ...(input.allowedPaths ?? []),
       ...filePaths,
+      ...attachmentPaths,
       ...sourcePaths,
       ...this.deps.yourPaths(input.brief).filter((p) => !namesPath(sourceBrief, p)),
       ...extraContextPaths,
@@ -121,6 +136,7 @@ export class TaskStarts {
       ...(allowedPaths.length ? { allowedPaths } : {}),
       ...(extraContext?.trim() ? { extraContext: extraContext.trim() } : {}),
       ...(files?.length ? { files } : {}),
+      ...(attachments?.length ? { attachments } : {}),
       startedBy: "you",
     });
     if (rerunOf) {

@@ -9,8 +9,13 @@ export function accessText(github: GitHubState): string {
       return "This run of ARIA has no GitHub.";
     case "starting":
       return "Checking GitHub CLI's sign-in…";
-    case "ok":
+    case "ok": {
+      const others = (github.accounts ?? []).filter((a) => a.login.toLowerCase() !== (github.login ?? "").toLowerCase()).map((a) => `@${a.login}`);
+      if (others.length > 0) {
+        return `ARIA reads GitHub as @${github.login ?? "?"} (${github.source ?? "GitHub CLI's sign-in"}), with ${others.join(", ")} also signed in for matching projects.`;
+      }
       return `ARIA reads GitHub as @${github.login ?? "?"} (${github.source ?? "GitHub CLI's sign-in"}). Watches and your inbox use that account.`;
+    }
     case "offline":
       return `GitHub can't be reached right now${github.pausedUntil ? `; ARIA tries again at ${at(github.pausedUntil)}` : ""}. Watches wait meanwhile.`;
     case "rate_limited":

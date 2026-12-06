@@ -28,4 +28,19 @@ describe("GitHub access in Customize › Notifications", () => {
     expect(["no_cli", "signed_out", "token_refused", "offline", "unavailable"].every((s) => canRetry(s as never))).toBe(true);
     expect(["off", "starting", "ok", "rate_limited"].some((s) => canRetry(s as never))).toBe(false);
   });
+
+  it("mentions additional signed-in GitHub accounts when more than one account is active in the pool", () => {
+    expect(
+      accessText({
+        status: "ok",
+        login: "sam-personal",
+        source: "GitHub CLI's keyring",
+        inbox: true,
+        accounts: [
+          { login: "sam-personal", active: true, status: "ok" },
+          { login: "sam-work", active: false, status: "ok" },
+        ],
+      }),
+    ).toContain("with @sam-work also signed in for matching projects");
+  });
 });

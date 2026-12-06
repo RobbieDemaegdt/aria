@@ -71,8 +71,8 @@ export interface EnvironmentFacts {
    * shell's search commands instead.
    */
   searchTools?: boolean | undefined;
-  /** The project allows local connections (C1): loopback is open in the sandbox, through its proxy. */
-  localConnections?: boolean | undefined;
+  /** Workspace sandbox mode (default): loopback, intra-sandbox servers (`dotnet test`) and outbound network are open. */
+  workspaceSandbox?: boolean | undefined;
 }
 
 /** What a sandboxed task without `glob` and `grep` is told to search with (C3). */
@@ -84,12 +84,11 @@ export const SHELL_SEARCH_RULE =
  * reads GitHub. A sandboxed brief must not say there's no GitHub at all: the GitHub tools run outside the sandbox, and a
  * worker told otherwise asks the user to paste what it could read itself (docs/sandbox-access-plan.md, A1 and A4).
  */
-/** A sandboxed task in a project that allows local connections (C1; what they open is spike 17's). */
-const LOCAL_CONNECTIONS_RULE =
-  "- This project allows local connections: services already running on this PC answer at 127.0.0.1 or localhost, through the sandbox's proxy (HTTP_PROXY). Processes you start in the sandbox still can't connect to each other, so `dotnet test` and a server you start yourself don't work here: say so in your summary instead of working around it.";
+const WORKSPACE_SANDBOX_RULE =
+  "- Local builds, test runners (including `dotnet test`), loopback dev servers on 127.0.0.1/localhost and outbound network work directly in this workspace sandbox; commands that need access outside the sandbox wait for the user's approval.";
 
 export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {}): string {
-  const { allowedPaths, githubTools, nonGit, fetchRef, requestAccess, searchTools, localConnections } = facts;
+  const { allowedPaths, githubTools, nonGit, fetchRef, requestAccess, searchTools, workspaceSandbox } = facts;
   const place = nonGit ? "folder" : "worktree";
   const pathsNote = allowedPaths && allowedPaths.length > 0
     ? `\n- You may also read files from these allowed external paths: ${allowedPaths.map((p) => `\`${p}\``).join(", ")}.`
@@ -108,8 +107,10 @@ export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {
     ].join("\n");
   }
   return [
-    `- You work in a sandbox: only this ${place} can be changed, and the shell's network only reaches package registries, so you can't push.${pathsNote}`,
-    ...(localConnections ? [LOCAL_CONNECTIONS_RULE] : []),
+    workspaceSandbox
+      ? `- You work in a workspace sandbox: only this ${place} can be changed, and you can't push.${pathsNote}`
+      : `- You work in a sandbox: only this ${place} can be changed, and the shell's network only reaches package registries, so you can't push.${pathsNote}`,
+    ...(workspaceSandbox ? [WORKSPACE_SANDBOX_RULE] : []),
     ...(github ? [github] : []),
     `- In the shell, \`gh\` isn't signed in and \`git fetch\` can't reach GitHub.${fetchRef ? ` ${fetchLine}` : ""} Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.`,
     requestAccess
@@ -144,7 +145,7 @@ export function renderBrief(
   template: string = DEFAULT_BRIEF_TEMPLATE,
   memory = "",
   githubTools?: readonly string[],
-  tools: Pick<EnvironmentFacts, "fetchRef" | "requestAccess" | "searchTools" | "localConnections"> = {},
+  tools: Pick<EnvironmentFacts, "fetchRef" | "requestAccess" | "searchTools" | "workspaceSandbox"> = {},
 ): string {
   const extraContextText = task.extraContext?.trim() ?? "";
   const filesText = task.files && task.files.length > 0 ? task.files.map((f) => `- ${f}`).join("\n") : "";

@@ -6,6 +6,7 @@
  * and nothing in the repository runs while it fetches (no hooks, no fsmonitor, no local or `ext::` transports).
  */
 import { execa } from "execa";
+import { ghEnvironment } from "../github/access.ts";
 import { parseRemote } from "../memory/repos.ts";
 import { oneAtATime } from "./worktrees.ts";
 
@@ -31,6 +32,9 @@ export interface RefFetchOptions {
   hooksPath: string;
   /** Tests only: a remote that is a local folder (refused otherwise, as `protocol.file.allow=never`). */
   allowLocalRemotes?: boolean;
+  /** Resolved GitHub account + `gh` path when fetching from an `https://github.com/...` remote. */
+  githubAccount?: string;
+  ghPath?: string;
   timeoutMs?: number;
 }
 
@@ -45,8 +49,15 @@ const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 /** A branch name ARIA passes to git: no option, no `..`, `@{`, `\`, spaces or glob characters (git checks the rest). */
 const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock(?:\/|$))[\w./@+-]{1,200}(?<![./])$/;
 
+const isGitHubHttps = (url: string | undefined) => Boolean(url && /^https:\/\/(?:www\.)?github\.com\//i.test(url));
+
 /** ARIA's own git here runs nothing of the repository's: no hooks, no fsmonitor, no local or `ext::` transports. */
-function hardened(options: RefFetchOptions): string[] {
+export function refFetchConfigArgs(options: RefFetchOptions, remoteUrl?: string): string[] {
+  const useGhAccount =
+    !options.allowLocalRemotes &&
+    isGitHubHttps(remoteUrl) &&
+    Boolean(options.ghPath) &&
+    Boolean(options.githubAccount && OWNER.test(options.githubAccount));
   return [
     "-c", "core.longpaths=true",
     "-c", "core.fsmonitor=false",
@@ -56,15 +67,24 @@ function hardened(options: RefFetchOptions): string[] {
     "-c", "gc.auto=0",
     "-c", "maintenance.auto=false",
     "-c", "fetch.recurseSubmodules=false",
+    ...(useGhAccount
+      ? [
+          "-c", "credential.helper=",
+          "-c", `credential.https://github.com.username=${options.githubAccount}`,
+          "-c", `credential.https://github.com.helper=!"${options.ghPath!.replace(/\\/g, "/")}" auth git-credential`,
+        ]
+      : []),
   ];
 }
 
-async function git(repoPath: string, args: string[], options?: RefFetchOptions): Promise<string> {
-  const { stdout } = await execa("git", [...(options ? hardened(options) : ["-c", "core.fsmonitor=false"]), "-C", repoPath, ...args], {
+async function git(repoPath: string, args: string[], options?: RefFetchOptions, remoteUrl?: string): Promise<string> {
+  const useGhEnv = Boolean(options && !options.allowLocalRemotes && isGitHubHttps(remoteUrl) && options.ghPath && options.githubAccount);
+  const baseEnv = useGhEnv ? ghEnvironment(process.env).env : process.env;
+  const { stdout } = await execa("git", [...(options ? refFetchConfigArgs(options, remoteUrl) : ["-c", "core.fsmonitor=false"]), "-C", repoPath, ...args], {
     timeout: options?.timeoutMs ?? 120_000,
     windowsHide: true,
     // No prompt for a sign-in: git, and Git Credential Manager's window, fail instead of waiting for you.
-    env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
+    env: { ...baseEnv, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
   });
   return stdout;
 }
@@ -182,7 +202,7 @@ export async function fetchRef(repoPath: string, wanted: string | RefTarget, opt
   const missing = target.kind === "branch" ? `branch ${target.branch}` : `pull request #${target.number}`;
   return oneAtATime(repoPath, async () => {
     try {
-      await git(repoPath, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", remote.name, `+${source}:${ref}`], options);
+      await git(repoPath, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", remote.name, `+${source}:${ref}`], options, remote.url);
     } catch (error) {
       const why = gitError(error);
       if (/couldn't find remote ref|no such ref|not our ref/i.test(why)) throw new Error(`${remote.name} (${describeRemote(remote)}) has no ${missing}.`, { cause: error });

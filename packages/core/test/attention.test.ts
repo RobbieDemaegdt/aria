@@ -581,7 +581,8 @@ describe("prompts (Customize › Prompts)", () => {
     expect(worker(runtime, started).prompts[0]).toBe(
       [
         "Do this: Add a test.\nOn aria/short.\n",
-        "- You work in a sandbox: only this worktree can be changed, and the shell's network only reaches package registries, so you can't push.",
+        "- You work in a workspace sandbox: only this worktree can be changed, and you can't push.",
+        "- Local builds, test runners (including `dotnet test`), loopback dev servers on 127.0.0.1/localhost and outbound network work directly in this workspace sandbox; commands that need access outside the sandbox wait for the user's approval.",
         // The fake runtime's setup has no GitHub server: the brief says so, rather than nothing about GitHub.
         "- GitHub: this task has no GitHub tools (the user turned them off for tasks, or GitHub's MCP server isn't set up), so you can't read github.com.",
         "- In the shell, `gh` isn't signed in and `git fetch` can't reach GitHub. For a branch or a pull request that isn't here, use `fetch_ref`: ARIA fetches it into this repository for you to read with git. Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.",
@@ -682,8 +683,9 @@ describe("the sandbox (D20)", () => {
       worktree,
       path.join(common, "objects"),
       path.join(common, "worktrees", "boxed"),
-      path.join(common, "refs", "heads", "aria"),
-      path.join(common, "logs", "refs", "heads", "aria"),
+      path.join(common, "refs", "heads"),
+      path.join(common, "refs", "tags"),
+      path.join(common, "logs"),
       path.join(worktreeRoot, ".aria", "cache"),
       path.join(os.homedir(), ".copilot", "session-state", `aria-task-${started.id}`),
     ]);
@@ -704,16 +706,19 @@ describe("the sandbox (D20)", () => {
     expect(sandbox.readonly).toContain(path.join(worktreeRoot, ".aria", "sandbox"));
     expect(sandbox.readonly).not.toContain(ghConfigFile());
     expect(sandbox.allowedHosts).toContain("registry.npmjs.org");
-    expect(sandbox.blockedHosts).toEqual(["localhost", "127.0.0.1", "::1"]);
+    expect(sandbox.blockedHosts).toEqual([]);
+    expect(sandbox.unfilteredNetwork).toBe(true);
+    expect(sandbox.allowDevToolAccess).toBe(true);
     const init = readFileSync(sandbox.initScript, "utf8");
     expect(init).toContain(`$env:npm_config_cache = '${path.join(worktreeRoot, ".aria", "cache", "npm")}'`);
     expect(init).toContain(`$env:DOTNET_CLI_HOME = '${path.join(worktreeRoot, ".aria", "cache", "dotnet")}'`);
     expect(init).toContain(`$env:CARGO_HOME = '${path.join(worktreeRoot, ".aria", "cache", "cargo")}'`);
-    expect(init).toContain(`$env:GH_CONFIG_DIR = '${path.join(worktreeRoot, ".aria", "sandbox", "gh")}'`);
+    expect(init).not.toContain("GH_CONFIG_DIR");
+    expect(init).toContain("$env:GH_PROMPT_DISABLED = '1'");
     // R1: Windows PowerShell 5.1 reads files and command output as UTF-8 (encoding-r1.test.ts runs it).
     expect(init).toContain("$global:PSDefaultParameterValues['Get-Content:Encoding'] = 'UTF8'");
     expect(task(engine, started.id)!.sandboxed).toBe(true);
-    expect(worker(runtime, started).prompts[0]).toContain("You work in a sandbox");
+    expect(worker(runtime, started).prompts[0]).toContain("You work in a workspace sandbox");
   });
 
   it("grants the toolchains on PATH read-only, with the install folder above a bin folder, and nothing as wide as a drive or the profile", () => {

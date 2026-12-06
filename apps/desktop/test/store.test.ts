@@ -366,6 +366,36 @@ describe("renderer store", () => {
       expect(useAria.getState().yours).toEqual({});
     });
 
+    it("marks a task's grants list to open on Undo in the task's view, and clears it on consume or navigation", async () => {
+      const flushReads = async () => {
+        while (transcriptAsks.length) transcriptAsks.pop()!.answer(page([], 0));
+        await new Promise((r) => setTimeout(r, 0));
+      };
+
+      useAria.getState().openTaskGrants("p1");
+      expect(useAria.getState()).toMatchObject({ openTaskId: "p1", sessionTab: "transcript", grantsOpenFor: "p1" });
+      await flushReads();
+      useAria.getState().grantsOpened();
+      expect(useAria.getState().grantsOpenFor).toBeNull();
+
+      for (const away of [
+        () => useAria.getState().openTask("p2"),
+        () => useAria.getState().continueTask("p1"),
+        () => useAria.getState().closeTask(),
+        () => useAria.getState().openInspector(),
+        () => useAria.getState().openMyWork(),
+        () => emit({ type: "task_removed", taskId: "p1" }),
+      ]) {
+        useAria.setState({ tasks: [task("p1"), task("p2")] });
+        useAria.getState().openTaskGrants("p1");
+        expect(useAria.getState().grantsOpenFor).toBe("p1");
+        away();
+        expect(useAria.getState().grantsOpenFor).toBeNull();
+        await flushReads();
+      }
+      useAria.getState().closeTask();
+    });
+
     it("reads earlier pages in front of what's loaded, down to the brief", async () => {
       useAria.getState().openTask("p1");
       await answer("p1", page(run(300, 500), 300));

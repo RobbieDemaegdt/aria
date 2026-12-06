@@ -14,6 +14,7 @@ import type {
   ActivitySource,
   AppEdition,
   AppState,
+  AttachmentItem,
   AttentionSettings,
   AvailableUpdateInfo,
   BudgetSettings,
@@ -50,6 +51,7 @@ import type {
   PromptVersion,
   ReleaseNoteEntry,
   Reminder,
+  ResolvedAttachment,
   Routine,
   RouteAction,
   RuleCheck,
@@ -166,7 +168,7 @@ import { Integrations } from "./integrations/integrations.ts";
 import { Plugins } from "./integrations/plugins.ts";
 import { serverWirePrefix } from "./integrations/scope.ts";
 import { assertForgetGrounded, assertMemoryGrounded, briefNotes, conductorMemoryBlock, conductorNotes, MEMORIES_MAX, memoryBlock, memoryProblem } from "./memory/memories.ts";
-import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
+import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, parseRemote, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
 import {
   assertReminderGrounded,
   assertRoutineGrounded,
@@ -179,7 +181,16 @@ import {
 } from "./voice/voice.ts";
 import { checkRule } from "./policy/breadth.ts";
 import { applyOffer } from "./policy/offers.ts";
-import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
+import {
+  EMPTY_ATTACHMENT_PROMPT,
+  formatAttachmentDigestSuffix,
+  readAttachmentPreviewDataUrl,
+  resolveAttachmentPaths,
+  sanitizeIncomingAttachments,
+  savePastedAttachmentFile,
+  toRuntimeAttachments,
+} from "./attachments.ts";
+import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, reachesSecrets, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
 import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSettings } from "./policy/settings.ts";
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
@@ -229,6 +240,7 @@ const builtinActivity = (trackerLabel: string): Record<string, string> => ({
   grep: "Searching files",
   list_repos: "Checking your projects",
   register_repo: "Adding a project",
+  set_project_account: "Setting a project's GitHub account",
   start_task: "Starting a task",
   list_tasks: "Checking your tasks",
   get_task: "Checking a task",
@@ -380,6 +392,12 @@ export class AriaEngine {
   /** ARIA's own folders next to the worktrees (caches, the runtime's temp folder, the sandbox's shell script). */
   private dirs: AriaDirs | undefined;
   private dirsError: string | undefined;
+  /** Validated external paths attached in ARIA chat, so ARIA's read-only Conductor can view them. */
+  private readonly conductorAttachedPaths = new Set<string>();
+  /** Normalized paths attached in the latest Conductor user turn, so ARIA can ground `allowedPaths` on `start_task`. */
+  private lastConductorAttachedPaths = new Set<string>();
+  /** Normalized paths attached or resolved in this session/history, allowed for bounded image thumbnail reads. */
+  private readonly knownPreviewPaths = new Set<string>();
   /** The system prompt the open conversation has: after an edit in Customize › Prompts it's reopened with the new one. */
   private conductorPromptText: string | undefined;
   /** Toasts and the "while you were away" card (PLAN.md §4.5, §5.5); it lives before start(), so the shell can report
@@ -458,6 +476,7 @@ export class AriaEngine {
       addToTimeline: (item) => this.addToTimeline(item),
       digest: (line) => this.digest.add(line),
       yourPaths: (text) => this.yourPaths(text),
+      sanitizeAttachments: (items) => this.sanitizeAttachments(items),
       chatProject: () => this.chatProject(),
       rollout: () => this.policyStore.rollout(),
     });
@@ -746,7 +765,16 @@ export class AriaEngine {
       sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
       allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedPaths ?? [])],
       allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedHosts ?? [])],
-      refFetch: () => ({ hooksPath: this.noHooksDir(), ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}) }),
+      refFetch: (repoId) => {
+        const project = repoId !== undefined ? this.db.getRepo(repoId) : undefined;
+        const resolved = project && this.options.github?.kind === "github.com" ? this.github.resolveAccountForProject(project) : undefined;
+        const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
+        return {
+          hooksPath: this.noHooksDir(),
+          ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}),
+          ...(resolved?.login && ghPath ? { githubAccount: resolved.login, ghPath } : {}),
+        };
+      },
       fetchForTasks: () => this.policyStore.rollout().fetchForTasks,
       protectedSandboxPaths: () => [this.options.dataDir],
       persistSandboxException: (exception, repoId) => this.persistSandboxException(exception, repoId),
@@ -779,6 +807,7 @@ export class AriaEngine {
     });
     // Tasks that were working when ARIA closed are interrupted (one card offers to resume them).
     this.tasks.markInterrupted();
+    this.hydrateKnownAttachments();
     // ARIA's own MCP configuration and client, and what Customize › Integrations showed last time (Phase 7A).
     this.integrations.open();
     this.actions = new ActionRunner({
@@ -1136,8 +1165,9 @@ export class AriaEngine {
     // A clean-up of transcripts stops at its next batch, before the store closes (D1).
     await this.retention?.finish();
     // Before the log closes: closing writes the session steps still queued, and a failure to is logged (P5).
-    this.store?.close();
+    const store = this.store;
     this.store = undefined;
+    await store?.closeAsync();
     this.fileLogger?.info("engine", "Stopped AriaEngine");
     this.fileLogger?.close();
     this.fileLogger = undefined;
@@ -1193,7 +1223,12 @@ export class AriaEngine {
       // Your rules are read on every request: a tool you turn off is refused at once, also before the reopen.
       policy: new ConductorPolicy({
         mcp: (server, wireName) => this.scopes.lookup("aria", server, wireName),
-        readableRoots: () => [...this.db.listRepos().filter((p) => !p.hidden).map((p) => p.path), ...this.extensionReadableRoots()],
+        readableRoots: () => [
+          ...this.db.listRepos().filter((p) => !p.hidden).map((p) => p.path),
+          ...this.extensionReadableRoots(),
+          ...(this.dirs?.attachments ? [this.dirs.attachments] : []),
+          ...this.conductorAttachedPaths,
+        ],
       }),
     };
     // Each attempt starts from a status without a model and gets its own event gate, so nothing a failed attempt
@@ -1369,11 +1404,16 @@ export class AriaEngine {
     const conductor = this.conductor;
     if (this.stopped || !conductor || conductor.sessionId === left || this.status.state !== "ready") return;
     const digest = sent.digest ? `${FRESH_CONVERSATION_NOTE}\n\n${sent.digest}` : FRESH_CONVERSATION_NOTE;
-    const again: SentPrompt = { prompt: withDigest(sent.text, digest), text: sent.text, digest };
+    const again: SentPrompt = {
+      prompt: withDigest(sent.text, digest),
+      text: sent.text,
+      digest,
+      ...(sent.attachments?.length ? { attachments: sent.attachments } : {}),
+    };
     this.inspector.promptSent(again);
     this.setStatus({ ...this.status, state: "busy" });
     try {
-      await conductor.send(again.prompt);
+      await conductor.send(again.prompt, again.attachments);
     } catch (error) {
       this.inspector.promptNotSent(again);
       this.notice("error", `ARIA couldn't send your message again: ${message(error)}`, "send_failed");
@@ -1478,20 +1518,31 @@ export class AriaEngine {
    * Your message in the chat. `@slug text` goes straight to that task (PLAN.md §4.5); anything else goes to ARIA, with
    * what happened since your last message and what tasks wait for in front of it (the digest, §4.3).
    */
-  async sendMessage(text: string, options?: { via?: "telegram" }): Promise<void> {
+  async sendMessage(text: string, options?: { via?: "telegram"; attachments?: AttachmentItem[] }): Promise<void> {
     const via = options?.via;
-    const mention = /^@([\w.-]+)\s+([\s\S]*\S[\s\S]*)$/.exec(text.trim());
+    const cleanAttachments = this.sanitizeAttachments(options?.attachments);
+    if (!text.trim() && cleanAttachments.length === 0) {
+      throw new Error("Write a message or attach a file first.");
+    }
+    const mention = cleanAttachments.length > 0
+      ? /^@([\w.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+      : /^@([\w.-]+)\s+([\s\S]*\S[\s\S]*)$/.exec(text.trim());
     const targets = mention && this.store ? this.tasks.bySlug(mention[1]!) : [];
     if (targets.length > 1) {
       throw new Error(`More than one task goes by @${mention![1]}: ${targets.map((t) => `"${t.title}" (${t.repoName})`).join(", ")}. Pick one in the @ list, or use Reply on its card.`);
     }
     if (mention && targets[0]) {
-      await this.reply({ taskId: targets[0].id, text: mention[2]!.trim(), ...(via ? { via } : {}) });
+      await this.reply({
+        taskId: targets[0].id,
+        text: (mention[2] ?? "").trim(),
+        ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
+        ...(via ? { via } : {}),
+      });
       return;
     }
 
     let conductorText = text;
-    if (text.trim().startsWith("/") && this.store) {
+    if (text.trim().startsWith("/") && cleanAttachments.length === 0 && this.store) {
       const slash = await executeSlashCommand(text, this.slashDeps());
       if (slash.handled) {
         const now = Date.now();
@@ -1509,30 +1560,47 @@ export class AriaEngine {
     if (this.inAutomatedTurn) {
       throw new Error("ARIA is finishing a scheduled routine right now. Send your message again in a moment.");
     }
+    for (const granted of grantablePaths(cleanAttachments.map((a) => a.path), [this.options.dataDir])) {
+      this.conductorAttachedPaths.add(granted);
+    }
     this.lastUserMessage = conductorText;
     await this.ensureCurrentPrompt();
     const conductor = this.conductor;
     // Reopening for a new prompt can fail, or ARIA can stop or enter a routine turn meanwhile.
     if (!conductor || !this.conductorUsable() || this.inAutomatedTurn) throw new Error("ARIA isn't ready yet.");
     this.lastConductorUserMessage = conductorText;
+    this.lastConductorAttachedPaths = new Set(
+      grantablePaths(cleanAttachments.map((a) => a.path), [this.options.dataDir]).map((p) => this.normalizeAttachmentKey(p)),
+    );
     const digest = this.digest.build();
-    const prompt = withDigest(conductorText, digest.text);
+    const baseText = conductorText.trim() ? conductorText : EMPTY_ATTACHMENT_PROMPT;
+    const wireText = cleanAttachments.length > 0
+      ? `${baseText}\n\n<attached_files>\n${cleanAttachments.map((a) => `- ${a.name}: ${a.path}`).join("\n")}\n</attached_files>`
+      : baseText;
+    const prompt = withDigest(wireText, digest.text);
+    const runtimeAttachments = toRuntimeAttachments(cleanAttachments);
     this.addToTimeline({
       kind: "chat",
       id: randomUUID(),
       role: "user",
       content: text,
       createdAt: Date.now(),
+      ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
       ...(digest.text ? { digest: digest.text } : {}),
       ...(via ? { via } : {}),
     });
-    const sent = { prompt, text: conductorText, ...(digest.text ? { digest: digest.text } : {}) };
+    const sent: SentPrompt = {
+      prompt,
+      text: conductorText,
+      ...(digest.text ? { digest: digest.text } : {}),
+      ...(runtimeAttachments.length ? { attachments: runtimeAttachments } : {}),
+    };
     this.inspector.promptSent(sent);
     // Before it's sent: the session can report its answer before send returns.
     if (this.modelOnTrial) this.modelOnTrial.sent = { ...sent, sessionId: conductor.sessionId };
     this.setStatus({ ...this.status, state: "busy" });
     try {
-      await conductor.send(prompt);
+      await conductor.send(prompt, runtimeAttachments.length ? runtimeAttachments : undefined);
       this.digest.drain(digest.upTo);
     } catch (error) {
       // It never reached the session, so no entry will match it (a retry is a message of its own).
@@ -1685,34 +1753,42 @@ export class AriaEngine {
    * task waits on, or else it's a message to the task. Approvals and rejections only happen with the card's buttons.
    * The chat shows it with where it went, and ARIA hears about it in its next digest.
    */
-  async reply(input: { taskId: string; item?: { kind: "question" | "permission" | "plan"; id: string } | undefined; text: string; via?: "telegram" | undefined }): Promise<void> {
+  async reply(input: {
+    taskId: string;
+    item?: { kind: "question" | "permission" | "plan"; id: string } | undefined;
+    text: string;
+    attachments?: AttachmentItem[] | undefined;
+    via?: "telegram" | undefined;
+  }): Promise<void> {
     const task = this.tasks.get(input.taskId);
     if (!task) throw new Error("That task doesn't exist anymore.");
+    const cleanAttachments = this.sanitizeAttachments(input.attachments);
     const text = input.text.trim();
-    if (!text) throw new Error("Write something first.");
+    if (!text && cleanAttachments.length === 0) throw new Error("Write something first.");
     if (input.item && input.item.kind !== "question") throw new Error("Use the card's buttons for that: a reply can't approve or reject.");
     const question = task.question;
     if (input.item && question?.id !== input.item.id) throw new Error("That question was already answered, or the task stopped waiting for it.");
     // Your newest message, wherever it went, is what ARIA's approvals are checked against.
     this.lastUserMessage = text;
+    const suffix = formatAttachmentDigestSuffix(cleanAttachments);
     let routed: { action: RouteAction; shortId?: string; note?: string; noteTone?: "warning"; choice?: boolean };
     if (question) {
-      // A choice in other letter case is that choice.
-      const choice = question.choices?.find((c) => c.trim().toLowerCase() === text.toLowerCase());
-      this.tasks.answer(task.id, question.id, choice ?? text, choice === undefined, "you");
-      if (choice === undefined) this.rememberYours(task.id, { kind: "answer", text, questionId: question.id });
+      // A choice in other letter case is that choice (only when no files are attached alongside it).
+      const choice = cleanAttachments.length === 0 ? question.choices?.find((c) => c.trim().toLowerCase() === text.toLowerCase()) : undefined;
+      await this.tasks.answer(task.id, question.id, choice ?? text, choice === undefined, "you", cleanAttachments);
+      if (choice === undefined && text) this.rememberYours(task.id, { kind: "answer", text, questionId: question.id });
       routed = { action: "answer", shortId: question.shortId, ...(choice !== undefined ? { choice: true } : {}) };
-      this.digest.add(`You answered ${question.shortId} from "${task.title}" directly: ${quote(choice ?? text)}`);
+      this.digest.add(`You answered ${question.shortId} from "${task.title}" directly: ${quote(choice ?? (text || "attached files"))}${suffix}`);
     } else {
-      const outcome = await this.tasks.message(task.id, text, false, undefined, this.yourPaths(text));
-      this.rememberYours(task.id, { kind: "message", text });
+      const outcome = await this.tasks.message(task.id, text, false, undefined, this.yourPaths(text), cleanAttachments);
+      if (text) this.rememberYours(task.id, { kind: "message", text });
       // A "yes" to a task that waits for a decision is only a message: say so, next to it.
       const undecided = [task.plan?.shortId, ...(task.permissions ?? []).map((p) => p.shortId)].filter((id): id is string => Boolean(id));
       const note = undecided.length
         ? `This doesn't decide ${undecided.join(" or ")}: use the buttons on ${undecided.length === 1 ? "its card" : "their cards"}.`
         : MESSAGE_ROUTE_NOTES[outcome];
       routed = { action: "message", ...(note ? { note } : {}), ...(undecided.length ? { noteTone: "warning" as const } : {}) };
-      this.digest.add(`You told "${task.title}" directly: ${quote(text)}`);
+      this.digest.add(`You told "${task.title}" directly: ${quote(text || "attached files")}${suffix}`);
     }
     this.addToTimeline({
       kind: "chat",
@@ -1720,6 +1796,7 @@ export class AriaEngine {
       role: "user",
       content: text,
       createdAt: Date.now(),
+      ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
       routedTo: { taskId: task.id, title: task.title, ...routed },
       ...(input.via ? { via: input.via } : {}),
     });
@@ -1813,6 +1890,17 @@ export class AriaEngine {
 
   confirmWorkflowDispatch(input: { cardId: string; revision: number; ref?: string; inputs?: Record<string, string> }): Promise<void> {
     return this.github.confirmWorkflowDispatch(input);
+  }
+
+  setWorkflowDispatchAccount(input: {
+    cardId: string;
+    revision: number;
+    account: string;
+    rememberProject?: boolean;
+    ref?: string;
+    inputs?: Record<string, string>;
+  }): Promise<void> {
+    return this.github.setWorkflowDispatchAccount(input);
   }
 
   dismissWorkflowDispatch(cardId: string): void {
@@ -2236,9 +2324,20 @@ export class AriaEngine {
   async cloneProject(url: string): Promise<Project> {
     const root = this.projectRoots[0];
     if (!root) throw new Error("No project folder is configured to clone into.");
-    const project = this.saveRepo(await cloneRepo(url, root), "url");
+    let cloneOpts: { ghPath?: string; githubAccount?: string } | undefined;
+    if (this.options.github?.kind === "github.com") {
+      const parsed = parseRemote(url.includes("://") || url.startsWith("git@") ? url : `https://github.com/${url.trim()}`);
+      const resolved = parsed.host === "github.com" ? this.github.resolveAccountForOwner(parsed.owner) : undefined;
+      const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
+      if (resolved?.login && ghPath) cloneOpts = { ghPath, githubAccount: resolved.login };
+    }
+    const project = this.saveRepo(await cloneRepo(url, root, cloneOpts), "url");
     this.emitProjects();
     return project;
+  }
+
+  setProjectGitHubAccount(repoId: number, githubAccount: string | null): Project[] {
+    return this.github.setProjectAccount(repoId, githubAccount);
   }
 
   async createProject(options: {
@@ -2331,7 +2430,93 @@ export class AriaEngine {
    */
   private groundedPaths(asked: readonly string[]): string[] {
     if (this.inAutomatedTurn) return [];
-    return grantablePaths(asked, [this.options.dataDir]).filter((p) => namesPath(this.lastConductorUserMessage, p));
+    return grantablePaths(asked, [this.options.dataDir]).filter(
+      (p) => namesPath(this.lastConductorUserMessage, p) || this.lastConductorAttachedPaths.has(this.normalizeAttachmentKey(p)),
+    );
+  }
+
+  private normalizeAttachmentKey(target: string): string {
+    const resolved = realPath(target);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+
+  private hydrateKnownAttachments(): void {
+    if (!this.store) return;
+    for (const item of this.db.listTimeline()) {
+      if (item.kind === "chat" && item.attachments?.length) {
+        for (const att of item.attachments) {
+          this.knownPreviewPaths.add(this.normalizeAttachmentKey(att.path));
+          for (const granted of grantablePaths([att.path], [this.options.dataDir])) {
+            this.conductorAttachedPaths.add(granted);
+          }
+        }
+      }
+    }
+    for (const task of this.db.listTasks()) {
+      for (const p of task.allowedPaths ?? []) {
+        this.knownPreviewPaths.add(this.normalizeAttachmentKey(p));
+      }
+      for (const att of task.attachments ?? []) {
+        this.knownPreviewPaths.add(this.normalizeAttachmentKey(att.path));
+      }
+    }
+  }
+
+  attachmentsDir(): string {
+    if (this.dirs?.attachments) {
+      mkdirSync(this.dirs.attachments, { recursive: true });
+      return this.dirs.attachments;
+    }
+    try {
+      const dirs = ariaDirs(this.worktreeRoot());
+      mkdirSync(dirs.attachments, { recursive: true });
+      return dirs.attachments;
+    } catch {
+      const fallback = path.join(os.tmpdir(), "aria-attachments");
+      mkdirSync(fallback, { recursive: true });
+      return fallback;
+    }
+  }
+
+  private sanitizeAttachments(items: readonly AttachmentItem[] | undefined): AttachmentItem[] {
+    const cleaned = sanitizeIncomingAttachments(items, [this.options.dataDir]);
+    for (const att of cleaned) {
+      this.knownPreviewPaths.add(this.normalizeAttachmentKey(att.path));
+    }
+    return cleaned;
+  }
+
+  savePastedAttachment(input: { dataBase64: string; mimeType: string; fileName?: string }): ResolvedAttachment {
+    const saved = savePastedAttachmentFile(this.attachmentsDir(), input);
+    this.knownPreviewPaths.add(this.normalizeAttachmentKey(saved.path));
+    return saved;
+  }
+
+  resolveFilePaths(paths: readonly string[]): ResolvedAttachment[] {
+    const resolved = resolveAttachmentPaths(paths, [this.options.dataDir]);
+    for (const item of resolved) {
+      this.knownPreviewPaths.add(this.normalizeAttachmentKey(item.path));
+    }
+    return resolved;
+  }
+
+  getAttachmentPreview(targetPath: string): string | null {
+    const trimmed = targetPath.trim();
+    if (!trimmed || !path.isAbsolute(trimmed)) return null;
+    if (reachesSecrets(trimmed, [this.options.dataDir])) return null;
+    const real = realPath(trimmed);
+    if (reachesSecrets(real, [this.options.dataDir])) return null;
+    const key = process.platform === "win32" ? real.toLowerCase() : real;
+    const allowedRoots = [
+      this.attachmentsDir(),
+      ...(this.store ? this.db.listRepos().map((r) => r.path) : []),
+    ];
+    const inRoot = allowedRoots.some((root) => {
+      const rel = path.relative(realPath(root), real);
+      return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel));
+    });
+    if (!inRoot && !this.knownPreviewPaths.has(key)) return null;
+    return readAttachmentPreviewDataUrl(real);
   }
 
   /** create_repo: your latest message has to ask for it by name (an injection guard). The window's own form doesn't come through here. */
@@ -2470,6 +2655,12 @@ export class AriaEngine {
       tracker: () => this.tracker,
       listProjects: () => this.db.listRepos(),
       registerProject: (folder) => this.addProjectFolder(folder),
+      setProjectAccount: (repo, account) => {
+        if (this.inAutomatedTurn) throw new Error("Not updated: automated routine turns cannot change project GitHub accounts.");
+        const target = this.resolveProject(repo);
+        const list = this.github.setProjectAccount(target.id, account);
+        return list.find((p) => p.id === target.id) ?? target;
+      },
       createProject: (options) => this.createProjectTool(options),
       cloneProject: (url) => this.cloneProjectTool(url),
       tasks: this.taskToolDeps(),
@@ -3130,6 +3321,20 @@ export class AriaEngine {
     await this.prs.confirm(input);
   }
 
+  /** Switches the GitHub account on a `pr_confirm` card (and optionally saves it on the project). */
+  async setPrAccount(input: {
+    cardId: string;
+    revision: number;
+    account: string;
+    rememberProject?: boolean;
+    title?: string;
+    body?: string;
+    draft?: boolean;
+    openOn?: { owner: string; repo: string };
+  }): Promise<void> {
+    await this.github.setPrAccount(input);
+  }
+
   dismissPr(cardId: string): void {
     if (!this.prs) throw new Error("GitHub isn't set up in this run of ARIA.");
     this.prs.dismiss(cardId);
@@ -3406,12 +3611,17 @@ export class AriaEngine {
   }
 
   /** A message you typed in a task's session view. */
-  async messageTask(taskId: string, text: string, steer: boolean): Promise<void> {
+  async messageTask(taskId: string, text: string, steer: boolean, attachments?: AttachmentItem[]): Promise<void> {
     const task = this.tasks.get(taskId);
+    const cleanAttachments = this.sanitizeAttachments(attachments);
+    if (!text.trim() && cleanAttachments.length === 0) {
+      throw new Error("Write a message or attach a file first.");
+    }
     this.lastUserMessage = text;
-    await this.tasks.message(taskId, text, steer, undefined, this.yourPaths(text));
-    this.rememberYours(taskId, { kind: "message", text });
-    if (task) this.digest.add(`You told "${task.title}" directly${steer ? " (steering its current step)" : ""}: ${quote(text)}`);
+    await this.tasks.message(taskId, text, steer, undefined, this.yourPaths(text), cleanAttachments);
+    if (text.trim()) this.rememberYours(taskId, { kind: "message", text });
+    const suffix = formatAttachmentDigestSuffix(cleanAttachments);
+    if (task) this.digest.add(`You told "${task.title}" directly${steer ? " (steering its current step)" : ""}: ${quote(text || "attached files")}${suffix}`);
   }
 
   /**
@@ -3434,36 +3644,58 @@ export class AriaEngine {
     this.digest.add(`You asked "${task.title}" to repair text it damaged with a wrong encoding: ${encodingDamageText(damage)}`);
   }
 
-  answerQuestion(taskId: string, questionId: string, answer: string, wasFreeform: boolean): void {
+  answerQuestion(taskId: string, questionId: string, answer: string, wasFreeform: boolean, attachments?: AttachmentItem[]): void | Promise<void> {
     const task = this.tasks.get(taskId);
-    this.tasks.answer(taskId, questionId, answer, wasFreeform, "you");
+    const cleanAttachments = this.sanitizeAttachments(attachments);
+    if (!answer.trim() && cleanAttachments.length === 0) {
+      throw new Error("Write an answer or attach a file first.");
+    }
+    const result = this.tasks.answer(taskId, questionId, answer, wasFreeform, "you", cleanAttachments);
     // Your own words when it's none of the choices (worked out here: the window's wasFreeform isn't what counts).
     const choices = task?.question?.id === questionId ? (task.question.choices ?? []) : [];
-    if (!choices.some((c) => c.trim().toLowerCase() === answer.trim().toLowerCase())) this.rememberYours(taskId, { kind: "answer", text: answer, questionId });
+    if (answer.trim() && !choices.some((c) => c.trim().toLowerCase() === answer.trim().toLowerCase())) {
+      this.rememberYours(taskId, { kind: "answer", text: answer, questionId });
+    }
     this.lastUserMessage = answer;
     const shortId = task?.question?.id === questionId ? task.question.shortId : "its question";
-    if (task) this.digest.add(`You answered ${shortId} from "${task.title}" on its card: ${quote(answer)}`);
+    const suffix = formatAttachmentDigestSuffix(cleanAttachments);
+    if (task) this.digest.add(`You answered ${shortId} from "${task.title}" on its card: ${quote(answer || "attached files")}${suffix}`);
+    return result;
   }
 
-  decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string, options?: { project?: boolean }): void {
+  decidePermission(
+    taskId: string,
+    permissionId: string,
+    decision: PermissionDecision,
+    note?: string,
+    options?: { project?: boolean; attachments?: AttachmentItem[] },
+  ): void | Promise<void> {
     const task = this.tasks.get(taskId);
     const pending = task?.permissions?.find((p) => p.id === permissionId);
-    this.tasks.decidePermission(taskId, permissionId, decision, note, options);
+    const cleanAttachments = decision === "reject" ? this.sanitizeAttachments(options?.attachments) : [];
+    const result = this.tasks.decidePermission(taskId, permissionId, decision, note, {
+      ...(options?.project !== undefined ? { project: options.project } : {}),
+      ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
+    });
     if (task && pending) {
       const always = options?.project ? "saved as an exact sandbox exception for its project" : "saved as an exact sandbox exception";
       const verb = decision === "reject" ? "rejected" : decision === "task" ? "approved for the rest of the task" : decision === "always" ? always : "approved";
-      this.digest.add(`You ${verb} ${pending.shortId} from "${task.title}" (${quote(pending.what)})${note?.trim() ? `, saying ${quote(note)}` : ""}.`);
+      const suffix = formatAttachmentDigestSuffix(cleanAttachments);
+      this.digest.add(`You ${verb} ${pending.shortId} from "${task.title}" (${quote(pending.what)})${note?.trim() ? `, saying ${quote(note)}` : ""}${suffix}.`);
     }
+    return result;
   }
 
-  async reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string): Promise<void> {
+  async reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string, attachments?: AttachmentItem[]): Promise<void> {
     const task = this.tasks.get(taskId);
     const plan = task?.plan?.id === planId ? task.plan : undefined;
-    await this.tasks.reviewPlan(taskId, planId, decision, feedback);
+    const cleanAttachments = decision === "revise" ? this.sanitizeAttachments(attachments) : [];
+    await this.tasks.reviewPlan(taskId, planId, decision, feedback, cleanAttachments.length ? cleanAttachments : undefined);
     if (task && plan) {
+      const suffix = formatAttachmentDigestSuffix(cleanAttachments);
       const what =
         decision === "revise"
-          ? `asked "${task.title}" to revise its plan ${plan.shortId}: ${quote(feedback ?? "")}`
+          ? `asked "${task.title}" to revise its plan ${plan.shortId}: ${quote(feedback?.trim() || "attached files")}${suffix}`
           : decision === "cancel"
             ? `cancelled "${task.title}" at its plan ${plan.shortId}`
             : `approved the plan ${plan.shortId} of "${task.title}"; it carries it out in ${decision} mode`;
@@ -3645,7 +3877,7 @@ export class AriaEngine {
       dirs: this.dirs,
       allowedHosts: [...new Set([...settings.allowedHosts, ...(project?.allowedHosts ?? []), ...(task.allowedHosts ?? [])])],
       allowedPaths: [...settings.allowedPaths, ...(project?.allowedPaths ?? []), ...(task.allowedPaths ?? [])],
-      ...(profile === "local" ? { localConnections: true } : {}),
+      ...(profile === "workspace" ? { workspace: true } : {}),
       ...(task.sessionDir ? { sessionDir: task.sessionDir } : {}),
       ...(task.nonGit ? { nonGit: true } : {}),
       extraReadonly: this.extensionReadableRoots(),
@@ -3737,9 +3969,35 @@ export class AriaEngine {
     }
     const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
     this.policyStore.saveRules(applyOffer(existing, offer, input.rules, { note: `Allowed with “Always allow”, ${date}` }));
-    const where = offer.scope === "sandboxed" ? "every sandboxed task" : "every task";
+    const where = offer.scope === "unsandboxed" ? "every task (outside the sandbox too)" : offer.scope === "sandboxed" ? "every sandboxed task" : "every task";
     this.digest.add(`You let ${input.rules.map((r) => `\`${r.match.trim()}\``).join(" and ")} run on its own in ${where} ("Always allow this").`);
     return this.emitPolicy();
+  }
+
+  /**
+   * One-step "Approve & always allow" on a waiting permission card: validates that the request is still waiting for
+   * this offer, saves the offer's rules, and approves the waiting permission (plus any waiting siblings it now covers).
+   */
+  approveAndSaveOffer(input: {
+    taskId: string;
+    permissionId: string;
+    offerId: string;
+    rules: Array<{ match: string; exact: boolean }>;
+    confirmOverride?: boolean | undefined;
+  }): PolicySettings {
+    const task = this.tasks.get(input.taskId);
+    const waiting = task?.permissions?.find((p) => p.id === input.permissionId);
+    if (!waiting) throw new Error("That request was already decided, or the task stopped waiting for it.");
+    if (waiting.offerId !== input.offerId) throw new Error("That rule offer doesn't belong to this permission request.");
+    if (waiting.everyTime) throw new Error(`${waiting.shortId} asks every time: approve it once, or reject it.`);
+    const policy = this.acceptOffer({
+      taskId: input.taskId,
+      offerId: input.offerId,
+      rules: input.rules,
+      confirmOverride: input.confirmOverride,
+    });
+    this.tasks.approvePermissionWithSavedOffer(input.taskId, input.permissionId, input.offerId);
+    return policy;
   }
 
   // ── memory (D23 & Phase 6A: notes for task briefs and ARIA's own prompt; Customize › Memory) ────────────────
@@ -3829,7 +4087,7 @@ export class AriaEngine {
     if (!project) throw new Error("That project isn't in ARIA any more.");
     if (input.profile !== undefined) {
       const before = this.policyStore.profileFor(input.repoId);
-      const after = input.profile ?? (this.policyStore.sandbox().enabled ? "strict" : "off");
+      const after = input.profile ?? (this.policyStore.sandbox().enabled ? "workspace" : "off");
       if (SANDBOX_PROFILES.indexOf(after) > SANDBOX_PROFILES.indexOf(before) && !input.confirm) {
         throw new Error(`${SANDBOX_PROFILE_LABELS[after]} for ${project.name} needs your confirmation: ${SANDBOX_PROFILE_OPENS[after]}`);
       }
