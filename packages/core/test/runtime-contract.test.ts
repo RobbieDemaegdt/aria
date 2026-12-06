@@ -10,10 +10,14 @@
  *
  * It covers what Phases 1 to 3 move (the summaries, the Conductor); workers join the contract with Phase 4.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { CopilotClient } from "@github/copilot-sdk";
 import type { TranscriptEntry } from "@aria/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import type { RuntimeAttachment } from "../src/attachments.ts";
 import { CopilotRuntime } from "../src/runtime/copilot.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { NativeRuntime } from "../src/runtime/native/runtime.ts";
@@ -33,8 +37,17 @@ interface Harness {
   name: string;
   /** A model the runtime runs. */
   model: string;
-  make(): { runtime: AgentRuntime; script(reply: Reply): void };
+  make(): {
+    runtime: AgentRuntime;
+    script(reply: Reply): void;
+    /** The names of what the model got attached to the last message. */
+    attached(): string[];
+  };
 }
+
+/** The names of these attachments, as the runtime was given them. */
+const namesOf = (attachments: readonly RuntimeAttachment[] | undefined): string[] =>
+  (attachments ?? []).map((a) => a.displayName || (a.type === "blob" ? "attachment" : path.basename(a.path)));
 
 /** A FakeRuntime whose summaries answer from the same script as its sessions. */
 function scriptedFake(models?: FakeRuntime["models"]) {
@@ -45,7 +58,11 @@ function scriptedFake(models?: FakeRuntime["models"]) {
     if (reply?.nanoAiu) request.onUsage?.(reply.nanoAiu);
     return { ok: true, text: String(reply?.text ?? "") };
   };
-  return { runtime, script: (reply: Reply) => void runtime.replies.push(reply) };
+  return {
+    runtime,
+    script: (reply: Reply) => void runtime.replies.push(reply),
+    attached: () => namesOf([...runtime.sessions.values()].at(-1)?.promptAttachments.at(-1)),
+  };
 }
 
 /**
@@ -54,6 +71,8 @@ function scriptedFake(models?: FakeRuntime["models"]) {
  */
 function copilotStandIn(model: string) {
   const script: Reply[] = [];
+  /** What each message came with, as the SDK was given it. */
+  const sent: Array<RuntimeAttachment[] | undefined> = [];
   const stored = new Map<string, { id: string; config: Record<string, any>; events: unknown[] }>();
   let n = 0;
   const open = (session: { id: string; config: Record<string, any>; events: unknown[] }) => {
@@ -62,8 +81,8 @@ function copilotStandIn(model: string) {
       session.events.push(event);
       session.config.onEvent?.(event);
     };
-    const play = async (prompt: string) => {
-      emit("user.message", { content: prompt });
+    const play = async (prompt: string, attachments?: RuntimeAttachment[]) => {
+      emit("user.message", { content: prompt, ...(attachments ? { attachments } : {}) });
       emit("assistant.turn_start", { turnId: `turn-${n}` });
       const reply = script.shift() ?? { text: `echo: ${prompt}` };
       for (const call of reply.toolCalls ?? []) {
@@ -93,8 +112,9 @@ function copilotStandIn(model: string) {
     };
     return {
       sessionId: session.id,
-      send: async ({ prompt }: { prompt: string }) => {
-        setTimeout(() => void play(prompt), 0);
+      send: async ({ prompt, attachments }: { prompt: string; attachments?: RuntimeAttachment[] }) => {
+        sent.push(attachments);
+        setTimeout(() => void play(prompt, attachments), 0);
         return `msg-${n}`;
       },
       sendAndWait: async ({ prompt }: { prompt: string }) => {
@@ -135,7 +155,17 @@ function copilotStandIn(model: string) {
       stored.delete(id);
     },
   };
-  return { client: client as unknown as CopilotClient, script: (reply: Reply) => void script.push(reply) };
+  return { client: client as unknown as CopilotClient, script: (reply: Reply) => void script.push(reply), attached: () => namesOf(sent.at(-1)) };
+}
+
+/** The names of what ARIA's own runtime attached to the last message it sent the model, from the parts it sent. */
+function nativeAttached(provider: ScriptedProvider): string[] {
+  const message = provider.requests.at(-1)?.messages.findLast((m) => m.role === "user");
+  return (message?.parts ?? []).flatMap((part) => {
+    if (part.type === "image" || part.type === "document") return part.name ? [part.name] : [];
+    const file = part.type === "text" ? /^<attached_file name="([^"]+)"/.exec(part.text)?.[1] : undefined;
+    return file ? [file] : [];
+  });
 }
 
 const NATIVE_MODEL = "anthropic/fake-light";
@@ -146,8 +176,8 @@ const HARNESSES: Harness[] = [
     name: "CopilotRuntime (stand-in SDK client)",
     model: "claude-haiku-5.5",
     make: () => {
-      const { client, script } = copilotStandIn("claude-haiku-5.5");
-      return { runtime: new CopilotRuntime(() => client), script };
+      const { client, script, attached } = copilotStandIn("claude-haiku-5.5");
+      return { runtime: new CopilotRuntime(() => client), script, attached };
     },
   },
   {
@@ -155,7 +185,7 @@ const HARNESSES: Harness[] = [
     model: "fake-light",
     make: () => {
       const copilot = scriptedFake();
-      return { runtime: new RoutingRuntime({ copilot: copilot.runtime }), script: copilot.script };
+      return { runtime: new RoutingRuntime({ copilot: copilot.runtime }), script: copilot.script, attached: copilot.attached };
     },
   },
   {
@@ -163,7 +193,11 @@ const HARNESSES: Harness[] = [
     model: NATIVE_MODEL,
     make: () => {
       const native = scriptedFake([{ id: NATIVE_MODEL, name: "Fake Light (native)", efforts: ["low", "high"], enabled: true }]);
-      return { runtime: new RoutingRuntime({ copilot: new FakeRuntime(), native: native.runtime, nativeKinds: SESSION_KINDS }), script: native.script };
+      return {
+        runtime: new RoutingRuntime({ copilot: new FakeRuntime(), native: native.runtime, nativeKinds: SESSION_KINDS }),
+        script: native.script,
+        attached: native.attached,
+      };
     },
   },
   {
@@ -177,10 +211,13 @@ const HARNESSES: Harness[] = [
         if (reply.toolCalls?.length) provider.script({ toolCalls: reply.toolCalls.map((call) => ({ name: call.name, input: call.args })) });
         provider.script({ text: reply.text, costUsd: (reply.nanoAiu ?? 0) / 1e9 });
       };
-      return { runtime, script };
+      return { runtime, script, attached: () => nativeAttached(provider) };
     },
   },
 ];
+
+/** A 1x1 PNG. */
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 
 /** A Conductor's config, and what it saw: its events and the policy's asks. */
 function conductor(model: string, sessionId: string, options: { tools?: AnyAriaTool[]; verdict?: PermissionVerdict } = {}) {
@@ -276,6 +313,37 @@ describe.each(HARNESSES)("the runtime contract: $name", (harness) => {
     // What arrived live is what the history holds.
     const live = new Map(events.flatMap((event) => (event.type === "transcript" ? event.entries : [])).map((entry) => [entry.id, entry]));
     expect(kinds([...live.values()])).toEqual(kinds(history));
+  });
+
+  it("gives the model what you attach, and keeps it on your message in its history", async () => {
+    const { runtime, script, attached } = harness.make();
+    await runtime.start();
+    const dir = mkdtempSync(path.join(os.tmpdir(), "aria-contract-"));
+    try {
+      const picture = path.join(dir, "pixel.png");
+      const notes = path.join(dir, "notes.txt");
+      writeFileSync(picture, PIXEL);
+      writeFileSync(notes, "Ship on Friday.");
+      const { config, idles } = conductor(harness.model, "aria-conductor");
+      const handle = await runtime.openConductor(config);
+      script({ text: "A pixel, and a note to ship on Friday." });
+      await handle.send("What are these?", [
+        { type: "file", path: picture },
+        { type: "file", path: notes },
+      ]);
+      await vi.waitFor(() => expect(idles()).toBe(1));
+      expect(attached()).toEqual(["pixel.png", "notes.txt"]);
+      const user = (await handle.getTranscript()).find((entry) => entry.kind === "user");
+      expect(user).toMatchObject({
+        text: "What are these?",
+        attachments: [
+          { kind: "image", name: "pixel.png", path: picture, mimeType: "image/png" },
+          { kind: "file", name: "notes.txt", path: notes, mimeType: "text/plain" },
+        ],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 
   it("runs ARIA's own tools: one that changes something only after the policy approves it", async () => {

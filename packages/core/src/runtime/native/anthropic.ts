@@ -10,13 +10,14 @@ import Anthropic from "@anthropic-ai/sdk";
 import type {
   BetaContentBlock,
   BetaContentBlockParam,
+  BetaImageBlockParam,
   BetaMessage,
   BetaMessageParam,
   BetaToolUnion,
   BetaUsage,
   BetaMessageStreamParams,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import type { ModelAnswer, ModelMessage, ModelProvider, ModelRequest, ModelStop, ModelToolCall, ProviderModel } from "./model.ts";
+import type { ModelAnswer, ModelImage, ModelMessage, ModelProvider, ModelRequest, ModelStop, ModelToolCall, ProviderModel } from "./model.ts";
 
 /** US dollars per million tokens. Above `longPrompt.over` prompt tokens a call is priced at `longPrompt`. */
 export interface TokenPrice {
@@ -118,19 +119,35 @@ function stopOf(reason: BetaMessage["stop_reason"]): ModelStop {
   }
 }
 
+/** A picture for the API: one of the four types it takes (native/attachments.ts makes only those). */
+const imageBlock = (image: ModelImage): BetaImageBlockParam => ({
+  type: "image",
+  source: { type: "base64", media_type: image.mimeType as "image/png" | "image/jpeg" | "image/gif" | "image/webp", data: image.data },
+});
+
 /** A message for the API: an answer Anthropic gave goes back exactly as it came (its thinking included). */
 function toParam(message: ModelMessage): BetaMessageParam {
   if (message.role === "assistant" && message.raw?.provider === "anthropic") {
     return { role: "assistant", content: message.raw.content as BetaContentBlockParam[] };
   }
-  const content: BetaContentBlockParam[] = message.parts.map((part) => {
+  const content = message.parts.map((part): BetaContentBlockParam => {
     switch (part.type) {
       case "text":
         return { type: "text", text: part.text };
+      case "image":
+        return imageBlock(part);
+      case "document":
+        return { type: "document", source: { type: "base64", media_type: "application/pdf", data: part.data }, ...(part.name ? { title: part.name } : {}) };
       case "tool_call":
         return { type: "tool_use", id: part.call.id, name: part.call.name, input: part.call.input };
       case "tool_result":
-        return { type: "tool_result", tool_use_id: part.callId, content: part.content, ...(part.isError ? { is_error: true } : {}) };
+        return {
+          type: "tool_result",
+          tool_use_id: part.callId,
+          // The pictures a tool shows (`view` of one) go with its text.
+          content: part.images?.length ? [...(part.content ? [{ type: "text" as const, text: part.content }] : []), ...part.images.map(imageBlock)] : part.content,
+          ...(part.isError ? { is_error: true } : {}),
+        };
     }
   });
   return { role: message.role, content };

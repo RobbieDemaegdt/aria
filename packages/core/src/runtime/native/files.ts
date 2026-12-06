@@ -10,7 +10,9 @@ import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import type { BuiltinContext, BuiltinTool } from "./tools.ts";
+import { inferMimeType } from "../../attachments.ts";
+import { imageOf, MAX_IMAGE_BYTES, sizeOf } from "./attachments.ts";
+import type { BuiltinContext, BuiltinResult, BuiltinTool } from "./tools.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -31,7 +33,7 @@ const MAX_SEARCHED_BYTES = 2_000_000;
 /** Where a line `grep` shows is cut. */
 const MAX_LINE = 400;
 
-const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|tiff?)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp|ico|tiff?|avif)$/i;
 
 /** True when the bytes are a binary file's (a NUL in its first 8 KB, as git and ripgrep tell). */
 const isBinary = (bytes: Buffer): boolean => bytes.subarray(0, 8_000).includes(0);
@@ -69,11 +71,11 @@ const viewArgs = z.object({
   forceReadLargeFiles: z.boolean().optional().describe("Read a whole large file despite the size limit; default false. Only when the whole file is worth its room in the conversation."),
 });
 
-export function viewTool(cwd: string): BuiltinTool<z.infer<typeof viewArgs>> {
+export function viewTool(cwd: string): BuiltinTool<z.infer<typeof viewArgs>, BuiltinResult> {
   return {
     name: "view",
     description:
-      "View a file or a directory. A file comes with its line numbers; a directory as its entries, folders ending in /.\n* Files over 20KB are cut: use `view_range` for sections.\n* Put independent reads in several `view` calls in one answer.",
+      "View files, pictures, or directories. A file comes with its line numbers; a picture (PNG, JPEG, GIF or WebP) as a picture; a directory as its entries, folders ending in /.\n* Files over 20KB are cut: use `view_range` for sections.\n* Put independent reads in several `view` calls in one answer.",
     parameters: viewArgs,
     async run(args, context) {
       const target = path.resolve(cwd, args.path);
@@ -81,7 +83,13 @@ export function viewTool(cwd: string): BuiltinTool<z.infer<typeof viewArgs>> {
       const info = await stat(target).catch(() => undefined);
       if (!info) throw new Error(`${target} doesn't exist.`);
       if (info.isDirectory()) return listDirectory(target);
-      if (IMAGE.test(target)) throw new Error(`${target} is an image, and ARIA's own runtime can't show images to the model yet.`);
+      if (IMAGE.test(target)) {
+        // A picture is shown as one, when the model takes its type and size (attachments.ts).
+        if (info.size > MAX_IMAGE_BYTES) throw new Error(`ARIA can't show ${target} to the model: it's ${sizeOf(info.size)}, over the ${sizeOf(MAX_IMAGE_BYTES)} a picture may be.`);
+        const image = imageOf(await readFile(target), inferMimeType(target), path.basename(target));
+        if (typeof image === "string") throw new Error(`ARIA can't show ${target} to the model: ${image}.`);
+        return { text: `${target}: a picture, ${sizeOf(info.size)}.`, images: [image] };
+      }
       if (info.size > MAX_FILE_BYTES) throw new Error(`${target} is too large to view (${Math.round(info.size / 1_000_000)} MB). Use grep to search in it.`);
       const bytes = await readFile(target);
       if (isBinary(bytes)) throw new Error(`${target} is a binary file (${bytes.length.toLocaleString("en-US")} bytes).`);

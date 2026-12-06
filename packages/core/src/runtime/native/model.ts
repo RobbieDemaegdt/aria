@@ -17,10 +17,22 @@ export interface ModelToolCall {
   input: unknown;
 }
 
+/** A picture, in base64, of a type the provider takes (attachments.ts: `IMAGE_TYPES`). */
+export interface ModelImage {
+  mimeType: string;
+  data: string;
+  name?: string;
+}
+
 export type ModelPart =
   | { type: "text"; text: string }
+  /** A picture you attached (Phase 3). */
+  | ({ type: "image" } & ModelImage)
+  /** A PDF you attached, in base64 (Phase 3). */
+  | { type: "document"; mimeType: string; data: string; name?: string }
   | { type: "tool_call"; call: ModelToolCall }
-  | { type: "tool_result"; callId: string; content: string; isError?: boolean };
+  /** A tool's result: its text, and the pictures it shows (`view` of a picture). */
+  | { type: "tool_result"; callId: string; content: string; images?: ModelImage[]; isError?: boolean };
 
 export interface ModelMessage {
   role: "user" | "assistant";

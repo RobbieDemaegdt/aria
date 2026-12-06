@@ -21,13 +21,14 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 3](#phase-3-the-conductor-m--started): sessions in ARIA's store | Built | [#28](https://github.com/RobbieDemaegdt/aria/pull/28), on #23 |
 | [Phase 3](#phase-3-the-conductor-m--started): context, the conversation summarized to make room | Built | [#29](https://github.com/RobbieDemaegdt/aria/pull/29), on #28 |
 | [Phase 3](#phase-3-the-conductor-m--started): the Conductor's built-in tools (`view`, `glob`, `grep`, `skill`) | Built | [#30](https://github.com/RobbieDemaegdt/aria/pull/30), on #29 |
+| [Phase 3](#phase-3-the-conductor-m--started): attachments, a picture as a picture and a PDF as a document | Built | [#31](https://github.com/RobbieDemaegdt/aria/pull/31), on #30 |
 | [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #30), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#30's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #31), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#31's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -335,7 +336,8 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 ## Phase 3: The Conductor (M) — started
 
 **Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)), context
-([#29](https://github.com/RobbieDemaegdt/aria/pull/29)) and the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30)).
+([#29](https://github.com/RobbieDemaegdt/aria/pull/29)), the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30))
+and attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)).
 The rest is still to do; the switch doesn't move the Conductor until it's built.
 
 - **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
@@ -386,8 +388,8 @@ The rest is still to do; the switch doesn't move the Conductor until it's built.
     only a refused read, as Copilot's runtime asks only outside its folder. The Conductor's policy now also takes a path inside
     where a project really is (registered through a link or a short 8.3 name).
   - **`view`** ([files.ts](../packages/core/src/runtime/native/files.ts)) numbers the lines, cuts a file at 20KB and says how
-    to read on (`view_range`, or `forceReadLargeFiles` up to 400KB), and lists a folder. It can't show an image yet: that comes
-    with attachments.
+    to read on (`view_range`, or `forceReadLargeFiles` up to 400KB), and lists a folder. It shows the model a picture as a
+    picture (with attachments, below).
   - **`glob` and `grep`** list a repository's files as git does (`git ls-files`, so ignored files are left out), and walk
     another folder without `.git` and `node_modules`. `grep` is JavaScript's regular expressions over each text file under
     2 MB, with ripgrep's output (`path:line:text`, context lines, counts) and its filters (`glob`, `type`, `-i`, `multiline`).
@@ -398,11 +400,24 @@ The rest is still to do; the switch doesn't move the Conductor until it's built.
   - Tested offline ([native-builtins.test.ts](../packages/core/test/native-builtins.test.ts)) on real files: each tool's
     output and limits, git's ignored files, a refused read and a link out of a project, the tools a session's scope names,
     the arguments the model sees, and the engine's skills.
-- **Attachments.** Since ARIA v0.5.1 a message can carry pasted or attached images and files (`send(text, attachments)`). The
-  native runtime's `send` ignores them today. That does no harm while only the Utility summaries, the drafter and the
-  Timekeeper run on it, since none of them gets any, but the Conductor does. An image goes to the model as an image, a PDF
-  as a document and a text file as text; a folder goes as its path, for `view`, `glob` and `grep`. The runtime contract
-  checks that an attachment reaches the model on both runtimes.
+- **Attachments** ([attachments.ts](../packages/core/src/runtime/native/attachments.ts)). Built. Since ARIA v0.5.1 a message
+  can carry pasted or attached pictures and files (`send(text, attachments)`). The native runtime now gives them to the
+  model, in your message before its text, and the transcript keeps them on your message, as Copilot's runtime does.
+  - **A picture goes as a picture** (PNG, JPEG, GIF or WebP, up to 3.75 MB: Anthropic's 5 MB once in base64), after a line
+    with its name, so the model can tell several apart. **A PDF goes as a document**, up to 10 MB (a request holds 32 MB,
+    with the rest of the conversation). **A text file goes as its text**, with its name and path, cut at 200 KB with a note
+    to view the rest. **A folder goes as its path**, to read with `view`, `glob` and `grep` (the engine already lets the
+    Conductor read what you attach).
+  - **What the model can't take** (another kind of picture, a file too large, a binary file, one that's gone) is named with
+    the reason, and not sent. What's sent stays in the conversation and in ARIA's store, so a file the provider refused
+    would make every later turn fail.
+  - **`view` shows a picture too**: its result carries the picture to the model (an image in Anthropic's `tool_result`).
+  - **The summarizer** (context, above) reads that a picture or a PDF was attached, by name, not its data.
+  - Tested offline ([native-attachments.test.ts](../packages/core/test/native-attachments.test.ts)): what the model gets of
+    each kind and of what it can't take, a pasted picture, your message before and after a restart, `view` of a picture,
+    the blocks Anthropic gets, and what the summarizer reads. The runtime contract
+    ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)) checks on every runtime that what you
+    attach reaches the model and stays on your message.
 - **The whole system prompt.** [prompt.ts](../packages/core/src/conductor/prompt.ts) fills a template that is appended to the
   runtime's prompt today. It now has to cover what the runtime's prompt covered too: how to use tools, refer to files and stay
   safe.
@@ -506,7 +521,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools |
+| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 
