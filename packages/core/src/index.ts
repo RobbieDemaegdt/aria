@@ -94,6 +94,20 @@ export {
   type ActionTracker,
 } from "./integrations/actions.ts";
 export {
+  ariaSignInAppProblem,
+  AriaSignIns,
+  memoryAriaSignInStore,
+  openLoopback,
+  SIGN_IN_TIMEOUT_MS,
+  type AriaSignInApp,
+  type AriaSignInsOptions,
+  type AriaSignInStart,
+  type AriaSignInStatus,
+  type AriaSignInStore,
+  type SignInLoopback,
+  type StoredAriaSignIn,
+} from "./integrations/aria-sign-in.ts";
+export {
   buildScopedSdkMcpServers,
   createMemoryMcpSecretStore,
   defaultCliMcpConfigPath,

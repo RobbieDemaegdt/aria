@@ -78,6 +78,7 @@ const api: AriaApi = {
   setIntegrationRule: (input) => ipcRenderer.invoke(CHANNELS.setIntegrationRule, input),
   signIn: (input) => ipcRenderer.invoke(CHANNELS.signIn, input),
   cancelSignIn: () => ipcRenderer.invoke(CHANNELS.cancelSignIn),
+  setAriaSignInApp: (input) => ipcRenderer.invoke(CHANNELS.setAriaSignInApp, input),
   moveIntegrationRules: (input) => ipcRenderer.invoke(CHANNELS.moveIntegrationRules, input),
   forgetIntegrationServer: (input) => ipcRenderer.invoke(CHANNELS.forgetIntegrationServer, input),
   importCliMcp: (input) => ipcRenderer.invoke(CHANNELS.importCliMcp, input ?? {}),

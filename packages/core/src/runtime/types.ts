@@ -190,6 +190,11 @@ export interface TimekeeperSessionResult {
  */
 export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequest, "onMcpToolResult"> {
   onUsage?: (nanoAiu: number) => void;
+  /**
+   * The routing runtime's pick for this one draft (docs/standalone-harness-plan.md, Phase 2): `copilot` keeps it on
+   * Copilot's runtime when the drafter's is ARIA's own but ARIA can't reach the server itself. A runtime ignores it.
+   */
+  runtime?: "copilot" | "native";
 }
 
 export interface UtilitySummaryRequest {
@@ -457,6 +462,10 @@ export interface AgentRuntime {
    * has to be one of that runtime's (`modelRuntime`). A runtime that doesn't route has none.
    */
   nameFor?(kind: SessionKind): RuntimeName;
+  /** Moves kinds of session to the native runtime while ARIA runs (D96), when this one routes sessions; see `nameFor`. */
+  setNativeKinds?(kinds: Iterable<SessionKind>): void;
+  /** Whether this routing has a native runtime to move kinds of session to. */
+  hasNative?(): boolean;
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;
