@@ -166,7 +166,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Utility model", keywords: ["cheap model", "summaries", "morning brief", "digest", "overview"], target: at("models", "utility-model") },
   {
     title: "ARIA's own runtime (preview)",
-    keywords: ["native", "runtime", "anthropic", "claude", "api key", "ant auth login", "copilot", "draft a config", "utility summaries", "timesheet drafts", "harness"],
+    keywords: ["native", "runtime", "anthropic", "claude", "api key", "anthropic api key", "keychain", "ant auth login", "copilot", "draft a config", "utility summaries", "timesheet drafts", "harness"],
     target: at("models", "native-runtime"),
     edition: "preview",
   },

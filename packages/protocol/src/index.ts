@@ -919,6 +919,11 @@ export interface NativeRuntimeState {
   available: boolean;
   /** A development build's `ARIA_NATIVE_RUNTIME` decides where they run: it wins over the setting. */
   fromEnvironment: boolean;
+  /**
+   * Whether an Anthropic API key is saved for it in the OS keychain. It signs in with that key; with none, with
+   * `ANTHROPIC_API_KEY` or the profile `ant auth login` saved.
+   */
+  anthropicKey: boolean;
   kinds: NativeRuntimeKindState[];
 }
 
@@ -2788,6 +2793,10 @@ export const SynthesizeSpeechInput = z.object({
 export const SetVoiceCloudApiKeyInput = z.object({
   apiKey: z.string().max(500).nullable(),
 });
+/** The Anthropic API key ARIA Preview's own runtime signs in with (D96); null removes it. */
+export const SetAnthropicApiKeyInput = z.object({
+  apiKey: z.string().max(500).nullable(),
+});
 /** `turns`: how many of your messages; `reload`: read the session again (when the inspector opens). */
 export const ConductorTranscriptInput = z.object({ turns: z.number().int().min(1).max(CONDUCTOR_TRANSCRIPT_MAX_TURNS).optional(), reload: z.boolean().optional() });
 /** A page of a task's transcript (`transcriptPage`): the newest steps, the ones before `before`, or a jump's `through`. */
@@ -3706,6 +3715,9 @@ export interface AriaApi {
   transcribeAudio(input: z.infer<typeof TranscribeAudioInput>): Promise<{ text: string }>;
   synthesizeSpeech(input: z.infer<typeof SynthesizeSpeechInput>): Promise<{ audioBase64: string; mimeType: string }>;
   setVoiceCloudApiKey(input: z.infer<typeof SetVoiceCloudApiKeyInput>): Promise<AttentionSettings>;
+
+  // ARIA's own runtime in ARIA Preview (D96): the Anthropic API key it signs in with, kept in the OS keychain
+  setAnthropicApiKey(input: z.infer<typeof SetAnthropicApiKeyInput>): Promise<NativeRuntimeState>;
 
   // Phase 8B: Phone push notifications & two-way Telegram relay
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<AttentionSettings>;

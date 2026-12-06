@@ -128,10 +128,10 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
     expect(searchSettings("anthropic").map((m) => m.entry.title)).not.toContain("ARIA's own runtime (preview)");
   });
 
-  it("in ARIA Preview, has a switch for each kind, says where it runs, and where the credentials and costs go", () => {
+  it("in ARIA Preview, has a switch for each kind, says where it runs, where the credentials and costs go, and takes a key", () => {
     const { appEdition, nativeRuntime } = useAria.getState();
     try {
-      useAria.setState({ appEdition: "preview", nativeRuntime: { available: true, fromEnvironment: false, kinds } });
+      useAria.setState({ appEdition: "preview", nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, kinds } });
       const html = renderToStaticMarkup(<CustomizeModels />);
       expect(html).toContain('data-testid="native-runtime"');
       expect(html).toMatch(/data-testid="native-runtime-utility"[^>]*checked=""/);
@@ -143,14 +143,21 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
       expect(html).not.toContain('data-testid="native-runtime-timekeeper-note"');
       expect(html).toContain("ANTHROPIC_API_KEY");
       expect(html).toContain("count in AI credits");
+      // The key field: none saved yet, so nothing to remove.
+      expect(html).toMatch(/data-testid="anthropic-key"[^>]*type="password"|type="password"[^>]*data-testid="anthropic-key"/);
+      expect(html).toContain('data-testid="anthropic-key-status">none saved<');
+      expect(html).not.toContain('data-testid="anthropic-key-remove"');
       expect(html).not.toContain('data-testid="native-runtime-environment"');
       expect(searchSettings("anthropic", 10, "preview")[0]?.where).toBe("Models & budget › ARIA's own runtime (preview)");
 
       // A development build's ARIA_NATIVE_RUNTIME decides: the switches say so, and don't switch.
-      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: true, kinds } });
+      // A key is saved (and stays usable: it applies whatever decides where the kinds run).
+      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: true, anthropicKey: true, kinds } });
       const locked = renderToStaticMarkup(<CustomizeModels />);
       expect(locked).toContain('data-testid="native-runtime-environment"');
       expect(locked).toMatch(/data-testid="native-runtime-utility"[^>]*disabled=""/);
+      expect(locked).toContain('data-testid="anthropic-key-status">saved in the OS keychain<');
+      expect(locked).toContain('data-testid="anthropic-key-remove"');
     } finally {
       useAria.setState({ appEdition, nativeRuntime });
     }

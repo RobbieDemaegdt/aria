@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { NATIVE_RUNTIME_KINDS, type EngineEvent } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { AriaEngine, NATIVE_KINDS, NativeRuntime, RoutingRuntime, ScriptedProvider, type SessionKind } from "../src/index.ts";
+import { AriaEngine, NATIVE_KINDS, NativeRuntime, RoutingRuntime, ScriptedProvider, type AnthropicKeyStore, type SessionKind } from "../src/index.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 
 const PREVIEW = "0.6.0-beta.2";
@@ -29,7 +29,7 @@ function dataDir(): string {
 }
 
 /** An engine of this version, routing between the scripted Copilot runtime and ARIA's own (Fake Light, as anthropic/fake-light). */
-async function engineFor(dir: string, appVersion: string, options: { nativeKinds?: SessionKind[]; fromEnvironment?: boolean } = {}) {
+async function engineFor(dir: string, appVersion: string, options: { nativeKinds?: SessionKind[]; fromEnvironment?: boolean; anthropicKeyStore?: AnthropicKeyStore } = {}) {
   const copilot = new FakeRuntime();
   const native = new NativeRuntime({ providers: [new ScriptedProvider()], copilotModels: () => copilot.listModels() });
   const routing = new RoutingRuntime({ copilot, native, nativeKinds: options.nativeKinds ?? [] });
@@ -39,6 +39,7 @@ async function engineFor(dir: string, appVersion: string, options: { nativeKinds
     projectRoots: [],
     appVersion,
     ...(options.fromEnvironment ? { nativeRuntimeFromEnvironment: true } : {}),
+    ...(options.anthropicKeyStore ? { anthropicKeyStore: options.anthropicKeyStore } : {}),
   });
   engines.push(engine);
   const events: EngineEvent[] = [];
@@ -72,6 +73,7 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     expect(preview.engine.nativeRuntimeState()).toEqual({
       available: true,
       fromEnvironment: false,
+      anthropicKey: false,
       kinds: [
         { kind: "utility", runtime: "native" },
         { kind: "drafter", runtime: "copilot" },
@@ -168,5 +170,35 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     expect(where(engine)).toEqual({ utility: "copilot", drafter: "native", timekeeper: "copilot" });
     expect(routing.nameFor("utility")).toBe("copilot");
     expect(engine.nativeRuntimeState()).toMatchObject({ available: true, fromEnvironment: true });
+  });
+
+  it("keeps the Anthropic API key you save, trimmed, says there is one, refuses what isn't a key, and removes it", async () => {
+    let stored: string | null = null;
+    const keychain: AnthropicKeyStore = { hasKey: () => stored !== null, getKey: () => stored ?? undefined, setKey: (key) => void (stored = key) };
+    const { engine, events } = await engineFor(dataDir(), PREVIEW, { anthropicKeyStore: keychain });
+    expect(engine.nativeRuntimeState().anthropicKey).toBe(false);
+    events.length = 0;
+
+    expect(engine.setAnthropicApiKey("  sk-ant-api03-abc  ").anthropicKey).toBe(true);
+    expect(stored).toBe("sk-ant-api03-abc");
+    expect(engine.getState().nativeRuntime?.anthropicKey).toBe(true);
+    expect(events).toContainEqual({ type: "native_runtime", nativeRuntime: engine.nativeRuntimeState() });
+
+    // A key is one word: a space or a line break inside isn't one, and the saved key stays.
+    expect(() => engine.setAnthropicApiKey("sk-ant api03")).toThrow("That isn't an Anthropic API key: a key has no spaces or special characters.");
+    expect(() => engine.setAnthropicApiKey("sk-ant\napi03")).toThrow(/isn't an Anthropic API key/);
+    expect(stored).toBe("sk-ant-api03-abc");
+
+    expect(engine.setAnthropicApiKey("   ").anthropicKey).toBe(false);
+    expect(stored).toBeNull();
+    expect(engine.setAnthropicApiKey("sk-ant-api03-def").anthropicKey).toBe(true);
+    expect(engine.setAnthropicApiKey(null).anthropicKey).toBe(false);
+    expect(stored).toBeNull();
+  });
+
+  it("has nowhere to keep a key without the keychain (stable ARIA)", async () => {
+    const { engine } = await engineFor(dataDir(), STABLE);
+    expect(engine.nativeRuntimeState().anthropicKey).toBe(false);
+    expect(() => engine.setAnthropicApiKey("sk-ant-api03-abc")).toThrow("ARIA has nowhere to keep an Anthropic API key here.");
   });
 });

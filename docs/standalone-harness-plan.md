@@ -6,7 +6,7 @@
 
 ## Where it stands
 
-As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
+As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 
 | Step | Status | Pull request |
 |---|---|---|
@@ -16,28 +16,32 @@ As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
 | [ARIA Preview's switch](#aria-previews-switch-d96) (D96) | Built | [#19](https://github.com/RobbieDemaegdt/aria/pull/19), merged into #14 |
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): the Timekeeper on ARIA's own runtime | Built | [#21](https://github.com/RobbieDemaegdt/aria/pull/21), on #14 |
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): the setup checks and approved writes for the servers ARIA reaches itself | Built | [#22](https://github.com/RobbieDemaegdt/aria/pull/22), on #21 |
+| [ARIA Preview's switch](#aria-previews-switch-d96): a field for the Anthropic key, kept in the OS keychain | Built | [#23](https://github.com/RobbieDemaegdt/aria/pull/23), on #22 |
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): a week of drafts on both runtimes, compared | Not started | |
 | [Phase 3](#phase-3-the-conductor-m--not-started): the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
-**How it ships.** #12, #13 and #14 stay open, and unmerged into main, until they've been tried in ARIA Preview (D94). Previews
-are tagged on the `preview` branch, which is main plus #14's branch:
+**How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #23), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#23's branch) and
+[#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
 - ARIA Preview v0.6.0-beta.2 adds the switch (D96), so you can try the Utility summaries and Draft a config on ARIA's own runtime.
-- The Timekeeper on ARIA's own runtime isn't in a preview yet, and neither are the setup checks and approved writes for the
-  servers ARIA reaches itself.
+- ARIA Preview v0.6.0-beta.3 (2026-12-06) is built on ARIA v0.5.1 and has the whole stack: it adds the Timekeeper on ARIA's
+  own runtime, the setup checks and approved writes for the servers ARIA reaches itself, and the field for the Anthropic key.
 
-**Built, but checked only offline.** Every step above is tested with scripted models and servers. Not yet tried for real:
+When a preview has been tried, #12 goes into main first, then each pull request after it, and #20 last.
+
+**Built, but checked only offline.** Every step above is tested with scripted models and servers. ARIA Preview v0.6.0-beta.3
+is the first build where all of them can be tried. Not yet tried for real:
 
 - Summaries, config drafts and timesheet drafts on Anthropic's API, with a real key (Phases 1 and 2, D96).
 - ARIA's own sign-in against Entra, with an app an organization registered (D95).
 
 **Still to do in what's built.**
 
-- A field in Customize for the Anthropic key, kept in the keychain. For now the key comes from `ANTHROPIC_API_KEY` or the
-  profile `ant auth login` saved.
 - A setting in Customize › Models & budget for the credit rate. For now it comes from Copilot's own prices, or
   `ARIA_NATIVE_CREDITS_PER_USD` in development.
 - OpenAI and Ollama as providers. Only Anthropic is built.
@@ -158,9 +162,11 @@ In [runtime/native/](../packages/core/src/runtime/native/):
   (`eager_input_streaming`), so the loop checks every input against the tool's schema, and an input the SDK can't parse at all
   is asked for again, twice at most. Where a model has one, a request it declines is retried server-side on its default
   fallback model (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`; Haiku has none), and the loop warns that
-  another model answered. Credentials are what the SDK finds itself: `ANTHROPIC_API_KEY`, or the profile `ant auth login`
-  saved. Not built yet: a field in Customize for the key, kept in the keychain (the switch is there since D96). OpenAI and
-  Ollama follow, also not built yet. Ollama also serves an OpenAI-compatible API, so the OpenAI client with a local base URL may
+  another model answered. It signs in with the key saved in ARIA Preview's runtime section (D96), kept in the OS keychain and
+  read before each request: a key saved, changed or removed applies to the next one, with a new client. With no key saved,
+  and in stable ARIA, which has no such field, the credentials are what the SDK finds itself: `ANTHROPIC_API_KEY`, or the
+  profile `ant auth login` saved. A refused key, or none found, is said in words that point at the field where there is
+  one. OpenAI and Ollama follow, not built yet. Ollama also serves an OpenAI-compatible API, so the OpenAI client with a local base URL may
   cover it; check tool calls on the local models before relying on that.
 - **Cost**: tokens × ARIA's price table (Anthropic's list prices of 2026-11-03, with cache reads and writes, Haiku's long-prompt
   price, and each attempt of a fallback at its own model's price from `usage.iterations`), converted to AI credits
@@ -296,10 +302,14 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 
 - One switch for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
   a test): Utility summaries, Draft a config and, since the Timekeeper went native, Timesheet drafts, on Copilot's runtime or on
-  ARIA's own (Anthropic). The section says that ARIA's own signs in to Anthropic with `ANTHROPIC_API_KEY` or the profile
-  `ant auth login` saved, and that its calls go to your own Anthropic account and count in AI credits. For Timesheet drafts it
-  names the servers ARIA can't reach itself, which keep the drafts on Copilot's runtime; it's told again when an integration
-  changes, such as ARIA's own sign-in.
+  ARIA's own (Anthropic). The section says that its calls go to your own Anthropic account and count in AI credits. For
+  Timesheet drafts it names the servers ARIA can't reach itself, which keep the drafts on Copilot's runtime; it's told again
+  when an integration changes, such as ARIA's own sign-in.
+- A field for the Anthropic API key ARIA's own signs in with, kept in the OS keychain (`anthropicApiKey`, next to the voice
+  and Telegram keys): you can replace it or remove it, not read it back. The engine trims it, refuses one with spaces or
+  special characters, and tells the section whether one is saved (`anthropicKey`); the Anthropic provider reads it before each
+  request. A saved key wins over `ANTHROPIC_API_KEY` and the profile `ant auth login` saved, which it signs in with when
+  there's none. It works whatever decides where the kinds run, `ARIA_NATIVE_RUNTIME` included.
 - The setting is `nativeRuntimeKinds` in the attention settings. The engine gives it to the routing (`setNativeKinds`) at
   start and whenever it changes; the routing picks a summary's, a draft's and a timesheet draft's runtime when each starts, so
   a change applies to the next one with no restart, and a running session stays where it started (D92). The pickers, the
@@ -313,7 +323,9 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   `ARIA_NATIVE_RUNTIME`, when set, wins over the setting, and the section says so.
 - Tested offline ([native-runtime-setting.test.ts](../packages/core/test/native-runtime-setting.test.ts),
   [routing.test.ts](../packages/core/test/routing.test.ts),
-  [customize-layout.test.tsx](../apps/desktop/test/customize-layout.test.tsx)) and end to end as ARIA Preview
+  [customize-layout.test.tsx](../apps/desktop/test/customize-layout.test.tsx), and the key in
+  [native-runtime.test.ts](../packages/core/test/native-runtime.test.ts), against a stand-in for Anthropic's API on this PC
+  that shows which key the SDK sent) and end to end as ARIA Preview
   ([ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts), `ARIA_APP_VERSION=99.0.0-beta.1`).
 
 ## Phase 3: The Conductor (M) — not started
@@ -325,6 +337,11 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   The system prompt and memories are never summarized.
 - **Tools**: `view`, `glob` and `grep` (every read is a `read` ask to the policy), and `skill` (reads a skill's `SKILL.md` from
   the skill folders).
+- **Attachments.** Since ARIA v0.5.1 a message can carry pasted or attached images and files (`send(text, attachments)`). The
+  native runtime's `send` ignores them today. That does no harm while only the Utility summaries, the drafter and the
+  Timekeeper run on it, since none of them gets any, but the Conductor does. An image goes to the model as an image, a PDF
+  as a document and a text file as text; a folder goes as its path, for `view`, `glob` and `grep`. The runtime contract
+  checks that an attachment reaches the model on both runtimes.
 - **The whole system prompt.** [prompt.ts](../packages/core/src/conductor/prompt.ts) fills a template that is appended to the
   runtime's prompt today. It now has to cover what the runtime's prompt covered too: how to use tools, refer to files and stay
   safe.

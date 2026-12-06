@@ -155,6 +155,7 @@ export const CHANNELS = {
   transcribeAudio: "aria:transcribe-audio",
   synthesizeSpeech: "aria:synthesize-speech",
   setVoiceCloudApiKey: "aria:set-voice-cloud-api-key",
+  setAnthropicApiKey: "aria:set-anthropic-api-key",
   setPhonePushSecrets: "aria:set-phone-push-secrets",
   testPhonePush: "aria:test-phone-push",
   setTelegramBotToken: "aria:set-telegram-bot-token",
