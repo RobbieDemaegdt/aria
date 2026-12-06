@@ -19,13 +19,14 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [ARIA Preview's switch](#aria-previews-switch-d96): a field for the Anthropic key, kept in the OS keychain | Built | [#23](https://github.com/RobbieDemaegdt/aria/pull/23), on #22 |
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): a week of drafts on both runtimes, compared | Not started | |
 | [Phase 3](#phase-3-the-conductor-m--started): sessions in ARIA's store | Built | [#28](https://github.com/RobbieDemaegdt/aria/pull/28), on #23 |
+| [Phase 3](#phase-3-the-conductor-m--started): context, the conversation summarized to make room | Built | [#29](https://github.com/RobbieDemaegdt/aria/pull/29), on #28 |
 | [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #28), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#28's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #29), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#29's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -156,7 +157,7 @@ In [runtime/native/](../packages/core/src/runtime/native/):
 
 - **`model.ts`**: one interface for every provider. Messages go in; streamed text, tool calls, why it stopped, the model that
   answered and what it cost come out. An answer keeps its provider's own content, thinking included, and goes back to that
-  provider unchanged: the conversation only grows.
+  provider unchanged: the conversation only grows, until it's summarized to make room (Phase 3, context).
 - **`anthropic.ts`**: Anthropic's models through the official SDK (`@anthropic-ai/sdk`), as `anthropic/claude-haiku-5-5`,
   `…/claude-sonnet-5-5`, `…/claude-opus-5-5` and `…/claude-fable-5-2`. Answers stream with `max_tokens` 64,000; thinking is
   left to the model (adaptive), and the effort goes in `output_config.effort`. A tool's input streams as it's written
@@ -332,8 +333,9 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 
 ## Phase 3: The Conductor (M) — started
 
-**Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)). The rest is still to do; the switch
-doesn't move the Conductor until it's built.
+**Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)) and context
+([#29](https://github.com/RobbieDemaegdt/aria/pull/29)). The rest is still to do; the switch doesn't move the Conductor until
+it's built.
 
 - **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
   log of events in ARIA's store (`native_session_events`): that it was made, each change to the conversation as the model gets
@@ -350,13 +352,31 @@ doesn't move the Conductor until it's built.
   - **The table is made as the store opens** (`CREATE TABLE IF NOT EXISTS`), not in a numbered step of
     [migrations.ts](../packages/core/src/store/migrations.ts): while this is only in ARIA Preview, a step numbered now could
     clash with one main adds before the stack reaches it, and ARIA Preview's databases would then skip main's.
-  - **A session's log only grows.** The context part below summarizes the oldest turns for the model; what's kept for a resume
-    should shrink with it. Deleting a session (`deleteSession`) removes its log.
+  - **A session's log shrinks when its conversation is summarized** (context, below): it's written again as the steps of the
+    transcript and the conversation as it is now (a `history` event). Deleting a session (`deleteSession`) removes its log.
   - Tested offline ([native-sessions.test.ts](../packages/core/test/native-sessions.test.ts)): a resume on a new runtime with the
     same store, an answer's thinking sent back unchanged, a cut-off tool call, a deleted session, a store that can't write, and
     the engine resuming a native Conductor after a restart.
-- **Context.** When the conversation nears the model's window, the oldest turns are summarized by the Utility model and replaced.
-  The system prompt and memories are never summarized.
+- **Context** ([context.ts](../packages/core/src/runtime/native/context.ts)). Built. Each answer says how much of the window the
+  conversation fills (Anthropic's last model call in `usage`: its prompt, cached or not, and its answer), and the session keeps
+  it. When that reaches the model's `compactAt`, the next turn starts by summarizing the conversation into one message, and the
+  model goes on from that summary and your new message. The system prompt and memories are never summarized: they aren't part
+  of the conversation.
+  - **When**: at 150,000 tokens, well inside the 1M window, so a turn doesn't pay for a huge prompt at every model call
+    (Anthropic's own compaction starts there too); on Haiku at 80,000, below the step where a long prompt costs more. Only at
+    the start of a turn, never between a tool call and its result.
+  - **All of it, not the oldest turns only.** An answer's thinking is bound to the conversation it was written in, so turns
+    kept after a summary would carry thinking the provider no longer accepts (Anthropic's "simple compaction").
+  - **Who summarizes**: the Utility model when Utility summaries are on (the engine gives the Conductor `summarize`, a helper
+    session whose cost goes in the daily budget); else, or when that fails, the conversation's own model, its cost counted
+    as the session's. The window shows "Summarizing the conversation to make room" meanwhile.
+  - **What's kept**: the transcript keeps every step, and an info step says the conversation was summarized, with the summary.
+    When no summary comes, the turn goes on with the whole conversation and the transcript says why. Stopped during the
+    summary, the conversation stays as it was.
+  - Tested offline ([native-context.test.ts](../packages/core/test/native-context.test.ts)): what the summarizer reads, each
+    model's limit and the size read from `usage`, no summary below the limit or in the middle of a turn, the engine's summary
+    and the model's own, a failed summary, a stop during it, a resume from the summary after a restart, and the engine with
+    Utility summaries on and off.
 - **Tools**: `view`, `glob` and `grep` (every read is a `read` ask to the policy), and `skill` (reads a skill's `SKILL.md` from
   the skill folders).
 - **Attachments.** Since ARIA v0.5.1 a message can carry pasted or attached images and files (`send(text, attachments)`). The
@@ -467,7 +487,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Started: sessions in ARIA's store |
+| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 

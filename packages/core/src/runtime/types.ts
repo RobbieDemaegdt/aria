@@ -92,6 +92,12 @@ export interface ConductorConfig {
   agentDirectories?: string[];
   disabledSkills?: string[];
   policy: PolicyDecider;
+  /**
+   * Summarizes the conversation (`conversation`, as text) when a runtime of ARIA's own makes room in it
+   * (docs/standalone-harness-plan.md, Phase 3): the engine's Utility model, its cost counted in the daily budget.
+   * Nothing (or a failure): that runtime summarizes with the session's own model. Copilot's runtime compacts by itself.
+   */
+  summarize?: (conversation: string, signal: AbortSignal) => Promise<string | undefined>;
   /** Registered before the session is created or resumed, so early events (resume warnings) aren't missed. */
   onEvent: (event: RuntimeEvent) => void;
 }

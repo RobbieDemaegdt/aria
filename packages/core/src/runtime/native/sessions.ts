@@ -2,7 +2,8 @@
  * Where ARIA's own runtime keeps its sessions (docs/standalone-harness-plan.md, Phase 3): each one as a log of events in
  * ARIA's store (`native_session_events`), so a conversation outlives ARIA as Copilot's sessions do. The log holds the
  * conversation as the model gets it (each message as it's added, its answers exactly as they came) and the transcript
- * the inspector reads. A session resumes by playing its log again (`replay`).
+ * the inspector reads. A session resumes by playing its log again (`replay`). When the conversation is summarized to make
+ * room (`context.ts`), the log is written again, shorter: the steps, and the conversation as it is now.
  */
 import type { TranscriptEntry } from "@aria/protocol";
 import type { HistoryChange } from "./loop.ts";
@@ -15,7 +16,11 @@ export type SessionEvent =
   /** The conversation grew: a message was added, or parts joined to the last one. */
   | HistoryChange
   /** A step of the transcript, new or changed: the last one with an id is the one that counts. */
-  | { type: "entry"; entry: TranscriptEntry };
+  | { type: "entry"; entry: TranscriptEntry }
+  /** How many tokens the conversation fills after an answer (when to summarize it). */
+  | { type: "tokens"; tokens: number }
+  /** The whole conversation from here on: what's left after it was summarized. */
+  | { type: "history"; messages: ModelMessage[] };
 
 /** The table in ARIA's store that keeps the sessions (`Store` has it). */
 export interface NativeSessionStore {
@@ -24,6 +29,8 @@ export interface NativeSessionStore {
   nativeSessionEvents(sessionId: string): unknown[];
   /** Adds events after the ones it has, all or none. */
   appendNativeSessionEvents(sessionId: string, events: readonly unknown[]): void;
+  /** Writes the session's events again, these instead of the ones it had, all or none. */
+  replaceNativeSessionEvents(sessionId: string, events: readonly unknown[]): void;
   deleteNativeSession(sessionId: string): void;
 }
 
@@ -45,6 +52,10 @@ export class MemorySessionStore implements NativeSessionStore {
     this.sessions.set(sessionId, [...(this.sessions.get(sessionId) ?? []), ...json]);
   }
 
+  replaceNativeSessionEvents(sessionId: string, events: readonly unknown[]): void {
+    this.sessions.set(sessionId, events.map((event) => JSON.stringify(event)));
+  }
+
   deleteNativeSession(sessionId: string): void {
     this.sessions.delete(sessionId);
   }
@@ -58,6 +69,8 @@ export interface ReplayedSession {
   counter: number;
   /** Tool calls the model's last answer made that never got a result: ARIA closed while they ran, or before. */
   interrupted: ModelToolCall[];
+  /** How many tokens the conversation filled after its last answer, when that was said (and nothing reset it since). */
+  tokens?: number;
 }
 
 const isEvent = (value: unknown): value is SessionEvent =>
@@ -67,6 +80,7 @@ const isEvent = (value: unknown): value is SessionEvent =>
 export function replay(sessionId: string, events: readonly unknown[]): ReplayedSession {
   const history: ModelMessage[] = [];
   const transcript = new Map<string, TranscriptEntry>();
+  let tokens: number | undefined;
   for (const event of events) {
     if (!isEvent(event)) continue;
     switch (event.type) {
@@ -82,6 +96,13 @@ export function replay(sessionId: string, events: readonly unknown[]): ReplayedS
       case "entry":
         transcript.set(event.entry.id, event.entry);
         break;
+      case "tokens":
+        tokens = event.tokens;
+        break;
+      case "history":
+        history.splice(0, history.length, ...event.messages);
+        tokens = undefined;
+        break;
     }
   }
   const suffix = new RegExp(`-${sessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(\\d+)$`);
@@ -93,5 +114,5 @@ export function replay(sessionId: string, events: readonly unknown[]): ReplayedS
   // The model's results come in the message after its answer: an answer that's last, and called tools, never got them.
   const last = history.at(-1);
   const interrupted = last?.role === "assistant" ? last.parts.flatMap((part) => (part.type === "tool_call" ? [part.call] : [])) : [];
-  return { history, transcript, counter, interrupted };
+  return { history, transcript, counter, interrupted, ...(tokens !== undefined ? { tokens } : {}) };
 }

@@ -30,20 +30,32 @@ interface AnthropicModel extends ProviderModel {
   price: TokenPrice;
   /** Whether a request this model declines can fall back server-side to another model. */
   fallbacks: boolean;
+  /** The model's context window, in tokens. */
+  contextTokens: number;
 }
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /**
- * ARIA's price table for Anthropic's current models (Anthropic's list prices, 2026-11-03). Cache writes cost 1.25 times
- * the input price (5-minute entries, the default).
+ * Where a conversation is summarized at the latest (Phase 3): the trigger of Anthropic's own server-side compaction. A
+ * request with a whole 1M window costs many times one with this, so the conversation is summarized long before.
+ */
+const COMPACT_TOKENS = 150_000;
+
+/** Tokens a conversation may fill before it's summarized: the cap above, inside the window, under a long prompt's price. */
+const compactAt = (contextTokens: number, price: TokenPrice): number =>
+  Math.min(COMPACT_TOKENS, Math.floor(contextTokens * 0.75), price.longPrompt ? Math.floor(price.longPrompt.over * 0.8) : Infinity);
+
+/**
+ * ARIA's price table for Anthropic's current models (Anthropic's list prices, 2026-11-03), with their context windows.
+ * Cache writes cost 1.25 times the input price (5-minute entries, the default).
  */
 export const ANTHROPIC_MODELS: readonly AnthropicModel[] = [
-  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5 (Anthropic)", category: "lightweight", efforts: EFFORTS, fallbacks: false, price: { input: 0.1, output: 0.5, cacheRead: 0.01, longPrompt: { over: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } } },
-  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 (Anthropic)", category: "versatile", efforts: EFFORTS, fallbacks: true, price: { input: 2, output: 10, cacheRead: 0.1 } },
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, price: { input: 4, output: 20, cacheRead: 0.2 } },
-  { id: "claude-fable-5-2", name: "Claude Fable 5.2 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, price: { input: 8, output: 40, cacheRead: 0.2 } },
-].map((model) => ({ ...model, inputUsd: model.price.input, outputUsd: model.price.output }));
+  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5 (Anthropic)", category: "lightweight", efforts: EFFORTS, fallbacks: false, contextTokens: 1_000_000, price: { input: 0.1, output: 0.5, cacheRead: 0.01, longPrompt: { over: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } } },
+  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 (Anthropic)", category: "versatile", efforts: EFFORTS, fallbacks: true, contextTokens: 1_000_000, price: { input: 2, output: 10, cacheRead: 0.1 } },
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, contextTokens: 1_000_000, price: { input: 4, output: 20, cacheRead: 0.2 } },
+  { id: "claude-fable-5-2", name: "Claude Fable 5.2 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, contextTokens: 1_000_000, price: { input: 8, output: 40, cacheRead: 0.2 } },
+].map((model) => ({ ...model, inputUsd: model.price.input, outputUsd: model.price.output, compactAt: compactAt(model.contextTokens, model.price) }));
 
 const CACHE_WRITE = 1.25;
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -77,6 +89,16 @@ export function answerCost(requested: string, served: string, usage: BetaUsage):
     return usage.iterations.reduce((sum, attempt) => sum + tokenCost(("model" in attempt && attempt.model) || requested, attempt), 0);
   }
   return tokenCost(served, usage);
+}
+
+/**
+ * How many tokens the conversation fills after an answer: the prompt and the answer of its last model call (Anthropic's
+ * usage says to read the window from the last `message` entry; a server-side fallback's is one too).
+ */
+export function conversationTokens(usage: BetaUsage): number {
+  const last = usage.iterations?.filter((entry) => entry.type === "message" || entry.type === "fallback_message").at(-1);
+  const tokens = last ?? usage;
+  return (tokens.input_tokens ?? 0) + (tokens.cache_creation_input_tokens ?? 0) + (tokens.cache_read_input_tokens ?? 0) + tokens.output_tokens;
 }
 
 function stopOf(reason: BetaMessage["stop_reason"]): ModelStop {
@@ -164,7 +186,15 @@ export class AnthropicProvider implements ModelProvider {
   ) {}
 
   models(): ProviderModel[] {
-    return ANTHROPIC_MODELS.map(({ id, name, category, efforts, inputUsd, outputUsd }) => ({ id, name, ...(category ? { category } : {}), efforts, ...(inputUsd !== undefined ? { inputUsd } : {}), ...(outputUsd !== undefined ? { outputUsd } : {}) }));
+    return ANTHROPIC_MODELS.map(({ id, name, category, efforts, inputUsd, outputUsd, compactAt }) => ({
+      id,
+      name,
+      ...(category ? { category } : {}),
+      efforts,
+      ...(inputUsd !== undefined ? { inputUsd } : {}),
+      ...(outputUsd !== undefined ? { outputUsd } : {}),
+      ...(compactAt !== undefined ? { compactAt } : {}),
+    }));
   }
 
   async answer(request: ModelRequest): Promise<ModelAnswer> {
@@ -204,6 +234,7 @@ export class AnthropicProvider implements ModelProvider {
       stop: stopOf(message.stop_reason),
       model: message.model,
       costUsd: answerCost(request.model, message.model, message.usage),
+      tokens: conversationTokens(message.usage),
     };
   }
 

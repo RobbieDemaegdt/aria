@@ -200,6 +200,7 @@ import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
 import { modelRuntime, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
 import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
+import { CONTEXT_SUMMARY_PROMPT, SUMMARIZE_ACTIVITY } from "./runtime/native/context.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
@@ -232,12 +233,16 @@ const FRESH_CONVERSATION_NOTE =
 
 export type { EngineOptions } from "./engine-options.ts";
 
+/** How long the Utility model may take to summarize ARIA's conversation (a long one is long to read). */
+const CONVERSATION_SUMMARY_TIMEOUT_MS = 180_000;
+
 /** How often a routine's turn looks again when no status change woke it (a turn can end without one). */
 const ROUTINE_RECHECK_MS = 250;
 
 const DEFAULT_UI: UiState = { sidebarCollapsed: false, view: "chat" };
 /** What the window shows while ARIA runs one of its own tools. */
 const builtinActivity = (trackerLabel: string): Record<string, string> => ({
+  [SUMMARIZE_ACTIVITY]: "Summarizing the conversation to make room",
   view: "Reading a file",
   glob: "Looking for files",
   grep: "Searching files",
@@ -1235,6 +1240,8 @@ export class AriaEngine {
       ...(mcpConfigState.skillDirectories?.length ? { skillDirectories: mcpConfigState.skillDirectories } : {}),
       ...(mcpConfigState.agentDirectories?.length ? { agentDirectories: mcpConfigState.agentDirectories } : {}),
       ...(mcpConfigState.disabledSkills?.length ? { disabledSkills: mcpConfigState.disabledSkills } : {}),
+      // On ARIA's own runtime, the conversation is summarized by the Utility model when it's on (Phase 3).
+      summarize: (conversation: string, signal: AbortSignal) => this.summarizeConversation(conversation, signal),
       // Your rules are read on every request: a tool you turn off is refused at once, also before the reopen.
       policy: new ConductorPolicy({
         mcp: (server, wireName) => this.scopes.lookup("aria", server, wireName),
@@ -2146,6 +2153,32 @@ export class AriaEngine {
 
   budgetSettings(): BudgetSettings {
     return this.dailyBudget.budgetSettings();
+  }
+
+  /**
+   * ARIA's conversation summarized to make room, on ARIA's own runtime (docs/standalone-harness-plan.md, Phase 3): by the
+   * Utility model, when Utility summaries are on, in a helper session. Undefined otherwise, or when it fails: the runtime
+   * then summarizes with the conversation's own model.
+   */
+  private async summarizeConversation(conversation: string, signal: AbortSignal): Promise<string | undefined> {
+    const utility = this.utilitySettings();
+    if (!utility.enabled || !utility.model || !this.options.runtime.runUtilitySummary) return undefined;
+    const sessionId = this.helperSessions.helperId();
+    try {
+      const result = await this.runUtilitySummary({
+        sessionId,
+        model: utility.model,
+        ...(utility.reasoningEffort ? { reasoningEffort: utility.reasoningEffort } : {}),
+        systemPrompt: CONTEXT_SUMMARY_PROMPT,
+        prompt: conversation,
+        disabledMcpServers: this.catalog.servers.map((s) => s.name),
+        timeoutMs: CONVERSATION_SUMMARY_TIMEOUT_MS,
+        signal,
+      });
+      return result.ok ? result.text : undefined;
+    } finally {
+      this.helperSessions.helperDone(sessionId);
+    }
   }
 
   /** A Utility summary (the morning brief, the triage notes), its cost counted in the daily budget whichever runtime runs it. */

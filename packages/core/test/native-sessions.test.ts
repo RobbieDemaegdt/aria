@@ -246,6 +246,9 @@ describe("a native session kept in ARIA's store", () => {
       appendNativeSessionEvents: () => {
         throw new Error("database or disk is full");
       },
+      replaceNativeSessionEvents: () => {
+        throw new Error("database or disk is full");
+      },
       deleteNativeSession: () => undefined,
     };
     const { runtime, provider } = await runtimeOn(broken, (line) => lines.push(line));

@@ -1781,6 +1781,16 @@ export class Store {
     });
   }
 
+  /** Writes a native session's events again, these instead of the ones it had, in one transaction. */
+  replaceNativeSessionEvents(sessionId: string, events: readonly unknown[]): void {
+    this.inTransaction(() => {
+      this.stmt("DELETE FROM native_session_events WHERE session_id = ?").run(sessionId);
+      const at = Date.now();
+      const insert = this.stmt("INSERT INTO native_session_events (session_id, seq, at, event_json) VALUES (?, ?, ?, ?)");
+      events.forEach((event, index) => insert.run(sessionId, index + 1, at, JSON.stringify(event)));
+    });
+  }
+
   deleteNativeSession(sessionId: string): void {
     this.stmt("DELETE FROM native_session_events WHERE session_id = ?").run(sessionId);
   }
