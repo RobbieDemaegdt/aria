@@ -102,11 +102,18 @@ describe("one-line receipts for handled cards (option 1)", () => {
     expect(html).not.toContain('data-testid="permission-reason"');
   });
 
-  it("keeps a permission that waits whole, with its buttons", () => {
-    useAria.setState({ tasks: [makeTask("t1", "waiting_permission", { permissions: [{ id: "p1", shortId: "P-1" }] } as Partial<Task>)] });
-    const html = renderToStaticMarkup(<Card card={permission()} />);
+  it("keeps a permission that waits whole, with its buttons and Always allow when an offer exists", () => {
+    useAria.setState({ tasks: [makeTask("t1", "waiting_permission", { permissions: [{ id: "p1", shortId: "P-1", offerId: "o1" }] } as Partial<Task>)] });
+    const html = renderToStaticMarkup(<Card card={permission({ offerId: "o1" })} />);
     expect(html).not.toContain('data-receipt="true"');
     expect(html).toContain('data-testid="permission-once"');
+    expect(html).toContain('data-testid="permission-always-offer"');
+
+    // Once approved & saved via Always allow, the receipt reflects it and hides the redundant Always allow button.
+    useAria.setState({ tasks: [makeTask("t1", "running")] });
+    const saved = renderToStaticMarkup(<Card card={permission({ decision: "always", offerId: "o1" })} />);
+    expect(saved).toContain('data-receipt="true"');
+    expect(saved).not.toContain('data-testid="always-allow"');
   });
 
   it("offers no Approve once for access a task asked for ahead (request_access): it's for the task", () => {

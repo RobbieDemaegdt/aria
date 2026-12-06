@@ -3,6 +3,7 @@ import { Command, LoaderCircle, Mic, MicOff, SendHorizontal, Terminal, X } from 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, useAria } from "../store";
 import { usePushToTalk } from "../voice";
+import { AttachmentButton, AttachmentStrip, toWireAttachments, useAttachments } from "./AttachmentStrip";
 import { byAttention, StateIcon } from "./tasks";
 
 export interface SlashSpec {
@@ -128,6 +129,8 @@ export function QuickPromptBar() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const attachments = useAttachments();
+  const hasAttachments = attachments.items.length > 0;
 
   const ptt = usePushToTalk((transcript) => {
     setText((current) => {
@@ -140,6 +143,7 @@ export function QuickPromptBar() {
   useEffect(() => {
     if (!open) {
       ptt.cancel();
+      attachments.clear();
       return;
     }
     setError(null);
@@ -182,29 +186,38 @@ export function QuickPromptBar() {
 
   const submit = async () => {
     const value = text.trim();
-    if (!value || busy) return;
+    if ((!value && !hasAttachments) || busy || attachments.busy) return;
     setBusy(true);
     setError(null);
+    const taken = attachments.take();
+    const wire = toWireAttachments(taken);
     try {
-      const mention = /^@([\w.-]+)\s+([\s\S]*\S[\s\S]*)$/.exec(value);
+      const mention =
+        wire.length > 0
+          ? /^@([\w.-]+)(?:\s+([\s\S]*))?$/.exec(value)
+          : /^@([\w.-]+)\s+([\s\S]*\S[\s\S]*)$/.exec(value);
       if (mention && pickedTask && mention[1]!.toLowerCase() === pickedTask.slug.toLowerCase()) {
         await window.aria.reply({
           taskId: pickedTask.id,
           ...(pickedTask.questionId ? { item: { kind: "question" as const, id: pickedTask.questionId } } : {}),
-          text: mention[2]!.trim(),
+          text: (mention[2] ?? "").trim(),
+          ...(wire.length > 0 ? { attachments: wire } : {}),
         });
       } else {
         const lower = value.toLowerCase();
-        if (lower === "/tour") useAria.getState().startTour(0);
-        else if (lower === "/setup") useAria.getState().openOnboardingModal();
-        else if (lower === "/whats-new" || lower === "/changelog") useAria.getState().openWhatsNewModal();
-        await window.aria.sendMessage(value);
+        if (wire.length === 0) {
+          if (lower === "/tour") useAria.getState().startTour(0);
+          else if (lower === "/setup") useAria.getState().openOnboardingModal();
+          else if (lower === "/whats-new" || lower === "/changelog") useAria.getState().openWhatsNewModal();
+        }
+        await window.aria.sendMessage(value, ...(wire.length > 0 ? [wire] : []));
       }
       setText("");
       setPickedTask(null);
       setView("chat");
       close();
     } catch (err) {
+      attachments.restore(taken);
       setError(errorText(err));
     } finally {
       setBusy(false);
@@ -219,9 +232,19 @@ export function QuickPromptBar() {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="w-[38rem] max-w-[92vw] overflow-hidden rounded-xl border border-line bg-panel shadow-2xl">
+      <div
+        {...attachments.dragProps}
+        className={`w-[38rem] max-w-[92vw] overflow-hidden rounded-xl border bg-panel shadow-2xl transition-colors ${
+          attachments.dragging ? "border-accent ring-2 ring-accent/40" : "border-line"
+        }`}
+      >
         <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-2.5">
           <Command className="h-4 w-4 shrink-0 text-accent" />
+          <AttachmentButton
+            compact
+            disabled={busy || attachments.busy}
+            onClick={() => void attachments.pickFiles()}
+          />
           <input
             ref={inputRef}
             type="text"
@@ -229,6 +252,7 @@ export function QuickPromptBar() {
             data-testid="quick-prompt-input"
             value={text}
             disabled={busy}
+            onPaste={attachments.onPaste}
             placeholder="Ask ARIA, @task to message a task, or / for commands…"
             onChange={(e) => {
               setText(e.target.value);
@@ -333,7 +357,7 @@ export function QuickPromptBar() {
           <button
             type="button"
             data-testid="quick-prompt-send"
-            disabled={busy || !text.trim()}
+            disabled={busy || attachments.busy || (!text.trim() && !hasAttachments)}
             onClick={() => void submit()}
             title="Send (Enter)"
             className="rounded-lg p-1.5 text-accent hover:bg-accent/15 disabled:text-muted disabled:hover:bg-transparent"
@@ -351,6 +375,19 @@ export function QuickPromptBar() {
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {(attachments.items.length > 0 || attachments.busy || attachments.error) && (
+          <div className="border-b border-line bg-canvas/40 px-3.5 py-2">
+            <AttachmentStrip
+              items={attachments.items}
+              onRemove={attachments.remove}
+              busy={attachments.busy}
+              error={attachments.error}
+              onDismissError={attachments.clearError}
+              compact
+            />
+          </div>
+        )}
 
         {slashes.length > 0 && (
           <div

@@ -1,6 +1,6 @@
 // Calls ARIA proposes and you send: an MCP tool with its exact payload, and a GitHub workflow to dispatch.
 import type { CardItem } from "@aria/protocol";
-import { Check, ExternalLink, GitBranch, Workflow, ShieldAlert, Sparkles } from "lucide-react";
+import { Check, ExternalLink, GitBranch, Workflow, ShieldAlert, Sparkles, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useAria } from "../store";
 import { openPage } from "../openPage";
@@ -227,17 +227,20 @@ const WORKFLOW_DISPATCH_STATUS_LABEL: Record<"pending" | "dispatching" | "done" 
 export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardType: "workflow_dispatch" }> }) {
   const p = card.payload;
   const confirmWorkflowDispatch = useAria((s) => s.confirmWorkflowDispatch);
+  const setWorkflowDispatchAccount = useAria((s) => s.setWorkflowDispatchAccount);
   const dismissWorkflowDispatch = useAria((s) => s.dismissWorkflowDispatch);
   const watch = useAria((s) => (p.watchId !== undefined ? s.watches.find((w) => w.id === p.watchId) : undefined));
   const [editing, setEditing] = useState(false);
   const [draftRef, setDraftRef] = useState(p.ref);
   const [draftInputsJson, setDraftInputsJson] = useState(() => JSON.stringify(p.inputs, null, 2));
+  const [rememberAccount, setRememberAccount] = useState(Boolean(p.accountPrompt));
   const [lastSyncedRev, setLastSyncedRev] = useState(p.revision);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (p.revision !== lastSyncedRev) {
     setLastSyncedRev(p.revision);
+    setRememberAccount(Boolean(p.accountPrompt));
     if (!editing) {
       setDraftRef(p.ref);
       setDraftInputsJson(JSON.stringify(p.inputs, null, 2));
@@ -305,6 +308,40 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
     setBusy(false);
   };
 
+  const switchAccount = async (account: string, remember = rememberAccount) => {
+    if (busy || p.status === "dispatching" || !account || account.toLowerCase() === p.login.toLowerCase()) return;
+    setError(null);
+    let parsedInputs: Record<string, string> | undefined;
+    const nextRef = editing ? draftRef.trim() : p.ref;
+    if (editing || draftInputsJson !== JSON.stringify(p.inputs, null, 2)) {
+      try {
+        const raw = JSON.parse(draftInputsJson) as unknown;
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          parsedInputs = {};
+          for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+            if (v !== undefined && (typeof v === "string" || typeof v === "number" || typeof v === "boolean")) {
+              parsedInputs[k] = String(v);
+            }
+          }
+        }
+      } catch {
+        // Keep the card's existing inputs if the draft JSON isn't valid yet.
+      }
+    }
+    setBusy(true);
+    const failed = await setWorkflowDispatchAccount({
+      cardId: card.id,
+      revision: p.revision,
+      account,
+      ...(p.repoId !== undefined ? { rememberProject: remember } : {}),
+      ...(nextRef && nextRef !== p.ref ? { ref: nextRef } : {}),
+      ...(parsedInputs !== undefined ? { inputs: parsedInputs } : {}),
+    });
+    setBusy(false);
+    if (failed) setError(failed);
+  };
+  const availableAccounts = p.availableAccounts ?? [];
+
   return (
     <Shell
       testId="card-workflow-dispatch"
@@ -338,8 +375,67 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
           <GitBranch className="h-3 w-3" />
           {p.ref}
         </span>
-        <span>as @{p.login}</span>
+        {actionable && availableAccounts.length > 1 && !p.accountPrompt ? (
+          <label className="inline-flex items-center gap-1.5" data-testid="workflow-dispatch-account-picker">
+            <span>as</span>
+            <select
+              data-testid="workflow-dispatch-account-select"
+              disabled={busy}
+              value={p.login}
+              onChange={(e) => void switchAccount(e.target.value, rememberAccount)}
+              className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-xs text-fg outline-none focus:border-accent"
+            >
+              {availableAccounts.map((acct) => (
+                <option key={acct} value={acct}>
+                  @{acct}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <span>as @{p.login}</span>
+        )}
       </div>
+      {actionable && p.accountPrompt && p.accountPrompt.candidates.length > 0 && (
+        <div className="mt-2 space-y-1.5 rounded-md border border-warn/60 bg-canvas/60 px-2.5 py-2 text-xs" data-testid="workflow-dispatch-account-prompt">
+          <div className="flex items-start gap-1.5 text-warn">
+            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              @{p.accountPrompt.tried}{" "}
+              {p.accountPrompt.reason === "sso"
+                ? "needs single sign-on authorization for this repository."
+                : p.accountPrompt.reason === "not_found"
+                  ? "couldn't see this repository or workflow on GitHub."
+                  : "didn't have permission to trigger this workflow."}{" "}
+              Switch GitHub account?
+            </span>
+          </div>
+          {p.repoId !== undefined && (
+            <label className="inline-flex items-center gap-1.5 text-muted">
+              <input
+                type="checkbox"
+                data-testid="workflow-dispatch-remember-account"
+                checked={rememberAccount}
+                onChange={(e) => setRememberAccount(e.target.checked)}
+              />
+              Always use the selected account for {p.repoName}
+            </label>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            {p.accountPrompt.candidates.map((candidate) => (
+              <Button
+                key={candidate}
+                testId={`workflow-dispatch-use-account-${candidate}`}
+                primary
+                disabled={busy}
+                onClick={() => void switchAccount(candidate, rememberAccount)}
+              >
+                Use @{candidate}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
       {editing && actionable ? (
         <div className="mt-2 space-y-1.5">
           <label className="block text-xs">

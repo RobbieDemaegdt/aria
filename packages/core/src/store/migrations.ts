@@ -23,7 +23,10 @@ export const BASELINE_VERSION = 14;
 export const BASELINE: Migration = { name: "baseline", run: createBaselineSchema };
 
 /** After the baseline: index 0 is version 15. Append-only, `PRAGMA user_version` counts them from `BASELINE_VERSION`. */
-export const MIGRATIONS: readonly Migration[] = [{ name: "tracker ids", backup: true, run: migrateTrackerIds }];
+export const MIGRATIONS: readonly Migration[] = [
+  { name: "tracker ids", backup: true, run: migrateTrackerIds },
+  { name: "project github account", run: migrateProjectGitHubAccount },
+];
 
 /** The version a database ends at. */
 export const LATEST_VERSION = BASELINE_VERSION + MIGRATIONS.length;
@@ -321,3 +324,9 @@ function migrateTrackerIds(db: DatabaseSync, notes: string[]): void {
       ".",
   );
 }
+
+/** Per-project GitHub CLI account override (`repos.github_account`). */
+function migrateProjectGitHubAccount(db: DatabaseSync): void {
+  db.exec("ALTER TABLE repos ADD COLUMN github_account TEXT");
+}
+

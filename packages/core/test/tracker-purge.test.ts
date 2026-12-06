@@ -155,7 +155,7 @@ describe("clearing another tracker's data", () => {
       expect((copy.prepare("SELECT COUNT(*) AS n FROM tracker_tasks_cache WHERE tracker_id = 'orbit'").get() as { n: number }).n).toBe(2);
       expect((copy.prepare("SELECT COUNT(*) AS n FROM time_rules WHERE tracker_id = 'orbit'").get() as { n: number }).n).toBe(1);
       expect((copy.prepare("SELECT COUNT(*) AS n FROM activities WHERE linked_tracker_id = 'orbit'").get() as { n: number }).n).toBe(1);
-      expect((copy.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(15);
+      expect((copy.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(16);
     } finally {
       copy.close();
     }

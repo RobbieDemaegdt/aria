@@ -29,9 +29,18 @@ export interface MockRequest {
   ifModifiedSince?: string;
   /** The request carried the token the mock expects (never the token's text: tests check it isn't recorded anywhere). */
   authorized: boolean;
+  /** Which mock login authenticated this request (when authorized). */
+  account?: string;
   /** It carried an Authorization header at all. */
   hadAuth: boolean;
   status: number;
+}
+
+export interface MockAccount {
+  login: string;
+  token: string;
+  /** Optional allowlist of lowercased "owner/repo" visible to this account (when set, other repos return 404). */
+  repos?: Set<string>;
 }
 
 export interface MockRun {
@@ -74,6 +83,8 @@ const sha = (seed: string) => createHash("sha1").update(seed).digest("hex");
 export class MockGitHub {
   token = MOCK_TOKEN;
   login = "sam-test";
+  /** Additional or scoped accounts by lowercased login for multi-account tests. */
+  readonly accounts = new Map<string, MockAccount>();
   readonly requests: MockRequest[] = [];
   /** Repositories by "owner/repo" (lowercased). */
   readonly repos = new Map<string, { id: number; full_name: string; default_branch: string }>();
@@ -256,6 +267,16 @@ export class MockGitHub {
 
   // ── building GitHub's state ───────────────────────────────────────────────────────────────────────────────────
 
+  addAccount(login: string, token: string, visibleRepos?: string[]): MockAccount {
+    const account: MockAccount = {
+      login,
+      token,
+      ...(visibleRepos ? { repos: new Set(visibleRepos.map((r) => r.toLowerCase())) } : {}),
+    };
+    this.accounts.set(login.toLowerCase(), account);
+    return account;
+  }
+
   addRepo(owner: string, repo: string, defaultBranch = "main"): number {
     const id = ++this.nextId;
     this.repos.set(`${owner}/${repo}`.toLowerCase(), { id, full_name: `${owner}/${repo}`, default_branch: defaultBranch });
@@ -351,10 +372,10 @@ export class MockGitHub {
   }
 
   /** What `GET /search/issues` would find for a query (the qualifiers My work uses), newest first. */
-  private searchResults(q: string): Array<Record<string, unknown>> {
+  private searchResults(q: string, actingLogin = this.login, visibleRepos?: Set<string>): Array<Record<string, unknown>> {
     const tokens = q.split(/\s+/).filter(Boolean);
     const repos = new Set(tokens.filter((t) => t.startsWith("repo:")).map((t) => t.slice(5).toLowerCase()));
-    const me = (who: string) => (who === "@me" ? this.login : who);
+    const me = (who: string) => (who === "@me" ? actingLogin : who);
     const wants = (name: string) => tokens.find((t) => t.startsWith(`${name}:`))?.slice(name.length + 1);
     const prsOnly = tokens.includes("is:pr");
     const where = (page: unknown) => /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:pull|issues)\/\d+$/.exec(String(page));
@@ -362,7 +383,9 @@ export class MockGitHub {
     return candidates
       .filter(({ item }) => {
         const at = where(item.html_url);
-        if (!at || (repos.size && !this.searchIgnoresRepos && !repos.has(`${at[1]}/${at[2]}`.toLowerCase()))) return false;
+        const repoKey = at ? `${at[1]}/${at[2]}`.toLowerCase() : "";
+        if (!at || (repos.size && !this.searchIgnoresRepos && !repos.has(repoKey))) return false;
+        if (visibleRepos && !visibleRepos.has(repoKey)) return false;
         if (tokens.includes("is:open") && item.state !== "open") return false;
         const author = wants("author");
         if (author && (item.user as { login: string }).login !== me(author)) return false;
@@ -480,9 +503,9 @@ export class MockGitHub {
   /** Branches set by hand ("owner/repo@branch" lowercased → sha), over what the bare repositories have. */
   readonly branches = new Map<string, string>();
   /** The PRs opened, with exactly what was sent. */
-  readonly opened: Array<{ owner: string; repo: string; body: Record<string, unknown> }> = [];
+  readonly opened: Array<{ owner: string; repo: string; account?: string; body: Record<string, unknown> }> = [];
   /** The workflows dispatched (`POST .../actions/workflows/{id}/dispatches`), with exactly what was sent. */
-  readonly dispatched: Array<{ owner: string; repo: string; workflowId: string; body: Record<string, unknown> }> = [];
+  readonly dispatched: Array<{ owner: string; repo: string; workflowId: string; account?: string; body: Record<string, unknown> }> = [];
   /** When true, dispatching a workflow automatically creates an `in_progress` MockRun on that branch. */
   spawnRunOnDispatch = false;
   /** A repository that doesn't take draft PRs (GitHub: some plans). */
@@ -512,16 +535,16 @@ export class MockGitHub {
     return "diverged";
   }
 
-  private openPull(owner: string, repo: string, text: string): { status: number; body: unknown } {
+  private openPull(owner: string, repo: string, text: string, actingLogin = this.login, visibleRepos?: Set<string>): { status: number; body: unknown } {
     let payload: Record<string, unknown>;
     try {
       payload = JSON.parse(text) as Record<string, unknown>;
     } catch {
       return { status: 400, body: { message: "Problems parsing JSON" } };
     }
-    this.opened.push({ owner, repo, body: payload });
+    this.opened.push({ owner, repo, ...(this.accounts.size > 0 ? { account: actingLogin } : {}), body: payload });
     const repoKey = `${owner}/${repo}`.toLowerCase();
-    if (!this.repos.has(repoKey)) return { status: 404, body: { message: "Not Found" } };
+    if (!this.repos.has(repoKey) || (visibleRepos && !visibleRepos.has(repoKey))) return { status: 404, body: { message: "Not Found" } };
     const invalid = (message: string) => ({ status: 422, body: { message: "Validation Failed", errors: [{ resource: "PullRequest", code: "custom", message }] } });
     if (payload.draft === true && this.draftsUnsupported) return invalid("Draft pull requests are not supported in this repository.");
     const head = String(payload.head ?? "");
@@ -545,7 +568,7 @@ export class MockGitHub {
       head: { sha: headSha, ref: headRef, label, repo: { full_name: `${headOwner}/${repo}` } },
       base: { ref: base },
       html_url: `https://github.com/${owner}/${repo}/pull/${number}`,
-      user: { login: this.login },
+      user: { login: actingLogin },
       requested_reviewers: [],
       assignees: [],
       updated_at: new Date().toISOString(),
@@ -554,16 +577,16 @@ export class MockGitHub {
     return { status: 201, body: pull };
   }
 
-  private dispatchWorkflow(owner: string, repo: string, workflowId: string, text: string): { status: number; body: unknown } {
+  private dispatchWorkflow(owner: string, repo: string, workflowId: string, text: string, actingLogin = this.login, visibleRepos?: Set<string>): { status: number; body: unknown } {
     let payload: Record<string, unknown>;
     try {
       payload = JSON.parse(text) as Record<string, unknown>;
     } catch {
       return { status: 400, body: { message: "Problems parsing JSON" } };
     }
-    this.dispatched.push({ owner, repo, workflowId, body: payload });
+    this.dispatched.push({ owner, repo, workflowId, ...(this.accounts.size > 0 ? { account: actingLogin } : {}), body: payload });
     const repoKey = `${owner}/${repo}`.toLowerCase();
-    if (!this.repos.has(repoKey)) return { status: 404, body: { message: "Not Found" } };
+    if (!this.repos.has(repoKey) || (visibleRepos && !visibleRepos.has(repoKey))) return { status: 404, body: { message: "Not Found" } };
     const workflows = this.workflows.get(repoKey) ?? [];
     const workflow = workflows.find((w) => String(w.id) === workflowId || w.path.endsWith(`/${workflowId}`));
     if (!workflow) return { status: 404, body: { message: "Not Found" } };
@@ -589,11 +612,25 @@ export class MockGitHub {
 
   // ── answering ─────────────────────────────────────────────────────────────────────────────────────────────────
 
+  private resolveAccount(auth: string | undefined): MockAccount | undefined {
+    if (!auth) return undefined;
+    for (const acc of this.accounts.values()) {
+      if (auth === `token ${acc.token}` || auth === `bearer ${acc.token}`) return acc;
+    }
+    if (auth === `token ${this.token}` || auth === `bearer ${this.token}`) {
+      return this.accounts.get(this.login.toLowerCase()) ?? { login: this.login, token: this.token };
+    }
+    return undefined;
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const query = Object.fromEntries(url.searchParams.entries());
     const auth = req.headers.authorization;
-    const authorized = auth === `token ${this.token}` || auth === `bearer ${this.token}`;
+    const matchedAccount = this.resolveAccount(auth);
+    const authorized = matchedAccount !== undefined;
+    const actingLogin = matchedAccount?.login ?? this.login;
+    const visibleRepos = matchedAccount?.repos;
     const record = (status: number) =>
       this.requests.push({
         method: req.method ?? "?",
@@ -602,6 +639,7 @@ export class MockGitHub {
         ...(typeof req.headers["if-none-match"] === "string" ? { ifNoneMatch: req.headers["if-none-match"] } : {}),
         ...(typeof req.headers["if-modified-since"] === "string" ? { ifModifiedSince: req.headers["if-modified-since"] } : {}),
         authorized,
+        ...(matchedAccount ? { account: matchedAccount.login } : {}),
         hadAuth: auth !== undefined,
         status,
       });
@@ -637,12 +675,12 @@ export class MockGitHub {
     if (!authorized) return send(401, { message: "Bad credentials" });
     if (opening) {
       const [, owner, repo] = /^\/repos\/([^/]+)\/([^/]+)\/pulls$/.exec(url.pathname)!;
-      const answer = this.openPull(owner!, repo!, bodyText);
+      const answer = this.openPull(owner!, repo!, bodyText, actingLogin, visibleRepos);
       return send(answer.status, answer.body);
     }
     if (dispatching) {
       const [, owner, repo, wf] = /^\/repos\/([^/]+)\/([^/]+)\/actions\/workflows\/([^/]+)\/dispatches$/.exec(url.pathname)!;
-      const answer = this.dispatchWorkflow(owner!, repo!, decodeURIComponent(wf!), bodyText);
+      const answer = this.dispatchWorkflow(owner!, repo!, decodeURIComponent(wf!), bodyText, actingLogin, visibleRepos);
       return send(answer.status, answer.body);
     }
     if (url.pathname === "/search/issues") {
@@ -650,7 +688,8 @@ export class MockGitHub {
       const searchRate = { "x-ratelimit-limit": "30", "x-ratelimit-remaining": String(this.searchRemaining), "x-ratelimit-reset": String(this.searchResetAt), "x-ratelimit-resource": "search" };
       if (this.searchRemaining <= 0) return send(403, { message: "API rate limit exceeded" }, searchRate);
       const named = (url.searchParams.get("q") ?? "").split(/\s+/).filter((t) => t.startsWith("repo:")).map((t) => t.slice(5).toLowerCase());
-      if (this.searchRejectsUnknownRepos && named.some((repo) => !this.repos.has(repo))) {
+      const unknownNamed = named.some((repo) => !this.repos.has(repo) || (visibleRepos !== undefined && !visibleRepos.has(repo)));
+      if ((this.searchRejectsUnknownRepos || visibleRepos !== undefined) && unknownNamed) {
         this.searchRemaining = Math.max(0, this.searchRemaining - 1);
         return send(
           422,
@@ -658,9 +697,9 @@ export class MockGitHub {
           searchRate,
         );
       }
-      const all = this.searchResults(url.searchParams.get("q") ?? "");
+      const all = this.searchResults(url.searchParams.get("q") ?? "", actingLogin, visibleRepos);
       const body = json({ total_count: all.length, incomplete_results: this.searchIncomplete, items: all.slice(0, Number(url.searchParams.get("per_page") ?? 30)) });
-      const etag = etagOf(body);
+      const etag = `${etagOf(`${actingLogin}:${body}`)}`;
       const extra: Record<string, string> = { ...searchRate, ...(this.searchEtags ? { etag } : {}), ...(this.searchSsoPartial ? { "x-github-sso": "partial-results; organizations=21955855" } : {}) };
       if (this.searchEtags && req.headers["if-none-match"] === etag) {
         record(304);
@@ -678,7 +717,9 @@ export class MockGitHub {
     // A job's log: GitHub answers with a redirect to its storage (another host), not with JSON.
     const logs = /^\/repos\/([^/]+)\/([^/]+)\/actions\/jobs\/(\d+)\/logs$/.exec(url.pathname);
     if (logs) {
-      const answer = this.jobLogAnswer(`${logs[1]}/${logs[2]}`.toLowerCase(), Number(logs[3]));
+      const logRepoKey = `${logs[1]}/${logs[2]}`.toLowerCase();
+      if (visibleRepos && !visibleRepos.has(logRepoKey)) return send(404, { message: "Not Found" });
+      const answer = this.jobLogAnswer(logRepoKey, Number(logs[3]));
       if (!answer) return send(404, { message: "Not Found" });
       record(answer.status);
       res.writeHead(answer.status, { ...rate(), ...answer.headers });
@@ -707,10 +748,11 @@ export class MockGitHub {
       repoKey = [...this.repos.entries()].find(([, r]) => r.id === Number(byId[1]))?.[0];
       rest = byId[2] ?? "";
     }
-    const answer = this.route(url.pathname, repoKey, rest, query);
+    if (repoKey && visibleRepos && !visibleRepos.has(repoKey)) return send(404, { message: "Not Found" });
+    const answer = this.route(url.pathname, repoKey, rest, query, actingLogin);
     if (answer === undefined) return send(404, { message: "Not Found" });
     const body = json(answer.body);
-    const etag = etagOf(body);
+    const etag = etagOf(`${actingLogin}:${body}`);
     const headers: Record<string, string> = { etag };
     if (answer.lastModified) headers["last-modified"] = new Date(answer.lastModified).toUTCString();
     if (answer.poll) headers["x-poll-interval"] = String(this.pollInterval);
@@ -741,8 +783,8 @@ export class MockGitHub {
   /** Paths whose next 200 is cut off after its headers (once each). */
   readonly cutAfterHeaders: RegExp[] = [];
 
-  private route(pathname: string, repoKey: string | undefined, rest: string, query: Record<string, string>): { body: unknown; lastModified?: number; poll?: boolean } | undefined {
-    if (pathname === "/user") return { body: { login: this.login, id: 42 } };
+  private route(pathname: string, repoKey: string | undefined, rest: string, query: Record<string, string>, actingLogin = this.login): { body: unknown; lastModified?: number; poll?: boolean } | undefined {
+    if (pathname === "/user") return { body: { login: actingLogin, id: 42 } };
     if (pathname === "/notifications") return { body: this.notifications.slice(0, Number(query.per_page ?? 50)), lastModified: this.notificationsModified, poll: true };
     if (!repoKey) return undefined;
     const repo = this.repos.get(repoKey);
