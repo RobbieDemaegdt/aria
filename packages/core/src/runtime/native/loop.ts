@@ -31,6 +31,8 @@ export interface TurnOptions {
   history: ModelMessage[];
   /** Each change to `history` as it's made, for a session that's kept (the native runtime's store). */
   onHistory?: (change: HistoryChange) => void;
+  /** How many tokens the conversation fills after each answer, when the provider says (`ModelAnswer.tokens`). */
+  onTokens?: (tokens: number) => void;
   tools: readonly AnyAriaTool[];
   /** The MCP servers' tools in the session's scope; an ARIA tool of the same name wins. */
   mcpTools?: readonly McpTool[];
@@ -122,6 +124,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
       history.push(answer.message);
       options.onHistory?.({ type: "message", message: answer.message });
       options.onCost(answer.costUsd);
+      if (answer.tokens !== undefined) options.onTokens?.(answer.tokens);
       const served = `${provider.name}/${answer.model}`;
       if (answer.model !== options.model) {
         emit({ type: "warning", warningType: "fallback", message: `${fullModel} declined this request; ${served} answered it.` });

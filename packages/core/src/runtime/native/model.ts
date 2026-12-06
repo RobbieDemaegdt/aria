@@ -57,6 +57,11 @@ export interface ModelAnswer {
   model: string;
   /** What the answer cost in US dollars, every attempt included (0 for a local model or one without a price). */
   costUsd: number;
+  /**
+   * How many tokens the conversation fills after this answer: the prompt it answered and the answer itself. It says when
+   * to summarize the conversation (`ProviderModel.compactAt`); none when the provider doesn't say.
+   */
+  tokens?: number;
 }
 
 /** A model a provider offers: its own id, and its prices in US dollars per million tokens (none: it costs nothing). */
@@ -68,6 +73,12 @@ export interface ProviderModel {
   efforts: string[];
   inputUsd?: number;
   outputUsd?: number;
+  /**
+   * How many tokens a conversation may fill before ARIA's own runtime summarizes it, at the start of the next turn
+   * (docs/standalone-harness-plan.md, Phase 3): well inside the model's window, and below the step where a long prompt
+   * costs more. None: it's never summarized.
+   */
+  compactAt?: number;
 }
 
 export interface ModelProvider {

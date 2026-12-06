@@ -26,6 +26,7 @@ import type {
 } from "../types.ts";
 import type { SessionKind } from "../routing.ts";
 import { AnthropicProvider } from "./anthropic.ts";
+import { CONTEXT_SUMMARY_PROMPT, renderConversation, SUMMARIZE_ACTIVITY, summaryMessage } from "./context.ts";
 import { creditsPerUsd, usdToNano } from "./credits.ts";
 import { runTurn } from "./loop.ts";
 import { openMcpTools, type McpToolSet, type McpTransportFactory } from "./mcp.ts";
@@ -84,7 +85,12 @@ interface NativeSession {
   mcp?: Promise<McpToolSet>;
   /** Why it can't take another message: deleted, or the runtime stopped. Nothing it does after that is kept. */
   closed?: string;
+  /** How many tokens the conversation filled after its last answer (when to summarize it); unknown after a summary. */
+  tokens?: number;
 }
+
+/** Where the summary is cut in the transcript's line about it. */
+const MAX_SUMMARY_DETAIL = 4_000;
 
 /** What a tool call ARIA closed in the middle of gets as its result. */
 const INTERRUPTED = "Interrupted: ARIA closed before this finished.";
@@ -139,10 +145,25 @@ export class NativeRuntime implements AgentRuntime {
     try {
       this.store.appendNativeSessionEvents(session.config.sessionId, events);
     } catch (error) {
-      if (this.warnedNotSaved) return;
-      this.warnedNotSaved = true;
-      this.options.log?.(`ARIA's own runtime couldn't keep its session in ARIA's store, so it won't resume after a restart: ${error instanceof Error ? error.message : String(error)}`);
+      this.notSaved(error);
     }
+  }
+
+  /** Writes a session's log again from what it holds now: its steps, and the conversation (after a summary). */
+  private rewrite(session: NativeSession): void {
+    if (session.closed) return;
+    const entries = [...session.transcript.values()].map((entry): SessionEvent => ({ type: "entry", entry }));
+    try {
+      this.store.replaceNativeSessionEvents(session.config.sessionId, [{ type: "created" }, ...entries, { type: "history", messages: session.history }]);
+    } catch (error) {
+      this.notSaved(error);
+    }
+  }
+
+  private notSaved(error: unknown): void {
+    if (this.warnedNotSaved) return;
+    this.warnedNotSaved = true;
+    this.options.log?.(`ARIA's own runtime couldn't keep its session in ARIA's store, so it won't resume after a restart: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   async isAlive(): Promise<boolean> {
@@ -263,7 +284,14 @@ export class NativeRuntime implements AgentRuntime {
       session.config = config;
     } else if (kept) {
       const played = replay(config.sessionId, this.store.nativeSessionEvents(config.sessionId));
-      session = { config, history: played.history, transcript: played.transcript, counter: played.counter, queue: Promise.resolve() };
+      session = {
+        config,
+        history: played.history,
+        transcript: played.transcript,
+        counter: played.counter,
+        queue: Promise.resolve(),
+        ...(played.tokens !== undefined ? { tokens: played.tokens } : {}),
+      };
       interrupted = played.interrupted;
     } else {
       session = { config, history: [], transcript: new Map(), counter: 0, queue: Promise.resolve() };
@@ -271,14 +299,17 @@ export class NativeRuntime implements AgentRuntime {
     }
     this.sessions.set(config.sessionId, session);
     const emit = (event: Parameters<ConductorConfig["onEvent"]>[0]) => session.config.onEvent(event);
+    const newId = (prefix: string) => `${prefix}-${session.config.sessionId}-${++session.counter}`;
     if (interrupted.length > 0) this.interrupt(session, interrupted, emit);
 
     const play = async (text: string) => {
       const { config: current } = session;
-      const { provider, id } = this.resolve(current.model);
+      const target = this.resolve(current.model);
+      const { provider, id } = target;
       const turn = new AbortController();
       session.turn = turn;
       try {
+        await this.compactIfFull(session, target, turn.signal, emit, newId);
         session.mcp ??= this.openMcp(current, (message) => emit({ type: "warning", warningType: "mcp", message }));
         const mcp = await session.mcp;
         await runTurn(text, {
@@ -288,11 +319,15 @@ export class NativeRuntime implements AgentRuntime {
           system: current.systemPrompt,
           history: session.history,
           onHistory: (change) => this.save(session, [change]),
+          onTokens: (tokens) => {
+            session.tokens = tokens;
+            this.save(session, [{ type: "tokens", tokens }]);
+          },
           tools: current.tools,
           mcpTools: mcp.tools,
           policy: current.policy,
           signal: turn.signal,
-          newId: (prefix) => `${prefix}-${current.sessionId}-${++session.counter}`,
+          newId,
           emit,
           record: (entry) => {
             session.transcript.set(entry.id, entry);
@@ -336,6 +371,86 @@ export class NativeRuntime implements AgentRuntime {
         await this.closeMcp(session);
       },
     };
+  }
+
+  /**
+   * Summarizes a session's conversation, before the turn's message, when it fills what its model should take
+   * (`compactAt`; context.ts): with the engine's Utility model when it gives one (`summarize`), else the conversation's own.
+   * The model then gets the summary and your message, and the log is written again, shorter. When no summary comes, the
+   * turn goes on with the whole conversation, and the transcript says why.
+   */
+  private async compactIfFull(
+    session: NativeSession,
+    target: { provider: ModelProvider; id: string },
+    signal: AbortSignal,
+    emit: ConductorConfig["onEvent"],
+    newId: (prefix: string) => string,
+  ): Promise<void> {
+    const limit = target.provider.models().find((model) => model.id === target.id)?.compactAt;
+    if (limit === undefined || session.tokens === undefined || session.tokens < limit || session.history.length === 0) return;
+    const conversation = renderConversation(session.history);
+    const activity = newId("summary");
+    emit({ type: "tool_start", toolCallId: activity, toolName: SUMMARIZE_ACTIVITY });
+    let summary: string | undefined;
+    let problem: string | undefined;
+    try {
+      const { summarize } = session.config;
+      summary = (await summarize?.(conversation, signal).catch(() => undefined))?.trim() || undefined;
+      if (!summary && !signal.aborted) summary = await this.summarizeWith(target, session.config.reasoningEffort, conversation, signal, emit);
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+    } finally {
+      emit({ type: "tool_end", toolCallId: activity, success: summary !== undefined });
+    }
+    // Stopped meanwhile: the turn ends without asking the model, and the conversation stays as it was.
+    if (signal.aborted) return;
+    const record = (entry: TranscriptEntry) => {
+      session.transcript.set(entry.id, entry);
+      emit({ type: "transcript", entries: [entry] });
+    };
+    if (!summary) {
+      const entry: TranscriptEntry = { kind: "info", id: newId("info"), at: Date.now(), level: "warning", text: `ARIA couldn't summarize the conversation to make room (${problem ?? "no summary came back"}), so the model still gets all of it.` };
+      this.save(session, [{ type: "entry", entry }]);
+      record(entry);
+      return;
+    }
+    const removed = session.history.length;
+    session.history.splice(0, removed, summaryMessage(summary));
+    delete session.tokens;
+    const detail = summary.length > MAX_SUMMARY_DETAIL ? { detail: summary.slice(0, MAX_SUMMARY_DETAIL), detailCut: summary.length - MAX_SUMMARY_DETAIL } : { detail: summary };
+    const note: TranscriptEntry = {
+      kind: "info",
+      id: newId("info"),
+      at: Date.now(),
+      level: "info",
+      text: `ARIA summarized the conversation to make room (${removed} earlier messages: yours, the answers and the tool calls). From here on the model works from the summary, not the details.`,
+      ...detail,
+    };
+    session.transcript.set(note.id, note);
+    this.rewrite(session);
+    record(note);
+  }
+
+  /** A summary written by the conversation's own model, its cost counted as the session's; undefined when it didn't end. */
+  private async summarizeWith(
+    target: { provider: ModelProvider; id: string },
+    effort: string | undefined,
+    conversation: string,
+    signal: AbortSignal,
+    emit: ConductorConfig["onEvent"],
+  ): Promise<string | undefined> {
+    const answer = await target.provider.answer({
+      model: target.id,
+      ...(effort ? { effort } : {}),
+      system: CONTEXT_SUMMARY_PROMPT,
+      messages: [{ role: "user", parts: [{ type: "text", text: conversation }] }],
+      tools: [],
+      signal,
+    });
+    void this.nano(answer.costUsd).then((nanoAiu) => {
+      if (nanoAiu > 0) emit({ type: "usage", nanoAiu });
+    });
+    return answer.stop === "end" && answer.text.trim() ? answer.text.trim() : undefined;
   }
 
   /**
