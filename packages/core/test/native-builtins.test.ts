@@ -66,11 +66,26 @@ function reader(...roots: string[]): { context: BuiltinContext; asked: string[] 
 
 const lines = (text: string): string[] => text.split("\n");
 
+/** `view`, for what it shows as text (a file, a folder): a picture would fail the test. */
+function textView(cwd: string) {
+  const view = viewTool(cwd);
+  return {
+    run: async (args: Parameters<typeof view.run>[0], context: BuiltinContext): Promise<string> => {
+      const result = await view.run(args, context);
+      if (typeof result !== "string") throw new Error(`view showed a picture: ${result.text}`);
+      return result;
+    },
+  };
+}
+
+/** The smallest PNG: one transparent pixel. */
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+
 describe("view", () => {
   it("shows a file with its line numbers, a range of it, and refuses a range that isn't one", async () => {
     const { repo } = project();
     const { context, asked } = reader(repo);
-    const view = viewTool(repo);
+    const view = textView(repo);
     writeFileSync(path.join(repo, "three.md"), "one\r\ntwo\nthree\n");
     expect(await view.run({ path: path.join(repo, "three.md") }, context)).toBe("1. one\n2. two\n3. three");
     // A path from the working directory, a range through the end, and one past it.
@@ -85,7 +100,7 @@ describe("view", () => {
   it("cuts a file over 20KB and says how to read on, unless asked for all of it", async () => {
     const { repo } = project();
     const { context } = reader(repo);
-    const view = viewTool(repo);
+    const view = textView(repo);
     writeFileSync(path.join(repo, "big.txt"), Array.from({ length: 3_000 }, (_, i) => `line ${i + 1} ${"x".repeat(20)}`).join("\n"));
     const cut = await view.run({ path: "big.txt" }, context);
     expect(Buffer.byteLength(cut)).toBeLessThan(20_200);
@@ -100,14 +115,26 @@ describe("view", () => {
   it("lists a folder, and says what it can't show", async () => {
     const { repo } = project();
     const { context } = reader(repo);
-    const view = viewTool(repo);
+    const view = textView(repo);
     expect(lines(await view.run({ path: repo }, context))).toEqual([".git/", ".gitignore", "dist/", "logo.bin", "notes.md", "README.md", "src/"].sort((a, b) => a.localeCompare(b)));
     await expect(view.run({ path: "logo.bin" }, context)).rejects.toThrow("is a binary file (7 bytes)");
-    writeFileSync(path.join(repo, "shot.png"), "not really");
-    await expect(view.run({ path: "shot.png" }, context)).rejects.toThrow("can't show images to the model yet");
+    writeFileSync(path.join(repo, "shot.bmp"), "BM not really");
+    await expect(view.run({ path: "shot.bmp" }, context)).rejects.toThrow("it's a BMP picture, and the model sees PNG, JPEG, GIF and WebP only");
+    writeFileSync(path.join(repo, "huge.png"), Buffer.alloc(4_000_000, 1));
+    await expect(view.run({ path: "huge.png" }, context)).rejects.toThrow("it's 4.0 MB, over the 3.8 MB a picture may be");
     await expect(view.run({ path: "gone.md" }, context)).rejects.toThrow("doesn't exist");
     writeFileSync(path.join(repo, "empty.md"), "");
     expect(await view.run({ path: "empty.md" }, context)).toBe("(The file is empty.)");
+  });
+
+  it("shows a picture as a picture", async () => {
+    const { repo } = project();
+    const { context } = reader(repo);
+    writeFileSync(path.join(repo, "pixel.png"), PIXEL);
+    expect(await viewTool(repo).run({ path: "pixel.png" }, context)).toEqual({
+      text: `${path.join(repo, "pixel.png")}: a picture, 1 KB.`,
+      images: [{ mimeType: "image/png", data: PIXEL.toString("base64"), name: "pixel.png" }],
+    });
   });
 
   it("reads only what the policy lets it: not outside your projects, also through a link that leads out", async () => {
@@ -116,7 +143,7 @@ describe("view", () => {
     mkdirSync(outside);
     writeFileSync(path.join(outside, "secret.txt"), "the secret");
     const { context, asked } = reader(repo);
-    const view = viewTool(repo);
+    const view = textView(repo);
     await expect(view.run({ path: path.join(outside, "secret.txt") }, context)).rejects.toThrow("Not allowed: ARIA only reads files inside your registered projects.");
     // A link inside the project to the folder outside it (a junction: no rights needed on Windows).
     symlinkSync(outside, path.join(repo, "linked"), "junction");

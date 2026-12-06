@@ -7,7 +7,7 @@
  * policy itself for every path it reads (`BuiltinContext.mayRead`).
  */
 import { z } from "zod";
-import type { ModelToolSpec } from "./model.ts";
+import type { ModelImage, ModelToolSpec } from "./model.ts";
 
 /** What a built-in tool may do while it runs. */
 export interface BuiltinContext {
@@ -16,18 +16,21 @@ export interface BuiltinContext {
   signal: AbortSignal;
 }
 
+/** What a built-in tool gives the model: text, or text and the pictures it shows (`view` of a picture). */
+export type BuiltinResult = string | { text: string; images?: ModelImage[] };
+
 /** One of the runtime's built-in tools: like an ARIA tool, but it reads, and asks the policy for each path it reads. */
-export interface BuiltinTool<TArgs> {
+export interface BuiltinTool<TArgs, TResult extends BuiltinResult = string> {
   name: string;
   description: string;
   parameters: z.ZodType<TArgs>;
   /** What the model gets back; a throw is a failed call, its message what the model gets. */
-  run(args: TArgs, context: BuiltinContext): Promise<string>;
+  run(args: TArgs, context: BuiltinContext): Promise<TResult>;
 }
 
 /** A list of built-in tools with different arguments, each `run` getting only what its own `parameters` parsed. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- BuiltinTool<unknown> won't do: its run takes its arguments.
-export type AnyBuiltinTool = BuiltinTool<any>;
+export type AnyBuiltinTool = BuiltinTool<any, BuiltinResult>;
 
 /** What the model sees of a tool: its name, what it's for and its arguments. */
 export function toolSpec(tool: { name: string; description: string; parameters: z.ZodType }): ModelToolSpec {

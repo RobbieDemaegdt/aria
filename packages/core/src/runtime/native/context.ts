@@ -45,8 +45,16 @@ export function renderConversation(history: readonly ModelMessage[]): string {
           names.set(part.call.id, part.call.name);
           lines.push(`[ARIA used ${part.call.name}]\n${cut(JSON.stringify(part.call.input ?? null), MAX_TOOL_TEXT)}`);
           break;
-        case "tool_result":
-          lines.push(`[${names.get(part.callId) ?? "A tool"} ${part.isError ? "failed" : "returned"}]\n${cut(part.content, MAX_TOOL_TEXT)}`);
+        case "tool_result": {
+          const pictures = part.images?.length ? `\n(and ${part.images.length === 1 ? "a picture" : `${part.images.length} pictures`})` : "";
+          lines.push(`[${names.get(part.callId) ?? "A tool"} ${part.isError ? "failed" : "returned"}]\n${cut(part.content, MAX_TOOL_TEXT)}${pictures}`);
+          break;
+        }
+        case "image":
+          lines.push(`[User attached a picture${part.name ? `: ${part.name}` : ""}]`);
+          break;
+        case "document":
+          lines.push(`[User attached a PDF${part.name ? `: ${part.name}` : ""}]`);
           break;
       }
     }

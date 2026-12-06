@@ -25,7 +25,9 @@ import type {
   WorkerHandle,
 } from "../types.ts";
 import type { SessionKind } from "../routing.ts";
+import { toTranscriptAttachments, type RuntimeAttachment } from "../../attachments.ts";
 import { AnthropicProvider } from "./anthropic.ts";
+import { attachmentParts } from "./attachments.ts";
 import { builtinTools } from "./builtins.ts";
 import { CONTEXT_SUMMARY_PROMPT, renderConversation, SUMMARIZE_ACTIVITY, summaryMessage } from "./context.ts";
 import { creditsPerUsd, usdToNano } from "./credits.ts";
@@ -303,7 +305,7 @@ export class NativeRuntime implements AgentRuntime {
     const newId = (prefix: string) => `${prefix}-${session.config.sessionId}-${++session.counter}`;
     if (interrupted.length > 0) this.interrupt(session, interrupted, emit);
 
-    const play = async (text: string) => {
+    const play = async (text: string, attachments: readonly RuntimeAttachment[]) => {
       const { config: current } = session;
       const target = this.resolve(current.model);
       const { provider, id } = target;
@@ -316,6 +318,8 @@ export class NativeRuntime implements AgentRuntime {
         await runTurn(text, {
           provider,
           model: id,
+          // What you attached goes in your message: a picture as a picture, a PDF as a document, a text file as text.
+          ...(attachments.length ? { attachmentParts: await attachmentParts(attachments), attachments: toTranscriptAttachments(attachments) } : {}),
           ...(current.reasoningEffort ? { effort: current.reasoningEffort } : {}),
           system: current.systemPrompt,
           history: session.history,
@@ -349,9 +353,9 @@ export class NativeRuntime implements AgentRuntime {
     return {
       sessionId: config.sessionId,
       resumed: open !== undefined || kept,
-      send: async (text) => {
+      send: async (text, attachments) => {
         if (session.closed) throw new Error(session.closed);
-        session.queue = session.queue.then(() => play(text)).catch((error: unknown) => emit({ type: "error", message: error instanceof Error ? error.message : String(error) }));
+        session.queue = session.queue.then(() => play(text, attachments ?? [])).catch((error: unknown) => emit({ type: "error", message: error instanceof Error ? error.message : String(error) }));
       },
       getTranscript: async () => [...session.transcript.values()],
       setModel: async (model, reasoningEffort) => {

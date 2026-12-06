@@ -7,10 +7,10 @@
  * The conversation only grows: an answer goes back to the model as it came (`ModelMessage.raw`), and a tool call that
  * didn't run still gets a result, so the history stays one the provider accepts.
  */
-import type { TranscriptEntry } from "@aria/protocol";
+import type { TranscriptAttachment, TranscriptEntry } from "@aria/protocol";
 import type { AnyAriaTool, PermissionAsk, PermissionVerdict, PolicyDecider, RuntimeEvent } from "../types.ts";
 import type { McpTool } from "./mcp.ts";
-import type { ModelAnswer, ModelMessage, ModelPart, ModelProvider, ModelToolCall, ModelToolSpec } from "./model.ts";
+import type { ModelAnswer, ModelImage, ModelMessage, ModelPart, ModelProvider, ModelToolCall, ModelToolSpec } from "./model.ts";
 import { parseInput, resultText, toolSpec, type AnyBuiltinTool } from "./tools.ts";
 
 /** Where a tool's arguments, result and error are cut in the transcript (as the Copilot adapter cuts them). */
@@ -27,6 +27,10 @@ export interface TurnOptions {
   model: string;
   effort?: string;
   system: string;
+  /** What you attached, as the model gets it (attachments.ts): it goes in your message, before its text. */
+  attachmentParts?: readonly ModelPart[];
+  /** What you attached, as the transcript shows it on your message. */
+  attachments?: TranscriptAttachment[];
   /** The conversation so far; the turn's messages are added to it. */
   history: ModelMessage[];
   /** Each change to `history` as it's made, for a session that's kept (the native runtime's store). */
@@ -107,8 +111,8 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
     return { ok: false, error };
   };
 
-  addUser(options, [{ type: "text", text: prompt }]);
-  record({ kind: "user", id: newId("user"), at: Date.now(), text: prompt });
+  addUser(options, [...(options.attachmentParts ?? []), { type: "text", text: prompt }]);
+  record({ kind: "user", id: newId("user"), at: Date.now(), text: prompt, ...(options.attachments?.length ? { attachments: options.attachments } : {}) });
   emit({ type: "turn_start" });
   try {
     for (let call = 1; call <= (options.maxModelCalls ?? MAX_MODEL_CALLS); call++) {
@@ -182,10 +186,10 @@ async function runTool(call: ModelToolCall, options: TurnOptions, builtins: read
   record(step);
   emit({ type: "tool_start", toolCallId: call.id, toolName: mcp?.wireName ?? call.name });
 
-  const finish = (success: boolean, text: string): ModelPart => {
+  const finish = (success: boolean, text: string, images?: ModelImage[]): ModelPart => {
     record({ ...step, success, ms: Date.now() - at, ...cut(success ? "result" : "error", text) } as TranscriptEntry);
     emit({ type: "tool_end", toolCallId: call.id, success });
-    return { type: "tool_result", callId: call.id, content: text, ...(success ? {} : { isError: true }) };
+    return { type: "tool_result", callId: call.id, content: text, ...(images?.length ? { images } : {}), ...(success ? {} : { isError: true }) };
   };
   /** Asks the policy, and says in the transcript what it said: undefined when it may run, else why not. */
   const refusal = async (ask: PermissionAsk, detail: string): Promise<string | undefined> => {
@@ -222,7 +226,8 @@ async function runTool(call: ModelToolCall, options: TurnOptions, builtins: read
       return verdict.unavailable ? "The user isn't available to approve it." : `Not allowed: ${verdict.reason}`;
     };
     try {
-      return finish(true, await builtin.run(input.args, { mayRead, signal }));
+      const result = await builtin.run(input.args, { mayRead, signal });
+      return typeof result === "string" ? finish(true, result) : finish(true, result.text, result.images);
     } catch (error) {
       if (signal.aborted) return finish(false, "Cancelled.");
       return finish(false, error instanceof Error ? error.message : String(error));
