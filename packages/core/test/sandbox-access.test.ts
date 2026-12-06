@@ -84,13 +84,13 @@ describe("the brief says what a task can reach (A1, A4)", () => {
 });
 
 describe("gh in the sandbox (A2)", () => {
-  it("reads ARIA's empty config folder, inside the read-only sandbox folder, and never prompts", () => {
+  it("disables interactive gh prompts without overriding GH_CONFIG_DIR so unsandboxed gh keeps your sign-in", () => {
     const dirs = ariaDirs(tempDir());
     prepareAriaDirs(dirs);
     expect(path.dirname(dirs.ghConfig)).toBe(dirs.sandbox);
     expect(readdirSync(dirs.ghConfig)).toEqual([]);
     const init = readFileSync(dirs.initScript, "utf8");
-    expect(init).toContain(`$env:GH_CONFIG_DIR = '${dirs.ghConfig}'`);
+    expect(init).not.toContain("GH_CONFIG_DIR");
     expect(init).toContain("$env:GH_PROMPT_DISABLED = '1'");
     expect(init).toContain("$env:GH_NO_UPDATE_NOTIFIER = '1'");
   });

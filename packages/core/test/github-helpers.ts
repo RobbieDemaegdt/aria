@@ -9,7 +9,7 @@ import type { CardItem, EngineEvent, Watch } from "@aria/protocol";
 import { afterEach } from "vitest";
 import { ManualClock } from "../src/attention/clock.ts";
 import { AriaEngine, type EngineOptions } from "../src/engine.ts";
-import type { AccountSwitcher, TokenResult } from "../src/github/access.ts";
+import type { AccountsSource, AccountSwitcher, TokenResult, UserTokenSource } from "../src/github/access.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { commitFile, git, makeRepo, waitMs } from "./helpers.ts";
 import { MOCK_TOKEN, MockGitHub } from "./mock-github.ts";
@@ -46,7 +46,15 @@ export const pause = (ms = 60) => new Promise((r) => setTimeout(r, ms));
  * protocol only), and the mock answers branches and compares from them. `repo` is Moonrise's folder: a test can change
  * it before the engine starts (an upstream remote, a commit GitHub doesn't have).
  */
-export async function setupGitHub(options: { tokens?: () => TokenResult; switchAccount?: AccountSwitcher; engine?: Partial<EngineOptions>; logs?: string[]; push?: boolean } = {}) {
+export async function setupGitHub(options: {
+  tokens?: () => TokenResult;
+  accounts?: AccountsSource;
+  tokenFor?: UserTokenSource;
+  switchAccount?: AccountSwitcher;
+  engine?: Partial<EngineOptions>;
+  logs?: string[];
+  push?: boolean;
+} = {}) {
   const base = mkdtempSync(path.join(os.tmpdir(), "aria-github-"));
   temps.push(base);
   const projects = path.join(base, "GitHub");
@@ -87,6 +95,8 @@ export async function setupGitHub(options: { tokens?: () => TokenResult; switchA
         },
         fetch: (url, init) => fetch(url, init),
         ...(pushRoot ? { pushRoot } : {}),
+        ...(options.accounts ? { accounts: options.accounts } : {}),
+        ...(options.tokenFor ? { tokenFor: options.tokenFor } : {}),
         ...(options.switchAccount ? { switchAccount: options.switchAccount } : {}),
         // Item 4: the mock's log storage is where its log redirects go.
         logHosts: [mock.blobUrl],
@@ -102,7 +112,7 @@ export async function setupGitHub(options: { tokens?: () => TokenResult; switchA
     engines.push(engine);
     return engine;
   };
-  return { base, dataDir, mock, runtime, clock, make, asked: () => asked, repo, pushRoot };
+  return { base, projects, dataDir, mock, runtime, clock, make, asked: () => asked, repo, pushRoot };
 }
 
 export function record(engine: AriaEngine): EngineEvent[] {

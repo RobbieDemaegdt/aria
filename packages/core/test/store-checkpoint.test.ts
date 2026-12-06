@@ -153,6 +153,27 @@ describe("checkpoints in a worker", { timeout: 2 * SLOW_MS }, () => {
     rmSync(dir, { recursive: true });
   });
 
+  it("closeAsync() awaits the worker's exit even when stopWaitMs is exceeded, releasing Windows file locks", async () => {
+    const { store, dir, file, checkpointer } = open({
+      checkpoint: { everyMs: 600_000, catchUpMs: 600_000, stopWaitMs: 1 },
+    });
+    await vi.waitFor(() => expect(checkpointer.passes).toBe(1), soon);
+    fill(store, 16);
+
+    checkpointer.wake();
+    const deadline = Date.now() + 10_000;
+    while (!checkpointer.checkpointing && checkpointer.passes === 1 && Date.now() < deadline) {
+      // Until the checkpoint starts (or finishes if it completed in under a tick).
+    }
+    await store.closeAsync();
+    expect(checkpointer.checkpointing).toBe(false);
+    expect(checkpointer.passes).toBe(2);
+    expect(checkpointer.running).toBe(false);
+    expect(existsSync(`${file}-wal`)).toBe(false);
+    // No retries: on Windows an open worker handle would throw EPERM here.
+    rmSync(dir, { recursive: true });
+  });
+
   it("go back into the commits when the worker stops by itself, which is told once", async () => {
     const { store, checkpointer } = open();
     const told = vi.fn();

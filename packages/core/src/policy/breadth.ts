@@ -23,7 +23,7 @@ export interface RuleCheckInput {
   scope?: RuleScope | undefined;
 }
 
-/** Package managers' test and build commands: `npm test`, `npm t`, `npm run build`… */
+/** Package managers' test, build and lockfile commands: `npm test`, `npm ci`, `npm run build`… */
 const SCRIPT_RUNNERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const SCRIPTS = new Set(["test", "build", "lint", "format", "typecheck", "check"]);
 /**
@@ -32,10 +32,81 @@ const SCRIPTS = new Set(["test", "build", "lint", "format", "typecheck", "check"
  * deploy`): a rule for one of them has to be exact.
  */
 const FIRST_WORDS: Record<string, ReadonlySet<string>> = {
-  dotnet: new Set(["build", "test", "restore", "format"]),
-  cargo: new Set(["build", "test", "check", "clippy", "fmt"]),
-  go: new Set(["build", "test", "vet", "fmt"]),
+  dotnet: new Set(["build", "test", "restore", "format", "clean", "pack"]),
+  cargo: new Set(["build", "test", "check", "clippy", "fmt", "doc"]),
+  go: new Set(["build", "test", "vet", "fmt", "mod"]),
 };
+const TWO_WORDS: Record<string, Record<string, ReadonlySet<string>>> = {
+  dotnet: {
+    sln: new Set(["list"]),
+    list: new Set(["package", "reference"]),
+    nuget: new Set(["locals"]),
+  },
+  git: {
+    remote: new Set(["show", "get-url", "update"]),
+    stash: new Set(["list", "show", "push", "save", "apply", "pop"]),
+    worktree: new Set(["list"]),
+    submodule: new Set(["status", "summary"]),
+    lfs: new Set(["ls-files", "status", "env", "pull", "fetch"]),
+    notes: new Set(["list", "show"]),
+    reflog: new Set(["show", "exists"]),
+  },
+  gh: {
+    pr: new Set(["list", "view", "diff", "checks", "status", "checkout", "comment", "edit", "ready"]),
+    issue: new Set(["list", "view", "status", "comment", "create", "edit"]),
+    run: new Set(["list", "view", "watch", "download", "rerun"]),
+    workflow: new Set(["list", "view", "run"]),
+    release: new Set(["list", "view", "download"]),
+    repo: new Set(["list", "view"]),
+    search: new Set(["repos", "issues", "prs", "commits", "code"]),
+    ruleset: new Set(["list", "view", "check"]),
+    label: new Set(["list"]),
+    cache: new Set(["list"]),
+    gist: new Set(["list", "view"]),
+  },
+};
+const GIT_SINGLE_WORDS = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "fetch",
+  "pull",
+  "branch",
+  "tag",
+  "add",
+  "commit",
+  "checkout",
+  "switch",
+  "restore",
+  "merge",
+  "rebase",
+  "cherry-pick",
+  "revert",
+  "mv",
+  "rm",
+  "ls-files",
+  "ls-tree",
+  "rev-parse",
+  "rev-list",
+  "grep",
+  "blame",
+  "shortlog",
+  "describe",
+  "cat-file",
+  "show-ref",
+  "for-each-ref",
+  "merge-base",
+  "name-rev",
+  "apply",
+  "am",
+  "format-patch",
+  "range-diff",
+  "whatchanged",
+  "check-ignore",
+  "check-attr",
+]);
+const GH_SINGLE_WORDS = new Set(["api", "status"]);
 /** Programs that only test, lint, format or type-check: a rule may name them alone. */
 const CHECKERS = new Set(["tsc", "eslint", "prettier", "vitest", "jest", "pytest", "ruff", "black", "mypy", "flake8"]);
 
@@ -43,8 +114,23 @@ const CHECKERS = new Set(["tsc", "eslint", "prettier", "vitest", "jest", "pytest
 function broadAllowed(program: string, pattern: Array<string | undefined>): boolean {
   if (CHECKERS.has(program)) return true;
   const [first, second] = pattern;
-  if (SCRIPT_RUNNERS.has(program)) return first === "test" || first === "t" || (first === "run" && second !== undefined && SCRIPTS.has(second));
-  return first !== undefined && (FIRST_WORDS[program]?.has(first) ?? false);
+  if (first === undefined) return false;
+  if (SCRIPT_RUNNERS.has(program)) {
+    return first === "test" || first === "t" || (program === "npm" && first === "ci") || (first === "run" && second !== undefined && SCRIPTS.has(second));
+  }
+  if (program === "git") {
+    const subs = TWO_WORDS.git?.[first];
+    if (subs) return second !== undefined && subs.has(second);
+    return !["remote", "stash", "worktree", "submodule", "notes", "lfs", "bisect", "sparse-checkout", "maintenance", "refs", "reflog", "commit-graph", "multi-pack-index"].includes(first) && GIT_SINGLE_WORDS.has(first);
+  }
+  if (program === "gh") {
+    const subs = TWO_WORDS.gh?.[first];
+    if (subs) return second !== undefined && subs.has(second);
+    return GH_SINGLE_WORDS.has(first);
+  }
+  const subs = TWO_WORDS[program]?.[first];
+  if (subs) return second !== undefined && subs.has(second);
+  return FIRST_WORDS[program]?.has(first) ?? false;
 }
 
 /** The command a rule names, read the way the policy reads a command (a placeholder stands for a plain word). */
@@ -74,8 +160,8 @@ export function checkRule(rule: RuleCheckInput, others: readonly PolicyRule[] = 
   if ((!exact || placeholder) && !broadAllowed(shape.program, shape.pattern)) {
     problems.push(
       exact
-        ? `Its word in angle brackets would let tasks run \`${match}\` with anything there on their own. Only rules for tests, builds, linters and formatters (\`npm test\`, \`dotnet test\`, \`eslint\`…) can have one: name the argument instead.`
-        : `Without “Only exactly this”, it would let tasks run any \`${match}\` command on their own. Only rules for tests, builds, linters and formatters (\`npm test\`, \`npm run build\`, \`dotnet test\`, \`eslint\`…) can do without it.`,
+        ? `Its word in angle brackets would let tasks run \`${match}\` with anything there on their own. Only rules for tests, builds, linters, formatters and safe git/gh subcommands (\`npm test\`, \`dotnet test\`, \`git log\`, \`gh pr view\`…) can have one: name the argument instead.`
+        : `Without “Only exactly this”, it would let tasks run any \`${match}\` command on their own. Only rules for tests, builds, linters, formatters and safe git/gh subcommands (\`npm test\`, \`npm run build\`, \`dotnet test\`, \`git log\`, \`gh pr view\`…) can do without it.`,
     );
   }
   if (!exact) warnings.push("It also covers this command with more arguments or options after it.");
@@ -83,6 +169,7 @@ export function checkRule(rule: RuleCheckInput, others: readonly PolicyRule[] = 
   if ((shape.program === "git" && shape.pattern[0] === "push") || (shape.program === "gh" && shape.pattern[0] === "pr" && shape.pattern[1] === "merge")) {
     warnings.push("Pushing to the default branch, destructive pushes and merging stay refused whatever this says.");
   }
+  if (rule.scope === "unsandboxed") warnings.push("Lets matching commands run outside the sandbox (paths outside the worktree and mutating API calls still ask).");
   if ((rule.scope ?? "everywhere") === "everywhere") warnings.push("In a task without the sandbox, paths and options that reach outside its worktree still ask.");
   // Most specific wins: say when it beats one of your Never rules for its own command.
   if (command) {

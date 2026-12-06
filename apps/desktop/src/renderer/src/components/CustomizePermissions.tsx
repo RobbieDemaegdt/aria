@@ -334,10 +334,15 @@ export function CustomizePermissions() {
                       data-testid="rule-scope"
                       className={`${field} text-xs`}
                       value={rule.scope ?? "everywhere"}
-                      onChange={(e) => set(rule.id, { scope: e.target.value === "sandboxed" ? ("sandboxed" as RuleScope) : undefined })}
+                      onChange={(e) =>
+                        set(rule.id, {
+                          scope: e.target.value === "sandboxed" || e.target.value === "unsandboxed" ? (e.target.value as RuleScope) : undefined,
+                        })
+                      }
                     >
                       <option value="everywhere">All tasks</option>
                       <option value="sandboxed">Sandboxed tasks</option>
+                      <option value="unsandboxed">Outside sandbox too</option>
                     </select>
                     <button aria-label={`Delete the rule for ${rule.match || "this command"}`} onClick={() => setRules((all) => all.filter((r) => r.id !== rule.id))} className="rounded p-1 text-muted hover:text-bad">
                       <Trash className="h-3.5 w-3.5" />

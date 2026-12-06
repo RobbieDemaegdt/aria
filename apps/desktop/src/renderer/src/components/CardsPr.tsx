@@ -138,7 +138,15 @@ export function PrConfirmCard({ card }: { card: Extract<CardItem, { cardType: "p
           </ul>
         </div>
       )}
-      {p.status === "pending" && <PrConfirmForm key={p.revision} card={card} busy={busy} onSubmit={(input) => act(() => useAria.getState().confirmPr(input))} />}
+      {p.status === "pending" && (
+        <PrConfirmForm
+          key={p.revision}
+          card={card}
+          busy={busy}
+          onSubmit={(input) => act(() => useAria.getState().confirmPr(input))}
+          onSwitchAccount={(input) => act(() => useAria.getState().setPrAccount(input))}
+        />
+      )}
       {p.status !== "pending" && p.workflows.length > 0 && (
         <div className="mt-1.5 text-xs text-muted" data-testid="pr-confirm-workflows-done">
           It changes GitHub workflows: {p.workflows.join(", ")}
@@ -182,18 +190,43 @@ export function PrConfirmCard({ card }: { card: Extract<CardItem, { cardType: "p
 }
 
 /** Your edits on a waiting PR card, and the click (keyed by the card's revision: a new revision starts from it). */
-function PrConfirmForm({ card, busy, onSubmit }: { card: Extract<CardItem, { cardType: "pr_confirm" }>; busy: boolean; onSubmit: (input: Parameters<ReturnType<typeof useAria.getState>["confirmPr"]>[0]) => void }) {
+function PrConfirmForm({
+  card,
+  busy,
+  onSubmit,
+  onSwitchAccount,
+}: {
+  card: Extract<CardItem, { cardType: "pr_confirm" }>;
+  busy: boolean;
+  onSubmit: (input: Parameters<ReturnType<typeof useAria.getState>["confirmPr"]>[0]) => void;
+  onSwitchAccount: (input: Parameters<ReturnType<typeof useAria.getState>["setPrAccount"]>[0]) => void;
+}) {
   const p = card.payload;
   const [title, setTitle] = useState(p.title);
   const [body, setBody] = useState(p.body);
   const [draft, setDraft] = useState(p.draft);
   const [openOn, setOpenOn] = useState(`${p.openOn.owner}/${p.openOn.repo}`);
   const [checked, setChecked] = useState(false);
+  const [rememberAccount, setRememberAccount] = useState(Boolean(p.accountPrompt));
   const target = p.choices.find((c) => repoText(c) === openOn) ?? p.openOn;
   const extended = p.extended?.paths ?? [];
+  const availableAccounts = p.availableAccounts ?? [];
   // D43, and D52 for a task that worked from someone else's text: one tick for all of it.
   const needsTick = p.workflows.length > 0 || extended.length > 0;
   const blocked = !title.trim() || (needsTick && !checked);
+  const switchTo = (account: string, remember = rememberAccount) => {
+    if (busy || !account || account.toLowerCase() === p.login.toLowerCase()) return;
+    onSwitchAccount({
+      cardId: card.id,
+      revision: p.revision,
+      account,
+      rememberProject: remember,
+      title,
+      body,
+      draft,
+      openOn: target,
+    });
+  };
   return (
     <form
       className="mt-2 space-y-1.5"
@@ -203,6 +236,73 @@ function PrConfirmForm({ card, busy, onSubmit }: { card: Extract<CardItem, { car
         onSubmit({ cardId: card.id, revision: p.revision, title, body, draft, openOn: target, workflowsChecked: checked });
       }}
     >
+      {p.accountPrompt && p.accountPrompt.candidates.length > 0 && (
+        <div className="space-y-1.5 rounded-md border border-warn/60 bg-canvas/60 px-2.5 py-2 text-xs" data-testid="pr-confirm-account-prompt">
+          <div className="flex items-start gap-1.5 text-warn">
+            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              @{p.accountPrompt.tried}{" "}
+              {p.accountPrompt.reason === "sso"
+                ? "needs single sign-on authorization for this repository."
+                : p.accountPrompt.reason === "not_found"
+                  ? "couldn't see this repository on GitHub."
+                  : "didn't have permission to push or open this PR."}{" "}
+              Switch GitHub account for this PR?
+            </span>
+          </div>
+          <label className="inline-flex items-center gap-1.5 text-muted">
+            <input
+              type="checkbox"
+              data-testid="pr-confirm-remember-account"
+              checked={rememberAccount}
+              onChange={(e) => setRememberAccount(e.target.checked)}
+            />
+            Always use the selected account for {p.repoName}
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {p.accountPrompt.candidates.map((candidate) => (
+              <Button
+                key={candidate}
+                testId={`pr-confirm-use-account-${candidate}`}
+                primary
+                disabled={busy}
+                onClick={() => switchTo(candidate, rememberAccount)}
+              >
+                Use @{candidate}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      {availableAccounts.length > 1 && !p.accountPrompt && (
+        <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="pr-confirm-account-picker">
+          <label className="inline-flex items-center gap-1.5 text-muted">
+            <span>GitHub account</span>
+            <select
+              data-testid="pr-confirm-account-select"
+              disabled={busy}
+              value={p.login}
+              onChange={(e) => switchTo(e.target.value, rememberAccount)}
+              className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-xs text-fg outline-none focus:border-accent"
+            >
+              {availableAccounts.map((acct) => (
+                <option key={acct} value={acct}>
+                  @{acct}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-muted">
+            <input
+              type="checkbox"
+              data-testid="pr-confirm-remember-account"
+              checked={rememberAccount}
+              onChange={(e) => setRememberAccount(e.target.checked)}
+            />
+            Remember for {p.repoName}
+          </label>
+        </div>
+      )}
       {p.choices.length > 1 && !p.existing && (
         <fieldset className="text-xs" data-testid="pr-confirm-open-on">
           <legend className="text-muted">Open it on (a fork's PR goes to the fork unless you pick its upstream)</legend>

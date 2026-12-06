@@ -15,7 +15,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import path from "node:path";
 import { execa } from "execa";
 import { ghEnvironment } from "../github/access.ts";
-import { githubText, validName } from "../github/text.ts";
+import { githubText, login as asLogin, validName } from "../github/text.ts";
 
 export interface PushTarget {
   /** `https://github.com/<owner>/<repo>.git`: the only address a push goes to. */
@@ -28,6 +28,8 @@ export interface PushTarget {
   env: Record<string, string>;
   /** gh's full path, for git's credential helper. */
   ghPath: string;
+  /** Explicit GitHub login for `credential.https://github.com.username`, so git asks `gh` for that account's token. */
+  account?: string;
 }
 
 export type PushFailure = "alternates" | "lfs" | "rewritten" | "missing" | "non_fast_forward" | "push_protection" | "no_permission" | "sso" | "auth" | "offline" | "stopped" | "failed";
@@ -48,14 +50,30 @@ const GITHUB_URL = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)
 const SLASHES = (p: string) => p.replace(/\\/g, "/");
 
 /** The address a push to owner/repo goes to, and what git must make of it. A test run's goes to its bare repository. */
-export function pushTarget(owner: string, repo: string, options: { testRoot?: string; testConfig?: string; ghPath: string }): PushTarget {
+export function pushTarget(
+  owner: string,
+  repo: string,
+  options: { testRoot?: string; testConfig?: string; ghPath: string; account?: string },
+): PushTarget {
   if (!validName(owner) || !validName(repo)) throw new PushRefused("failed", "That isn't a repository ARIA can push to.");
+  let account: string | undefined;
+  if (options.account !== undefined) {
+    account = asLogin(options.account);
+    if (!account) throw new PushRefused("failed", "That isn't a GitHub username ARIA can push as.");
+  }
   const url = `https://github.com/${owner}/${repo}.git`;
   if (options.testRoot !== undefined) {
     if (!options.testConfig) throw new PushRefused("failed", "This test run can't push.");
-    return { url, expectedUrl: `${SLASHES(options.testRoot)}/${owner}/${repo}.git`, protocols: "file", env: { GIT_CONFIG_GLOBAL: options.testConfig, GIT_CONFIG_NOSYSTEM: "1" }, ghPath: options.ghPath };
+    return {
+      url,
+      expectedUrl: `${SLASHES(options.testRoot)}/${owner}/${repo}.git`,
+      protocols: "file",
+      env: { GIT_CONFIG_GLOBAL: options.testConfig, GIT_CONFIG_NOSYSTEM: "1" },
+      ghPath: options.ghPath,
+      ...(account ? { account } : {}),
+    };
   }
-  return { url, expectedUrl: url, protocols: "https", env: {}, ghPath: options.ghPath };
+  return { url, expectedUrl: url, protocols: "https", env: {}, ghPath: options.ghPath, ...(account ? { account } : {}) };
 }
 
 /** A test run's global git config: github.com's addresses go to its folder of bare repositories. Written by the engine. */
@@ -83,7 +101,14 @@ export function pushEnvironment(source: NodeJS.ProcessEnv, target: Pick<PushTarg
  * section of yours applies (not even one named by the address itself) and the address git will push to can be asked
  * first (`remote get-url --push`).
  */
-export function pushArgs(scratch: string, noHooks: string, target: Pick<PushTarget, "ghPath">, tip: string, remoteBranch: string, remote: string): string[] {
+export function pushArgs(
+  scratch: string,
+  noHooks: string,
+  target: Pick<PushTarget, "ghPath" | "account">,
+  tip: string,
+  remoteBranch: string,
+  remote: string,
+): string[] {
   return [
     "-c", "core.fsmonitor=false",
     "-c", "core.longpaths=true",
@@ -94,6 +119,7 @@ export function pushArgs(scratch: string, noHooks: string, target: Pick<PushTarg
     "-c", "push.recurseSubmodules=no",
     // gh's credentials for github.com, and no other helper (your credential manager isn't asked).
     "-c", "credential.helper=",
+    ...(target.account ? ["-c", `credential.https://github.com.username=${target.account}`] : []),
     "-c", `credential.https://github.com.helper=!"${SLASHES(target.ghPath)}" auth git-credential`,
     "-C", scratch,
     "push", "--porcelain", "--no-verify", "--no-follow-tags", "--recurse-submodules=no",
@@ -242,6 +268,7 @@ export async function fetchCommit(options: { gitDir: string; sha: string; target
         "-c", `core.hooksPath=${SLASHES(noHooks)}`,
         "-c", "core.askPass=",
         "-c", "credential.helper=",
+        ...(target.account ? ["-c", `credential.https://github.com.username=${target.account}`] : []),
         "-c", `credential.https://github.com.helper=!"${SLASHES(target.ghPath)}" auth git-credential`,
         "-c", "fetch.recurseSubmodules=no",
         "-c", "transfer.fsckObjects=true",

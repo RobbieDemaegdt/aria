@@ -33,7 +33,7 @@ function subcommandDepth(program: string, first: string | undefined): number {
     case "dotnet":
       return first && ["add", "remove", "nuget", "tool", "new", "sln", "workload", "list"].includes(first) ? 2 : 1;
     case "gh":
-      return first && ["status", "browse", "version", "help", "completion"].includes(first) ? 1 : 2;
+      return first && ["api", "status", "browse", "version", "help", "completion"].includes(first) ? 1 : 2;
     case "npm":
     case "pnpm":
     case "yarn":
@@ -222,6 +222,26 @@ export function ruleShape(match: string, exact = false): RuleShape | undefined {
  */
 export const ruleWeight = (shape: RuleShape) =>
   1 + shape.pattern.reduce((sum, word) => sum + (word === undefined ? 1 : 2), 0) + shape.options.length * 2 + (shape.exact && shape.tokens.every((t) => t !== undefined) ? 1 : 0);
+
+/**
+ * Extracts a reusable command stem (`git log`, `gh pr view`, `gh api`, `npm run build`, `dotnet test`) without
+ * session- or repository-specific arguments, options or targets.
+ */
+export function commandStem(parsed: ParsedCommand): string | undefined {
+  if (parsed.unreadable || parsed.withEmpty || /[\\/:]/.test(parsed.programToken)) return undefined;
+  if (!/^[\w.-]+$/.test(parsed.programToken)) return undefined;
+  const program = parsed.program;
+  if (["npm", "pnpm", "yarn", "bun"].includes(program) && parsed.positional[0]?.toLowerCase() === "run") {
+    const script = parsed.positional[1];
+    if (!script || !/^[\w:.-]+$/.test(script)) return undefined;
+    return `${program} run ${script}`;
+  }
+  const depth = subcommandDepth(program, parsed.positional[0]?.toLowerCase());
+  if (depth > 0 && parsed.words.length < depth) return undefined;
+  const words = parsed.words.slice(0, depth);
+  if (!words.every((w) => /^[a-z0-9][\w.-]*$/i.test(w))) return undefined;
+  return [program, ...words].join(" ");
+}
 
 /**
  * An exact rule matches when the program gets exactly the rule's arguments: the same count, in the same order, letter

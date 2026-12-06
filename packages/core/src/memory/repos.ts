@@ -124,16 +124,46 @@ export async function scanRoots(roots: string[], { exclude = [] as string[], con
 }
 
 /** Clones into `<root>/<repo name>`; refuses to overwrite an existing folder. Accepts URLs or 'owner/repo'. */
-export async function cloneRepo(url: string, root: string): Promise<RepoInfo> {
+export async function cloneRepo(
+  url: string,
+  root: string,
+  options?: { ghPath?: string; githubAccount?: string },
+): Promise<RepoInfo> {
   let targetUrl = url.trim();
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(targetUrl)) {
     targetUrl = `https://github.com/${targetUrl}.git`;
   }
-  const { repo } = parseRemote(targetUrl);
+  const { host, repo } = parseRemote(targetUrl);
   if (!repo || !/^[\w.-]+$/.test(repo) || repo === "." || repo === "..") throw new Error(`Not a repository URL: ${url}`);
   const dest = path.join(root, repo);
   if (existsSync(dest)) throw new Error(`${dest} already exists`);
-  await execa("git", ["clone", "--", targetUrl, dest], { timeout: 15 * 60_000, windowsHide: true });
+  const useGhAccount =
+    host === "github.com" &&
+    /^https:\/\//i.test(targetUrl) &&
+    Boolean(options?.ghPath) &&
+    Boolean(options?.githubAccount && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(options.githubAccount));
+  if (useGhAccount) {
+    const ghEnv = ghEnvironment(process.env).env;
+    await execa(
+      "git",
+      [
+        "-c", "credential.helper=",
+        "-c", `credential.https://github.com.username=${options!.githubAccount}`,
+        "-c", `credential.https://github.com.helper=!"${options!.ghPath!.replace(/\\/g, "/")}" auth git-credential`,
+        "clone",
+        "--",
+        targetUrl,
+        dest,
+      ],
+      {
+        timeout: 15 * 60_000,
+        windowsHide: true,
+        env: { ...ghEnv, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
+      },
+    );
+  } else {
+    await execa("git", ["clone", "--", targetUrl, dest], { timeout: 15 * 60_000, windowsHide: true });
+  }
   return readRepoInfo(dest);
 }
 

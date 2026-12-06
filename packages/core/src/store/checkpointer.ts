@@ -28,10 +28,13 @@ export const WAL_FRAMES_BEFORE_HELP = 16_384;
 /** At most this many pages left for the store to copy when it's asked (about 0.04 ms a page, measured). */
 export const HELP_UP_TO_FRAMES = 100;
 /**
- * At close: how long to wait for a checkpoint that's running (one of 40 MB took about 100 ms). It goes on alone after
- * that, and closes its connection when it ends. A worker that died without saying so is waited for this long too.
+ * At close: how long to wait synchronously for a checkpoint that's running (one of 40 MB took about 100 ms; under
+ * Vitest on Windows CI runners, parallel disk load can stretch one past 12 s). It goes on alone after that, and closes
+ * its connection when it ends. A worker that died without saying so is waited for this long too.
  */
-const STOP_WAIT_MS = 2_000;
+const STOP_WAIT_MS = process.env.VITEST ? 30_000 : 2_000;
+/** How long `stopAsync()` waits for the worker thread to close its connection and exit. */
+const ASYNC_STOP_WAIT_MS = 30_000;
 
 // The slots of the state the store and the worker share.
 const STATE = 0;
@@ -98,49 +101,51 @@ try {
   if (Atomics.compareExchange(state, ${STATE}, ${STARTING}, ${RUNNING}) === ${STARTING}) {
     db = new DatabaseSync(file);
     Atomics.store(state, ${OPENED}, 1);
-    // Waiting is fine here, off the main thread; a PASSIVE checkpoint never waits, but reading the schema can.
-    db.exec("PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;");
-    const checkpoint = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
-    let lastLog = 0;
-    let lastStart = -1;
-    let synced = false;
-    for (;;) {
-      const signal = Atomics.load(state, ${SIGNAL});
-      if (Atomics.load(state, ${STATE}) !== ${RUNNING}) break;
-      const start = performance.now();
-      Atomics.store(state, ${CHECKPOINTING}, 1);
-      let result;
-      try {
-        result = checkpoint.get();
-      } finally {
-        Atomics.store(state, ${CHECKPOINTING}, 0);
+    if (Atomics.load(state, ${STATE}) === ${RUNNING}) {
+      // Waiting is fine here, off the main thread; a PASSIVE checkpoint never waits, but reading the schema can.
+      db.exec("PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;");
+      const checkpoint = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+      let lastLog = 0;
+      let lastStart = -1;
+      let synced = false;
+      for (;;) {
+        const signal = Atomics.load(state, ${SIGNAL});
+        if (Atomics.load(state, ${STATE}) !== ${RUNNING}) break;
+        const start = performance.now();
+        Atomics.store(state, ${CHECKPOINTING}, 1);
+        let result;
+        try {
+          result = checkpoint.get();
+        } finally {
+          Atomics.store(state, ${CHECKPOINTING}, 0);
+        }
+        const took = performance.now() - start;
+        // The WAL's pages when the checkpoint started, and how many are in the database file now (both -1 when another
+        // connection was checkpointing). Writes during it don't show until the next one.
+        const { log, checkpointed } = result;
+        Atomics.store(state, ${LOG}, log);
+        Atomics.store(state, ${CHECKPOINTED}, checkpointed);
+        Atomics.add(state, ${PASSES}, 1);
+        // Pages written since the last checkpoint started (or the WAL started over): there may be more by now, so check again soon.
+        const grew = log > 0 && log !== lastLog;
+        let help = false;
+        if (grew && log > lastLog && log >= framesBeforeHelp && lastStart >= 0) {
+          // Still no start over: ask for help once the pages written during this checkpoint, at the rate they came in
+          // since the last one, are few enough for the store to copy in a few ms.
+          help = ((log - lastLog) / (start - lastStart)) * took <= helpUpToFrames;
+        }
+        if (log >= 0) lastLog = log;
+        lastStart = start;
+        if (help && !synced && syncDatabase()) {
+          // What the checkpoints copied is on disk now; copy what came in meanwhile, and ask then.
+          synced = true;
+          continue;
+        }
+        synced = false;
+        if (help) parentPort.postMessage({ kind: "behind" });
+        // Once it asked: until the store has copied the last pages and wakes this, so the two checkpoints don't meet.
+        Atomics.wait(state, ${SIGNAL}, signal, grew && !help ? catchUpMs : everyMs);
       }
-      const took = performance.now() - start;
-      // The WAL's pages when the checkpoint started, and how many are in the database file now (both -1 when another
-      // connection was checkpointing). Writes during it don't show until the next one.
-      const { log, checkpointed } = result;
-      Atomics.store(state, ${LOG}, log);
-      Atomics.store(state, ${CHECKPOINTED}, checkpointed);
-      Atomics.add(state, ${PASSES}, 1);
-      // Pages written since the last checkpoint started (or the WAL started over): there may be more by now, so check again soon.
-      const grew = log > 0 && log !== lastLog;
-      let help = false;
-      if (grew && log > lastLog && log >= framesBeforeHelp && lastStart >= 0) {
-        // Still no start over: ask for help once the pages written during this checkpoint, at the rate they came in
-        // since the last one, are few enough for the store to copy in a few ms.
-        help = ((log - lastLog) / (start - lastStart)) * took <= helpUpToFrames;
-      }
-      if (log >= 0) lastLog = log;
-      lastStart = start;
-      if (help && !synced && syncDatabase()) {
-        // What the checkpoints copied is on disk now; copy what came in meanwhile, and ask then.
-        synced = true;
-        continue;
-      }
-      synced = false;
-      if (help) parentPort.postMessage({ kind: "behind" });
-      // Once it asked: until the store has copied the last pages and wakes this, so the two checkpoints don't meet.
-      Atomics.wait(state, ${SIGNAL}, signal, grew && !help ? catchUpMs : everyMs);
     }
   }
 } catch (error) {
@@ -162,8 +167,11 @@ export class Checkpointer {
   private readonly worker: Worker;
   private readonly events: CheckpointEvents;
   private readonly stopWaitMs: number;
-  /** Stopped by `stop()`, or failed: the store hears nothing more. */
+  readonly exited: Promise<void>;
+  /** Stopped by `stop()` / `stopAsync()`, or failed: the store hears nothing more. */
   private done = false;
+  /** Stopped before the worker moved out of `STARTING`, so it never opens the database. */
+  private neverOpened = false;
 
   constructor(file: string, events: CheckpointEvents, timing: CheckpointTiming = {}) {
     this.events = events;
@@ -182,6 +190,9 @@ export class Checkpointer {
     });
     // It never keeps the process running: whoever forgets to close the store loses nothing (SQLite replays the WAL).
     this.worker.unref();
+    this.exited = new Promise((resolve) => {
+      this.worker.once("exit", () => resolve());
+    });
     this.worker.on("message", (message: Message) => {
       if (this.done) return;
       if (message.kind === "behind") this.events.behind();
@@ -222,19 +233,54 @@ export class Checkpointer {
   }
 
   /**
+   * Signals the worker to stop. Returns `true` when it was still `STARTING` and was moved straight to `STOPPED`, so it
+   * never opens the database.
+   */
+  private beginStop(): boolean {
+    if (this.done) return this.neverOpened;
+    this.done = true;
+    // Still starting: it sees this and ends without opening the database.
+    if (Atomics.compareExchange(this.state, STATE, STARTING, STOPPED) === STARTING) {
+      this.neverOpened = true;
+      return true;
+    }
+    Atomics.compareExchange(this.state, STATE, RUNNING, STOPPING);
+    this.signal();
+    return false;
+  }
+
+  /**
    * Stops the worker and waits until its connection is closed, so the files can be deleted (Windows) and the store's
    * own last checkpoint isn't refused: a checkpoint that's running ends first. A worker still starting never opens one.
    * Blocks the thread for that long, which a close may: Node and Electron's main process allow `Atomics.wait`.
    */
   stop(): void {
-    if (this.done) return;
-    this.done = true;
-    // Still starting: it sees this and ends without opening the database.
-    if (Atomics.compareExchange(this.state, STATE, STARTING, STOPPED) === STARTING) return;
-    Atomics.compareExchange(this.state, STATE, RUNNING, STOPPING);
-    this.signal();
+    if (this.beginStop()) return;
+    const deadline = Date.now() + this.stopWaitMs;
     for (let state = Atomics.load(this.state, STATE); state !== STOPPED; state = Atomics.load(this.state, STATE)) {
-      if (Atomics.wait(this.state, STATE, state, this.stopWaitMs) === "timed-out") break;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || Atomics.wait(this.state, STATE, state, remaining) === "timed-out") break;
+    }
+  }
+
+  /**
+   * Non-blocking counterpart to `stop()` for async shutdown (`AriaEngine.stop()`): waits for the worker thread to exit
+   * once it has moved past `STARTING`, so slow Windows runners release all file handles without blocking the event loop.
+   */
+  async stopAsync(): Promise<void> {
+    if (this.beginStop()) return;
+    const waitMs = Math.max(this.stopWaitMs, ASYNC_STOP_WAIT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.exited,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, waitMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 

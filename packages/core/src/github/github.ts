@@ -18,12 +18,13 @@ import { cleanText, PullRequests } from "../tasks/pr.ts";
 import type { Profiles } from "../tasks/profiles.ts";
 import { writeTestPushConfig } from "../tasks/push.ts";
 import { WorkflowDispatches } from "../watchers/dispatch.ts";
-import { MyWork } from "../watchers/mywork.ts";
+import { MyWork, type MyWorkProject } from "../watchers/mywork.ts";
 import { OutlookWatcher } from "../watchers/outlook.ts";
 import type { TaskTracker } from "../trackers/types.ts";
 import { TrackerWatcher } from "../watchers/tracker.ts";
 import { Watchers } from "../watchers/watchers.ts";
-import { findGh, GitHubAccess } from "./access.ts";
+import { findGh, GitHubAccess, GitHubAccountPool } from "./access.ts";
+import { resolveAccountForRepo, type ResolvedAccount } from "./accounts.ts";
 import { digestText, login as asLogin, repoKey, validName } from "./text.ts";
 
 export interface GitHubDeps {
@@ -55,6 +56,7 @@ export interface GitHubDeps {
  */
 export class GitHub {
   /** GitHub (who ARIA reads it as) and the watchers (PLAN.md §4.6); none without `options.github`. */
+  githubPool: GitHubAccountPool | undefined;
   githubAccess: GitHubAccess | undefined;
   watchers: Watchers | undefined;
   trackerWatcher: TrackerWatcher | undefined;
@@ -68,24 +70,62 @@ export class GitHub {
 
   constructor(private readonly deps: GitHubDeps) {}
 
+  /** Resolves which GitHub account ARIA should use for a project (`project` -> `org` -> `owner` -> `default`). */
+  resolveAccountForProject(project: Project): ResolvedAccount {
+    return resolveAccountForRepo({
+      project,
+      allProjects: this.deps.db().listRepos(),
+      availableLogins: this.githubPool?.availableLogins() ?? (this.githubAccess?.login ? [this.githubAccess.login] : []),
+      defaultLogin: this.githubPool?.defaultLogin ?? this.githubAccess?.login,
+    });
+  }
+
+  /** Resolves which GitHub account ARIA should use for a repository owner (for `clone_repo` / ad-hoc owner lookups). */
+  resolveAccountForOwner(owner: string | undefined): ResolvedAccount {
+    return resolveAccountForRepo({
+      owner,
+      allProjects: this.deps.db().listRepos(),
+      availableLogins: this.githubPool?.availableLogins() ?? (this.githubAccess?.login ? [this.githubAccess.login] : []),
+      defaultLogin: this.githubPool?.defaultLogin ?? this.githubAccess?.login,
+    });
+  }
+
   /**
    * Your projects' repositories on github.com, lowercased "owner/name" → the project: each project's origin, then a
    * fork's upstream; a repository two projects claim goes to the one whose origin it is, else the lower id. Hidden
    * projects aren't yours to see. This is D38's "your projects" (My work searches these) and how a watch finds its row.
    */
-  githubProjects(): Map<string, { repoId: number; repoName: string }> {
-    const projects = this.deps.db()
-      .listRepos()
+  githubProjects(): Map<string, MyWorkProject> {
+    const allRepos = this.deps.db().listRepos();
+    const projects = allRepos
       .filter((p) => !p.hidden)
       .sort((a, b) => a.id - b.id);
-    const map = new Map<string, { repoId: number; repoName: string }>();
+    const availableLogins = this.githubPool?.availableLogins() ?? (this.githubAccess?.login ? [this.githubAccess.login] : []);
+    const defaultLogin = this.githubPool?.defaultLogin ?? this.githubAccess?.login;
+    const map = new Map<string, MyWorkProject>();
     for (const p of projects) {
-      if (p.host === "github.com" && p.owner && p.repo && validName(p.owner) && validName(p.repo) && !map.has(repoKey(p.owner, p.repo))) map.set(repoKey(p.owner, p.repo), { repoId: p.id, repoName: p.name });
+      if (p.host === "github.com" && p.owner && p.repo && validName(p.owner) && validName(p.repo) && !map.has(repoKey(p.owner, p.repo))) {
+        const resolved = resolveAccountForRepo({ project: p, allProjects: allRepos, availableLogins, defaultLogin });
+        map.set(repoKey(p.owner, p.repo), {
+          repoId: p.id,
+          repoName: p.name,
+          ...(resolved.login ? { account: resolved.login } : {}),
+          accountSource: resolved.source,
+        });
+      }
     }
     for (const p of projects) {
       if (p.host !== "github.com" || !p.upstream) continue;
       const [owner, repo] = p.upstream.split("/");
-      if (validName(owner) && validName(repo) && !map.has(repoKey(owner, repo))) map.set(repoKey(owner, repo), { repoId: p.id, repoName: p.name });
+      if (validName(owner) && validName(repo) && !map.has(repoKey(owner, repo))) {
+        const resolved = resolveAccountForRepo({ project: p, owner, allProjects: allRepos, availableLogins, defaultLogin });
+        map.set(repoKey(owner, repo), {
+          repoId: p.id,
+          repoName: p.name,
+          ...(resolved.login ? { account: resolved.login } : {}),
+          accountSource: resolved.source,
+        });
+      }
     }
     return map;
   }
@@ -95,7 +135,7 @@ export class GitHub {
     let watchers: Watchers | undefined;
     let myWork: MyWork | undefined;
     if (this.deps.options.github) {
-      this.githubAccess = new GitHubAccess(this.deps.options.github, {
+      this.githubPool = new GitHubAccountPool(this.deps.options.github, {
         clock,
         log: (line) => this.deps.log(line),
         changed: () => {
@@ -110,11 +150,24 @@ export class GitHub {
         // The fetch guard lets a search name only these (D38).
         searchRepos: () => new Set(this.githubProjects().keys()),
       });
+      this.githubAccess = this.githubPool.primary;
     }
     watchers = new Watchers({
       db: () => this.deps.db(),
       clock,
       access: this.githubAccess,
+      pool: this.githubPool,
+      accountForRepo: (owner, _repo, repoId) => {
+        const allProjects = this.deps.db().listRepos();
+        const project = repoId !== undefined ? allProjects.find((p) => p.id === repoId) : undefined;
+        return resolveAccountForRepo({
+          project,
+          owner,
+          allProjects,
+          availableLogins: this.githubPool?.availableLogins() ?? (this.githubAccess?.login ? [this.githubAccess.login] : []),
+          defaultLogin: this.githubPool?.defaultLogin ?? this.githubAccess?.login,
+        });
+      },
       emit: (event) => this.deps.emit(event),
       addCard: (card) => this.deps.addToTimeline(card),
       attention: (event) => this.deps.attention(event),
@@ -188,6 +241,7 @@ export class GitHub {
     });
     myWork = new MyWork({
       access: this.githubAccess,
+      pool: this.githubPool,
       clock,
       projects: () => this.githubProjects(),
       prWatch: (owner, repo, number) => started.prWatch(owner, repo, number),
@@ -222,6 +276,11 @@ export class GitHub {
     const cards = () => this.deps.db().listCards("pr_confirm");
     this.prs = new PullRequests({
       access: this.githubAccess,
+      pool: this.githubPool,
+      projects: () => this.deps.db().listRepos(),
+      setProjectAccount: (repoId, account) => {
+        this.setProjectAccount(repoId, account);
+      },
       task: (taskId) => this.deps.tasks().forPr(taskId),
       project: (repoId) => this.deps.db().getRepo(repoId),
       card: (cardId) => {
@@ -231,8 +290,8 @@ export class GitHub {
       cards,
       saveCard: (card) => this.deps.addToTimeline(card),
       setPr: (taskId, pr) => this.deps.tasks().setPr(taskId, pr),
-      watchPr: async ({ owner, repo, number, repoId, repoName, taskId }) => {
-        const outcome = await watchers.create({ kind: "pr", owner, repo, pr: number, repoId, repoName, until: "merged" }, "task", taskId);
+      watchPr: async ({ owner, repo, number, repoId, repoName, taskId, account }) => {
+        const outcome = await watchers.create({ kind: "pr", owner, repo, pr: number, repoId, repoName, until: "merged", ...(account ? { account } : {}) }, "task", taskId);
         if (outcome.kind === "created" || outcome.kind === "merged") return { watchId: outcome.watch.id };
         return { note: outcome.kind === "refused" ? `Its checks aren't watched: ${outcome.reason}` : "Its checks aren't watched: it's closed already." };
       },
@@ -248,6 +307,7 @@ export class GitHub {
     // Item 4: Fix it and Address comments (D45–D53), with the same push setup for D53's fetch.
     this.fixes = new CiFixes({
       access: this.githubAccess,
+      pool: this.githubPool,
       card: (cardId) => {
         const item = this.deps.db().getTimelineItem(cardId);
         return item?.kind === "card" ? item : undefined;
@@ -276,6 +336,11 @@ export class GitHub {
     const dispatchCards = () => this.deps.db().listCards("workflow_dispatch");
     this.dispatches = new WorkflowDispatches({
       access: this.githubAccess,
+      pool: this.githubPool,
+      projects: () => this.deps.db().listRepos(),
+      setProjectAccount: (repoId, account) => {
+        this.setProjectAccount(repoId, account);
+      },
       resolveRepo: (ref) => this.githubRepoOf(ref),
       card: (cardId) => {
         const item = this.deps.db().getTimelineItem(cardId);
@@ -283,7 +348,7 @@ export class GitHub {
       },
       cards: dispatchCards,
       saveCard: (card) => this.deps.addToTimeline(card),
-      watchNextRun: async ({ owner, repo, repoId, repoName, workflowFile, branch, afterRunId }) => {
+      watchNextRun: async ({ owner, repo, repoId, repoName, workflowFile, branch, afterRunId, account }) => {
         const outcome = await watchers.create(
           {
             kind: "run",
@@ -295,6 +360,7 @@ export class GitHub {
             branch,
             next: true,
             ...(afterRunId !== undefined ? { afterRunId } : {}),
+            ...(account ? { account } : {}),
           },
           "you",
         );
@@ -439,6 +505,54 @@ export class GitHub {
     return { cardId, ...(from ? { from } : {}), to };
   }
 
+  /** Sets or clears the explicit GitHub account binding on a project, rebinding active repo watches when set. */
+  setProjectAccount(repoId: number, account: string | null): Project[] {
+    const project = this.deps.db().getRepo(repoId);
+    if (!project) throw new Error("That project doesn't exist.");
+    let clean: string | null = null;
+    if (account !== null && account.trim() !== "") {
+      const parsed = asLogin(account.trim().replace(/^@/, ""));
+      if (!parsed) throw new Error("Give a valid GitHub username (for example 'octocat-work').");
+      clean = this.githubPool?.canonicalLogin(parsed) ?? parsed;
+    }
+    this.deps.db().setRepoGitHubAccount(repoId, clean);
+    if (clean && this.watchers) {
+      this.watchers.rebindRepo(repoId, clean);
+    }
+    this.myWorkList?.invalidate();
+    const list = this.deps.db().listRepos();
+    this.deps.emit({ type: "projects", projects: list });
+    return list;
+  }
+
+  /** Switches the GitHub account on a `pr_confirm` card (and optionally saves it on the project). */
+  async setPrAccount(input: {
+    cardId: string;
+    revision: number;
+    account: string;
+    rememberProject?: boolean;
+    title?: string;
+    body?: string;
+    draft?: boolean;
+    openOn?: { owner: string; repo: string };
+  }): Promise<void> {
+    if (!this.prs) throw new Error("GitHub isn't set up in this run of ARIA.");
+    await this.prs.setAccount(input);
+  }
+
+  /** Switches the GitHub account on a `workflow_dispatch` card (and optionally saves it on the project). */
+  async setWorkflowDispatchAccount(input: {
+    cardId: string;
+    revision: number;
+    account: string;
+    rememberProject?: boolean;
+    ref?: string;
+    inputs?: Record<string, string>;
+  }): Promise<void> {
+    if (!this.dispatches) throw new Error("GitHub isn't set up in this run of ARIA.");
+    await this.dispatches.setAccount(input);
+  }
+
   /** Your click on Run workflow on a `workflow_dispatch` card. */
   async confirmWorkflowDispatch(input: { cardId: string; revision: number; ref?: string; inputs?: Record<string, string> }): Promise<void> {
     if (!this.dispatches) throw new Error("GitHub isn't set up in this run of ARIA.");
@@ -458,7 +572,8 @@ export class GitHub {
   }
 
   async retryGitHub(): Promise<GitHubState> {
-    await this.githubAccess?.retry();
+    if (this.githubPool) await this.githubPool.retry();
+    else await this.githubAccess?.retry();
     return this.watch.githubState();
   }
 
@@ -501,7 +616,8 @@ export class GitHub {
     this.deps.addToTimeline({ ...card, payload: switchingPayload, updatedAt: Date.now() });
 
     try {
-      await this.githubAccess.switchAccount(target);
+      if (this.githubPool) await this.githubPool.switchAccount(target);
+      else await this.githubAccess.switchAccount(target);
       const donePayload = { ...card.payload, status: "done" as const };
       delete donePayload.error;
       this.deps.addToTimeline({ ...card, payload: donePayload, updatedAt: Date.now() });
@@ -548,7 +664,19 @@ export class GitHub {
     const run = (async () => {
       const item = this.myWorkList?.item(key);
       if (!item || item.kind !== "pr") throw new Error("That pull request isn't in My work anymore: refresh it.");
-      const outcome = await this.watch.create({ kind: "pr", owner: item.owner, repo: item.repo, pr: item.number, repoId: item.repoId, repoName: item.repoName, until: "merged" }, "you");
+      const outcome = await this.watch.create(
+        {
+          kind: "pr",
+          owner: item.owner,
+          repo: item.repo,
+          pr: item.number,
+          repoId: item.repoId,
+          repoName: item.repoName,
+          until: "merged",
+          ...(item.account ? { account: item.account } : {}),
+        },
+        "you",
+      );
       if (outcome.kind === "refused") throw new Error(outcome.reason);
       if (outcome.kind === "finished") throw new Error(`It's ${outcome.status} already.`);
       // The list shows its watch.

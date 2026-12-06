@@ -1,9 +1,10 @@
 import type { TaskLocation, TaskMode } from "@aria/protocol";
-import { FileText, Paperclip, Plus, RefreshCw, X } from "lucide-react";
+import { Paperclip, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { selectAgents, useHasTracker, useAria, useTracker } from "../store";
 import { trackerLabel, trackerTaskRefPlaceholder } from "../tracker";
 import { AgentSelectOptions } from "./AgentOptions";
+import { AttachmentStrip, seedAttachmentsFromPaths, useAttachments } from "./AttachmentStrip";
 
 /** Start a task yourself (PLAN.md §5.2 "+ New session"): it skips ARIA but reports back into the chat. */
 export function NewSessionDialog() {
@@ -54,7 +55,9 @@ export function NewSessionDialog() {
   const [remote, setRemote] = useState(() => Boolean(sourceTask?.remote));
   const [busy, setBusy] = useState(false);
   const [extraContext, setExtraContext] = useState(() => sourceTask?.extraContext ?? dialog?.extraContext ?? "");
-  const [files, setFiles] = useState<string[]>(() => (sourceTask?.files ? [...sourceTask.files] : (dialog?.files ? [...dialog.files] : [])));
+  const attachments = useAttachments(() =>
+    seedAttachmentsFromPaths(sourceTask?.files ?? dialog?.files ?? []),
+  );
   const [manualFile, setManualFile] = useState("");
   const element = useRef<HTMLDialogElement>(null);
   const briefInput = useRef<HTMLTextAreaElement>(null);
@@ -78,7 +81,7 @@ export function NewSessionDialog() {
       setWhere(sourceTask.where ?? "local");
       setRemote(Boolean(sourceTask.remote));
       setExtraContext(sourceTask.extraContext ?? "");
-      setFiles(sourceTask.files ? [...sourceTask.files] : []);
+      void attachments.replacePaths(sourceTask.files ? [...sourceTask.files] : []);
     } else {
       const initialProjectId = dialog.projectId !== undefined ? dialog.projectId : (visible[0]?.id ?? 0);
       setProjectId(initialProjectId);
@@ -93,7 +96,7 @@ export function NewSessionDialog() {
       setWhere("local");
       setRemote(false);
       setExtraContext(dialog.extraContext ?? "");
-      setFiles(dialog.files ? [...dialog.files] : []);
+      void attachments.replacePaths(dialog.files ? [...dialog.files] : []);
     }
     // Modal: the rest of the window is inert, so Tab stays in the dialog, and Escape cancels it.
     if (element.current && !element.current.open) element.current.showModal();
@@ -116,15 +119,8 @@ export function NewSessionDialog() {
 
   const handlePickFiles = async () => {
     if (typeof window !== "undefined" && window.aria?.pickFiles) {
-      try {
-        const picked = await window.aria.pickFiles();
-        if (picked && picked.length > 0) {
-          setFiles((prev) => [...new Set([...prev, ...picked])]);
-          return;
-        }
-      } catch {
-        // Fall back to hidden file input
-      }
+      await attachments.pickFiles();
+      return;
     }
     fileInputRef.current?.click();
   };
@@ -132,9 +128,11 @@ export function NewSessionDialog() {
   const addManualFile = () => {
     const trimmed = manualFile.trim();
     if (!trimmed) return;
-    setFiles((prev) => [...new Set([...prev, trimmed])]);
+    void attachments.addPaths([trimmed]);
     setManualFile("");
   };
+
+  const hasAttachments = attachments.items.length > 0;
 
   return (
     <dialog
@@ -152,11 +150,16 @@ export function NewSessionDialog() {
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
       <form
-        className="w-[34rem] max-w-full space-y-3 rounded-lg border border-line bg-panel p-4 shadow-xl"
+        {...attachments.dragProps}
+        className={`w-[34rem] max-w-full space-y-3 rounded-lg border bg-panel p-4 shadow-xl transition-colors ${
+          attachments.dragging ? "border-accent ring-2 ring-accent/40" : "border-line"
+        }`}
         onSubmit={async (e) => {
           e.preventDefault();
-          if ((!isChat && !project) || !brief.trim()) return;
+          if ((!isChat && !project) || (!brief.trim() && !hasAttachments) || attachments.busy) return;
           setBusy(true);
+          const files = attachments.items.map((a) => a.path);
+          const wireAttachments = attachments.wireItems;
           const task = await startTask({
             repoId: isChat ? 0 : project!.id,
             brief: brief.trim(),
@@ -171,6 +174,7 @@ export function NewSessionDialog() {
             ...(effectiveWhere === "local" && remote ? { remote: true } : {}),
             ...(extraContext.trim() ? { extraContext: extraContext.trim() } : {}),
             ...(files.length > 0 ? { files } : {}),
+            ...(wireAttachments.length > 0 ? { attachments: wireAttachments } : {}),
           });
           setBusy(false);
           if (task) {
@@ -217,6 +221,7 @@ export function NewSessionDialog() {
             className={`${field} resize-y`}
             value={brief}
             onChange={(e) => setBrief(e.target.value)}
+            onPaste={attachments.onPaste}
             placeholder={
               isChat
                 ? "Ask a general question, brainstorm an approach, or draft notes in a dedicated chat thread…"
@@ -232,16 +237,17 @@ export function NewSessionDialog() {
             className={`${field} resize-y text-xs`}
             value={extraContext}
             onChange={(e) => setExtraContext(e.target.value)}
+            onPaste={attachments.onPaste}
             placeholder="Additional background, constraints, API specs, logs, or reference notes…"
           />
         </label>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-muted">Files &amp; context documents (optional)</span>
+            <span className="text-xs text-muted">Files &amp; context documents (optional · paste or drop anywhere)</span>
             <button
               type="button"
               data-testid="new-session-add-files"
-              onClick={handlePickFiles}
+              onClick={() => void handlePickFiles()}
               className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
             >
               <Paperclip className="h-3 w-3" /> Attach files…
@@ -254,8 +260,10 @@ export function NewSessionDialog() {
               data-testid="new-session-hidden-file-input"
               onChange={(e) => {
                 if (e.target.files) {
-                  const paths = Array.from(e.target.files).map((f) => (f as { path?: string }).path || f.name);
-                  setFiles((prev) => [...new Set([...prev, ...paths])]);
+                  const paths = Array.from(e.target.files).map(
+                    (f) => window.aria?.getPathForFile?.(f) || (f as { path?: string }).path || f.name,
+                  );
+                  void attachments.addPaths(paths);
                 }
               }}
             />
@@ -266,6 +274,7 @@ export function NewSessionDialog() {
               className={`${field} text-xs py-1`}
               value={manualFile}
               onChange={(e) => setManualFile(e.target.value)}
+              onPaste={attachments.onPaste}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -284,29 +293,16 @@ export function NewSessionDialog() {
               <Plus className="h-3 w-3" /> Add
             </button>
           </div>
-          {files.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto rounded border border-line bg-canvas p-1.5" data-testid="new-session-file-list">
-              {files.map((file, idx) => (
-                <span
-                  key={`${file}-${idx}`}
-                  className="inline-flex items-center gap-1 rounded border border-line bg-panel px-2 py-0.5 text-xs font-mono text-fg"
-                  title={file}
-                >
-                  <FileText className="h-3 w-3 text-muted shrink-0" />
-                  <span className="max-w-[200px] truncate">{file.split(/[/\\]/).pop() || file}</span>
-                  <button
-                    type="button"
-                    data-testid={`new-session-remove-file-${idx}`}
-                    aria-label={`Remove ${file}`}
-                    onClick={() => setFiles(files.filter((_, i) => i !== idx))}
-                    className="text-muted hover:text-bad ml-0.5"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
+          <AttachmentStrip
+            items={attachments.items}
+            onRemove={attachments.remove}
+            busy={attachments.busy}
+            error={attachments.error}
+            onDismissError={attachments.clearError}
+            compact
+            listTestId="new-session-file-list"
+            removeTestIdPrefix="new-session-remove-file-"
+          />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="block space-y-1">
@@ -465,7 +461,7 @@ export function NewSessionDialog() {
           <button type="button" onClick={close} className="rounded-md px-3 py-1.5 text-sm text-muted hover:text-fg">
             Cancel
           </button>
-          <button data-testid="new-session-start" type="submit" disabled={busy || (!isChat && !project) || !brief.trim() || profiles.length === 0} className="rounded-md bg-accent px-3 py-1.5 text-sm text-white disabled:opacity-40">
+          <button data-testid="new-session-start" type="submit" disabled={busy || attachments.busy || (!isChat && !project) || (!brief.trim() && !hasAttachments) || profiles.length === 0} className="rounded-md bg-accent px-3 py-1.5 text-sm text-white disabled:opacity-40">
             {busy ? "Starting…" : "Start"}
           </button>
         </div>
