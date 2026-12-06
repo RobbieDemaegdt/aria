@@ -34,6 +34,8 @@ export interface TurnOptions {
    * as Copilot's runtime asks: `{ kind: "mcp", server, tool: <wire name>, args }`.
    */
   policy?: PolicyDecider;
+  /** Each MCP call that succeeded: the tool's wire name and the server's whole answer (the model's copy may be cut). */
+  onMcpResult?: (wireName: string, result: unknown) => void;
   maxModelCalls?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -169,6 +171,13 @@ async function runTool(call: ModelToolCall, options: TurnOptions, mcpTools: read
     const refused = await refusal({ kind: "mcp", server: mcp.server, tool: mcp.wireName, args }, `Use ${mcp.wireName}`);
     if (refused) return finish(false, refused);
     const result = await mcp.call(args, signal);
+    if (!result.isError) {
+      try {
+        options.onMcpResult?.(mcp.wireName, result.result ?? result.text);
+      } catch {
+        // What the caller makes of a result is its own business: the model still gets it, and the turn goes on.
+      }
+    }
     return finish(!result.isError, result.text);
   }
 

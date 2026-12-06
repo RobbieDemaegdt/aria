@@ -3,6 +3,8 @@
  * price table and the AI-credit rate, the loop's edge cases, and the Utility summary with its cost. Offline: the
  * stand-in and the scripted model never reach a network.
  */
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessage, BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import type { TranscriptEntry } from "@aria/protocol";
@@ -171,6 +173,78 @@ describe("the Anthropic client", () => {
     const answer = await new AnthropicProvider(() => retried.client).answer({ model: "claude-haiku-5-5", system: "", messages: [], tools: [] });
     expect(answer.text).toBe("Fine.");
     expect(retried.bodies).toHaveLength(2);
+  });
+});
+
+describe("the Anthropic API key saved in Customize (ARIA Preview, D96)", () => {
+  const ask = (provider: AnthropicProvider) => provider.answer({ model: "claude-haiku-5-5", system: "", messages: [], tools: [] });
+  const refused = () => new Anthropic.AuthenticationError(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, "invalid x-api-key", new Headers());
+
+  it("signs in with the saved key, takes a new client when it changes, and lets the client find its own with none", async () => {
+    const made: Array<string | undefined> = [];
+    const { client } = standIn(Array.from({ length: 4 }, () => apiMessage({ content: [{ type: "text", text: "Hi." }] })));
+    let saved: string | undefined = "sk-ant-first";
+    const provider = new AnthropicProvider((apiKey) => {
+      made.push(apiKey);
+      return client;
+    }, () => saved);
+    await ask(provider);
+    await ask(provider);
+    expect(made).toEqual(["sk-ant-first"]);
+    saved = "sk-ant-second";
+    await ask(provider);
+    saved = undefined;
+    await ask(provider);
+    expect(made).toEqual(["sk-ant-first", "sk-ant-second", undefined]);
+  });
+
+  it("says which credentials Anthropic refused, and where to save a key in a build that has the field", async () => {
+    await expect(ask(new AnthropicProvider(() => standIn([refused()]).client, () => "sk-ant-bad"))).rejects.toThrow(
+      "Anthropic didn't accept the key saved for ARIA's own runtime. Check it in Customize › Models & budget.",
+    );
+    await expect(ask(new AnthropicProvider(() => standIn([refused()]).client, () => undefined))).rejects.toThrow(
+      "Anthropic didn't accept ARIA's credentials. Save a key under ARIA's own runtime in Customize › Models & budget, set ANTHROPIC_API_KEY, or sign in with `ant auth login`.",
+    );
+    // Stable ARIA has no field to point at.
+    await expect(ask(new AnthropicProvider(() => standIn([refused()]).client))).rejects.toThrow(
+      "Anthropic didn't accept ARIA's credentials. Set ANTHROPIC_API_KEY, or sign in with `ant auth login`.",
+    );
+    // A keychain that can't be read says so itself, and nothing is sent.
+    const unread = standIn([]);
+    const locked = new AnthropicProvider(() => unread.client, () => {
+      throw new Error("OS keychain encryption (safeStorage) isn't available to read the Anthropic API key.");
+    });
+    await expect(ask(locked)).rejects.toThrow("OS keychain encryption (safeStorage) isn't available to read the Anthropic API key.");
+    expect(unread.bodies).toHaveLength(0);
+  });
+
+  it("goes to Anthropic in the SDK's own client, the saved key winning over ANTHROPIC_API_KEY", async () => {
+    // A stand-in for Anthropic's API on this PC, refusing every key: the SDK sends what it would send to Anthropic.
+    const keys: Array<string | undefined> = [];
+    const server = http.createServer((req, res) => {
+      keys.push(req.headers.authorization);
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const before = { key: process.env.ANTHROPIC_API_KEY, url: process.env.ANTHROPIC_BASE_URL, token: process.env.ANTHROPIC_AUTH_TOKEN };
+    try {
+      process.env.ANTHROPIC_API_KEY = "sk-ant-from-environment";
+      process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      delete process.env.ANTHROPIC_AUTH_TOKEN;
+      let saved: string | undefined = "sk-ant-saved";
+      const provider = new AnthropicProvider(undefined, () => saved);
+      await expect(ask(provider)).rejects.toThrow("Anthropic didn't accept the key saved for ARIA's own runtime.");
+      saved = undefined;
+      await expect(ask(provider)).rejects.toThrow("Anthropic didn't accept ARIA's credentials.");
+      expect(keys).toEqual(["Bearer sk-ant-saved", "Bearer sk-ant-from-environment"]);
+    } finally {
+      for (const [name, value] of [["ANTHROPIC_API_KEY", before.key], ["ANTHROPIC_BASE_URL", before.url], ["ANTHROPIC_AUTH_TOKEN", before.token]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });
 

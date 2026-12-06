@@ -158,7 +158,7 @@ export interface LoadedTranscript {
 const EMPTY_TRANSCRIPT: LoadedTranscript = { entries: [], omitted: 0, plan: false };
 
 /** Stable ARIA, or before the state arrives: no switch to show (D96). */
-const NO_NATIVE_RUNTIME: NativeRuntimeState = { available: false, fromEnvironment: false, kinds: [] };
+const NO_NATIVE_RUNTIME: NativeRuntimeState = { available: false, fromEnvironment: false, anthropicKey: false, kinds: [] };
 
 const sameEntry = (a: TranscriptEntry, b: TranscriptEntry) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -453,6 +453,8 @@ interface AriaStore {
   setAttention(patch: Partial<AttentionSettings>): Promise<boolean>;
   /** Moves a kind of session to ARIA's own runtime, or back to Copilot's, in ARIA Preview (D96). New sessions only. */
   setNativeRuntimeKind(kind: NativeRuntimeKind, native: boolean): Promise<boolean>;
+  /** Saves the Anthropic API key ARIA Preview's own runtime signs in with, in the OS keychain; null removes it (D96). */
+  setAnthropicApiKey(apiKey: string | null): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<boolean>;
   testPhonePush(): Promise<{ ok: boolean; error?: string }>;
@@ -1659,6 +1661,9 @@ export const useAria = create<AriaStore>((set, get) => {
       if (native) chosen.add(kind);
       else chosen.delete(kind);
       return ok(() => window.aria.setAttention({ nativeRuntimeKinds: [...chosen] }));
+    },
+    async setAnthropicApiKey(apiKey) {
+      return ok(async () => set({ nativeRuntime: await window.aria.setAnthropicApiKey({ apiKey }) }));
     },
     async setVoiceCloudApiKey(apiKey) {
       return ok(() => window.aria.setVoiceCloudApiKey({ apiKey }));

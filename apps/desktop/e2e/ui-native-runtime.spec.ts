@@ -2,10 +2,12 @@
  * ARIA Preview's switch for ARIA's own runtime (D96), against the scripted runtime (`ARIA_FAKE_RUNTIME=ui-cards` and
  * `ARIA_E2E_HOOKS=1`; nothing is sent to Anthropic: no summary runs):
  * - In ARIA, Customize › Models & budget has no such section, and the settings search doesn't find it.
- * - In ARIA Preview (`ARIA_APP_VERSION=99.0.0-beta.1`), the section has Utility summaries and Draft a config, both on
- *   Copilot's runtime. Turning Utility summaries on moves them to ARIA's own with no restart: the Utility model now
- *   offers ARIA's own models, and uses one. After a restart they're still there, and turning the switch off moves them
- *   back, to the model they had.
+ * - In ARIA Preview (`ARIA_APP_VERSION=99.0.0-beta.1`), the section has Utility summaries, Draft a config and Timesheet
+ *   drafts, all on Copilot's runtime. Turning Utility summaries on moves them to ARIA's own with no restart: the Utility
+ *   model now offers ARIA's own models, and uses one. After a restart they're still there, and turning the switch off
+ *   moves them back, to the model they had.
+ * - The Anthropic API key it signs in with: what isn't a key is refused, a key is saved in the OS keychain (the field
+ *   doesn't show it again), it's still there after a restart, and Remove key removes it.
  * Run after `npm run build`:  npx playwright test ui-native-runtime   (from apps/desktop)
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -89,8 +91,23 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(runtimeSection).toContainText("ANTHROPIC_API_KEY");
   await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
   await expect(page.getByTestId("native-runtime-drafter-where")).toHaveText("Copilot's runtime");
+  await expect(page.getByTestId("native-runtime-timekeeper-where")).toHaveText("Copilot's runtime");
   await expect(page.getByTestId("native-runtime-utility")).not.toBeChecked();
   await expect(page.getByTestId("native-runtime-environment")).toHaveCount(0);
+
+  // The key it signs in with: refused when it isn't one, saved in the OS keychain when it is, and not shown again.
+  await expect(page.getByTestId("anthropic-key-status")).toHaveText("none saved");
+  await expect(page.getByTestId("anthropic-key-remove")).toHaveCount(0);
+  await page.getByTestId("anthropic-key").fill("sk-ant e2e");
+  await page.getByTestId("anthropic-key-save").click();
+  await expect(runtimeSection.getByRole("alert")).toContainText("isn't an Anthropic API key");
+  await expect(page.getByTestId("anthropic-key-status")).toHaveText("none saved");
+  await page.getByTestId("anthropic-key").fill("sk-ant-e2e-not-a-key");
+  await page.getByTestId("anthropic-key").press("Enter");
+  await expect(page.getByTestId("anthropic-key-saved")).toContainText("Saved in the OS keychain.");
+  await expect(page.getByTestId("anthropic-key-status")).toHaveText("saved in the OS keychain");
+  await expect(page.getByTestId("anthropic-key")).toHaveValue("");
+  await expect(runtimeSection.getByRole("alert")).toHaveCount(0);
   // The Utility model, on and saved, offers Copilot's models only.
   await page.getByTestId("utility-enabled").check();
   await page.getByTestId("utility-save").click();
@@ -121,6 +138,12 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("native-runtime-utility")).toBeChecked();
   await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own (Anthropic)");
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
+  // The key is still saved; Remove key removes it.
+  await expect(page.getByTestId("anthropic-key-status")).toHaveText("saved in the OS keychain");
+  await page.getByTestId("anthropic-key-remove").click();
+  await expect(page.getByTestId("anthropic-key-saved")).toContainText("Removed.");
+  await expect(page.getByTestId("anthropic-key-status")).toHaveText("none saved");
+  await expect(page.getByTestId("anthropic-key-remove")).toHaveCount(0);
   await page.getByTestId("native-runtime-utility").uncheck();
   await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
   await expect(page.getByTestId("utility-model-select")).toHaveValue(copilotModel);

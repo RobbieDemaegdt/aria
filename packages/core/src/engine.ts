@@ -127,6 +127,7 @@ import type { McpDirectClient } from "./integrations/mcp-client.ts";
 import { normalizeTimeZone } from "./timekeeper/checks.ts";
 import { ActivityCollector } from "./timekeeper/collectors.ts";
 import { MAX_TIME_RULES, validateTimeRuleInput } from "./timekeeper/rules.ts";
+import { timekeeperScope } from "./timekeeper/scope.ts";
 import { recordTimelineActivity } from "./timekeeper/timeline-activity.ts";
 import { DEFAULT_TIMEKEEPER_SETTINGS, TimekeeperRunner } from "./timekeeper/session.ts";
 import type { PullRequests } from "./tasks/pr.ts";
@@ -500,7 +501,11 @@ export class AriaEngine {
       },
       isOpen: () => this.isOpen(),
       options,
-      emit: (event) => this.emit(event),
+      emit: (event) => {
+        this.emit(event);
+        // Which servers ARIA reaches itself decides where the Timekeeper's drafts run: ARIA Preview's section says so.
+        if (event.type === "integrations") this.emitNativeRuntime();
+      },
       log: (text) => this.log(text),
       logFailure: (step) => this.logFailure(step),
       notice: (level, text, cause) => this.notice(level, text, cause),
@@ -841,8 +846,12 @@ export class AriaEngine {
       catalog: () => this.catalog,
       toolRules: () => this.toolRules,
       mcpConfig: () => this.mcpConfigStore?.getState() ?? EMPTY_MCP_CONFIG,
-      mcpServersForScope: (opts) => this.mcpConfigStore?.buildScopedServers(opts) ?? {},
+      // On Copilot's runtime the servers of Copilot's own config come by themselves; ARIA's own runtime has to be given them.
+      mcpServersForScope: ({ runtime, ...opts }) => this.mcpConfigStore?.buildScopedServers({ ...opts, includeCliServers: (runtime ?? this.options.runtime.nameFor?.("timekeeper")) === "native" }) ?? {},
       settings: () => this.timekeeperSettings(),
+      runtimeFor: (servers) => this.timekeeperRuntime(servers),
+      model: (runtime) => this.timekeeperRunModel(runtime),
+      onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu),
       runtimeReady: () => this.runtimeStarted && !this.stopped,
       helperId: () => this.helperSessions.helperId(),
       helperDone: (id) => this.helperSessions.helperDone(id),
@@ -2028,6 +2037,7 @@ export class AriaEngine {
       // New sessions of a kind it moved start on the other runtime now; running ones stay where they are (D92, D96).
       this.applyNativeRuntime();
       this.emit({ type: "models", models: this.listModels() });
+      this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
       this.emit({ type: "utility", utility: this.utilitySettings() });
       this.emitNativeRuntime();
     }
@@ -2207,16 +2217,56 @@ export class AriaEngine {
     const tk = this.timekeeperSettings();
     if (!tk.model) return undefined;
     const runtime = on ?? this.options.runtime.nameFor?.("drafter");
+    const where = runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime";
+    return (
+      this.timekeeperModelOn(runtime) ?? {
+        error: `The drafter uses the Timekeeper's model, ${tk.model}, and ${where}, where the drafter runs, doesn't have it. Pick a model both runtimes have (such as a Claude model) for the Timekeeper in Customize › Models, then draft again.`,
+      }
+    );
+  }
+
+  /**
+   * The Timekeeper's model on `runtime`: the same model there (`sameModelOn`), with its effort if it has it; else that
+   * runtime's default for the Timekeeper (D96). Undefined when there's no model, or that runtime has none for it.
+   */
+  private timekeeperModelOn(runtime: RuntimeName | undefined): { model: string; reasoningEffort?: string } | undefined {
+    const tk = this.timekeeperSettings();
+    if (!tk.model) return undefined;
     const model = runtime ? sameModelOn(tk.model, runtime, this.models) : tk.model;
-    if (!model) {
-      const fallback = runtime ? this.timekeeperDefaultOn(runtime) : undefined;
-      if (fallback) return fallback;
-      const where = runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime";
-      return { error: `The drafter uses the Timekeeper's model, ${tk.model}, and ${where}, where the drafter runs, doesn't have it. Pick a model both runtimes have (such as a Claude model) for the Timekeeper in Customize › Models, then draft again.` };
-    }
+    if (!model) return runtime ? this.timekeeperDefaultOn(runtime) : undefined;
     const efforts = this.models.find((m) => m.id === model)?.efforts;
     const effort = tk.reasoningEffort && (model === tk.model || !efforts || efforts.includes(tk.reasoningEffort)) ? tk.reasoningEffort : undefined;
     return { model, ...(effort ? { reasoningEffort: effort } : {}) };
+  }
+
+  /** The model one Timekeeper run uses on the runtime it goes to (`timekeeperRuntime`), or why there's none. */
+  private timekeeperRunModel(on?: RuntimeName): { model: string; reasoningEffort?: string } | { error: string } | undefined {
+    if (!this.timekeeperSettings().model) return undefined;
+    const runtime = on ?? this.options.runtime.nameFor?.("timekeeper");
+    const where = runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime";
+    return this.timekeeperModelOn(runtime) ?? { error: `${where}, where this timesheet draft runs, has no model for the Timekeeper.` };
+  }
+
+  /**
+   * Where a Timekeeper run reading `servers` goes: the Timekeeper's runtime, but Copilot's when that's ARIA's own and ARIA
+   * can't reach one of them itself (Work IQ without an app of your organization for ARIA's own sign-in). GitHub's server
+   * of Copilot's runtime doesn't hold it back: ARIA's own runtime goes without it until Phase 3, and the GitHub work it
+   * drafts from is collected by ARIA itself.
+   */
+  private timekeeperRuntime(servers: readonly string[]): RuntimeName | undefined {
+    const runtime = this.options.runtime.nameFor?.("timekeeper");
+    return runtime === "native" && this.outOfReach(servers).length > 0 ? "copilot" : runtime;
+  }
+
+  /** Of `servers`, those ARIA can't reach itself, but for GitHub's (see `timekeeperRuntime`). */
+  private outOfReach(servers: readonly string[]): string[] {
+    const github = new Set(this.catalog.servers.filter((s) => s.github).map((s) => s.name));
+    return servers.filter((server) => !github.has(server) && !this.integrations.reachesItself(server));
+  }
+
+  /** The servers the Timekeeper reads now (its scope), for ARIA Preview's runtime section. */
+  private timekeeperServers(): string[] {
+    return timekeeperScope(this.tracker, this.catalog, this.toolRules, this.mcpConfigStore?.getState() ?? EMPTY_MCP_CONFIG).servers;
   }
 
   /** The Timekeeper's default model and effort among `runtime`'s models, or undefined when it has none. */
@@ -2251,6 +2301,7 @@ export class AriaEngine {
     return {
       available: this.nativeRuntimeAvailable(),
       fromEnvironment: this.options.nativeRuntimeFromEnvironment === true,
+      anthropicKey: this.options.anthropicKeyStore?.hasKey() === true,
       kinds: NATIVE_RUNTIME_KINDS.map((kind) => {
         const runtime = nameFor?.(kind) ?? "copilot";
         const note = this.models.length > 0 ? this.nativeKindNote(kind, runtime) : undefined;
@@ -2271,12 +2322,44 @@ export class AriaEngine {
         ? `Its model, ${name(stored)}, isn't on ${where}: it uses ${name(now)} there until you pick another under Utility model.`
         : `Its model, ${name(stored)}, isn't on ${where}, which has none for it.`;
     }
+    if (kind === "timekeeper") {
+      const notes: string[] = [];
+      const stored = this.store ? this.db.getSetting<Partial<TimekeeperSettings>>("timekeeper.settings")?.model : undefined;
+      if (stored && !sameModelOn(stored, runtime, this.models)) {
+        const now = this.timekeeperSettings().model;
+        notes.push(
+          now
+            ? `Its model, ${name(stored)}, isn't on ${where}: it uses ${name(now)} there until you pick another for the Timekeeper.`
+            : `Its model, ${name(stored)}, isn't on ${where}, which has none for it.`,
+        );
+      }
+      const missing = runtime === "native" ? this.outOfReach(this.timekeeperServers()) : [];
+      if (missing.length > 0) {
+        notes.push(`ARIA can't reach ${missing.join(", ")} itself, so drafts still run on Copilot's runtime. ARIA's own sign-in, in Customize › Integrations, can change that.`);
+      }
+      return notes.length > 0 ? notes.join(" ") : undefined;
+    }
     const tk = this.timekeeperSettings().model;
     if (!tk || sameModelOn(tk, runtime, this.models)) return undefined;
     const fallback = this.timekeeperDefaultOn(runtime)?.model;
     return fallback
       ? `It uses the Timekeeper's model, ${name(tk)}, which ${where} doesn't have: drafts there use ${name(fallback)} until the Timekeeper has a model both runtimes have.`
       : `It uses the Timekeeper's model, ${name(tk)}, which ${where} doesn't have, and it has none for it.`;
+  }
+
+  /**
+   * Saves the Anthropic API key ARIA's own runtime signs in with (ARIA Preview, D96), or removes it (null or blank). Its
+   * next request to Anthropic uses it, in a session that's running too.
+   */
+  setAnthropicApiKey(apiKey: string | null): NativeRuntimeState {
+    const store = this.options.anthropicKeyStore;
+    if (!store) throw new Error("ARIA has nowhere to keep an Anthropic API key here.");
+    const key = apiKey?.trim() || null;
+    // A key is one word of printable characters: anything else couldn't go in a request's header.
+    if (key && !/^[\x21-\x7e]+$/.test(key)) throw new Error("That isn't an Anthropic API key: a key has no spaces or special characters.");
+    store.setKey(key);
+    this.emitNativeRuntime();
+    return this.nativeRuntimeState();
   }
 
   /** Tells ARIA Preview's runtime section where its kinds start and what their models come to (D96). */
@@ -3088,8 +3171,8 @@ export class AriaEngine {
 
   /**
    * One read of a tracker tool by ARIA's own MCP client, with no model in between: the Timekeeper's duplicate checks
-   * and lookups, and Try it. Undefined when ARIA can't call the server itself (no saved token or key, not a local
-   * server, and no connection of the runtime to fall back on).
+   * and lookups, and Try it. Undefined when ARIA can't call the server itself (no saved token or key, no sign-in of
+   * its own, not a local server, and no connection of the runtime to fall back on).
    */
   private async callTrackerRead(input: {
     server: string;
@@ -3102,7 +3185,7 @@ export class AriaEngine {
     const hasRealDirect =
       Boolean(this.options.mcpClient) ||
       Boolean(this.options.mcpTransportFactory) ||
-      Boolean(this.mcpConfigStore?.hasDirectAuth(input.server));
+      this.integrations.reachesItself(input.server);
     const fakeResults = (this.options.runtime as { mcpResults?: Record<string, unknown> }).mcpResults;
     const hasExplicitFakeResult = fakeResults !== undefined && Object.hasOwn(fakeResults, input.wireName);
     const catServer = this.catalog.servers.find((s) => s.name === input.server);
@@ -3618,12 +3701,13 @@ export class AriaEngine {
 
   timekeeperSettings(): TimekeeperSettings {
     const stored = this.store ? this.db.getSetting<Partial<TimekeeperSettings>>("timekeeper.settings") : undefined;
-    return timekeeperSettingsFrom(stored, this.modelsFor("timekeeper"), this.options.defaultModel);
+    return timekeeperSettingsFrom(this.onRuntimeOf("timekeeper", stored), this.modelsFor("timekeeper"), this.options.defaultModel);
   }
 
   setTimekeeperSettings(patch: Partial<TimekeeperSettings>): TimekeeperSettings {
-    const next = patchedTimekeeperSettings(this.timekeeperSettings(), patch, this.modelsFor("timekeeper"));
-    this.db.setSetting("timekeeper.settings", next);
+    const current = this.timekeeperSettings();
+    const next = patchedTimekeeperSettings(current, patch, this.modelsFor("timekeeper"));
+    this.db.setSetting("timekeeper.settings", this.keptModel("timekeeper", "timekeeper.settings", current, next));
     this.emit({ type: "timekeeper", timekeeper: next });
     this.emitNativeRuntime();
     if (patch.timesheetTime && next.timesheetTime) {
@@ -4456,25 +4540,43 @@ export class AriaEngine {
 
   utilitySettings(): UtilitySettings {
     const stored = this.store ? this.db.getSetting<Partial<UtilitySettings>>("utility.settings") : undefined;
-    return utilitySettingsFrom(this.onUtilityRuntime(stored), this.modelsFor("utility"), this.options.defaultModel);
+    return utilitySettingsFrom(this.onRuntimeOf("utility", stored), this.modelsFor("utility"), this.options.defaultModel);
   }
 
   /**
-   * The stored Utility model as the same model on the runtime the summaries run on now (D96): Copilot's
-   * claude-haiku-5.5 is ARIA's own anthropic/claude-haiku-5-5. None when that runtime doesn't have it, so the default.
+   * A stored model (the Utility model, the Timekeeper's) as the same model on the runtime its kind runs on now (D96):
+   * Copilot's claude-haiku-5.5 is ARIA's own anthropic/claude-haiku-5-5. None when that runtime doesn't have it, so the
+   * default. The stored model stays until you pick another (`keptModel`), so it's back when the kind moves back.
    */
-  private onUtilityRuntime(stored: Partial<UtilitySettings> | undefined): Partial<UtilitySettings> | undefined {
-    const runtime = this.options.runtime.nameFor?.("utility");
+  private onRuntimeOf<T extends { model?: string; reasoningEffort?: string }>(kind: SessionKind, stored: Partial<T> | undefined): Partial<T> | undefined {
+    const runtime = this.options.runtime.nameFor?.(kind);
     if (!stored?.model || !runtime || this.models.length === 0) return stored;
     const model = sameModelOn(stored.model, runtime, this.models);
     if (model === stored.model) return stored;
     const { model: _elsewhere, reasoningEffort: _itsEffort, ...rest } = stored;
-    return model ? { ...rest, model, ...(stored.reasoningEffort ? { reasoningEffort: stored.reasoningEffort } : {}) } : rest;
+    // The same settings, only the model (and its effort) changed: still a Partial<T>.
+    return (model ? { ...rest, model, ...(stored.reasoningEffort ? { reasoningEffort: stored.reasoningEffort } : {}) } : rest) as Partial<T>;
+  }
+
+  /**
+   * What to store of a kind's saved settings (D96): as saved, but when the stored model is the other runtime's and the
+   * saved model and effort are only what it comes to on the kind's runtime now (`onRuntimeOf`), unchanged, the stored ones
+   * stay, so they're back when the kind moves back. Saving the work hours while the Timekeeper runs on ARIA's own runtime
+   * keeps the Copilot model you picked. A model of the kind's own runtime is stored as saved, as before D96.
+   */
+  private keptModel<T extends { model?: string; reasoningEffort?: string }>(kind: SessionKind, key: string, current: T, next: T): T {
+    const stored = this.db.getSetting<Partial<T>>(key);
+    const runtime = this.options.runtime.nameFor?.(kind);
+    if (!stored?.model || !runtime || modelRuntime(stored.model) === runtime) return next;
+    if (next.model !== current.model || next.reasoningEffort !== current.reasoningEffort) return next;
+    const { model: _onThisRuntime, reasoningEffort: _itsEffort, ...rest } = next;
+    return { ...rest, model: stored.model, ...(stored.reasoningEffort ? { reasoningEffort: stored.reasoningEffort } : {}) } as T;
   }
 
   setUtilitySettings(patch: Partial<UtilitySettings>): UtilitySettings {
-    const next = patchedUtilitySettings(this.utilitySettings(), patch, this.modelsFor("utility"));
-    this.db.setSetting("utility.settings", next);
+    const current = this.utilitySettings();
+    const next = patchedUtilitySettings(current, patch, this.modelsFor("utility"));
+    this.db.setSetting("utility.settings", this.keptModel("utility", "utility.settings", current, next));
     this.emit({ type: "utility", utility: next });
     this.emitNativeRuntime();
     return next;

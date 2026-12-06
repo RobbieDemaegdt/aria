@@ -1,15 +1,15 @@
 /**
  * ARIA Preview's switch for ARIA's own runtime (D96), in the engine: the setting moves the kinds of session that runtime
- * runs (the Utility summaries, Draft a config) at start and while ARIA runs, their models follow them to the same model on
- * the other runtime (or that runtime's default, and the section says so), stable ARIA ignores it, and a development
- * build's ARIA_NATIVE_RUNTIME wins over it. Offline: ARIA's own runtime has a scripted model.
+ * runs (the Utility summaries, Draft a config, the Timekeeper's drafts) at start and while ARIA runs, their models
+ * follow them to the same model on the other runtime (or that runtime's default, and the section says so), stable ARIA
+ * ignores it, and a development build's ARIA_NATIVE_RUNTIME wins over it. Offline: ARIA's own runtime has a scripted model.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NATIVE_RUNTIME_KINDS, type EngineEvent } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { AriaEngine, NATIVE_KINDS, NativeRuntime, RoutingRuntime, ScriptedProvider, type SessionKind } from "../src/index.ts";
+import { AriaEngine, NATIVE_KINDS, NativeRuntime, RoutingRuntime, ScriptedProvider, type AnthropicKeyStore, type SessionKind } from "../src/index.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 
 const PREVIEW = "0.6.0-beta.2";
@@ -29,7 +29,7 @@ function dataDir(): string {
 }
 
 /** An engine of this version, routing between the scripted Copilot runtime and ARIA's own (Fake Light, as anthropic/fake-light). */
-async function engineFor(dir: string, appVersion: string, options: { nativeKinds?: SessionKind[]; fromEnvironment?: boolean } = {}) {
+async function engineFor(dir: string, appVersion: string, options: { nativeKinds?: SessionKind[]; fromEnvironment?: boolean; anthropicKeyStore?: AnthropicKeyStore } = {}) {
   const copilot = new FakeRuntime();
   const native = new NativeRuntime({ providers: [new ScriptedProvider()], copilotModels: () => copilot.listModels() });
   const routing = new RoutingRuntime({ copilot, native, nativeKinds: options.nativeKinds ?? [] });
@@ -39,6 +39,7 @@ async function engineFor(dir: string, appVersion: string, options: { nativeKinds
     projectRoots: [],
     appVersion,
     ...(options.fromEnvironment ? { nativeRuntimeFromEnvironment: true } : {}),
+    ...(options.anthropicKeyStore ? { anthropicKeyStore: options.anthropicKeyStore } : {}),
   });
   engines.push(engine);
   const events: EngineEvent[] = [];
@@ -72,9 +73,11 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     expect(preview.engine.nativeRuntimeState()).toEqual({
       available: true,
       fromEnvironment: false,
+      anthropicKey: false,
       kinds: [
         { kind: "utility", runtime: "native" },
         { kind: "drafter", runtime: "copilot" },
+        { kind: "timekeeper", runtime: "copilot" },
       ],
     });
     expect(preview.engine.getState().nativeRuntime).toEqual(preview.engine.nativeRuntimeState());
@@ -103,7 +106,7 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     expect(models?.models.find((m) => m.id === "anthropic/fake-light")?.kinds).toEqual(["utility"]);
     expect(events).toContainEqual({ type: "utility", utility: engine.utilitySettings() });
     expect(events).toContainEqual({ type: "native_runtime", nativeRuntime: engine.nativeRuntimeState() });
-    expect(where(engine)).toEqual({ utility: "native", drafter: "copilot" });
+    expect(where(engine)).toEqual({ utility: "native", drafter: "copilot", timekeeper: "copilot" });
 
     // Back on Copilot's runtime, the model it was set to.
     engine.setAttention({ nativeRuntimeKinds: [] });
@@ -127,11 +130,75 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     expect(engine.nativeRuntimeState().kinds[0]).toEqual({ kind: "utility", runtime: "copilot" });
   });
 
+  it("moves the Timekeeper too: its model follows it, the pickers hear of it, and a model the other runtime lacks is said", async () => {
+    const { engine, routing, events } = await engineFor(dataDir(), PREVIEW);
+    engine.setTimekeeperSettings({ model: "fake-light", reasoningEffort: "high" });
+    events.length = 0;
+
+    engine.setAttention({ nativeRuntimeKinds: ["timekeeper"] });
+    expect(routing.nameFor("timekeeper")).toBe("native");
+    expect(engine.timekeeperSettings()).toMatchObject({ model: "anthropic/fake-light", reasoningEffort: "high" });
+    expect(events).toContainEqual({ type: "timekeeper", timekeeper: engine.timekeeperSettings() });
+    expect(engine.nativeRuntimeState().kinds.find((k) => k.kind === "timekeeper")).toEqual({ kind: "timekeeper", runtime: "native" });
+
+    // Fake Strong isn't on ARIA's own runtime: the Timekeeper uses that runtime's default there, and the section says so.
+    engine.setAttention({ nativeRuntimeKinds: [] });
+    engine.setTimekeeperSettings({ model: "fake-strong" });
+    engine.setAttention({ nativeRuntimeKinds: ["timekeeper"] });
+    expect(engine.timekeeperSettings().model).toBe("anthropic/fake-light");
+    expect(engine.nativeRuntimeState().kinds.find((k) => k.kind === "timekeeper")?.note).toBe(
+      "Its model, Fake Strong, isn't on ARIA's own runtime: it uses Fake Light (native) there until you pick another for the Timekeeper.",
+    );
+    // Saving the work hours there (Customize sends the model it shows) keeps the model you picked.
+    engine.setTimekeeperSettings({ ...engine.timekeeperSettings(), workStart: "08:00" });
+    engine.setAttention({ nativeRuntimeKinds: [] });
+    expect(engine.timekeeperSettings()).toMatchObject({ model: "fake-strong", workStart: "08:00" });
+  });
+
+  it("keeps the Utility model you picked when you save its other settings on the other runtime", async () => {
+    const { engine } = await engineFor(dataDir(), PREVIEW);
+    engine.setUtilitySettings({ enabled: true, model: "fake-strong" });
+    engine.setAttention({ nativeRuntimeKinds: ["utility"] });
+    engine.setUtilitySettings({ ...engine.utilitySettings(), enabled: false });
+    engine.setAttention({ nativeRuntimeKinds: [] });
+    expect(engine.utilitySettings()).toMatchObject({ enabled: false, model: "fake-strong" });
+  });
+
   it("lets a development build's ARIA_NATIVE_RUNTIME win over the setting", async () => {
     const { engine, routing } = await engineFor(dataDir(), PREVIEW, { nativeKinds: ["drafter"], fromEnvironment: true });
     engine.setAttention({ nativeRuntimeKinds: ["utility"] });
-    expect(where(engine)).toEqual({ utility: "copilot", drafter: "native" });
+    expect(where(engine)).toEqual({ utility: "copilot", drafter: "native", timekeeper: "copilot" });
     expect(routing.nameFor("utility")).toBe("copilot");
     expect(engine.nativeRuntimeState()).toMatchObject({ available: true, fromEnvironment: true });
+  });
+
+  it("keeps the Anthropic API key you save, trimmed, says there is one, refuses what isn't a key, and removes it", async () => {
+    let stored: string | null = null;
+    const keychain: AnthropicKeyStore = { hasKey: () => stored !== null, getKey: () => stored ?? undefined, setKey: (key) => void (stored = key) };
+    const { engine, events } = await engineFor(dataDir(), PREVIEW, { anthropicKeyStore: keychain });
+    expect(engine.nativeRuntimeState().anthropicKey).toBe(false);
+    events.length = 0;
+
+    expect(engine.setAnthropicApiKey("  sk-ant-api03-abc  ").anthropicKey).toBe(true);
+    expect(stored).toBe("sk-ant-api03-abc");
+    expect(engine.getState().nativeRuntime?.anthropicKey).toBe(true);
+    expect(events).toContainEqual({ type: "native_runtime", nativeRuntime: engine.nativeRuntimeState() });
+
+    // A key is one word: a space or a line break inside isn't one, and the saved key stays.
+    expect(() => engine.setAnthropicApiKey("sk-ant api03")).toThrow("That isn't an Anthropic API key: a key has no spaces or special characters.");
+    expect(() => engine.setAnthropicApiKey("sk-ant\napi03")).toThrow(/isn't an Anthropic API key/);
+    expect(stored).toBe("sk-ant-api03-abc");
+
+    expect(engine.setAnthropicApiKey("   ").anthropicKey).toBe(false);
+    expect(stored).toBeNull();
+    expect(engine.setAnthropicApiKey("sk-ant-api03-def").anthropicKey).toBe(true);
+    expect(engine.setAnthropicApiKey(null).anthropicKey).toBe(false);
+    expect(stored).toBeNull();
+  });
+
+  it("has nowhere to keep a key without the keychain (stable ARIA)", async () => {
+    const { engine } = await engineFor(dataDir(), STABLE);
+    expect(engine.nativeRuntimeState().anthropicKey).toBe(false);
+    expect(() => engine.setAnthropicApiKey("sk-ant-api03-abc")).toThrow("ARIA has nowhere to keep an Anthropic API key here.");
   });
 });

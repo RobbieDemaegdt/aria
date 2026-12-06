@@ -3,8 +3,9 @@
  * runtime (`ARIA_NATIVE_RUNTIME=utility`), the morning brief is written by the native loop, what it cost shows in the
  * daily budget, and each model pick offers only its runtime's models; with the tracker drafter there (`drafter`), a
  * config is drafted from a server ARIA starts itself, with the Timekeeper's model on ARIA's runtime, and a draft from a
- * remote server stays on Copilot's runtime until ARIA signed in to it itself. Offline: the native runtime runs a scripted
- * model, and the servers are in-memory ones.
+ * remote server stays on Copilot's runtime until ARIA signed in to it itself; and with the Timekeeper there
+ * (`timekeeper`), a timesheet draft runs natively only once ARIA reaches Work IQ itself. Offline: the native runtime runs
+ * a scripted model, and the servers are in-memory ones.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -301,5 +302,130 @@ describe("ARIA's own sign-in, and what stays on Copilot's runtime (Phase 2)", ()
     expect(engine.getState().integrations.servers.find((s) => s.name === SERVER)!.ariaSignIn).toBeUndefined();
     expect(() => engine.setAriaSignInApp({ server: SERVER, clientId: "app-1" })).toThrow("ARIA signs in itself only to a remote https:// server in your setup.");
     await expect(engine.signIn(SERVER, "aria")).rejects.toThrow("ARIA signs in itself only to a remote https:// server in your setup.");
+  });
+});
+
+const CALENDAR_TOOLS = ["GetUserDateAndTimeZoneSettings", "ListCalendarView"];
+const MEETINGS = {
+  value: [
+    {
+      id: "ev-1",
+      subject: "Moonrise planning",
+      start: { dateTime: "2026-10-23T09:00:00.0000000", timeZone: "Europe/Brussels" },
+      end: { dateTime: "2026-10-23T10:00:00.0000000", timeZone: "Europe/Brussels" },
+      showAs: "busy",
+      responseStatus: { response: "accepted" },
+    },
+  ],
+};
+const PROPOSAL = {
+  date: "2026-10-23",
+  timeZone: "Europe/Brussels",
+  entries: [{ start: "09:00", end: "10:00", comment: "Moonrise planning", sources: [{ source: "calendar", title: "Moonrise planning" }] }],
+};
+
+/** Work IQ Calendar as an in-memory MCP server for ARIA's own runtime: the meetings come from its own answer. */
+function calendarServer() {
+  const calls: string[] = [];
+  const transport = async () => {
+    const server = new Server({ name: WORK, version: "1.0.0" }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: CALENDAR_TOOLS.map((name) => ({ name, description: `Calendar: ${name}`, inputSchema: { type: "object" as const } })) }));
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      calls.push(request.params.name);
+      const answer = request.params.name === "ListCalendarView" ? MEETINGS : { timeZone: "Europe/Brussels" };
+      return { content: [{ type: "text" as const, text: JSON.stringify(answer) }] };
+    });
+    const [client, side] = InMemoryTransport.createLinkedPair();
+    await server.connect(side);
+    return client;
+  };
+  return { transport, calls };
+}
+
+/**
+ * The Timekeeper on ARIA's own runtime, and Work IQ Calendar in your Copilot CLI setup, a remote server only Copilot's
+ * runtime is signed in to (as `remoteDrafting`). No tracker: the Timekeeper drafts from the calendar alone.
+ */
+async function timekeeping() {
+  const base = mkdtempSync(path.join(os.tmpdir(), "aria-native-timekeeper-"));
+  temps.push(base);
+  const copilot = new FakeRuntime();
+  copilot.inventoryResult = {
+    servers: [{ name: WORK, status: "connected", source: "user" }],
+    tools: CALENDAR_TOOLS.map((tool) => ({ name: `Work-IQ-Calendar-${tool}`, server: WORK, tool, description: `Calendar: ${tool}` })),
+  };
+  const cliConfig = path.join(base, "mcp-config.json");
+  writeFileSync(cliConfig, JSON.stringify({ mcpServers: { [WORK]: { type: "http", url: WORK_URL, tools: ["*"] } } }));
+  // $4/$20 for Fake Strong on ARIA's own runtime: 100 AI credits per dollar.
+  const provider = new ScriptedProvider("anthropic", [{ id: "fake-strong", name: "Fake Strong (native)", category: "powerful", efforts: ["low", "high"], inputUsd: 4, outputUsd: 20 }]);
+  const calendar = calendarServer();
+  const native = new NativeRuntime({ providers: [provider], copilotModels: () => copilot.listModels(), mcpTransport: calendar.transport });
+  const store = memoryAriaSignInStore();
+  const engine = new AriaEngine({
+    dataDir: path.join(base, "data"),
+    runtime: new RoutingRuntime({ copilot, native, nativeKinds: ["timekeeper"] }),
+    projectRoots: [],
+    watchJitter: 0,
+    cliMcpConfigPath: cliConfig,
+    ariaSignIns: new AriaSignIns({ store }),
+  });
+  engines.push(engine);
+  await engine.start();
+  await engine.importCliMcp();
+  // The Timekeeper runs on ARIA's own runtime, so its model is one of that runtime's.
+  engine.setTimekeeperSettings({ model: "anthropic/fake-strong", reasoningEffort: "high" });
+  return { engine, copilot, provider, calendar, store };
+}
+
+describe("the Timekeeper on ARIA's own runtime (Phase 2)", () => {
+  it("drafts on Copilot's runtime while ARIA can't reach Work IQ itself, with the same model there, and says why", async () => {
+    const { engine, copilot, provider } = await timekeeping();
+    const state = engine.nativeRuntimeState().kinds.find((k) => k.kind === "timekeeper");
+    expect(state).toMatchObject({ runtime: "native" });
+    expect(state?.note).toBe("ARIA can't reach Work IQ Calendar itself, so drafts still run on Copilot's runtime. ARIA's own sign-in, in Customize › Integrations, can change that.");
+    copilot.timekeeperHandler = () => ({ mcpCalls: [{ server: WORK, wireName: "Work-IQ-Calendar-ListCalendarView", result: MEETINGS }], proposal: PROPOSAL });
+
+    const draft = await engine.prepareTimesheet("2026-10-23");
+
+    expect(provider.requests).toHaveLength(0);
+    expect(copilot.timekeeperCalls).toHaveLength(1);
+    // Copilot's Fake Strong, the same model as ARIA's own, with its effort.
+    expect(copilot.timekeeperCalls[0]).toMatchObject({ model: "fake-strong", reasoningEffort: "high" });
+    expect(draft.entries.map((e) => [e.start, e.end, e.comment])).toEqual([["09:00", "10:00", "Moonrise planning"]]);
+  });
+
+  it("drafts on ARIA's own runtime once ARIA signed in to Work IQ itself: the meetings come from the server's answer, and the cost counts", async () => {
+    const { engine, copilot, provider, calendar, store } = await timekeeping();
+    engine.setAriaSignInApp({ server: WORK, clientId: "app-1", tenant: "contoso.example" });
+    store.update((all) => ({ ...all, [WORK]: { ...all[WORK]!, tokens: { accessToken: "a", refreshToken: "r", tokenEndpoint: "https://login.example.invalid/token", scope: "s" } } }));
+    expect(engine.nativeRuntimeState().kinds.find((k) => k.kind === "timekeeper")).toEqual({ kind: "timekeeper", runtime: "native" });
+    provider.script(
+      { toolCalls: [{ name: "Work-IQ-Calendar-ListCalendarView", input: { startDateTime: "2026-10-23T00:00:00", endDateTime: "2026-10-24T00:00:00" } }], costUsd: 0.01 },
+      { toolCalls: [{ name: "propose_timesheet", input: PROPOSAL }], costUsd: 0.01 },
+      { text: "Drafted.", costUsd: 0.01 },
+    );
+
+    const draft = await engine.prepareTimesheet("2026-10-23");
+
+    expect(copilot.timekeeperCalls).toHaveLength(0);
+    expect(provider.requests[0]).toMatchObject({ model: "fake-strong", effort: "high" });
+    expect(provider.requests[0]!.tools.map((t) => t.name)).toEqual(["propose_timesheet", ...CALENDAR_TOOLS.map((t) => `Work-IQ-Calendar-${t}`)]);
+    expect(calendar.calls).toEqual(["ListCalendarView"]);
+    // The model's draft was taken (propose_timesheet's answer), and the meeting came from the server's own answer.
+    const answer = provider.requests[2]!.messages.at(-1)!.parts;
+    expect(answer).toEqual([expect.objectContaining({ type: "tool_result", content: expect.stringContaining("\"accepted\":true") })]);
+    expect(answer[0]).not.toHaveProperty("isError");
+    const meetings = (engine as unknown as { db: { listActivities(filter: { source: "calendar" }): Array<{ title: string }> } }).db.listActivities({ source: "calendar" });
+    expect(meetings.map((m) => m.title)).toEqual(["Moonrise planning"]);
+    expect(draft.entries.map((e) => [e.start, e.end, e.comment])).toEqual([["09:00", "10:00", "Moonrise planning"]]);
+    // $0.03 at 100 AI credits per dollar.
+    expect(engine.dailyBudgetState().usedCredits).toBe(3);
+  });
+
+  it("moves with ARIA Preview's switch, its model following it to the same model on the other runtime", async () => {
+    const { engine } = await timekeeping();
+    expect(engine.timekeeperSettings().model).toBe("anthropic/fake-strong");
+    (engine as unknown as { options: { runtime: RoutingRuntime } }).options.runtime.setNativeKinds([]);
+    expect(engine.timekeeperSettings()).toMatchObject({ model: "fake-strong", reasoningEffort: "high" });
   });
 });

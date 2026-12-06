@@ -53,6 +53,7 @@ export { FakeRuntime, type FakeReply, type FakeWorkerScript, type FakeWorkerStep
 export { modelRuntime, nativeSwitch, RoutingRuntime, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
 export { NATIVE_KINDS, NativeRuntime, type NativeRuntimeOptions } from "./runtime/native/runtime.ts";
 export { parseCreditsPerUsd } from "./runtime/native/credits.ts";
+export { AnthropicProvider, type AnthropicKeyStore } from "./runtime/native/anthropic.ts";
 export { ScriptedProvider, type ScriptedAnswer } from "./runtime/native/scripted.ts";
 export type {
   AgentRuntime,

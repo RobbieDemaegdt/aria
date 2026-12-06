@@ -1,7 +1,7 @@
 /**
  * MCP in ARIA's own runtime (docs/standalone-harness-plan.md, Phase 2): a session's servers and the tools its scope
  * names, the policy asked before each call as Copilot's runtime asks it, what the model gets back, and the tracker
- * drafter's session. Offline: the servers are in-memory MCP servers, the model a scripted one.
+ * drafter's and the Timekeeper's sessions. Offline: the servers are in-memory MCP servers, the model a scripted one.
  */
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -269,6 +269,62 @@ describe("the tracker drafter on ARIA's own runtime", () => {
     });
     expect(result).toEqual({ ok: false, error: "fake-strong isn't one of the models ARIA's own runtime runs." });
     expect(fake.started).toEqual([]);
+  });
+});
+
+describe("the Timekeeper on ARIA's own runtime", () => {
+  it("gives the Timekeeper each MCP result whole, by its wire name, though the model's copy is cut; a refused call gives nothing", async () => {
+    // A long day: more than the model gets of one result.
+    const meetings = { value: Array.from({ length: 1_500 }, (_, i) => ({ id: `ev-${i}`, subject: `Meeting ${i} ${"x".repeat(60)}` })) };
+    const fake = servers({ "Work IQ Calendar": { tools: [{ name: "ListCalendarView" }, { name: "CreateEvent" }], answer: () => meetings } });
+    const provider = new ScriptedProvider();
+    const native = new NativeRuntime({ providers: [provider], creditsPerUsd: 10, mcpTransport: fake.transport });
+    const proposals: unknown[] = [];
+    const propose: AnyAriaTool = {
+      name: "propose_timesheet",
+      description: "Propose the day.",
+      parameters: z.object({ entries: z.array(z.unknown()) }),
+      readOnly: true,
+      handler: ({ entries }: { entries: unknown[] }) => {
+        proposals.push(entries);
+        return { accepted: true };
+      },
+    };
+    provider.script(
+      { toolCalls: [{ name: "Work-IQ-Calendar-ListCalendarView", input: {} }, { name: "Work-IQ-Calendar-CreateEvent", input: {} }], costUsd: 0.01 },
+      { toolCalls: [{ name: "propose_timesheet", input: { entries: [] } }], costUsd: 0.01 },
+      { text: "Drafted.", costUsd: 0.01 },
+    );
+    const results: Array<[string, unknown]> = [];
+    const used: number[] = [];
+
+    const result = await native.runTimekeeper({
+      sessionId: "helper-tk",
+      model: "anthropic/fake-light",
+      systemPrompt: "Prepare the timesheet.",
+      prompt: "Prepare 2026-10-23.",
+      tools: [propose],
+      availableTools: ["custom:*", "mcp:Work-IQ-Calendar-ListCalendarView", "mcp:Work-IQ-Calendar-CreateEvent"],
+      disabledMcpServers: [],
+      mcpServers: { "Work IQ Calendar": command("calendar") },
+      // The Timekeeper's policy reads only: the write is refused, and never reaches the server.
+      policy: { decide: (ask: PermissionAsk) => (ask.kind === "mcp" && ask.tool === "Work-IQ-Calendar-ListCalendarView" ? { approve: true } : { approve: false, reason: "read only" }) },
+      onMcpToolResult: (name, raw) => void results.push([name, raw]),
+      onUsage: (nano) => void used.push(nano),
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(fake.calls.map((c) => c.tool)).toEqual(["ListCalendarView"]);
+    expect(results.map(([name]) => name)).toEqual(["Work-IQ-Calendar-ListCalendarView"]);
+    const whole = (results[0]![1] as { content: Array<{ text: string }> }).content[0]!.text;
+    expect(JSON.parse(whole)).toEqual(meetings);
+    const copy = provider.requests[1]!.messages.at(-1)!.parts[0] as { content: string };
+    expect(copy.content).toContain("[ARIA cut the rest of this result:");
+    expect(copy.content.length).toBeLessThan(whole.length);
+    expect(proposals).toEqual([[]]);
+    // $0.03 at 10 AI credits per dollar.
+    expect(used.reduce((a, b) => a + b, 0)).toBe(300_000_000);
+    expect(fake.open()).toBe(0);
   });
 });
 

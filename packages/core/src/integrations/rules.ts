@@ -396,7 +396,9 @@ export function mergeMcpConfigIntoCatalog(previous: Catalog, mcpConfig: McpConfi
 
 /**
  * Updates `catalog` with the live result of `NativeMcpClient.testServer(serverName)`: marks the server connected (or
- * needs-auth / failed) and merges any discovered tool definitions and sanitized `inputSchema`s.
+ * needs-auth / failed) and merges any discovered tool definitions and sanitized `inputSchema`s. `keepStatus`: the probe
+ * was of ARIA's own sign-in (D95), so the status and its error stay what Copilot's runtime said of its own sign-in;
+ * only the tools are merged.
  */
 export function mergeServerProbeIntoCatalog(
   previous: Catalog,
@@ -409,11 +411,13 @@ export function mergeServerProbeIntoCatalog(
   },
   now: number,
   serverConfig?: StoredMcpServerConfig,
+  options: { keepStatus?: boolean } = {},
 ): Catalog {
   const effectiveSeenAt = Math.max(previous.checkedAt ?? 0, now);
   const existingServer = previous.servers.find((s) => s.name === serverName);
   const github = existingServer?.github === true || serverConfig?.github === true || isGithubName(serverName);
-  const status = probe.ok ? "connected" : probe.needsAuth ? "needs-auth" : "failed";
+  const kept = options.keepStatus && existingServer ? existingServer : undefined;
+  const status = kept ? kept.status : probe.ok ? "connected" : probe.needsAuth ? "needs-auth" : "failed";
   const source =
     serverConfig?.source === "aria"
       ? "aria"
@@ -438,7 +442,7 @@ export function mergeServerProbeIntoCatalog(
     ...(existingServer?.installationId ? { installationId: existingServer.installationId } : {}),
     ...(serverConfig?.urlKey ? { urlKey: serverConfig.urlKey } : existingServer?.urlKey ? { urlKey: existingServer.urlKey } : {}),
     ...(github ? { github: true } : {}),
-    ...(!probe.ok && probe.error ? { error: untrusted(probe.error) } : {}),
+    ...(kept ? (kept.error ? { error: kept.error } : {}) : !probe.ok && probe.error ? { error: untrusted(probe.error) } : {}),
     firstSeen: existingServer?.firstSeen ?? effectiveSeenAt,
     lastSeen: effectiveSeenAt,
   };

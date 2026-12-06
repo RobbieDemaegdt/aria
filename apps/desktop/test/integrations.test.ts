@@ -22,6 +22,9 @@ describe("Customize › Integrations in words", () => {
     expect(sourceLabel({ source: "user" })).toBe("Copilot CLI config");
     expect(sourceLabel({ source: "aria" })).toBe("ARIA config");
     expect(statusLabel({ status: "needs-auth" })).toBe("Needs sign-in");
+    // ARIA reaches it with its own sign-in: only Copilot's runtime needs one (D95).
+    expect(statusLabel({ status: "needs-auth", ariaSignIn: { clientId: "app-1", signedIn: true } })).toBe("Needs Copilot's sign-in");
+    expect(statusLabel({ status: "needs-auth", ariaSignIn: { clientId: "app-1", signedIn: false } })).toBe("Needs sign-in");
     expect(statusLabel({ status: "disabled", configuredInAria: true })).toBe("Disabled in ARIA");
     expect(statusLabel({ status: "failed", error: "401" })).toBe("Failed: 401");
     expect(canSignIn(server({ status: "needs-auth" }))).toBe(true);

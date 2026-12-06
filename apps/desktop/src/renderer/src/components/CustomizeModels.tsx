@@ -180,6 +180,11 @@ const NATIVE_KIND_LABELS: Record<NativeRuntimeKind, { title: string; detail: str
     title: "Draft a config",
     detail: "Drafting a task tracker config. A draft from a server only Copilot's sign-in reaches still runs on Copilot's runtime.",
   },
+  timekeeper: {
+    title: "Timesheet drafts",
+    detail:
+      "The Timekeeper's daily draft. It runs on ARIA's own only when ARIA reaches every server it reads (Work IQ, your tracker) itself; GitHub's tools of Copilot's runtime stay behind.",
+  },
 };
 
 /**
@@ -200,10 +205,12 @@ function NativeRuntimeSlot() {
           the next one that starts; one that's running stays where it started.
         </div>
         <div className="mt-1 text-xs text-muted" data-testid="native-runtime-credentials">
-          It signs in to Anthropic with <code>ANTHROPIC_API_KEY</code>, or the profile <code>ant auth login</code> saved. Its
-          calls go to your own Anthropic account, and count in AI credits here.
+          It signs in to Anthropic with the key you save here. With none, it uses <code>ANTHROPIC_API_KEY</code>, or the
+          profile <code className="whitespace-nowrap">ant auth login</code> saved. Its calls go to your own Anthropic account, and count in AI credits here.
         </div>
       </div>
+
+      <AnthropicKeyField saved={state.anthropicKey} />
 
       {state.fromEnvironment && (
         <div className="rounded-md border border-line bg-canvas/50 px-3 py-2 text-xs" data-testid="native-runtime-environment">
@@ -256,6 +263,86 @@ function NativeRuntimeSlot() {
         })}
       </ul>
     </SettingsSection>
+  );
+}
+
+/**
+ * The Anthropic API key ARIA's own runtime signs in with (D96), kept in the OS keychain: you can replace it or remove it,
+ * not read it back. Its next request to Anthropic uses the key saved here.
+ */
+function AnthropicKeyField({ saved }: { saved: boolean }) {
+  const setKey = useAria((s) => s.setAnthropicApiKey);
+  const actionError = useAria((s) => s.actionError);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<"saved" | "removed" | "failed" | null>(null);
+  const save = async (key: string | null) => {
+    setBusy(true);
+    setResult(null);
+    try {
+      if (await setKey(key)) {
+        setInput("");
+        setResult(key ? "saved" : "removed");
+      } else {
+        setResult("failed");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-1 text-xs">
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (input.trim() && !busy) void save(input.trim());
+        }}
+      >
+        <label className="min-w-[220px] flex-1 text-muted">
+          Anthropic API key (<span data-testid="anthropic-key-status">{saved ? "saved in the OS keychain" : "none saved"}</span>)
+          <input
+            type="password"
+            data-testid="anthropic-key"
+            autoComplete="off"
+            spellCheck={false}
+            value={input}
+            placeholder={saved ? "A new key replaces it…" : "sk-ant-…"}
+            onChange={(e) => setInput(e.target.value)}
+            className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 font-mono text-fg outline-none focus:border-accent"
+          />
+        </label>
+        <button type="submit" data-testid="anthropic-key-save" disabled={busy || !input.trim()} className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40">
+          Save key
+        </button>
+        {saved && (
+          <button
+            type="button"
+            data-testid="anthropic-key-remove"
+            disabled={busy}
+            onClick={() => void save(null)}
+            className="rounded border border-line px-2.5 py-1 text-muted hover:border-bad hover:text-bad disabled:opacity-40"
+          >
+            Remove key
+          </button>
+        )}
+      </form>
+      {result === "saved" && (
+        <div className="text-ok" data-testid="anthropic-key-saved" role="status">
+          Saved in the OS keychain. ARIA's own runtime signs in with it from its next request.
+        </div>
+      )}
+      {result === "removed" && (
+        <div className="text-ok" data-testid="anthropic-key-saved" role="status">
+          Removed. ARIA's own runtime signs in with <code>ANTHROPIC_API_KEY</code> or <code className="whitespace-nowrap">ant auth login</code> again.
+        </div>
+      )}
+      {result === "failed" && actionError && (
+        <div className="text-bad" role="alert">
+          {actionError}
+        </div>
+      )}
+    </div>
   );
 }
 
