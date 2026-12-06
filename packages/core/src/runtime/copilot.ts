@@ -1542,9 +1542,10 @@ export class CopilotRuntime implements AgentRuntime {
   }
 
   async runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult> {
-    const { onMcpToolResult } = request;
+    const { onMcpToolResult, onUsage } = request;
     return this.runReadSession(request, {
       ...(onMcpToolResult ? { onToolResult: (name: string, result: unknown) => name !== "propose_timesheet" && onMcpToolResult(name, result) } : {}),
+      ...(onUsage ? { onUsage } : {}),
       timeoutMs: 180_000,
     });
   }

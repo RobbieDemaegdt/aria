@@ -292,7 +292,9 @@ export class RoutingRuntime implements AgentRuntime {
   }
 
   async runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult> {
-    const wrong = modelMismatch(request.model, this.nameFor("timekeeper"));
-    return wrong ? { ok: false, error: wrong } : this.runtimeFor("timekeeper").runTimekeeper(request);
+    // As a draft: the engine keeps a run on Copilot's runtime when ARIA can't reach one of its servers itself.
+    const name = request.runtime === "copilot" ? "copilot" : this.nameFor("timekeeper");
+    const wrong = modelMismatch(request.model, name);
+    return wrong ? { ok: false, error: wrong } : this.byName(name).runTimekeeper(request);
   }
 }

@@ -2,10 +2,10 @@
  * ARIA Preview's switch for ARIA's own runtime (D96), against the scripted runtime (`ARIA_FAKE_RUNTIME=ui-cards` and
  * `ARIA_E2E_HOOKS=1`; nothing is sent to Anthropic: no summary runs):
  * - In ARIA, Customize › Models & budget has no such section, and the settings search doesn't find it.
- * - In ARIA Preview (`ARIA_APP_VERSION=99.0.0-beta.1`), the section has Utility summaries and Draft a config, both on
- *   Copilot's runtime. Turning Utility summaries on moves them to ARIA's own with no restart: the Utility model now
- *   offers ARIA's own models, and uses one. After a restart they're still there, and turning the switch off moves them
- *   back, to the model they had.
+ * - In ARIA Preview (`ARIA_APP_VERSION=99.0.0-beta.1`), the section has Utility summaries, Draft a config and Timesheet
+ *   drafts, all on Copilot's runtime. Turning Utility summaries on moves them to ARIA's own with no restart: the Utility
+ *   model now offers ARIA's own models, and uses one. After a restart they're still there, and turning the switch off
+ *   moves them back, to the model they had.
  * Run after `npm run build`:  npx playwright test ui-native-runtime   (from apps/desktop)
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -89,6 +89,7 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(runtimeSection).toContainText("ANTHROPIC_API_KEY");
   await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
   await expect(page.getByTestId("native-runtime-drafter-where")).toHaveText("Copilot's runtime");
+  await expect(page.getByTestId("native-runtime-timekeeper-where")).toHaveText("Copilot's runtime");
   await expect(page.getByTestId("native-runtime-utility")).not.toBeChecked();
   await expect(page.getByTestId("native-runtime-environment")).toHaveCount(0);
   // The Utility model, on and saved, offers Copilot's models only.
