@@ -50,6 +50,7 @@ export {
   shlexSplit,
 } from "./policy/aliases.ts";
 export { FakeRuntime, type FakeReply, type FakeWorkerScript, type FakeWorkerStep } from "./runtime/fake.ts";
+export { modelRuntime, nativeSwitch, RoutingRuntime, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
 export type {
   AgentRuntime,
   CloudWorkerConfig,

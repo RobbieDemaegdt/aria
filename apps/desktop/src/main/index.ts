@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
-import { CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
+import { CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, nativeSwitch, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
 import {
   AcceptOfferInput,
   AddMarketplaceInput,
@@ -444,8 +444,14 @@ const updateOpts = updateOptions();
 /** Update now installs in the app (an installed build, or the made-up release): the tray offers it too. */
 const canInstallUpdates = updateOpts.updateInstaller !== undefined;
 
-const activeRuntime = fakeScenario ? fakeRuntime(fakeScenario) : new CopilotRuntime();
-if (hooks) hooks.runtime = activeRuntime;
+const copilotRuntime = fakeScenario ? fakeRuntime(fakeScenario) : new CopilotRuntime();
+// The UI tests reach the scripted runtime itself, not the routing in front of it.
+if (hooks) hooks.runtime = copilotRuntime;
+// ARIA_NATIVE_RUNTIME=utility,conductor: the kinds of session that start on ARIA's own runtime instead of Copilot's
+// (docs/standalone-harness-plan.md). It isn't built yet, so every session runs on Copilot's and the switch only warns.
+const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, false);
+for (const warning of nativeKinds.warnings) console.warn(warning);
+const activeRuntime = new RoutingRuntime({ copilot: copilotRuntime, nativeKinds: nativeKinds.kinds });
 
 engine = new AriaEngine({
   dataDir: app.getPath("userData"),
