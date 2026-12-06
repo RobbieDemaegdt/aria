@@ -46,6 +46,21 @@ import { BASELINE, BASELINE_VERSION, LATEST_VERSION, MIGRATIONS, type Migration 
  * so there is no native module to rebuild for Electron. Migrations are append-only; `PRAGMA user_version` tracks them.
  */
 
+/**
+ * ARIA's own runtime's sessions (docs/standalone-harness-plan.md, Phase 3): each one's events, in order. Made as the store
+ * opens, not in a numbered step, while ARIA's own runtime is only in ARIA Preview (D94): its databases have the table
+ * then, and a step numbered now could clash with one main adds before this reaches it.
+ */
+const NATIVE_SESSIONS_SQL = `
+  CREATE TABLE IF NOT EXISTS native_session_events (
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    event_json TEXT NOT NULL,
+    PRIMARY KEY (session_id, seq)
+  );
+`;
+
 /** How many cards of a kind ARIA looks through. */
 const CARDS_LISTED = 1000;
 
@@ -531,6 +546,7 @@ export class Store {
       // Windows hadn't written to disk yet: a task's state, a card, a setting, a session's last steps.
       this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
       this.migrate();
+      this.db.exec(NATIVE_SESSIONS_SQL);
       this.forgetUnwrittenOwners();
       // Before the checkpoint worker opens its connection, and before the window can ask for anything.
       this.compactedAtOpen = this.compactIfPending();
@@ -1733,6 +1749,40 @@ export class Store {
          )`,
       ).run(ownerId, before, limit).changes,
     );
+  }
+
+  // ── ARIA's own runtime's sessions (docs/standalone-harness-plan.md, Phase 3) ─────────────────────────────────
+
+  nativeSessionExists(sessionId: string): boolean {
+    return this.stmt("SELECT 1 AS found FROM native_session_events WHERE session_id = ? LIMIT 1").get(sessionId) !== undefined;
+  }
+
+  /** A native session's events in the order they came; one that can't be read is left out. */
+  nativeSessionEvents(sessionId: string): unknown[] {
+    const rows = this.stmt("SELECT event_json FROM native_session_events WHERE session_id = ? ORDER BY seq ASC").all(sessionId) as Array<{ event_json: string }>;
+    return rows.flatMap((r) => {
+      try {
+        return [JSON.parse(r.event_json) as unknown];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /** Adds events after a native session's others, in one transaction. */
+  appendNativeSessionEvents(sessionId: string, events: readonly unknown[]): void {
+    if (events.length === 0) return;
+    this.inTransaction(() => {
+      const last = this.stmt("SELECT MAX(seq) AS seq FROM native_session_events WHERE session_id = ?").get(sessionId) as { seq: number | null };
+      let seq = last.seq ?? 0;
+      const at = Date.now();
+      const insert = this.stmt("INSERT INTO native_session_events (session_id, seq, at, event_json) VALUES (?, ?, ?, ?)");
+      for (const event of events) insert.run(sessionId, ++seq, at, JSON.stringify(event));
+    });
+  }
+
+  deleteNativeSession(sessionId: string): void {
+    this.stmt("DELETE FROM native_session_events WHERE session_id = ?").run(sessionId);
   }
 
   listTranscriptEntries(ownerId: string): TranscriptEntry[] {

@@ -700,6 +700,8 @@ export class AriaEngine {
   async start(): Promise<void> {
     if (this.stopped) return;
     this.store = new Store(path.join(this.options.dataDir, "aria.db"), this.options.storeBackup ? { backup: this.options.storeBackup } : {});
+    // ARIA's own runtime keeps its sessions here (docs/standalone-harness-plan.md, Phase 3).
+    this.options.runtime.useSessionStore?.(this.store);
     const storedLogLevel = this.db.getSetting<string>("log.level");
     const effectiveLogLevel = this.options.logLevel ?? parseLogLevel(storedLogLevel ?? process.env.ARIA_LOG_LEVEL, "info");
     this.fileLogger = new FileLogger({

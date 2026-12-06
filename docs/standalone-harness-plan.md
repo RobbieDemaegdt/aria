@@ -1,8 +1,8 @@
 # Plan: A runtime of ARIA's own, next to Copilot's
 
 > Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Phases 0 to 2 are built (Phase 2's week
-> of comparison with Copilot's runtime is still to do), and ARIA Preview has a switch for what's built (D96): see
-> [Where it stands](#where-it-stands). D5 stays in force for every session still on Copilot.
+> of comparison with Copilot's runtime is still to do), and ARIA Preview has a switch for what's built (D96). Phase 3 has
+> started: its sessions are kept in ARIA's store. See [Where it stands](#where-it-stands). D5 stays in force for every session still on Copilot.
 
 ## Where it stands
 
@@ -18,13 +18,14 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): the setup checks and approved writes for the servers ARIA reaches itself | Built | [#22](https://github.com/RobbieDemaegdt/aria/pull/22), on #21 |
 | [ARIA Preview's switch](#aria-previews-switch-d96): a field for the Anthropic key, kept in the OS keychain | Built | [#23](https://github.com/RobbieDemaegdt/aria/pull/23), on #22 |
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): a week of drafts on both runtimes, compared | Not started | |
-| [Phase 3](#phase-3-the-conductor-m--not-started): the Conductor | Not started | |
+| [Phase 3](#phase-3-the-conductor-m--started): sessions in ARIA's store | Built | [#28](https://github.com/RobbieDemaegdt/aria/pull/28), on #23 |
+| [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #23), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#23's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #28), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#28's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -188,8 +189,9 @@ In [runtime/native/](../packages/core/src/runtime/native/):
   `INVALID_JSON` error to the model, and a tool that throws returns its error; the session goes on.
 - **`scripted.ts`**: a scripted model for tests. Tests stay offline ([no-network.ts](../packages/core/test/no-network.ts)).
 - **`NativeRuntime`** ([runtime.ts](../packages/core/src/runtime/native/runtime.ts)) runs `runUtilitySummary`: no tools, no
-  session left behind, 60 seconds unless the caller says otherwise. Its Conductor sessions live in memory, so the contract suite
-  runs the loop through them, but the switch doesn't move `conductor` until Phase 3 gives them a store. Everything else says it runs
+  session left behind, 60 seconds unless the caller says otherwise. Its Conductor sessions lived in memory then, so the contract
+  suite runs the loop through them; Phase 3 keeps them in ARIA's store, and the switch moves `conductor` once the rest of Phase 3
+  is built. Everything else says it runs
   on Copilot's. The desktop app builds it when `ARIA_NATIVE_RUNTIME` names a kind it runs, and always in ARIA Preview (D96);
   a scripted run (`ARIA_FAKE_RUNTIME`) keeps every session on its script unless ARIA Preview's switch moves one.
 
@@ -328,11 +330,31 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   that shows which key the SDK sent) and end to end as ARIA Preview
   ([ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts), `ARIA_APP_VERSION=99.0.0-beta.1`).
 
-## Phase 3: The Conductor (M) — not started
+## Phase 3: The Conductor (M) — started
 
-- **Sessions in ARIA's store.** A migration ([migrations.ts](../packages/core/src/store/migrations.ts)) adds a table of session
-  events. `getTranscript` reads it and resume replays it. A tool call cut off by a crash becomes a failed result with an
-  `interrupted_tools` warning, as the runtime does now.
+**Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)). The rest is still to do; the switch
+doesn't move the Conductor until it's built.
+
+- **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
+  log of events in ARIA's store (`native_session_events`): that it was made, each change to the conversation as the model gets
+  it (a message added, or tool results and your next message joined to the last one; an answer exactly as the provider gave it,
+  its thinking included), and each step of the transcript. `getTranscript` reads the steps, and a resume plays the log back
+  (`replay`), so a conversation carries on after ARIA restarts. New ids go on after the kept ones, so no message in ARIA's
+  window is written over. The engine gives the runtime its store as it opens (`useSessionStore`); without it, as in tests, the
+  sessions are kept in memory.
+  - **A tool call cut off** (ARIA closed while it ran, or a crash) is the last answer's call with no result. On resume it gets a
+    failed result, so the conversation is one the provider accepts, its step in the transcript fails, and the session says
+    so with an `interrupted_tools` warning, as Copilot's runtime does. That's kept too, so it's said once.
+  - **When the store can't keep a session** (a full disk), the session goes on in memory and the log says so once: it won't
+    resume after a restart.
+  - **The table is made as the store opens** (`CREATE TABLE IF NOT EXISTS`), not in a numbered step of
+    [migrations.ts](../packages/core/src/store/migrations.ts): while this is only in ARIA Preview, a step numbered now could
+    clash with one main adds before the stack reaches it, and ARIA Preview's databases would then skip main's.
+  - **A session's log only grows.** The context part below summarizes the oldest turns for the model; what's kept for a resume
+    should shrink with it. Deleting a session (`deleteSession`) removes its log.
+  - Tested offline ([native-sessions.test.ts](../packages/core/test/native-sessions.test.ts)): a resume on a new runtime with the
+    same store, an answer's thinking sent back unchanged, a cut-off tool call, a deleted session, a store that can't write, and
+    the engine resuming a native Conductor after a restart.
 - **Context.** When the conversation nears the model's window, the oldest turns are summarized by the Utility model and replaced.
   The system prompt and memories are never summarized.
 - **Tools**: `view`, `glob` and `grep` (every read is a `read` ask to the policy), and `skill` (reads a skill's `SKILL.md` from
@@ -445,7 +467,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Not started |
+| 3. The Conductor | M | Yes | Started: sessions in ARIA's store |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 

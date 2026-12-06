@@ -17,6 +17,7 @@ import type { RuntimeAttachment } from "../attachments.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
 import type { ServerEntry, ToolEntry } from "../integrations/scope.ts";
+import type { NativeSessionStore } from "./native/sessions.ts";
 import type { RuntimeName, SessionKind } from "./routing.ts";
 
 export interface RuntimeModel {
@@ -467,6 +468,11 @@ export interface AgentRuntime {
   setNativeKinds?(kinds: Iterable<SessionKind>): void;
   /** Whether this routing has a native runtime to move kinds of session to. */
   hasNative?(): boolean;
+  /**
+   * Where a runtime of ARIA's own keeps its sessions: ARIA's store, given as it opens, before the runtime starts
+   * (docs/standalone-harness-plan.md, Phase 3). Copilot's runtime keeps its own.
+   */
+  useSessionStore?(store: NativeSessionStore): void;
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;

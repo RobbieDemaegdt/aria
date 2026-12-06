@@ -2,8 +2,9 @@
  * ARIA's own runtime (D92, docs/standalone-harness-plan.md): sessions on ARIA's loop and the providers' models, next to
  * Copilot's runtime behind `RoutingRuntime`. Phase 1 runs the Utility summaries on it, Phase 2 the tracker drafter and
  * the Timekeeper, with the MCP servers ARIA reaches itself (a command it starts, an address it holds the headers or a
- * sign-in of its own for). Its sessions live in memory for now: the Conductor needs a store of its own first (Phase 3),
- * so the switch doesn't move it here yet, but the runtime contract runs it to check the loop. Workers stay on Copilot's,
+ * sign-in of its own for). Its sessions are kept in ARIA's store (Phase 3, `sessions.ts`), so a conversation resumes
+ * after ARIA restarts; the switch doesn't move the Conductor here until the rest of Phase 3 is built, but the runtime
+ * contract runs it to check the loop. Workers stay on Copilot's,
  * and so do its setup checks, sign-ins and MCP actions: they're for the servers only that runtime reaches. ARIA's own MCP
  * client checks and calls the ones ARIA reaches itself, with no session at all, and this runtime reaches no others.
  */
@@ -28,7 +29,8 @@ import { AnthropicProvider } from "./anthropic.ts";
 import { creditsPerUsd, usdToNano } from "./credits.ts";
 import { runTurn } from "./loop.ts";
 import { openMcpTools, type McpToolSet, type McpTransportFactory } from "./mcp.ts";
-import type { ModelMessage, ModelProvider } from "./model.ts";
+import type { ModelMessage, ModelProvider, ModelToolCall } from "./model.ts";
+import { MemorySessionStore, replay, type NativeSessionStore, type SessionEvent } from "./sessions.ts";
 
 /** The kinds of session ARIA's own runtime runs so far (what `ARIA_NATIVE_RUNTIME` can move to it). */
 export const NATIVE_KINDS: readonly SessionKind[] = ["utility", "drafter", "timekeeper"];
@@ -66,6 +68,8 @@ export interface NativeRuntimeOptions {
    * signed in only through Copilot's runtime isn't reachable here without it.
    */
   mcpAccessToken?: (server: string, url: string) => Promise<string | undefined>;
+  /** Where its sessions are kept until ARIA's store is given (`useSessionStore`); default: in memory. */
+  sessions?: NativeSessionStore;
 }
 
 interface NativeSession {
@@ -78,7 +82,12 @@ interface NativeSession {
   turn?: AbortController;
   /** Its MCP servers' tools, opened at its first turn and let go when it disconnects or is deleted. */
   mcp?: Promise<McpToolSet>;
+  /** Why it can't take another message: deleted, or the runtime stopped. Nothing it does after that is kept. */
+  closed?: string;
 }
+
+/** What a tool call ARIA closed in the middle of gets as its result. */
+const INTERRUPTED = "Interrupted: ARIA closed before this finished.";
 
 const ignore = (): void => undefined;
 
@@ -90,19 +99,50 @@ export class NativeRuntime implements AgentRuntime {
   private readonly sessions = new Map<string, NativeSession>();
   private rate: Promise<number | undefined> | undefined;
   private warnedNoRate = false;
+  private store: NativeSessionStore;
+  private warnedNotSaved = false;
 
   constructor(private readonly options: NativeRuntimeOptions = {}) {
     this.providers = options.providers ?? [new AnthropicProvider()];
+    this.store = options.sessions ?? new MemorySessionStore();
+  }
+
+  /** Keeps its sessions in ARIA's store from now on (the engine gives it as its store opens, before the runtime starts). */
+  useSessionStore(store: NativeSessionStore): void {
+    this.store = store;
   }
 
   async start(): Promise<void> {
     this.running = true;
   }
 
+  /**
+   * Stops every turn, and lets go of its sessions: what they do after this isn't kept (the store may close next), and
+   * one that's opened again is read back from the store.
+   */
   async stop(): Promise<void> {
     this.running = false;
-    for (const session of this.sessions.values()) session.turn?.abort();
-    await Promise.all([...this.sessions.values()].map((session) => this.closeMcp(session)));
+    const sessions = [...this.sessions.values()];
+    this.sessions.clear();
+    for (const session of sessions) this.close(session, "ARIA's own runtime stopped. Open the conversation again.");
+    await Promise.all(sessions.map((session) => this.closeMcp(session)));
+  }
+
+  private close(session: NativeSession, reason: string): void {
+    session.closed ??= reason;
+    session.turn?.abort();
+  }
+
+  /** Keeps a session's events. When the store can't, the session goes on in memory, and the log says so once. */
+  private save(session: NativeSession, events: readonly SessionEvent[]): void {
+    if (session.closed) return;
+    try {
+      this.store.appendNativeSessionEvents(session.config.sessionId, events);
+    } catch (error) {
+      if (this.warnedNotSaved) return;
+      this.warnedNotSaved = true;
+      this.options.log?.(`ARIA's own runtime couldn't keep its session in ARIA's store, so it won't resume after a restart: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   async isAlive(): Promise<boolean> {
@@ -174,13 +214,14 @@ export class NativeRuntime implements AgentRuntime {
   }
 
   async sessionExists(sessionId: string): Promise<boolean> {
-    return this.sessions.has(sessionId);
+    return this.sessions.has(sessionId) || this.store.nativeSessionExists(sessionId);
   }
 
   async deleteSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
-    session?.turn?.abort();
+    if (session) this.close(session, "This session was deleted.");
     this.sessions.delete(sessionId);
+    this.store.deleteNativeSession(sessionId);
     if (session) await this.closeMcp(session);
   }
 
@@ -205,15 +246,32 @@ export class NativeRuntime implements AgentRuntime {
     await (await open?.catch(() => undefined))?.close();
   }
 
+  /**
+   * The session open in memory, else the one kept in the store, played back, else a new one. Tool calls ARIA closed in
+   * the middle of (its last answer's, with no results) fail, and the session says so (`interrupted_tools`).
+   */
   async openConductor(config: ConductorConfig): Promise<ConductorHandle> {
     this.resolve(config.model);
-    const existing = this.sessions.get(config.sessionId);
-    const session: NativeSession = existing ?? { config, history: [], transcript: new Map(), counter: 0, queue: Promise.resolve() };
-    // A resume may bring other servers or another scope: its next turn opens them as they are now.
-    if (existing) await this.closeMcp(existing);
-    session.config = config;
+    const open = this.sessions.get(config.sessionId);
+    const kept = !open && this.store.nativeSessionExists(config.sessionId);
+    let session: NativeSession;
+    let interrupted: ModelToolCall[] = [];
+    if (open) {
+      // A resume may bring other servers or another scope: its next turn opens them as they are now.
+      await this.closeMcp(open);
+      session = open;
+      session.config = config;
+    } else if (kept) {
+      const played = replay(config.sessionId, this.store.nativeSessionEvents(config.sessionId));
+      session = { config, history: played.history, transcript: played.transcript, counter: played.counter, queue: Promise.resolve() };
+      interrupted = played.interrupted;
+    } else {
+      session = { config, history: [], transcript: new Map(), counter: 0, queue: Promise.resolve() };
+      this.save(session, [{ type: "created" }]);
+    }
     this.sessions.set(config.sessionId, session);
     const emit = (event: Parameters<ConductorConfig["onEvent"]>[0]) => session.config.onEvent(event);
+    if (interrupted.length > 0) this.interrupt(session, interrupted, emit);
 
     const play = async (text: string) => {
       const { config: current } = session;
@@ -229,6 +287,7 @@ export class NativeRuntime implements AgentRuntime {
           ...(current.reasoningEffort ? { effort: current.reasoningEffort } : {}),
           system: current.systemPrompt,
           history: session.history,
+          onHistory: (change) => this.save(session, [change]),
           tools: current.tools,
           mcpTools: mcp.tools,
           policy: current.policy,
@@ -237,6 +296,7 @@ export class NativeRuntime implements AgentRuntime {
           emit,
           record: (entry) => {
             session.transcript.set(entry.id, entry);
+            this.save(session, [{ type: "entry", entry }]);
             emit({ type: "transcript", entries: [entry] });
           },
           onCost: (usd) =>
@@ -251,9 +311,9 @@ export class NativeRuntime implements AgentRuntime {
 
     return {
       sessionId: config.sessionId,
-      resumed: existing !== undefined,
+      resumed: open !== undefined || kept,
       send: async (text) => {
-        if (!this.sessions.has(config.sessionId)) throw new Error("This session was deleted.");
+        if (session.closed) throw new Error(session.closed);
         session.queue = session.queue.then(() => play(text)).catch((error: unknown) => emit({ type: "error", message: error instanceof Error ? error.message : String(error) }));
       },
       getTranscript: async () => [...session.transcript.values()],
@@ -276,6 +336,23 @@ export class NativeRuntime implements AgentRuntime {
         await this.closeMcp(session);
       },
     };
+  }
+
+  /**
+   * Each tool call gets a failed result, so the conversation is one the model accepts again, and its step in the
+   * transcript fails. All of it is kept, so it's said once.
+   */
+  private interrupt(session: NativeSession, calls: readonly ModelToolCall[], emit: ConductorConfig["onEvent"]): void {
+    const message: ModelMessage = { role: "user", parts: calls.map((call) => ({ type: "tool_result", callId: call.id, content: INTERRUPTED, isError: true })) };
+    session.history.push(message);
+    const failed = calls.flatMap((call) => {
+      const step = session.transcript.get(call.id);
+      return step?.kind === "tool" && step.success === undefined ? [{ ...step, success: false, error: INTERRUPTED }] : [];
+    });
+    for (const step of failed) session.transcript.set(step.id, step);
+    this.save(session, [{ type: "message", message }, ...failed.map((entry) => ({ type: "entry" as const, entry }))]);
+    if (failed.length > 0) emit({ type: "transcript", entries: failed });
+    emit({ type: "warning", warningType: "interrupted_tools", message: `ARIA closed while ${calls.length === 1 ? "a tool was" : `${calls.length} tools were`} running, so ${calls.length === 1 ? "it" : "they"} didn't finish.` });
   }
 
   async openWorker(): Promise<WorkerHandle> {

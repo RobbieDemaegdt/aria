@@ -8,6 +8,7 @@
  * ARIA's store needs no record of its own. Only a new session goes where the switch sends its kind. The switch can move
  * while ARIA runs (`setNativeKinds`, D96): each new session asks it then.
  */
+import type { NativeSessionStore } from "./native/sessions.ts";
 import type {
   AgentRuntime,
   ConductorConfig,
@@ -200,6 +201,11 @@ export class RoutingRuntime implements AgentRuntime {
   /** Whether there's a native runtime to move kinds of session to. */
   hasNative(): boolean {
     return this.native !== undefined;
+  }
+
+  /** The native runtime keeps its sessions in ARIA's store; Copilot's keeps its own. */
+  useSessionStore(store: NativeSessionStore): void {
+    this.native?.useSessionStore?.(store);
   }
 
   /** The runtime a new session of this kind starts on. */
