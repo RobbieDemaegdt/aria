@@ -1631,7 +1631,7 @@ export class CopilotRuntime implements AgentRuntime {
   }
 
   async runUtilitySummary(request: UtilitySummaryRequest): Promise<UtilitySummaryResult> {
-    const { sessionId, model, reasoningEffort, systemPrompt, prompt, disabledMcpServers, timeoutMs, signal } = request;
+    const { sessionId, model, reasoningEffort, systemPrompt, prompt, disabledMcpServers, timeoutMs, signal, onUsage } = request;
     if (signal?.aborted) return { ok: false, error: "Cancelled." };
     let session: CopilotSession | undefined;
     let assistantText = "";
@@ -1657,6 +1657,9 @@ export class CopilotRuntime implements AgentRuntime {
           if (event.agentId) return;
           if (event.type === "assistant.message" && event.data.content.trim()) {
             assistantText = event.data.content.trim();
+          } else if (event.type === "assistant.usage") {
+            const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
+            if (onUsage && typeof nano === "number" && nano > 0) onUsage(nano);
           } else if (event.type === "session.error") {
             sessionError ??= event.data.message;
           }

@@ -54,20 +54,26 @@ export function modelMismatch(model: string, runtime: RuntimeName): string | und
 
 /**
  * The switch (`ARIA_NATIVE_RUNTIME=utility,conductor`): the kinds of session it moves to the native runtime, and what
- * to warn about. A name it doesn't know is left out; without a native runtime (`hasNative` false) nothing moves.
+ * to warn about. A name it doesn't know is left out, and so is a kind the native runtime can't run yet (`supported`);
+ * those stay on Copilot's.
  */
-export function nativeSwitch(value: string | undefined, hasNative: boolean): { kinds: SessionKind[]; warnings: string[] } {
+export function nativeSwitch(value: string | undefined, supported: readonly SessionKind[]): { kinds: SessionKind[]; warnings: string[] } {
   const names = (value ?? "")
     .split(",")
     .map((name) => name.trim().toLowerCase())
     .filter(Boolean);
   const known = new Set<string>(SESSION_KINDS);
-  const kinds = [...new Set(names.filter((name): name is SessionKind => known.has(name)))];
+  const named = [...new Set(names.filter((name): name is SessionKind => known.has(name)))];
   const unknown = names.filter((name) => !known.has(name));
+  const kinds = named.filter((kind) => supported.includes(kind));
+  const notYet = named.filter((kind) => !supported.includes(kind));
   const warnings: string[] = [];
   if (unknown.length) warnings.push(`ARIA_NATIVE_RUNTIME names ${unknown.join(", ")}, which isn't a kind of session (${SESSION_KINDS.join(", ")}).`);
-  if (kinds.length && !hasNative) warnings.push(`ARIA_NATIVE_RUNTIME moves ${kinds.join(", ")} to ARIA's own runtime, which isn't built yet: every session runs on Copilot's.`);
-  return { kinds: hasNative ? kinds : [], warnings };
+  if (notYet.length) {
+    const can = supported.length ? `it runs ${supported.join(", ")} so far` : "it runs none yet";
+    warnings.push(`ARIA_NATIVE_RUNTIME moves ${notYet.join(", ")} to ARIA's own runtime, which can't run ${notYet.length === 1 ? "it" : "them"} yet (${can}): ${notYet.length === 1 ? "it stays" : "they stay"} on Copilot's.`);
+  }
+  return { kinds, warnings };
 }
 
 export interface RoutingOptions {

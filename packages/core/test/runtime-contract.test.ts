@@ -5,10 +5,10 @@
  * - `FakeRuntime`, the scripted runtime the other tests use;
  * - `CopilotRuntime` on a stand-in for the SDK client, which plays a scripted model the way the runtime reports one
  *   (SDK events, its permission request for a custom tool, the tool's handler);
- * - `RoutingRuntime`, sending every session to Copilot's runtime (ARIA today) or every one to a native runtime.
+ * - `RoutingRuntime`, sending every session to Copilot's runtime (ARIA today) or every one to a native runtime;
+ * - `NativeRuntime`, ARIA's own, on its loop with a scripted model (Phase 1).
  *
- * It covers what Phases 1 to 3 move (the summaries, the Conductor); `NativeRuntime` joins with a scripted model in
- * Phase 1, and workers join the contract with Phase 4.
+ * It covers what Phases 1 to 3 move (the summaries, the Conductor); workers join the contract with Phase 4.
  */
 import type { CopilotClient } from "@github/copilot-sdk";
 import type { TranscriptEntry } from "@aria/protocol";
@@ -16,6 +16,8 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { CopilotRuntime } from "../src/runtime/copilot.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
+import { NativeRuntime } from "../src/runtime/native/runtime.ts";
+import { ScriptedProvider } from "../src/runtime/native/scripted.ts";
 import { RoutingRuntime, SESSION_KINDS } from "../src/runtime/routing.ts";
 import type { AgentRuntime, AnyAriaTool, ConductorConfig, PermissionAsk, PermissionVerdict, RuntimeEvent } from "../src/runtime/types.ts";
 
@@ -23,6 +25,8 @@ import type { AgentRuntime, AnyAriaTool, ConductorConfig, PermissionAsk, Permiss
 interface Reply {
   text: string;
   toolCalls?: Array<{ name: string; args: unknown }>;
+  /** What the answer costs, in nano AI credits. */
+  nanoAiu?: number;
 }
 
 interface Harness {
@@ -36,7 +40,11 @@ interface Harness {
 function scriptedFake(models?: FakeRuntime["models"]) {
   const runtime = new FakeRuntime();
   if (models) runtime.models = models;
-  runtime.utilityHandler = () => ({ ok: true, text: String(runtime.replies.shift()?.text ?? "") });
+  runtime.utilityHandler = (request) => {
+    const reply = runtime.replies.shift() as Reply | undefined;
+    if (reply?.nanoAiu) request.onUsage?.(reply.nanoAiu);
+    return { ok: true, text: String(reply?.text ?? "") };
+  };
   return { runtime, script: (reply: Reply) => void runtime.replies.push(reply) };
 }
 
@@ -80,6 +88,7 @@ function copilotStandIn(model: string) {
         emit("tool.execution_complete", { toolCallId, ...done });
       }
       emit("assistant.message", { messageId: `msg-${++n}`, content: reply.text, model: session.config.model });
+      if (reply.nanoAiu) emit("assistant.usage", { model: session.config.model, copilotUsage: { totalNanoAiu: reply.nanoAiu } });
       emit("session.idle", {});
     };
     return {
@@ -155,6 +164,20 @@ const HARNESSES: Harness[] = [
     make: () => {
       const native = scriptedFake([{ id: NATIVE_MODEL, name: "Fake Light (native)", efforts: ["low", "high"], enabled: true }]);
       return { runtime: new RoutingRuntime({ copilot: new FakeRuntime(), native: native.runtime, nativeKinds: SESSION_KINDS }), script: native.script };
+    },
+  },
+  {
+    name: "NativeRuntime (scripted model)",
+    model: NATIVE_MODEL,
+    make: () => {
+      const provider = new ScriptedProvider();
+      // One AI credit per dollar: a reply's cost in nano AI credits is its cost in nano dollars.
+      const runtime = new NativeRuntime({ providers: [provider], creditsPerUsd: 1 });
+      const script = (reply: Reply) => {
+        if (reply.toolCalls?.length) provider.script({ toolCalls: reply.toolCalls.map((call) => ({ name: call.name, input: call.args })) });
+        provider.script({ text: reply.text, costUsd: (reply.nanoAiu ?? 0) / 1e9 });
+      };
+      return { runtime, script };
     },
   },
 ];
@@ -311,5 +334,21 @@ describe.each(HARNESSES)("the runtime contract: $name", (harness) => {
     });
     expect(result).toEqual({ ok: true, text: "A quiet morning: two reviews wait." });
     expect(await runtime.sessionExists("aria-integrations-summary")).toBe(false);
+  });
+
+  it("says what a summary cost, for the daily budget", async () => {
+    const { runtime, script } = harness.make();
+    await runtime.start();
+    script({ text: "Nothing new.", nanoAiu: 2_000 });
+    const usage: number[] = [];
+    await runtime.runUtilitySummary!({
+      sessionId: "aria-integrations-summary",
+      model: harness.model,
+      systemPrompt: "Summarize.",
+      prompt: "Nothing.",
+      disabledMcpServers: [],
+      onUsage: (nanoAiu) => usage.push(nanoAiu),
+    });
+    expect(usage.reduce((sum, nano) => sum + nano, 0)).toBe(2_000);
   });
 });

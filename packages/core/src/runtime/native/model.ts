@@ -1,0 +1,82 @@
+/**
+ * The model interface of ARIA's own runtime (docs/standalone-harness-plan.md, Phase 1): one shape for every provider, so
+ * the loop doesn't care whose model answers. Messages go in; streamed text, tool calls, what it cost and why it stopped
+ * come out. Anthropic first (`anthropic.ts`); OpenAI and Ollama follow.
+ */
+
+/** A tool as the model sees it: its name, what it's for, and its arguments as JSON schema (`tools.ts`). */
+export interface ModelToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ModelToolCall {
+  id: string;
+  name: string;
+  input: unknown;
+}
+
+export type ModelPart =
+  | { type: "text"; text: string }
+  | { type: "tool_call"; call: ModelToolCall }
+  | { type: "tool_result"; callId: string; content: string; isError?: boolean };
+
+export interface ModelMessage {
+  role: "user" | "assistant";
+  parts: ModelPart[];
+  /**
+   * An answer as its provider gave it (its thinking included), sent back unchanged when the same provider is asked
+   * again: a provider may refuse a conversation whose earlier answers were changed.
+   */
+  raw?: { provider: string; content: unknown };
+}
+
+/** Why the model stopped: it answered, it wants tools run, it ran out of room, or it declined. */
+export type ModelStop = "end" | "tool_calls" | "max_tokens" | "refusal" | "other";
+
+export interface ModelRequest {
+  /** The provider's own id for the model (`claude-haiku-5-5`, without `anthropic/`). */
+  model: string;
+  effort?: string;
+  system: string;
+  messages: readonly ModelMessage[];
+  tools: readonly ModelToolSpec[];
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  /** Each piece of the answer's text as it arrives. */
+  onText?: (delta: string) => void;
+}
+
+export interface ModelAnswer {
+  message: ModelMessage;
+  text: string;
+  toolCalls: ModelToolCall[];
+  stop: ModelStop;
+  /** The model that answered: another one when the requested model declined and the provider fell back. */
+  model: string;
+  /** What the answer cost in US dollars, every attempt included (0 for a local model or one without a price). */
+  costUsd: number;
+}
+
+/** A model a provider offers: its own id, and its prices in US dollars per million tokens (none: it costs nothing). */
+export interface ProviderModel {
+  id: string;
+  name: string;
+  /** The picker category ARIA's picks look for (lightweight, versatile, powerful), as Copilot's models have. */
+  category?: string;
+  efforts: string[];
+  inputUsd?: number;
+  outputUsd?: number;
+}
+
+export interface ModelProvider {
+  /** The prefix of its models' ids in ARIA (`anthropic` for `anthropic/claude-haiku-5-5`). */
+  readonly name: string;
+  models(): ProviderModel[];
+  answer(request: ModelRequest): Promise<ModelAnswer>;
+}
+
+/** The text of a message's text parts. */
+export const textOf = (message: ModelMessage): string =>
+  message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");

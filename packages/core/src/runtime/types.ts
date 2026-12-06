@@ -17,6 +17,7 @@ import type { RuntimeAttachment } from "../attachments.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
 import type { ServerEntry, ToolEntry } from "../integrations/scope.ts";
+import type { RuntimeName, SessionKind } from "./routing.ts";
 
 export interface RuntimeModel {
   id: string;
@@ -200,6 +201,8 @@ export interface UtilitySummaryRequest {
   disabledMcpServers: string[];
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** What the summary cost, in nano AI credits, for the daily budget (D75); called once per model call. */
+  onUsage?: (nanoAiu: number) => void;
 }
 
 export type UtilitySummaryResult =
@@ -449,6 +452,11 @@ export interface AgentRuntime {
    * those tools find nothing in a sandbox.
    */
   sandboxToolPaths(): string[];
+  /**
+   * The runtime a new session of this kind starts on, when this one routes sessions between runtimes (D92): its model
+   * has to be one of that runtime's (`modelRuntime`). A runtime that doesn't route has none.
+   */
+  nameFor?(kind: SessionKind): RuntimeName;
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;

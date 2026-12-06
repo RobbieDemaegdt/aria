@@ -3,6 +3,7 @@ import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Comma
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFollow } from "../follow";
 import { dayLabel, fullDateTime, sameCalendarDay, turnTime } from "../inspector";
+import { offeredTo } from "../models";
 import { watchChips } from "../rows";
 import { SidebarToggle } from "../sidebar";
 import { useHasTracker, useAria, useTracker } from "../store";
@@ -48,7 +49,7 @@ function StatusPill() {
   const dot = { starting: "bg-warn", ready: "bg-ok", busy: "bg-accent", error: "bg-bad" }[status.state];
   const label = { starting: status.detail ?? "Starting", ready: "Ready", busy: "Working", error: "Not connected" }[status.state];
   const model = status.model ? `${status.model}${status.reasoningEffort ? ` · ${status.reasoningEffort}` : ""}` : undefined;
-  const enabledModels = models.filter((m) => m.enabled);
+  const enabledModels = models.filter((m) => m.enabled && offeredTo(m, "conductor"));
   const activeModelObj = enabledModels.find((m) => m.id === status.model);
 
   return (
