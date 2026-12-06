@@ -20,6 +20,8 @@ export interface AriaDirs {
   cache: string;
   /** The runtime's temp folder: the sandbox grants the runtime's temp, so it isn't the user's %TEMP%. */
   tmp: string;
+  /** Pasted clipboard attachments saved by ARIA (granted per-file only to the tasks or chats that attach them). */
+  attachments: string;
   /** The shell init script (read-only in the sandbox). */
   sandbox: string;
   initScript: string;
@@ -36,7 +38,15 @@ export interface AriaDirs {
 export function ariaDirs(worktreeRoot: string): AriaDirs {
   const base = path.join(worktreeRoot, ".aria");
   const sandbox = path.join(base, "sandbox");
-  return { base, cache: path.join(base, "cache"), tmp: path.join(base, "tmp"), sandbox, initScript: path.join(sandbox, "aria-env.ps1"), ghConfig: path.join(sandbox, "gh") };
+  return {
+    base,
+    cache: path.join(base, "cache"),
+    tmp: path.join(base, "tmp"),
+    attachments: path.join(base, "attachments"),
+    sandbox,
+    initScript: path.join(sandbox, "aria-env.ps1"),
+    ghConfig: path.join(sandbox, "gh"),
+  };
 }
 
 const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
@@ -47,16 +57,17 @@ function userNugetPackages(): string {
 }
 
 /**
- * The shell lines that point each tool's caches and per-user state at ARIA's folder (not the user's own), and gh at
- * its empty config folder (`AriaDirs.ghConfig`) when one is given.
+ * The shell lines that point each tool's caches and per-user state at ARIA's folder (not the user's own), and keep
+ * `gh` non-interactive without overriding `GH_CONFIG_DIR` (so inside the sandbox `%APPDATA%\GitHub CLI` remains ACL-blocked
+ * and triggers `requestSandboxBypass`, while approved unsandboxed `gh` commands use the user's real GitHub sign-in).
  */
-export function sandboxEnvLines(cache: string, ghConfig?: string): string[] {
+export function sandboxEnvLines(cache: string, _ghConfig?: string): string[] {
   const nuget = userNugetPackages();
   const set = (name: string, value: string) => `$env:${name} = ${psQuote(value)}`;
   return [
-    ...(ghConfig
-      ? [set("GH_CONFIG_DIR", ghConfig), "$env:GH_PROMPT_DISABLED = '1'", "$env:GH_NO_UPDATE_NOTIFIER = '1'", "$env:GH_SPINNER_DISABLED = '1'"]
-      : []),
+    "$env:GH_PROMPT_DISABLED = '1'",
+    "$env:GH_NO_UPDATE_NOTIFIER = '1'",
+    "$env:GH_SPINNER_DISABLED = '1'",
     set("npm_config_cache", path.join(cache, "npm")),
     set("npm_config_store_dir", path.join(cache, "pnpm")),
     set("YARN_CACHE_FOLDER", path.join(cache, "yarn")),
@@ -101,7 +112,7 @@ export function sandboxEncodingLines(): string[] {
  * variables as properties), and the shell reads files and command output as UTF-8.
  */
 export function prepareAriaDirs(dirs: AriaDirs): void {
-  for (const dir of [dirs.cache, dirs.tmp, dirs.sandbox, dirs.ghConfig]) mkdirSync(dir, { recursive: true });
+  for (const dir of [dirs.cache, dirs.tmp, dirs.attachments, dirs.sandbox, dirs.ghConfig]) mkdirSync(dir, { recursive: true });
   const lines = ["# Written by ARIA for sandboxed tasks (D20). Changes are overwritten.", ...sandboxEnvLines(dirs.cache, dirs.ghConfig), ...sandboxEncodingLines(), ""];
   const text = lines.join("\r\n");
   if (!existsSync(dirs.initScript) || readFileSync(dirs.initScript, "utf8") !== text) writeFileSync(dirs.initScript, text);
@@ -400,14 +411,16 @@ export async function sandboxSpec(options: {
   runtimeTools?: readonly string[];
   nonGit?: boolean;
   /**
-   * The project allows local connections (C1): loopback isn't blocked, so a task reaches this PC's services through the
-   * sandbox's proxy. With allowed hosts the LAN stays blocked, and processes in the sandbox still can't connect to each
-   * other (spike 17). With no allowed hosts there's no network at all (`applySandbox`), loopback included.
+   * Workspace sandbox mode (default): filesystem remains confined to the worktree and safe local `.git` refs/logs, while
+   * outbound + loopback network (`unfilteredNetwork`) and dev-tool caches (`allowDevToolAccess`) are open directly so
+   * `dotnet test` and local dev servers run inside the sandbox without turning it off.
    */
-  localConnections?: boolean;
+  workspace?: boolean;
 }): Promise<SandboxSpec> {
   const { worktree, dirs, sessionDir, extraReadonly, allowedPaths } = options;
-  const blockedHosts = options.localConnections ? [] : [...LOOPBACK];
+  const workspace = options.workspace === true;
+  const blockedHosts = workspace ? [] : [...LOOPBACK];
+  const workspaceFlags = workspace ? { unfilteredNetwork: true, allowDevToolAccess: true } : {};
   const runtimeTools = sanitizeAllowedPaths(options.runtimeTools ?? []);
   const gitconfig = path.join(os.homedir(), ".gitconfig");
   if (options.nonGit) {
@@ -429,6 +442,7 @@ export async function sandboxSpec(options: {
       ],
       allowedHosts: options.allowedHosts,
       blockedHosts,
+      ...workspaceFlags,
       initScript: dirs.initScript,
       processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
     };
@@ -436,9 +450,12 @@ export async function sandboxSpec(options: {
   const common = await gitCommonDir(options.repoPath);
   const admin = worktreeAdminDir(common, worktree);
   if (!admin) throw new Error(`couldn't find the worktree's folder in ${common}, so the task can't be sandboxed`);
-  const branches = path.join(common, "refs", "heads", "aria");
-  const reflogs = path.join(common, "logs", "refs", "heads", "aria");
-  for (const dir of [branches, reflogs]) mkdirSync(dir, { recursive: true });
+  const branches = workspace ? path.join(common, "refs", "heads") : path.join(common, "refs", "heads", "aria");
+  const reflogs = workspace ? path.join(common, "logs") : path.join(common, "logs", "refs", "heads", "aria");
+  const tags = workspace ? path.join(common, "refs", "tags") : undefined;
+  for (const dir of [branches, reflogs, path.join(common, "refs", "heads", "aria"), path.join(common, "logs", "refs", "heads", "aria"), ...(tags ? [tags] : [])]) {
+    mkdirSync(dir, { recursive: true });
+  }
   // Read with extensions.worktreeConfig; made (empty) when missing, so the read-only rule has a file to hold.
   const worktreeConfig = path.join(admin, "config.worktree");
   if (!existsSync(worktreeConfig)) writeFileSync(worktreeConfig, "");
@@ -448,6 +465,7 @@ export async function sandboxSpec(options: {
       path.join(common, "objects"),
       admin,
       branches,
+      ...(tags ? [tags] : []),
       reflogs,
       dirs.cache,
       ...(sessionDir ? [sessionDir] : []),
@@ -469,6 +487,7 @@ export async function sandboxSpec(options: {
     ],
     allowedHosts: options.allowedHosts,
     blockedHosts,
+    ...workspaceFlags,
     initScript: dirs.initScript,
     processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
   };

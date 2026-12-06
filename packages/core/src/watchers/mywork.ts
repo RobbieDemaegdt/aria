@@ -7,9 +7,9 @@
  * whole list. A login change, a refused token or a signed-out gh drops it all (a generation counter: a fetch from before
  * is dropped when it answers).
  */
-import type { MyWorkItem, MyWorkOutlookState, MyWorkReason, MyWorkTrackerState, MyWorkState } from "@aria/protocol";
+import type { GitHubAccountSource, MyWorkItem, MyWorkOutlookState, MyWorkReason, MyWorkTrackerState, MyWorkState } from "@aria/protocol";
 import type { Clock } from "../attention/clock.ts";
-import type { GitHubAccess } from "../github/access.ts";
+import type { GitHubAccess, GitHubAccountPool } from "../github/access.ts";
 import { GitHubFailure } from "../github/client.ts";
 import { SEARCH_PER_PAGE, SEARCH_REASONS, searchBatches, searchQuery } from "../github/search.ts";
 import { githubText, id as asId, links, login as asLogin, time, validName } from "../github/text.ts";
@@ -21,10 +21,14 @@ const UNSEARCHABLE_MS = 3_600_000;
 export interface MyWorkProject {
   repoId: number;
   repoName: string;
+  /** Resolved GitHub login for this repository when explicitly bound or inferred from owner/org. */
+  account?: string;
+  accountSource?: GitHubAccountSource;
 }
 
 export interface MyWorkDeps {
   access: GitHubAccess | undefined;
+  pool?: GitHubAccountPool | undefined;
   clock: Clock;
   /** Your projects' repositories on github.com (lowercased "owner/name": origins first, then forks' upstreams). */
   projects: () => ReadonlyMap<string, MyWorkProject>;
@@ -73,6 +77,7 @@ function sameMyWorkItemData(a: MyWorkItem, b: MyWorkItem): boolean {
     a.number === b.number &&
     a.title === b.title &&
     a.author === b.author &&
+    a.account === b.account &&
     a.draft === b.draft &&
     a.updatedAt === b.updatedAt &&
     a.url === b.url &&
@@ -251,6 +256,13 @@ export class MyWork {
   }
 
   private async fetch(access: GitHubAccess): Promise<MyWorkState> {
+    if (this.deps.pool) {
+      await this.deps.pool.ensure();
+      const logins = this.deps.pool.availableLogins();
+      if (logins.length > 1) {
+        return this.fetchMulti(this.deps.pool, logins);
+      }
+    }
     if (!access.ready(this.deps.clock.now(), "search")) await access.ensure();
     const now = this.deps.clock.now();
     if (!access.ready(now, "search")) {
@@ -366,18 +378,18 @@ export class MyWork {
   }
 
   /** One search, conditionally (its last ETag); its answer (or the last one, on a 304) is kept for the merge. */
-  private async search(access: GitHubAccess, q: string, signal: AbortSignal): Promise<void> {
-    const before = this.raw.get(q);
+  private async search(access: GitHubAccess, q: string, signal: AbortSignal, cacheKey = q): Promise<void> {
+    const before = this.raw.get(cacheKey);
     const result = await access.get("GET /search/issues", { q, sort: "updated", order: "desc", per_page: SEARCH_PER_PAGE }, before?.etag ? { etag: before.etag } : {}, signal);
     if (result.status === 304) {
       if (!before) throw new GitHubFailure("invalid", "GitHub said nothing changed about a search ARIA hadn't made.");
       // The same items; whether an organisation's were left out is this answer's to say.
-      this.raw.set(q, { ...before, sso: result.ssoPartial === true });
+      this.raw.set(cacheKey, { ...before, sso: result.ssoPartial === true });
       return;
     }
     const data = (result.data ?? {}) as { items?: unknown; total_count?: unknown; incomplete_results?: unknown };
     const items = (Array.isArray(data.items) ? data.items : []).map(rawItem).filter((i): i is RawItem => i !== undefined);
-    this.raw.set(q, {
+    this.raw.set(cacheKey, {
       ...(result.etag ? { etag: result.etag } : {}),
       items,
       total: typeof data.total_count === "number" && Number.isFinite(data.total_count) ? data.total_count : items.length,
@@ -387,7 +399,7 @@ export class MyWork {
   }
 
   /** Of a batch GitHub refused to search (422), the repositories it doesn't let this login see (a 404 or 403 each). */
-  private async unsearchableIn(access: GitHubAccess, batch: readonly string[], signal: AbortSignal): Promise<string[]> {
+  private async unsearchableIn(access: GitHubAccess, batch: readonly string[], signal: AbortSignal, keyPrefix = ""): Promise<string[]> {
     const gone: string[] = [];
     for (const repo of batch) {
       const [owner, name] = repo.split("/") as [string, string];
@@ -399,8 +411,197 @@ export class MyWork {
       }
     }
     const until = this.deps.clock.now() + UNSEARCHABLE_MS;
-    for (const repo of gone) this.unsearchable.set(repo, until);
+    for (const repo of gone) this.unsearchable.set(`${keyPrefix}${repo}`, until);
     return gone;
+  }
+
+  /**
+   * Concurrent multi-account My work search when 2+ GitHub accounts are signed in to GitHub CLI.
+   * Repositories with an explicit/inferred account (`project` / `org` / `owner`) are searched only under that account;
+   * unassigned repositories (`default`) are searched across signed-in accounts that can read them, and only reported
+   * `unsearchable` if no signed-in account can read them.
+   */
+  private async fetchMulti(pool: GitHubAccountPool, logins: readonly string[]): Promise<MyWorkState> {
+    const loginKey = logins.map((l) => l.toLowerCase()).sort().join(",");
+    if (this.login !== loginKey) this.forget();
+    this.login = loginKey;
+    const generation = this.generation;
+    const controller = new AbortController();
+    this.controller = controller;
+    this.set({ ...this.state, status: "loading" });
+
+    const projects = this.deps.projects();
+    const start = this.deps.clock.now();
+    for (const [key, until] of this.unsearchable) {
+      if (until <= start) this.unsearchable.delete(key);
+    }
+
+    const stale = () =>
+      this.stopped ||
+      generation !== this.generation ||
+      pool.availableLogins().map((l) => l.toLowerCase()).sort().join(",") !== loginKey ||
+      controller.signal.aborted;
+
+    const done: Array<{ login: string; reason: MyWorkReason; cacheKey: string }> = [];
+    let unsearchedTotal = 0;
+    let failed = 0;
+    let anyAccountSearched = false;
+    let waitStop: { status: "waiting" | "error"; message: string; until?: number } | undefined;
+    const isSubsequentRefresh = this.lastFetchAt !== undefined;
+
+    for (const accountLogin of logins) {
+      const acctAccess = pool.forAccount(accountLogin);
+      if (!acctAccess.ready(this.deps.clock.now(), "search")) {
+        await acctAccess.ensure();
+      }
+      const now = this.deps.clock.now();
+      if (!acctAccess.ready(now, "search")) {
+        const until = acctAccess.searchPause(now);
+        const why = until !== undefined ? "GitHub's search limit is used up: My work waits for its reset." : (acctAccess.view().message ?? "GitHub can't be searched right now.");
+        waitStop ??= { status: "waiting", message: why, ...(until !== undefined ? { until } : {}) };
+        continue;
+      }
+
+      const prefix = `${accountLogin.toLowerCase()}::`;
+      const candidateRepos: string[] = [];
+      for (const [repo, proj] of projects) {
+        if (this.unsearchable.has(`${prefix}${repo}`)) continue;
+        const assigned = proj.account && proj.accountSource && proj.accountSource !== "default" ? proj.account : undefined;
+        if (assigned && assigned.toLowerCase() !== accountLogin.toLowerCase()) continue;
+        candidateRepos.push(repo);
+      }
+      if (candidateRepos.length === 0) {
+        anyAccountSearched = true;
+        continue;
+      }
+
+      anyAccountSearched = true;
+      const { batches, unsearched } = searchBatches(candidateRepos);
+      unsearchedTotal = Math.max(unsearchedTotal, unsearched);
+      const activeBatches: string[][] = batches.map((b) => [...b]);
+
+      batching: for (let bIdx = 0; bIdx < activeBatches.length; bIdx++) {
+        let batch = activeBatches[bIdx]!;
+        for (let i = 0; i < SEARCH_REASONS.length; i++) {
+          const reason = SEARCH_REASONS[i]!;
+          const q = searchQuery(reason, batch);
+          const cacheKey = `${prefix}${q}`;
+          try {
+            await this.search(acctAccess, q, controller.signal, cacheKey);
+            done.push({ login: accountLogin, reason, cacheKey });
+          } catch (error) {
+            if (stale()) return this.view();
+            const type = error instanceof GitHubFailure ? error.type : "invalid";
+            const until = acctAccess.searchPause();
+            if (until !== undefined) {
+              waitStop = { status: "waiting", message: "GitHub's search limit is used up: My work waits for its reset.", until };
+              break batching;
+            }
+            if (type === "offline" || type === "auth" || type === "rate_limited" || type === "secondary_limit" || type === "stopped") {
+              waitStop = { status: "error", message: error instanceof GitHubFailure ? error.message : "GitHub's answer couldn't be read." };
+              break batching;
+            }
+            if (error instanceof GitHubFailure && error.details.status === 422) {
+              const gone = await this.unsearchableIn(acctAccess, batch, controller.signal, prefix);
+              if (stale()) return this.view();
+              const rest = batch.filter((repo) => !gone.includes(repo));
+              activeBatches[bIdx] = rest;
+              if (gone.length > 0 && rest.length > 0) {
+                batch = rest;
+                i--;
+                continue;
+              }
+              if (gone.length > 0) continue batching;
+            }
+            failed++;
+            if (this.raw.has(cacheKey)) done.push({ login: accountLogin, reason, cacheKey });
+          }
+          if (stale()) return this.view();
+        }
+      }
+    }
+
+    if (stale()) return this.view();
+    if (!anyAccountSearched && waitStop) {
+      return this.set({ ...this.state, status: waitStop.status, message: waitStop.message, ...(waitStop.until !== undefined ? { until: waitStop.until } : {}) });
+    }
+
+    const currentKeys = new Set(done.map((d) => d.cacheKey));
+    for (const k of [...this.raw.keys()]) if (!currentKeys.has(k)) this.raw.delete(k);
+    this.lastFetchAt = this.deps.clock.now();
+
+    const items = new Map<string, MyWorkItem>();
+    const more = { ...NONE };
+    let sso = false;
+    let incomplete = false;
+    for (const { login: accountLogin, reason, cacheKey } of done) {
+      const answer = this.raw.get(cacheKey);
+      if (!answer) continue;
+      more[reason] += Math.max(0, answer.total - answer.items.length);
+      sso ||= answer.sso;
+      incomplete ||= answer.incomplete;
+      for (const raw of answer.items) {
+        const project = projects.get(`${raw.owner}/${raw.repo}`.toLowerCase());
+        if (!project) continue;
+        const key = `${raw.owner}/${raw.repo}#${raw.number}`.toLowerCase();
+        const known = items.get(key);
+        if (known) {
+          if (!known.why.includes(reason)) known.why.push(reason);
+          continue;
+        }
+        items.set(key, {
+          key,
+          kind: raw.kind,
+          owner: raw.owner,
+          repo: raw.repo,
+          repoId: project.repoId,
+          repoName: project.repoName,
+          number: raw.number,
+          title: raw.title,
+          ...(raw.author ? { author: raw.author } : {}),
+          account: project.account ?? accountLogin,
+          ...(raw.draft ? { draft: true } : {}),
+          why: [reason],
+          updatedAt: raw.updatedAt,
+          url: raw.kind === "pr" ? links.pull(raw.owner, raw.repo, raw.number) : links.issue(raw.owner, raw.repo, raw.number),
+        });
+      }
+    }
+
+    const list = reconcileMyWorkItems(this.state.items, items, isSubsequentRefresh);
+    this.byKey = new Map(list.map((item) => [item.key, item]));
+
+    // A repository is unsearchable overall only if every account eligible to search it failed with 404/403/SSO.
+    const unsearchable: string[] = [];
+    for (const [repo, proj] of projects) {
+      const assigned = proj.account && proj.accountSource && proj.accountSource !== "default" ? proj.account : undefined;
+      const eligible = assigned ? logins.filter((l) => l.toLowerCase() === assigned.toLowerCase()) : logins;
+      if (eligible.length > 0 && eligible.every((l) => this.unsearchable.has(`${l.toLowerCase()}::${repo}`))) {
+        unsearchable.push(`${proj.repoName} (${repo})`);
+      }
+    }
+
+    const partial = {
+      ...(sso ? { sso } : {}),
+      ...(incomplete ? { incomplete } : {}),
+      ...(unsearchedTotal ? { unsearched: unsearchedTotal } : {}),
+      ...(failed ? { failed } : {}),
+      ...(unsearchable.length ? { unsearchable } : {}),
+    };
+    const primaryLogin = pool.defaultLogin ?? logins[0];
+    const merged: MyWorkState = {
+      status: "ok",
+      ...(primaryLogin ? { login: primaryLogin } : {}),
+      checkedAt: this.deps.clock.now(),
+      items: list,
+      more,
+      ...(Object.keys(partial).length ? { partial } : {}),
+    };
+    return this.set(
+      waitStop && list.length === 0
+        ? { ...merged, status: waitStop.status, message: waitStop.message, ...(waitStop.until !== undefined ? { until: waitStop.until } : {}) }
+        : merged,
+    );
   }
 
   private merge(queries: Array<{ reason: MyWorkReason; q: string }>, projects: ReadonlyMap<string, MyWorkProject>, unsearched: number, failed: number, login: string | undefined, preserveOrder = false): MyWorkState {
@@ -475,11 +676,21 @@ export class MyWork {
     if (!access || this.stopped) return;
     const status = access.view().status;
     const gone = status === "token_refused" || status === "signed_out" || status === "no_cli";
-    const another = this.login !== undefined && access.login !== undefined && access.login !== this.login;
+    const poolLogins = this.deps.pool?.availableLogins();
+    const expectedLogin =
+      poolLogins && poolLogins.length > 1 ? poolLogins.map((l) => l.toLowerCase()).sort().join(",") : access.login;
+    const another = this.login !== undefined && expectedLogin !== undefined && expectedLogin !== this.login;
     if (!gone && !another) return;
     if (this.state.items.length === 0 && this.raw.size === 0 && !this.fetching) return;
     this.forget();
     this.deps.emit(this.view());
+  }
+
+  /** Clears search cooldown and cached queries when project account bindings change. */
+  invalidate(): void {
+    if (this.stopped) return;
+    this.unsearchable.clear();
+    this.lastFetchAt = undefined;
   }
 
   stop(): void {

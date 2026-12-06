@@ -6,12 +6,13 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
-import { AriaSignIns, CopilotRuntime, encodeMonoWav, ghToken, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, NATIVE_KINDS, NativeRuntime, nativeSwitch, parseCreditsPerUsd, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type StoredAriaSignIn, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
+import { AriaSignIns, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, NATIVE_KINDS, NativeRuntime, nativeSwitch, parseCreditsPerUsd, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type StoredAriaSignIn, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
 import {
   AcceptOfferInput,
   AddMarketplaceInput,
   AnswerQuestionInput,
+  ApproveAndSaveOfferInput,
   BrowseMarketplaceInput,
   CardIdInput,
   CHANNELS,
@@ -22,6 +23,7 @@ import {
   CreateProjectInput,
   DecidePermissionInput,
   DirectoryPathInput,
+  GetAttachmentPreviewInput,
   RemoveProjectInput,
   ImportCliMcpInput,
   InstallPluginInput,
@@ -40,11 +42,14 @@ import {
   RemoveMarketplaceInput,
   RemoveMcpServerInput,
   ReplyInput,
+  ResolveFilePathsInput,
+  type ResolvedAttachment,
   ReviewPlanInput,
   RevokeGrantInput,
   RollbackPromptInput,
   SaveMcpServerInput,
   SaveMemoryInput,
+  SavePastedAttachmentInput,
   SavePolicyRulesInput,
   SaveProfileInput,
   SavePromptInput,
@@ -66,6 +71,9 @@ import {
   SetAttentionInput,
   SetSandboxInput,
   SetProjectSandboxInput,
+  SetProjectGitHubAccountInput,
+  SetPrAccountInput,
+  SetWorkflowDispatchAccountInput,
   SetSandboxRolloutInput,
   SetTaskAgentInput,
   SetTaskModelInput,
@@ -292,6 +300,8 @@ const github = githubOptions({
   testPushRoot: devBuild ? process.env.ARIA_FAKE_PUSH_ROOT : undefined,
   testLogHost: devBuild ? process.env.ARIA_FAKE_LOG_HOST : undefined,
   ghToken: () => ghToken(),
+  ghAccounts: () => ghAccounts(),
+  ghTokenForUser: () => ghTokenForUser(),
   fetch: githubFetch,
 });
 if (hooks) hooks.githubKind = github?.kind ?? "none";
@@ -912,7 +922,10 @@ async function importTrackerConfigFile(): Promise<TrackerImportResult> {
 
 function registerIpc(): void {
   handle(CHANNELS.getState, () => engine.getState());
-  handle(CHANNELS.sendMessage, (_e, arg) => engine.sendMessage(SendMessageInput.parse(arg).text));
+  handle(CHANNELS.sendMessage, (_e, arg) => {
+    const input = SendMessageInput.parse(arg);
+    return engine.sendMessage(input.text, input.attachments?.length ? { attachments: input.attachments } : undefined);
+  });
   handle(CHANNELS.setConductorModel, (_e, arg) => engine.setConductorModel(SetConductorModelInput.parse(arg)));
   handle(CHANNELS.reconnect, () => engine.reconnect());
   handle(CHANNELS.rescanProjects, () => engine.rescanProjects());
@@ -922,6 +935,10 @@ function registerIpc(): void {
     return result.canceled || !folder ? null : engine.addProjectFolder(folder);
   });
   handle(CHANNELS.removeProject, (_e, arg) => engine.removeProject(RemoveProjectInput.parse(arg).repoId));
+  handle(CHANNELS.setProjectGitHubAccount, (_e, arg) => {
+    const input = SetProjectGitHubAccountInput.parse(arg);
+    return engine.setProjectGitHubAccount(input.repoId, input.githubAccount);
+  });
   handle(CHANNELS.addProjectRoot, (_e, arg) => engine.addProjectRoot(DirectoryPathInput.parse(arg).path));
   handle(CHANNELS.removeProjectRoot, (_e, arg) => engine.removeProjectRoot(DirectoryPathInput.parse(arg).path));
   handle(CHANNELS.pickProjectRoot, async () => {
@@ -936,6 +953,49 @@ function registerIpc(): void {
     });
     return result.canceled ? [] : result.filePaths;
   });
+  handle(CHANNELS.savePastedAttachment, (_e, arg) => engine.savePastedAttachment(SavePastedAttachmentInput.parse(arg)));
+  handle(CHANNELS.resolveFilePaths, (_e, arg) => engine.resolveFilePaths(ResolveFilePathsInput.parse(arg).paths));
+  handle(CHANNELS.getAttachmentPreview, (_e, arg) => engine.getAttachmentPreview(GetAttachmentPreviewInput.parse(arg).path));
+  handle(CHANNELS.readClipboardFiles, async () => {
+    const results: ResolvedAttachment[] = [];
+    const items = await clipboard.read();
+    for (const item of items) {
+      if (item.types.includes("text/uri-list")) {
+        const uriBlob = await item.getType("text/uri-list");
+        if ("text" in uriBlob && typeof uriBlob.text === "function") {
+          const text = await uriBlob.text();
+          const paths: string[] = [];
+          for (const line of text.split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith("#")) continue;
+            if (trimmed.toLowerCase().startsWith("file://")) {
+              try {
+                paths.push(fileURLToPath(trimmed));
+              } catch {
+                // Ignore malformed file URIs.
+              }
+            }
+          }
+          if (paths.length > 0) {
+            results.push(...engine.resolveFilePaths(paths));
+            continue;
+          }
+        }
+      }
+      const hasPlainText = item.types.includes("text/plain");
+      const imgType = item.types.find((t) => t.toLowerCase().startsWith("image/"));
+      if (imgType && !hasPlainText) {
+        const blob = await item.getType(imgType);
+        if ("arrayBuffer" in blob && typeof blob.arrayBuffer === "function") {
+          const buffer = Buffer.from(await blob.arrayBuffer());
+          if (buffer.byteLength > 0) {
+            results.push(engine.savePastedAttachment({ dataBase64: buffer.toString("base64"), mimeType: imgType }));
+          }
+        }
+      }
+    }
+    return results;
+  });
   handle(CHANNELS.createProject, (_e, arg) => engine.createProject(CreateProjectInput.parse(arg)));
   handle(CHANNELS.cloneProject, (_e, arg) => engine.cloneProject(CloneProjectInput.parse(arg).url));
   handle(CHANNELS.setUiState, (_e, arg) => {
@@ -946,11 +1006,11 @@ function registerIpc(): void {
   handle(CHANNELS.startTask, (_e, arg) => engine.startTask(StartTaskInput.parse(arg)));
   handle(CHANNELS.messageTask, (_e, arg) => {
     const input = MessageTaskInput.parse(arg);
-    return engine.messageTask(input.taskId, input.text, input.steer);
+    return engine.messageTask(input.taskId, input.text, input.steer, input.attachments);
   });
   handle(CHANNELS.answerQuestion, (_e, arg) => {
     const input = AnswerQuestionInput.parse(arg);
-    engine.answerQuestion(input.taskId, input.questionId, input.answer, input.wasFreeform);
+    return engine.answerQuestion(input.taskId, input.questionId, input.answer, input.wasFreeform, input.attachments);
   });
   handle(CHANNELS.cancelTask, (_e, arg) => engine.cancelTask(taskIdOf(arg)));
   handle(CHANNELS.repairEncoding, (_e, arg) => engine.repairEncoding(taskIdOf(arg)));
@@ -991,11 +1051,15 @@ function registerIpc(): void {
 
   handle(CHANNELS.decidePermission, (_e, arg) => {
     const input = DecidePermissionInput.parse(arg);
-    engine.decidePermission(input.taskId, input.permissionId, input.decision, input.note, input.project ? { project: true } : undefined);
+    const options =
+      input.project || input.attachments?.length
+        ? { ...(input.project ? { project: true } : {}), ...(input.attachments?.length ? { attachments: input.attachments } : {}) }
+        : undefined;
+    return engine.decidePermission(input.taskId, input.permissionId, input.decision, input.note, options);
   });
   handle(CHANNELS.reviewPlan, (_e, arg) => {
     const input = ReviewPlanInput.parse(arg);
-    return engine.reviewPlan(input.taskId, input.planId, input.decision, input.feedback);
+    return engine.reviewPlan(input.taskId, input.planId, input.decision, input.feedback, input.attachments);
   });
   handle(CHANNELS.reply, (_e, arg) => engine.reply(ReplyInput.parse(arg)));
   handle(CHANNELS.revokeGrant, (_e, arg) => {
@@ -1017,6 +1081,7 @@ function registerIpc(): void {
   handle(CHANNELS.checkRule, (_e, arg) => engine.checkRule(CheckRuleInput.parse(arg)));
   handle(CHANNELS.ruleOffers, (_e, arg) => engine.ruleOffers(taskIdOf(arg)));
   handle(CHANNELS.acceptOffer, (_e, arg) => engine.acceptOffer(AcceptOfferInput.parse(arg)));
+  handle(CHANNELS.approveAndSaveOffer, (_e, arg) => engine.approveAndSaveOffer(ApproveAndSaveOfferInput.parse(arg)));
   handle(CHANNELS.yourWords, (_e, arg) => engine.yourWords(taskIdOf(arg)));
   handle(CHANNELS.saveMemory, (_e, arg) => engine.saveMemory(SaveMemoryInput.parse(arg)));
   handle(CHANNELS.deleteMemory, (_e, arg) => engine.deleteMemory(MemoryIdInput.parse(arg).id));
@@ -1092,6 +1157,7 @@ function registerIpc(): void {
   // Item 3: the window names a task or a card, and sends your edits; everything else is the engine's own records.
   handle(CHANNELS.proposePr, (_e, arg) => engine.proposePr(ProposePrInput.parse(arg).taskId));
   handle(CHANNELS.confirmPr, (_e, arg) => engine.confirmPr(ConfirmPrInput.parse(arg)));
+  handle(CHANNELS.setPrAccount, (_e, arg) => engine.setPrAccount(SetPrAccountInput.parse(arg)));
   handle(CHANNELS.dismissPr, (_e, arg) => engine.dismissPr(DismissPrInput.parse(arg).cardId));
   // Item 4: the window names the card (and the proposal's revision, D51's tick); the engine works out the rest.
   handle(CHANNELS.fixCi, (_e, arg) => engine.fixCi(FixInput.parse(arg).cardId));
@@ -1108,6 +1174,7 @@ function registerIpc(): void {
   handle(CHANNELS.confirmAction, (_e, arg) => engine.confirmAction(ConfirmActionInput.parse(arg)));
   handle(CHANNELS.cancelAction, (_e, arg) => engine.cancelAction(CardIdInput.parse(arg).cardId));
   handle(CHANNELS.confirmWorkflowDispatch, (_e, arg) => engine.confirmWorkflowDispatch(ConfirmWorkflowDispatchInput.parse(arg)));
+  handle(CHANNELS.setWorkflowDispatchAccount, (_e, arg) => engine.setWorkflowDispatchAccount(SetWorkflowDispatchAccountInput.parse(arg)));
   handle(CHANNELS.dismissWorkflowDispatch, (_e, arg) => engine.dismissWorkflowDispatch(CardIdInput.parse(arg).cardId));
   handle(CHANNELS.setTaskTracker, (_e, arg) => {
     const input = SetTaskTrackerInput.parse(arg);

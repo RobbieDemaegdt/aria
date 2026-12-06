@@ -29,10 +29,21 @@ describe("which GitHub ARIA reads (PLAN.md §0.4: no test run asks gh or reaches
     expect(isTestRun({ packaged: true, env: { ARIA_TEST_RUN: "1", ARIA_E2E_HOOKS: "1", ARIA_FAKE_RUNTIME: "ui-cards" } })).toBe(false);
   });
 
-  it("in normal use: github.com with GitHub CLI's token", () => {
+  it("in normal use: github.com with GitHub CLI's token and multi-account keyring hooks", () => {
     const gh = ghTokens();
-    const options = githubOptions({ testRun: isTestRun({ packaged: false, env: {} }), testServer: undefined, ghToken: gh.factory, fetch });
+    const accountsFn = async () => ({ ok: true as const, accounts: [] });
+    const tokenForUser = async () => ({ ok: false as const, reason: "signed_out" as const, message: "none" });
+    const options = githubOptions({
+      testRun: isTestRun({ packaged: false, env: {} }),
+      testServer: undefined,
+      ghToken: gh.factory,
+      ghAccounts: () => accountsFn,
+      ghTokenForUser: () => tokenForUser,
+      fetch,
+    });
     expect(options?.kind).toBe("github.com");
+    expect(options?.accounts).toBe(accountsFn);
+    expect(options?.tokenFor).toBe(tokenForUser);
     expect(gh.made()).toBe(1);
   });
 
