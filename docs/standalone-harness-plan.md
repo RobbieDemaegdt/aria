@@ -6,7 +6,7 @@
 
 ## Where it stands
 
-As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
+As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 
 | Step | Status | Pull request |
 |---|---|---|
@@ -22,15 +22,20 @@ As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
-**How it ships.** #12, #13 and #14 stay open, and unmerged into main, until they've been tried in ARIA Preview (D94). Previews
-are tagged on the `preview` branch, which is main plus #14's branch:
+**How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #23), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#23's branch) and
+[#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
 - ARIA Preview v0.6.0-beta.2 adds the switch (D96), so you can try the Utility summaries and Draft a config on ARIA's own runtime.
-- The Timekeeper on ARIA's own runtime isn't in a preview yet, and neither are the setup checks and approved writes for the
-  servers ARIA reaches itself, or the field for the Anthropic key.
+- ARIA Preview v0.6.0-beta.3 (2026-12-06) is built on ARIA v0.5.1 and has the whole stack: it adds the Timekeeper on ARIA's
+  own runtime, the setup checks and approved writes for the servers ARIA reaches itself, and the field for the Anthropic key.
 
-**Built, but checked only offline.** Every step above is tested with scripted models and servers. Not yet tried for real:
+When a preview has been tried, #12 goes into main first, then each pull request after it, and #20 last.
+
+**Built, but checked only offline.** Every step above is tested with scripted models and servers. ARIA Preview v0.6.0-beta.3
+is the first build where all of them can be tried. Not yet tried for real:
 
 - Summaries, config drafts and timesheet drafts on Anthropic's API, with a real key (Phases 1 and 2, D96).
 - ARIA's own sign-in against Entra, with an app an organization registered (D95).
@@ -332,6 +337,11 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   The system prompt and memories are never summarized.
 - **Tools**: `view`, `glob` and `grep` (every read is a `read` ask to the policy), and `skill` (reads a skill's `SKILL.md` from
   the skill folders).
+- **Attachments.** Since ARIA v0.5.1 a message can carry pasted or attached images and files (`send(text, attachments)`). The
+  native runtime's `send` ignores them today. That does no harm while only the Utility summaries, the drafter and the
+  Timekeeper run on it, since none of them gets any, but the Conductor does. An image goes to the model as an image, a PDF
+  as a document and a text file as text; a folder goes as its path, for `view`, `glob` and `grep`. The runtime contract
+  checks that an attachment reaches the model on both runtimes.
 - **The whole system prompt.** [prompt.ts](../packages/core/src/conductor/prompt.ts) fills a template that is appended to the
   runtime's prompt today. It now has to cover what the runtime's prompt covered too: how to use tools, refer to files and stay
   safe.
