@@ -145,7 +145,8 @@ describe("Always allow this (§5.3, D26–D28)", () => {
     ]);
     expect(three.rules).toHaveLength(4);
     expect(() => engine.savePolicyRules([{ match: "git status", effect: "ask" }, { match: "GIT STATUS", effect: "never" }])).toThrow(/two rules/);
-    expect(engine.checkRule({ match: "git status", effect: "auto" }).problems).toHaveLength(1);
+    expect(engine.checkRule({ match: "git status", effect: "auto" }).problems).toEqual([]);
+    expect(engine.checkRule({ match: "git push", effect: "auto" }).problems).toHaveLength(1);
   });
 
   it("keeps a stored Auto rule from before the checks when it didn't change, and checks it once it does", async () => {
@@ -222,6 +223,53 @@ describe("destructive commands on their cards (D28, D29)", () => {
     await until(() => task(engine, started.id)?.permissions?.[0]?.shortId === "P-2");
     engine.decidePermission(started.id, task(engine, started.id)!.permissions![0]!.id, "once");
     await until(() => stateOf(engine, started.id) === "done");
+  });
+});
+
+describe("Approve & always allow from a waiting permission card", () => {
+  const blockedShellStep = (command: string): FakeWorkerStep => ({
+    tool: "powershell",
+    args: { command },
+    ask: (cwd: string): PermissionAsk => ({ kind: "shell", command, segments: [command], cwd, possiblePaths: [], possibleUrls: [], sandboxBlock: true }),
+  });
+
+  it("exposes offerId while waiting, saves the generic command stem in one step, and lets later matching commands run automatically", async () => {
+    const { make, runtime } = setup();
+    runtime.workerScripts.push({
+      steps: [
+        blockedShellStep("gh pr view 18 --repo acme/moonrise --json title"),
+        blockedShellStep("gh pr view 99 --repo acme/other --json body"),
+        { complete: "Read both PRs." },
+      ],
+    });
+    const engine = make();
+    await engine.start();
+    const started = await engine.startTask({ repoId: project(engine, "Moonrise").id, brief: "Inspect PRs" });
+    await until(() => stateOf(engine, started.id) === "waiting_permission");
+
+    const pending = task(engine, started.id)!.permissions![0]!;
+    expect(pending.offerId).toBeDefined();
+    const offer = engine.ruleOffers(started.id).find((o) => o.id === pending.offerId);
+    expect(offer).toMatchObject({
+      scope: "unsandboxed",
+      rules: [{ match: "gh pr view", exact: false }],
+      exactRules: [{ match: "gh pr view 18 --repo acme/moonrise --json title", exact: true }],
+    });
+
+    const updatedPolicy = engine.approveAndSaveOffer({
+      taskId: started.id,
+      permissionId: pending.id,
+      offerId: offer!.id,
+      rules: offer!.rules,
+    });
+    expect(updatedPolicy.rules).toContainEqual(
+      expect.objectContaining({ match: "gh pr view", effect: "auto", scope: "unsandboxed" }),
+    );
+
+    // Both the waiting command and the second `gh pr view 99` finish without asking again!
+    await until(() => stateOf(engine, started.id) === "done");
+    expect(cards(engine, "task_permission")).toHaveLength(1);
+    expect(cards(engine, "task_permission")[0]!.payload).toMatchObject({ decision: "always" });
   });
 });
 

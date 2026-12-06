@@ -58,17 +58,17 @@ beforeEach(() => {
 });
 
 describe("a task's sandbox on its card (C1)", () => {
-  it("shows Off as a badge, and local connections, and nothing for Strict", () => {
+  it("shows Off as a badge, and Strict when explicitly locked down, and nothing extra for Workspace", () => {
     useAria.setState({ tasks: [makeTask({ sandboxed: false, sandboxProfile: "off" })] });
     expect(renderToStaticMarkup(<Card card={taskCard} />)).toContain('data-testid="task-sandbox-off"');
-    useAria.setState({ tasks: [makeTask({ sandboxed: true, sandboxProfile: "local" })] });
-    const local = renderToStaticMarkup(<Card card={taskCard} />);
-    expect(local).toContain('data-testid="task-local-connections"');
-    expect(local).not.toContain('data-testid="task-sandbox-off"');
     useAria.setState({ tasks: [makeTask({ sandboxed: true, sandboxProfile: "strict" })] });
     const strict = renderToStaticMarkup(<Card card={taskCard} />);
+    expect(strict).toContain('data-testid="task-strict-sandbox"');
     expect(strict).not.toContain('data-testid="task-sandbox-off"');
-    expect(strict).not.toContain('data-testid="task-local-connections"');
+    useAria.setState({ tasks: [makeTask({ sandboxed: true, sandboxProfile: "workspace" })] });
+    const workspace = renderToStaticMarkup(<Card card={taskCard} />);
+    expect(workspace).not.toContain('data-testid="task-sandbox-off"');
+    expect(workspace).not.toContain('data-testid="task-strict-sandbox"');
   });
 
   it("shows no Off badge for a PC that can't run the sandbox", () => {
@@ -80,7 +80,7 @@ describe("a task's sandbox on its card (C1)", () => {
 describe("Sandbox per project in Customize › Permissions (C1, C2)", () => {
   it("shows a project following the switch as Default, with nothing of its own", () => {
     const html = settings();
-    expect(html).toMatch(/<option value="default" selected="">Default: Strict<\/option>/);
+    expect(html).toMatch(/<option value="default" selected="">Default: Workspace<\/option>/);
     expect(html).not.toContain('data-testid="project-sandbox-own"');
     expect(html).not.toContain('data-testid="project-sandbox-opens"');
   });

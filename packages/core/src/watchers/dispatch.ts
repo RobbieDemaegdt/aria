@@ -7,8 +7,9 @@
  *   and automatically starts or merges a `run` watch (`next: true`) so a CI card reports when the run finishes.
  */
 import { randomUUID } from "node:crypto";
-import type { CardItem } from "@aria/protocol";
-import type { GitHubAccess } from "../github/access.ts";
+import type { CardItem, Project } from "@aria/protocol";
+import type { GitHubAccess, GitHubAccountPool } from "../github/access.ts";
+import { otherAccounts, promptReasonFromFailure, resolveAccountForRepo } from "../github/accounts.ts";
 import { GitHubFailure } from "../github/client.ts";
 import { digestText, githubText, id as asId, links, validName } from "../github/text.ts";
 import { dispatchWorkflow } from "../github/write.ts";
@@ -78,6 +79,9 @@ export interface WorkflowDispatchRepo {
 
 export interface WorkflowDispatchesDeps {
   access: GitHubAccess | undefined;
+  pool?: GitHubAccountPool | undefined;
+  projects?: () => Project[];
+  setProjectAccount?: (repoId: number, account: string | null) => void;
   resolveRepo(ref: string): Promise<WorkflowDispatchRepo>;
   card(cardId: string): CardItem | undefined;
   cards(): WorkflowDispatchCard[];
@@ -91,6 +95,7 @@ export interface WorkflowDispatchesDeps {
     workflowFile: string;
     branch: string;
     afterRunId?: number;
+    account?: string;
   }): Promise<{ watchId?: number; note?: string }>;
   digest(key: string, line: string): void;
   shutdownWaitMs?: number;
@@ -148,8 +153,20 @@ export class WorkflowDispatches {
   constructor(private readonly deps: WorkflowDispatchesDeps) {}
 
   private get access(): GitHubAccess {
+    if (this.deps.pool) return this.deps.pool.primary;
     if (!this.deps.access) throw new Error("GitHub isn't set up in this run of ARIA.");
     return this.deps.access;
+  }
+
+  private accessFor(login?: string): GitHubAccess {
+    if (this.deps.pool) return this.deps.pool.forAccount(login);
+    return this.access;
+  }
+
+  private availableAccounts(): string[] {
+    if (this.deps.pool) return this.deps.pool.availableLogins();
+    const login = this.deps.access?.login;
+    return login ? [login] : [];
   }
 
   /**
@@ -208,21 +225,64 @@ export class WorkflowDispatches {
     note?: string;
   }): Promise<WorkflowDispatchCard> {
     if (this.stopped) throw new Error("ARIA is stopping.");
-    const access = this.access;
-    if (!(await access.ensure()) || !access.ready() || !access.login) {
-      throw new Error(`GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
-    }
-    const login = access.login;
+    if (this.deps.pool) await this.deps.pool.ensure();
+    else await this.access.ensure();
+
     const repoInfo = await this.deps.resolveRepo(input.repo);
     const { owner, repo, repoId, repoName } = repoInfo;
     if (!validName(owner) || !validName(repo)) {
       throw new Error("That isn't a GitHub repository ARIA can trigger workflows on.");
     }
 
+    const available = this.availableAccounts();
+    const allProjects = this.deps.projects?.() ?? [];
+    const project = repoId !== undefined ? allProjects.find((p) => p.id === repoId) : undefined;
+    const resolved = resolveAccountForRepo({
+      project,
+      owner,
+      allProjects,
+      availableLogins: available,
+      defaultLogin: this.deps.pool?.defaultLogin ?? this.access.login,
+    });
+    const accountSource = resolved.source;
+    let access = this.accessFor(resolved.login);
+    if (!(await access.ensure()) || !access.ready() || !access.login) {
+      throw new Error(`GitHub can't be read right now: ${access.view().message ?? "it isn't available"}`);
+    }
+    let login = access.login;
+
     const inputs = validateWorkflowInputs(input.inputs);
     const note = input.note !== undefined ? cleanText(input.note).trim().slice(0, MAX_NOTE) : undefined;
 
-    const listed = await access.get("GET /repos/{owner}/{repo}/actions/workflows", { owner, repo, per_page: 100 }, {});
+    let listed: Awaited<ReturnType<GitHubAccess["get"]>>;
+    try {
+      listed = await access.get("GET /repos/{owner}/{repo}/actions/workflows", { owner, repo, per_page: 100 }, {});
+    } catch (error) {
+      if (accountSource === "default" && promptReasonFromFailure(error) && available.length > 1) {
+        let fallback: { access: GitHubAccess; listed: Awaited<ReturnType<GitHubAccess["get"]>> } | undefined;
+        let matches = 0;
+        for (const candidate of otherAccounts(login, available)) {
+          const candidateAccess = this.accessFor(candidate);
+          if (!(await candidateAccess.ensure()) || !candidateAccess.ready() || !candidateAccess.login) continue;
+          try {
+            const candidateListed = await candidateAccess.get("GET /repos/{owner}/{repo}/actions/workflows", { owner, repo, per_page: 100 }, {});
+            fallback = { access: candidateAccess, listed: candidateListed };
+            matches++;
+          } catch {
+            // Try next signed-in account.
+          }
+        }
+        if (matches === 1 && fallback) {
+          access = fallback.access;
+          login = access.login!;
+          listed = fallback.listed;
+        } else {
+          throw error;
+        }
+      } else {
+        throw error;
+      }
+    }
     const workflows = listed.status === 200 ? parseWorkflows(listed.data) : [];
     const matched = matchWorkflow(workflows, input.workflow);
     if (!matched) {
@@ -285,6 +345,8 @@ export class WorkflowDispatches {
         ref,
         inputs,
         login,
+        ...(available.length > 1 ? { availableAccounts: available } : {}),
+        accountSource,
         ...(note ? { note } : {}),
         status: "pending",
         revision: 1,
@@ -322,9 +384,13 @@ export class WorkflowDispatches {
       throw new Error("That card changed since you looked at it. Check the settings and try again.");
     }
 
-    const access = this.access;
-    if (!(await access.ensure()) || !access.ready() || !access.login) {
+    if (this.deps.pool) await this.deps.pool.ensure(true);
+    const access = this.accessFor(card.payload.login);
+    if (!(await access.ensure(true)) || !access.ready() || !access.login) {
       throw new Error(`GitHub can't be reached right now: ${access.view().message ?? "it isn't available"}`);
+    }
+    if (this.deps.pool && access.login.toLowerCase() !== card.payload.login.toLowerCase()) {
+      throw new Error(`@${card.payload.login} isn't signed in to GitHub CLI anymore.`);
     }
 
     const nextRef = input.ref !== undefined ? validateWorkflowRef(input.ref) : card.payload.ref;
@@ -349,6 +415,7 @@ export class WorkflowDispatches {
       updatedAt: Date.now(),
     };
     delete dispatchingCard.payload.error;
+    delete dispatchingCard.payload.accountPrompt;
     this.deps.saveCard(dispatchingCard);
 
     const abort = new AbortController();
@@ -402,6 +469,7 @@ export class WorkflowDispatches {
             workflowFile,
             branch: nextRef,
             ...(afterRunId !== undefined ? { afterRunId } : {}),
+            account: access.login,
           })
           .catch((err: unknown) => ({
             watchId: undefined,
@@ -429,6 +497,24 @@ export class WorkflowDispatches {
       } catch (error) {
         if (this.stopped) return;
         const errText = githubText(error instanceof Error ? error.message : String(error), 400);
+        const available = this.availableAccounts();
+        const candidates = otherAccounts(dispatchingCard.payload.login, available);
+        const reason = promptReasonFromFailure(error);
+        if (reason && candidates.length > 0) {
+          this.deps.saveCard({
+            ...dispatchingCard,
+            payload: {
+              ...dispatchingCard.payload,
+              status: "pending",
+              availableAccounts: available,
+              accountPrompt: { tried: dispatchingCard.payload.login, candidates, reason },
+              revision: dispatchingCard.payload.revision + 1,
+              error: errText,
+            },
+            updatedAt: Date.now(),
+          });
+          return;
+        }
         this.deps.saveCard({
           ...dispatchingCard,
           payload: {
@@ -450,6 +536,64 @@ export class WorkflowDispatches {
     } finally {
       this.inFlight.delete(card.id);
     }
+  }
+
+  /** Switches the GitHub account on a pending or failed `workflow_dispatch` card. */
+  async setAccount(input: {
+    cardId: string;
+    revision: number;
+    account: string;
+    rememberProject?: boolean;
+    ref?: string;
+    inputs?: Record<string, string>;
+  }): Promise<WorkflowDispatchCard> {
+    if (this.stopped) throw new Error("ARIA is stopping.");
+    const item = this.deps.card(input.cardId);
+    if (!item || item.kind !== "card" || item.cardType !== "workflow_dispatch") {
+      throw new Error("That workflow card doesn't exist anymore.");
+    }
+    const card = item as WorkflowDispatchCard;
+    if (card.payload.status === "dispatching" || this.inFlight.has(card.id)) {
+      throw new Error("That workflow is already being triggered.");
+    }
+    if (card.payload.status === "done" || card.payload.status === "cancelled") {
+      throw new Error("That workflow card is no longer waiting for a click.");
+    }
+    if (card.payload.revision !== input.revision) {
+      throw new Error("That card changed since you looked at it. Check the settings and try again.");
+    }
+
+    if (this.deps.pool) await this.deps.pool.ensure();
+    else await this.access.ensure();
+    const available = this.availableAccounts();
+    const wanted = input.account.trim().replace(/^@/, "");
+    const canonical = available.find((login) => login.toLowerCase() === wanted.toLowerCase());
+    if (!canonical) throw new Error(`@${wanted} isn't signed in to GitHub CLI.`);
+
+    if (input.rememberProject && card.payload.repoId !== undefined) {
+      this.deps.setProjectAccount?.(card.payload.repoId, canonical);
+    }
+
+    const nextRef = input.ref !== undefined ? validateWorkflowRef(input.ref) : card.payload.ref;
+    const nextInputs = input.inputs !== undefined ? validateWorkflowInputs(input.inputs) : card.payload.inputs;
+    const updated: WorkflowDispatchCard = {
+      ...card,
+      payload: {
+        ...card.payload,
+        ref: nextRef,
+        inputs: nextInputs,
+        login: canonical,
+        ...(available.length > 1 ? { availableAccounts: available } : {}),
+        accountSource: "project",
+        status: "pending",
+        revision: card.payload.revision + 1,
+      },
+      updatedAt: Date.now(),
+    };
+    delete updated.payload.error;
+    delete updated.payload.accountPrompt;
+    this.deps.saveCard(updated);
+    return updated;
   }
 
   /** Cancels a pending or failed `workflow_dispatch` card. */

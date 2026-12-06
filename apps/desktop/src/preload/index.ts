@@ -1,22 +1,34 @@
 /**
  * Preload (sandboxed, CommonJS): exposes the typed `window.aria` API and nothing else. No Node APIs reach the page.
  */
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import { CHANNELS } from "@aria/protocol/channels";
 import type { EngineEvent, AriaApi } from "@aria/protocol";
 
 const api: AriaApi = {
   getState: () => ipcRenderer.invoke(CHANNELS.getState),
-  sendMessage: (text) => ipcRenderer.invoke(CHANNELS.sendMessage, { text }),
+  sendMessage: (text, attachments) => ipcRenderer.invoke(CHANNELS.sendMessage, attachments?.length ? { text, attachments } : { text }),
   setConductorModel: (input) => ipcRenderer.invoke(CHANNELS.setConductorModel, input),
   reconnect: () => ipcRenderer.invoke(CHANNELS.reconnect),
   rescanProjects: () => ipcRenderer.invoke(CHANNELS.rescanProjects),
   addProjectFolder: () => ipcRenderer.invoke(CHANNELS.addProjectFolder),
   removeProject: (input) => ipcRenderer.invoke(CHANNELS.removeProject, input),
+  setProjectGitHubAccount: (input) => ipcRenderer.invoke(CHANNELS.setProjectGitHubAccount, input),
   addProjectRoot: (input) => ipcRenderer.invoke(CHANNELS.addProjectRoot, input),
   removeProjectRoot: (input) => ipcRenderer.invoke(CHANNELS.removeProjectRoot, input),
   pickProjectRoot: () => ipcRenderer.invoke(CHANNELS.pickProjectRoot),
   pickFiles: () => ipcRenderer.invoke(CHANNELS.pickFiles),
+  getPathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return "";
+    }
+  },
+  savePastedAttachment: (input) => ipcRenderer.invoke(CHANNELS.savePastedAttachment, input),
+  resolveFilePaths: (input) => ipcRenderer.invoke(CHANNELS.resolveFilePaths, input),
+  getAttachmentPreview: (input) => ipcRenderer.invoke(CHANNELS.getAttachmentPreview, input),
+  readClipboardFiles: () => ipcRenderer.invoke(CHANNELS.readClipboardFiles),
   createProject: (input) => ipcRenderer.invoke(CHANNELS.createProject, input),
   cloneProject: (url) => ipcRenderer.invoke(CHANNELS.cloneProject, { url }),
   setUiState: (patch) => ipcRenderer.invoke(CHANNELS.setUiState, patch),
@@ -58,6 +70,7 @@ const api: AriaApi = {
   checkRule: (input) => ipcRenderer.invoke(CHANNELS.checkRule, input),
   ruleOffers: (taskId) => ipcRenderer.invoke(CHANNELS.ruleOffers, { taskId }),
   acceptOffer: (input) => ipcRenderer.invoke(CHANNELS.acceptOffer, input),
+  approveAndSaveOffer: (input) => ipcRenderer.invoke(CHANNELS.approveAndSaveOffer, input),
   yourWords: (taskId) => ipcRenderer.invoke(CHANNELS.yourWords, { taskId }),
   saveMemory: (input) => ipcRenderer.invoke(CHANNELS.saveMemory, input),
   deleteMemory: (input) => ipcRenderer.invoke(CHANNELS.deleteMemory, input),
@@ -111,6 +124,7 @@ const api: AriaApi = {
   watchDefaultBranch: (input) => ipcRenderer.invoke(CHANNELS.watchDefaultBranch, input),
   proposePr: (input) => ipcRenderer.invoke(CHANNELS.proposePr, input),
   confirmPr: (input) => ipcRenderer.invoke(CHANNELS.confirmPr, input),
+  setPrAccount: (input) => ipcRenderer.invoke(CHANNELS.setPrAccount, input),
   dismissPr: (input) => ipcRenderer.invoke(CHANNELS.dismissPr, input),
   fixCi: (input) => ipcRenderer.invoke(CHANNELS.fixCi, input),
   addressReview: (input) => ipcRenderer.invoke(CHANNELS.addressReview, input),
@@ -120,6 +134,7 @@ const api: AriaApi = {
   confirmAction: (input) => ipcRenderer.invoke(CHANNELS.confirmAction, input),
   cancelAction: (input) => ipcRenderer.invoke(CHANNELS.cancelAction, input),
   confirmWorkflowDispatch: (input) => ipcRenderer.invoke(CHANNELS.confirmWorkflowDispatch, input),
+  setWorkflowDispatchAccount: (input) => ipcRenderer.invoke(CHANNELS.setWorkflowDispatchAccount, input),
   dismissWorkflowDispatch: (input) => ipcRenderer.invoke(CHANNELS.dismissWorkflowDispatch, input),
   setTaskTracker: (input) => ipcRenderer.invoke(CHANNELS.setTaskTracker, input),
   listActivities: (input) => ipcRenderer.invoke(CHANNELS.listActivities, input),
