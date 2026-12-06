@@ -22,16 +22,30 @@ const SCHEMA_V15 = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/sch
   version: number;
   tables: Array<{ name: string; columns: unknown[]; indexes: unknown[] }>;
 };
+/** ARIA's own runtime's sessions (docs/standalone-harness-plan.md, Phase 3): made as the store opens, in no numbered step. */
+const NATIVE_SESSION_EVENTS = {
+  name: "native_session_events",
+  columns: [
+    { name: "session_id", type: "TEXT", notNull: true, default: null, primaryKey: 1 },
+    { name: "seq", type: "INTEGER", notNull: true, default: null, primaryKey: 2 },
+    { name: "at", type: "INTEGER", notNull: true, default: null, primaryKey: 0 },
+    { name: "event_json", type: "TEXT", notNull: true, default: null, primaryKey: 0 },
+  ],
+  indexes: [{ name: "sqlite_autoindex_native_session_events_1", unique: true, origin: "pk", partial: false, columns: ["session_id", "seq"] }],
+};
 const SCHEMA_LATEST = {
   version: LATEST_VERSION,
-  tables: SCHEMA_V15.tables.map((t) =>
-    t.name === "repos"
-      ? {
-          ...t,
-          columns: [...t.columns, { name: "github_account", type: "TEXT", notNull: false, default: null, primaryKey: 0 }],
-        }
-      : t,
-  ),
+  tables: [
+    ...SCHEMA_V15.tables.map((t) =>
+      t.name === "repos"
+        ? {
+            ...t,
+            columns: [...t.columns, { name: "github_account", type: "TEXT", notNull: false, default: null, primaryKey: 0 }],
+          }
+        : t,
+    ),
+    NATIVE_SESSION_EVENTS,
+  ].sort((a, b) => a.name.localeCompare(b.name)),
 };
 const DATE = "2026-10-23";
 const MB = 1024 * 1024;

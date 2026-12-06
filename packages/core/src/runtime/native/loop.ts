@@ -18,6 +18,9 @@ const MAX_TOOL_TEXT = 4_000;
 /** Model calls one turn may make (each round of tool calls is one more). */
 const MAX_MODEL_CALLS = 25;
 
+/** How a turn changes the conversation: a message added, or parts joined to the last one (both user messages). */
+export type HistoryChange = { type: "message"; message: ModelMessage } | { type: "parts"; parts: ModelPart[] };
+
 export interface TurnOptions {
   provider: ModelProvider;
   /** The provider's own id for the model. */
@@ -26,6 +29,8 @@ export interface TurnOptions {
   system: string;
   /** The conversation so far; the turn's messages are added to it. */
   history: ModelMessage[];
+  /** Each change to `history` as it's made, for a session that's kept (the native runtime's store). */
+  onHistory?: (change: HistoryChange) => void;
   tools: readonly AnyAriaTool[];
   /** The MCP servers' tools in the session's scope; an ARIA tool of the same name wins. */
   mcpTools?: readonly McpTool[];
@@ -53,11 +58,21 @@ function cut(field: "args" | "result" | "error", value: string): Record<string, 
   return value.length > MAX_TOOL_TEXT ? { [field]: value.slice(0, MAX_TOOL_TEXT), [`${field}Cut`]: value.length - MAX_TOOL_TEXT } : { [field]: value };
 }
 
-/** Adds a user message, or joins it to the last one when that's a user message too (tool results the model hasn't seen). */
-function addUser(history: ModelMessage[], parts: ModelPart[]): void {
+/**
+ * Adds a user message, or joins it to the last one when that's a user message too (tool results the model hasn't seen),
+ * and says which to `onHistory`.
+ */
+function addUser(options: Pick<TurnOptions, "history" | "onHistory">, parts: ModelPart[]): void {
+  const { history } = options;
   const last = history.at(-1);
-  if (last?.role === "user") last.parts.push(...parts);
-  else history.push({ role: "user", parts });
+  if (last?.role === "user") {
+    last.parts.push(...parts);
+    options.onHistory?.({ type: "parts", parts });
+  } else {
+    const message: ModelMessage = { role: "user", parts };
+    history.push(message);
+    options.onHistory?.({ type: "message", message });
+  }
 }
 
 /** Runs one turn for this message. Emits `turn_start` first and `idle` last, whatever happens in between. */
@@ -79,7 +94,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
     return { ok: false, error };
   };
 
-  addUser(history, [{ type: "text", text: prompt }]);
+  addUser(options, [{ type: "text", text: prompt }]);
   record({ kind: "user", id: newId("user"), at: Date.now(), text: prompt });
   emit({ type: "turn_start" });
   try {
@@ -105,6 +120,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
         return fail(error instanceof Error ? error.message : String(error));
       }
       history.push(answer.message);
+      options.onHistory?.({ type: "message", message: answer.message });
       options.onCost(answer.costUsd);
       const served = `${provider.name}/${answer.model}`;
       if (answer.model !== options.model) {
@@ -114,7 +130,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
       if (answer.text.trim()) record({ kind: "assistant", id: messageId, at: Date.now(), text: answer.text });
       if (answer.stop === "refusal" || answer.stop === "max_tokens") {
         // A refusal or a cut-off answer can end inside a tool call: none of them runs.
-        if (answer.toolCalls.length > 0) addUser(history, answer.toolCalls.map((c) => ({ type: "tool_result", callId: c.id, content: "Not run: the answer stopped early.", isError: true })));
+        if (answer.toolCalls.length > 0) addUser(options, answer.toolCalls.map((c) => ({ type: "tool_result", callId: c.id, content: "Not run: the answer stopped early.", isError: true })));
         if (answer.text.trim()) emit({ type: "message", messageId, text: answer.text, model: served });
         return fail(answer.stop === "refusal" ? "The model declined to answer." : "The answer ran out of room before it ended.");
       }
@@ -128,7 +144,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
       for (const toolCall of answer.toolCalls) {
         results.push(await runTool(toolCall, options, mcpTools, deadline.signal));
       }
-      addUser(history, results);
+      addUser(options, results);
     }
     return fail(`The turn stopped after ${options.maxModelCalls ?? MAX_MODEL_CALLS} model calls.`);
   } finally {
