@@ -47,11 +47,23 @@ export interface ModelMessage {
 /** Why the model stopped: it answered, it wants tools run, it ran out of room, or it declined. */
 export type ModelStop = "end" | "tool_calls" | "max_tokens" | "refusal" | "other";
 
+/** How long the provider keeps a prompt to read back (prompt caching): `5m` for calls minutes apart, `1h` across pauses. */
+export type CacheTime = "5m" | "1h";
+
 export interface ModelRequest {
   /** The provider's own id for the model (`claude-haiku-5-5`, without `anthropic/`). */
   model: string;
   effort?: string;
+  /** The system prompt: what stays the same from call to call (cached with the tools). */
   system: string;
+  /** What changes from day to day (the date, the folder): sent after the system prompt, past its cache point. */
+  environment?: string;
+  /**
+   * Keep the prompt in the provider's cache this long, so the next call reads it back for a fraction of the price: the
+   * tools, the system prompt and the conversation so far. None for a call made once (a summary): writing the cache
+   * costs more than sending the prompt, and nothing would read it.
+   */
+  cache?: CacheTime;
   messages: readonly ModelMessage[];
   tools: readonly ModelToolSpec[];
   signal?: AbortSignal;

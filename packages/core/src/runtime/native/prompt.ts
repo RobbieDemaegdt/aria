@@ -2,8 +2,9 @@
  * The whole system prompt of a Conductor on ARIA's own runtime (docs/standalone-harness-plan.md, Phase 3). On Copilot's
  * runtime, ARIA's prompt (conductor/prompt.ts, the template in Customize › Prompts) is appended to the runtime's own,
  * which says how to use tools, refer to files and stay safe. Here ARIA writes that part too, and it goes first, as the
- * runtime's does. What changes from day to day (the date) goes last, after ARIA's prompt, so the prompt starts the
- * same at every turn.
+ * runtime's does. What changes from day to day (the date) goes last, after ARIA's prompt and past the system prompt's
+ * cache point (anthropic.ts), so the prompt starts the same at every turn and a new day rewrites only the conversation's
+ * cache.
  *
  * It belongs to the runtime, not to Customize: it describes this runtime's tools, as Copilot's describes its own.
  */
@@ -84,7 +85,7 @@ Working folder: ${workingDirectory}
 </environment>`;
 }
 
-/** The whole prompt: the runtime's part, ARIA's prompt, then the environment. */
-export function conductorSystemPrompt(ariaPrompt: string, environment: PromptEnvironment): string {
-  return [runtimePrompt(environment.builtins), ariaPrompt.trim(), environmentPrompt(environment)].filter(Boolean).join("\n\n");
+/** The whole prompt: the system prompt (the runtime's part, then ARIA's), and the environment sent after it. */
+export function conductorPromptParts(ariaPrompt: string, environment: PromptEnvironment): { system: string; environment: string } {
+  return { system: [runtimePrompt(environment.builtins), ariaPrompt.trim()].filter(Boolean).join("\n\n"), environment: environmentPrompt(environment) };
 }

@@ -10,7 +10,7 @@
 import type { TranscriptAttachment, TranscriptEntry } from "@aria/protocol";
 import type { AnyAriaTool, PermissionAsk, PermissionVerdict, PolicyDecider, RuntimeEvent } from "../types.ts";
 import type { McpTool } from "./mcp.ts";
-import type { ModelAnswer, ModelImage, ModelMessage, ModelPart, ModelProvider, ModelToolCall, ModelToolSpec } from "./model.ts";
+import type { CacheTime, ModelAnswer, ModelImage, ModelMessage, ModelPart, ModelProvider, ModelToolCall, ModelToolSpec } from "./model.ts";
 import { parseInput, resultText, toolSpec, type AnyBuiltinTool } from "./tools.ts";
 
 /** Where a tool's arguments, result and error are cut in the transcript (as the Copilot adapter cuts them). */
@@ -27,6 +27,10 @@ export interface TurnOptions {
   model: string;
   effort?: string;
   system: string;
+  /** What changes from day to day (`ModelRequest.environment`). */
+  environment?: string;
+  /** How long the provider keeps the prompt to read back between this turn's calls and the next turn's (`ModelRequest.cache`). */
+  cache?: CacheTime;
   /** What you attached, as the model gets it (attachments.ts): it goes in your message, before its text. */
   attachmentParts?: readonly ModelPart[];
   /** What you attached, as the transcript shows it on your message. */
@@ -126,6 +130,8 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
           model: options.model,
           ...(options.effort ? { effort: options.effort } : {}),
           system: options.system,
+          ...(options.environment ? { environment: options.environment } : {}),
+          ...(options.cache ? { cache: options.cache } : {}),
           messages: history,
           tools: specs,
           signal: deadline.signal,

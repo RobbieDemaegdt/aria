@@ -5,9 +5,15 @@
  * streams as it's written (`eager_input_streaming`), so the loop checks every input against the tool's schema before
  * running it. Where a model offers it, a request the model declines is retried server-side on its default fallback
  * model (`fallbacks: "default"`).
+ *
+ * A request that asks for it (`ModelRequest.cache`) is cached: one cache point after the system prompt, so the tools and
+ * the system prompt are read back even when the conversation changes, and the top-level `cache_control`, which puts the
+ * other after the conversation's last block and moves it on as the conversation grows. The environment (the date) goes
+ * after the first, so a new day rewrites only the conversation's cache.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type {
+  BetaCacheControlEphemeral,
   BetaContentBlock,
   BetaContentBlockParam,
   BetaImageBlockParam,
@@ -17,7 +23,7 @@ import type {
   BetaUsage,
   BetaMessageStreamParams,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import type { ModelAnswer, ModelImage, ModelMessage, ModelProvider, ModelRequest, ModelStop, ModelToolCall, ProviderModel } from "./model.ts";
+import type { CacheTime, ModelAnswer, ModelImage, ModelMessage, ModelProvider, ModelRequest, ModelStop, ModelToolCall, ProviderModel } from "./model.ts";
 
 /** US dollars per million tokens. Above `longPrompt.over` prompt tokens a call is priced at `longPrompt`. */
 export interface TokenPrice {
@@ -58,7 +64,8 @@ export const ANTHROPIC_MODELS: readonly AnthropicModel[] = [
   { id: "claude-fable-5-2", name: "Claude Fable 5.2 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, contextTokens: 1_000_000, price: { input: 8, output: 40, cacheRead: 0.2 } },
 ].map((model) => ({ ...model, inputUsd: model.price.input, outputUsd: model.price.output, compactAt: compactAt(model.contextTokens, model.price) }));
 
-const CACHE_WRITE = 1.25;
+/** What writing a token to the cache costs, as a share of its input price: more for the longer time. */
+const CACHE_WRITE: Record<CacheTime, number> = { "5m": 1.25, "1h": 2 };
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 /** Room for an answer and the thinking before it (an answer that needs more stops with `max_tokens`). */
 const MAX_TOKENS = 64_000;
@@ -68,6 +75,8 @@ interface Tokens {
   output_tokens: number;
   cache_creation_input_tokens?: number | null;
   cache_read_input_tokens?: number | null;
+  /** The tokens written to the cache, by how long they're kept. */
+  cache_creation?: { ephemeral_1h_input_tokens?: number | null; ephemeral_5m_input_tokens?: number | null } | null;
 }
 
 /** What these tokens cost on this model, in US dollars (0 for a model ARIA has no price for). */
@@ -78,7 +87,10 @@ export function tokenCost(model: string, tokens: Tokens): number {
   const read = tokens.cache_read_input_tokens ?? 0;
   const prompt = tokens.input_tokens + written + read;
   const rate = price.longPrompt && prompt > price.longPrompt.over ? price.longPrompt : price;
-  return (tokens.input_tokens * rate.input + written * rate.input * CACHE_WRITE + read * rate.cacheRead + tokens.output_tokens * rate.output) / 1_000_000;
+  // Written for an hour at twice the input price; the rest for five minutes.
+  const hour = Math.min(written, tokens.cache_creation?.ephemeral_1h_input_tokens ?? 0);
+  const writes = (written - hour) * CACHE_WRITE["5m"] + hour * CACHE_WRITE["1h"];
+  return (tokens.input_tokens * rate.input + writes * rate.input + read * rate.cacheRead + tokens.output_tokens * rate.output) / 1_000_000;
 }
 
 /**
@@ -117,6 +129,21 @@ function stopOf(reason: BetaMessage["stop_reason"]): ModelStop {
     default:
       return "other";
   }
+}
+
+const cacheControl = (time: CacheTime): BetaCacheControlEphemeral => ({ type: "ephemeral", ttl: time });
+
+/**
+ * The system prompt: a string, or blocks when it's cached (its cache point) or has an environment after it. Undefined
+ * when there's none (the API refuses an empty block).
+ */
+function systemOf(request: ModelRequest): BetaMessageStreamParams["system"] | undefined {
+  if (!request.cache && !request.environment) return request.system;
+  const blocks = [
+    ...(request.system ? [{ type: "text" as const, text: request.system, ...(request.cache ? { cache_control: cacheControl(request.cache) } : {}) }] : []),
+    ...(request.environment ? [{ type: "text" as const, text: request.environment }] : []),
+  ];
+  return blocks.length > 0 ? blocks : undefined;
 }
 
 /** A picture for the API: one of the four types it takes (native/attachments.ts makes only those). */
@@ -222,11 +249,13 @@ export class AnthropicProvider implements ModelProvider {
       input_schema: { ...tool.inputSchema, type: "object" },
       eager_input_streaming: true,
     }));
+    const system = systemOf(request);
     const body: BetaMessageStreamParams = {
       model: request.model,
       max_tokens: MAX_TOKENS,
-      system: request.system,
+      ...(system !== undefined ? { system } : {}),
       messages: request.messages.map(toParam),
+      ...(request.cache ? { cache_control: cacheControl(request.cache) } : {}),
       ...(tools.length > 0 ? { tools } : {}),
       ...(request.effort ? { output_config: { effort: request.effort as "low" | "medium" | "high" | "xhigh" | "max" } } : {}),
       ...(known?.fallbacks ? { fallbacks: "default" as const, betas: [FALLBACK_BETA] } : {}),
