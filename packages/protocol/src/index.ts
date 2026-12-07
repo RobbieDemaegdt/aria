@@ -929,9 +929,25 @@ export interface NativeRuntimeState {
    * `OPENAI_API_KEY`. With neither, OpenAI's models aren't offered.
    */
   openaiKey: boolean;
+  /** Local models from Ollama: whether it offers them, and what it found. None in a build without them. */
+  ollama?: OllamaState;
   /** The AI-credit rate it counts what it spends at. */
   creditRate: NativeCreditRate;
   kinds: NativeRuntimeKindState[];
+}
+
+/**
+ * Local models from Ollama on ARIA's own runtime (D96). They run on this PC and cost nothing. Off, ARIA doesn't connect
+ * to Ollama.
+ */
+export interface OllamaState {
+  on: boolean;
+  /** Where it looks: `OLLAMA_HOST`, else Ollama's own address on this PC. */
+  host: string;
+  /** How many models it offers, from the last time it looked; none before it looked. */
+  models?: number;
+  /** Why it found none: Ollama isn't running there, or didn't answer. */
+  problem?: string;
 }
 
 /** Where a native credit rate comes from: the field in ARIA Preview's runtime section, Copilot's prices, or a development build's `ARIA_NATIVE_CREDITS_PER_USD`. */
@@ -2828,6 +2844,10 @@ export const SetAnthropicApiKeyInput = z.object({
 export const SetOpenAIApiKeyInput = z.object({
   apiKey: z.string().max(500).nullable(),
 });
+/** Offer local models from Ollama on ARIA Preview's own runtime (D96), or stop; on again, it looks for them again. */
+export const SetLocalModelsInput = z.object({
+  on: z.boolean(),
+});
 /** The AI credits per US dollar ARIA Preview's own runtime counts what it spends at (D92, D96); null: Copilot's prices again. */
 export const SetNativeCreditRateInput = z.object({
   creditsPerUsd: z.number().positive().max(MAX_NATIVE_CREDITS_PER_USD).nullable(),
@@ -3755,6 +3775,8 @@ export interface AriaApi {
   setAnthropicApiKey(input: z.infer<typeof SetAnthropicApiKeyInput>): Promise<NativeRuntimeState>;
   /** The OpenAI API key it signs in with, kept in the OS keychain: OpenAI's models are offered with one. */
   setOpenAIApiKey(input: z.infer<typeof SetOpenAIApiKeyInput>): Promise<NativeRuntimeState>;
+  /** Offers local models from Ollama, or stops: on, it looks for them now. */
+  setLocalModels(input: z.infer<typeof SetLocalModelsInput>): Promise<NativeRuntimeState>;
   /** The AI-credit rate it counts what it spends at; null goes back to Copilot's prices. */
   setNativeCreditRate(input: z.infer<typeof SetNativeCreditRateInput>): Promise<NativeRuntimeState>;
 

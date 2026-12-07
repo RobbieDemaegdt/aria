@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { NATIVE_RUNTIME_KINDS, type EngineEvent } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { AriaEngine, NATIVE_KINDS, NativeRuntime, OpenAIProvider, RoutingRuntime, ScriptedProvider, type AnthropicKeyStore, type ApiKeyStore, type SessionKind } from "../src/index.ts";
+import { AriaEngine, NATIVE_KINDS, NativeRuntime, OllamaProvider, OpenAIProvider, RoutingRuntime, ScriptedProvider, type AnthropicKeyStore, type ApiKeyStore, type SessionKind } from "../src/index.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 
 const PREVIEW = "0.6.0-beta.2";
@@ -29,11 +29,11 @@ function dataDir(): string {
 }
 
 /** An engine of this version, routing between the scripted Copilot runtime and ARIA's own (Fake Light, as anthropic/fake-light). */
-async function engineFor(dir: string, appVersion: string, options: { nativeKinds?: SessionKind[]; fromEnvironment?: boolean; anthropicKeyStore?: AnthropicKeyStore; openaiKeyStore?: ApiKeyStore } = {}) {
+async function engineFor(dir: string, appVersion: string, options: { nativeKinds?: SessionKind[]; fromEnvironment?: boolean; anthropicKeyStore?: AnthropicKeyStore; openaiKeyStore?: ApiKeyStore; localModels?: OllamaProvider } = {}) {
   const copilot = new FakeRuntime();
   // With an OpenAI keychain, OpenAI's models too, on a client that's never asked.
   const openai = options.openaiKeyStore ? [new OpenAIProvider(() => ({ responses: { create: () => Promise.reject(new Error("not asked")) } }), options.openaiKeyStore)] : [];
-  const native = new NativeRuntime({ providers: [new ScriptedProvider(), ...openai], copilotModels: () => copilot.listModels() });
+  const native = new NativeRuntime({ providers: [new ScriptedProvider(), ...openai, ...(options.localModels ? [options.localModels] : [])], copilotModels: () => copilot.listModels() });
   const routing = new RoutingRuntime({ copilot, native, nativeKinds: options.nativeKinds ?? [] });
   const engine = new AriaEngine({
     dataDir: dir,
@@ -43,6 +43,7 @@ async function engineFor(dir: string, appVersion: string, options: { nativeKinds
     ...(options.fromEnvironment ? { nativeRuntimeFromEnvironment: true } : {}),
     ...(options.anthropicKeyStore ? { anthropicKeyStore: options.anthropicKeyStore } : {}),
     ...(options.openaiKeyStore ? { openaiKeyStore: options.openaiKeyStore } : {}),
+    ...(options.localModels ? { localModels: options.localModels } : {}),
   });
   engines.push(engine);
   const events: EngineEvent[] = [];
@@ -242,6 +243,62 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     } finally {
       if (before !== undefined) process.env.OPENAI_API_KEY = before;
     }
+  });
+
+  it("offers local models from Ollama once you turn them on, keeps that, and gives one that can't call tools only the summaries (D92)", async () => {
+    const dir = dataDir();
+    const looked: string[] = [];
+    // Ollama with a model that calls tools and one that doesn't; its chat is never asked.
+    const ollama = () =>
+      new OllamaProvider((host) => {
+        looked.push(host);
+        return {
+          list: async () => ({ models: [{ name: "qwen3:8b" }, { name: "gemma3:4b" }] }),
+          show: async ({ model }) => (model === "qwen3:8b" ? { capabilities: ["completion", "tools"] } : { capabilities: ["completion", "vision"] }),
+          chat: () => Promise.reject(new Error("not asked")),
+        };
+      });
+    const local = (engine: AriaEngine) => engine.listModels().filter((m) => m.id.startsWith("ollama/"));
+    const first = await engineFor(dir, PREVIEW, { nativeKinds: ["utility", "conductor"], fromEnvironment: true, localModels: ollama() });
+    // Off until you turn it on: ARIA doesn't connect to Ollama.
+    expect(first.engine.nativeRuntimeState().ollama).toEqual({ on: false, host: "http://127.0.0.1:11434" });
+    expect(local(first.engine)).toEqual([]);
+    expect(looked).toEqual([]);
+    first.events.length = 0;
+
+    const state = await first.engine.setLocalModels(true);
+    expect(state.ollama).toEqual({ on: true, host: "http://127.0.0.1:11434", models: 2 });
+    // The pickers hear of them at once: free, and the one that can't call tools only for the Utility summaries.
+    expect(local(first.engine)).toEqual([
+      { id: "ollama/gemma3:4b", name: "gemma3:4b (Ollama)", inputPrice: 0, outputPrice: 0, efforts: [], enabled: true, kinds: ["utility"] },
+      { id: "ollama/qwen3:8b", name: "qwen3:8b (Ollama)", inputPrice: 0, outputPrice: 0, efforts: [], enabled: true, kinds: ["utility", "conductor"] },
+    ]);
+    expect(first.events).toContainEqual({ type: "models", models: first.engine.listModels() });
+    expect(first.events).toContainEqual({ type: "native_runtime", nativeRuntime: first.engine.nativeRuntimeState() });
+    // Never a default: ARIA's picks look for a category, and the scripted provider has one.
+    expect(first.engine.conductorSettings().model).not.toMatch(/^ollama\//);
+    expect(first.engine.utilitySettings().model).not.toMatch(/^ollama\//);
+    // Pressed again, it looks again.
+    await first.engine.setLocalModels(true);
+    expect(looked).toHaveLength(2);
+    await stop(first.engine);
+
+    // Still on after a restart: it looks for them at start.
+    const second = await engineFor(dir, PREVIEW, { nativeKinds: ["utility", "conductor"], fromEnvironment: true, localModels: ollama() });
+    expect(second.engine.nativeRuntimeState().ollama).toEqual({ on: true, host: "http://127.0.0.1:11434", models: 2 });
+    expect(local(second.engine).map((m) => m.id)).toEqual(["ollama/gemma3:4b", "ollama/qwen3:8b"]);
+    // Off: gone from the pickers, and ARIA stops connecting.
+    expect((await second.engine.setLocalModels(false)).ollama).toEqual({ on: false, host: "http://127.0.0.1:11434" });
+    expect(local(second.engine)).toEqual([]);
+    expect(looked).toHaveLength(3);
+  });
+
+  it("has no local models to turn on without Ollama's provider, or in stable ARIA", async () => {
+    const preview = await engineFor(dataDir(), PREVIEW);
+    expect(preview.engine.nativeRuntimeState()).not.toHaveProperty("ollama");
+    await expect(preview.engine.setLocalModels(true)).rejects.toThrow("ARIA has no local models to look for here.");
+    const stable = await engineFor(dataDir(), STABLE);
+    await expect(stable.engine.setLocalModels(true)).rejects.toThrow("ARIA's own runtime isn't there to offer local models on.");
   });
 
   it("counts at the AI-credit rate you set, keeps it, prices its models at it, and goes back to Copilot's prices (D92)", async () => {

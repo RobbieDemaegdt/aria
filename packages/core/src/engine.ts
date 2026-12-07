@@ -43,6 +43,7 @@ import type {
   NativeRuntimeKind,
   NativeRuntimeState,
   NoticeItem,
+  OllamaState,
   OnboardingState,
   PermissionDecision,
   PlanDecision,
@@ -199,9 +200,10 @@ import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSett
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
-import { modelRuntime, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
+import { modelRuntime, runsKind, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
 import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, SkillRef, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
 import { CONTEXT_SUMMARY_PROMPT, SUMMARIZE_ACTIVITY } from "./runtime/native/context.ts";
+import type { LocalModelSource } from "./runtime/native/model.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
@@ -246,6 +248,8 @@ const runtimeWords = (runtime: RuntimeName): string => (runtime === "native" ? "
 
 /** Where ARIA Preview keeps the AI credits per US dollar its own runtime counts at (D92, D96); null: Copilot's prices. */
 const NATIVE_CREDIT_RATE_SETTING = "native.creditsPerUsd";
+/** Whether ARIA Preview offers local models from Ollama on its own runtime (D96): off unless you turn it on. */
+const LOCAL_MODELS_SETTING = "native.ollama";
 /** A rate the field takes: a number above 0, up to MAX_NATIVE_CREDITS_PER_USD. */
 const validCreditRate = (rate: unknown): rate is number =>
   typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate <= MAX_NATIVE_CREDITS_PER_USD;
@@ -1018,6 +1022,7 @@ export class AriaEngine {
       // rate it counts what it spends at.
       this.applyNativeRuntime();
       this.applyNativeCreditRate();
+      this.applyLocalModels();
       this.setStatus({ state: "starting", detail: "Starting the Copilot runtime" });
       await this.options.runtime.start(tempDir ? { tempDir } : {});
       if (this.stopped) return;
@@ -2323,7 +2328,7 @@ ${digest.text}` : note, note } : digest;
    */
   private modelsFor(kind: SessionKind): RuntimeModel[] {
     const runtime = this.options.runtime.nameFor?.(kind);
-    return runtime ? this.models.filter((m) => modelRuntime(m.id) === runtime) : this.models;
+    return this.models.filter((m) => (!runtime || modelRuntime(m.id) === runtime) && runsKind(m, kind));
   }
 
   /**
@@ -2405,7 +2410,7 @@ ${digest.text}` : note, note } : digest;
 
   /** The Timekeeper's default model and effort among `runtime`'s models, or undefined when it has none. */
   private timekeeperDefaultOn(runtime: RuntimeName): { model: string; reasoningEffort?: string } | undefined {
-    const { model, reasoningEffort } = timekeeperSettingsFrom(undefined, this.models.filter((m) => modelRuntime(m.id) === runtime), this.options.defaultModel);
+    const { model, reasoningEffort } = timekeeperSettingsFrom(undefined, this.models.filter((m) => modelRuntime(m.id) === runtime && runsKind(m, "timekeeper")), this.options.defaultModel);
     return model ? { model, ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined;
   }
 
@@ -2437,6 +2442,7 @@ ${digest.text}` : note, note } : digest;
       fromEnvironment: this.options.nativeRuntimeFromEnvironment === true,
       anthropicKey: this.options.anthropicKeyStore?.hasKey() === true,
       openaiKey: this.options.openaiKeyStore?.hasKey() === true,
+      ...(this.options.localModels ? { ollama: this.ollamaState(this.options.localModels) } : {}),
       creditRate: this.nativeCreditRate,
       kinds: NATIVE_RUNTIME_KINDS.map((kind) => {
         const runtime = nameFor?.(kind) ?? "copilot";
@@ -2581,16 +2587,47 @@ ${digest.text}` : note, note } : digest;
     return this.nativeRuntimeState();
   }
 
+  /** Turns ARIA Preview's local models on or off as its section saved them, at start (D96). Stable ARIA has none. */
+  private applyLocalModels(): void {
+    if (!this.nativeRuntimeAvailable()) return;
+    this.options.localModels?.setOn(this.db.getSetting<unknown>(LOCAL_MODELS_SETTING) === true);
+  }
+
+  /** What ARIA Preview's section says about Ollama: on or off, where it looks, and what it found there. */
+  private ollamaState(source: LocalModelSource): OllamaState {
+    const found = source.found();
+    return { on: source.isOn(), host: source.host, ...(found ? { models: found.models, ...(found.problem ? { problem: found.problem } : {}) } : {}) };
+  }
+
+  /**
+   * Offers local models from Ollama on ARIA's own runtime, or stops (ARIA Preview, D96). On, it looks for them now, and
+   * again each time it lists its models; pressed again, it looks again. Off, it doesn't connect to Ollama.
+   */
+  async setLocalModels(on: boolean): Promise<NativeRuntimeState> {
+    if (!this.nativeRuntimeAvailable()) throw new Error("ARIA's own runtime isn't there to offer local models on.");
+    const source = this.options.localModels;
+    if (!source) throw new Error("ARIA has no local models to look for here.");
+    this.db.setSetting(LOCAL_MODELS_SETTING, on);
+    source.setOn(on);
+    await this.listModelsAgain(on ? "Looking for local models" : "Listing the models without local ones");
+    this.emitNativeRuntime();
+    return this.nativeRuntimeState();
+  }
+
   /** Tells ARIA Preview's runtime section where its kinds start and what their models come to (D96). */
   private emitNativeRuntime(): void {
     if (this.appEdition() === "preview" && this.store) this.emit({ type: "native_runtime", nativeRuntime: this.nativeRuntimeState() });
   }
 
-  /** The catalog for the pickers, each model with the kinds of session it's for when not every kind can run on it. */
+  /**
+   * The catalog for the pickers, each model with the kinds of session it's for when not every kind can run on it: those
+   * on its runtime, and of those only the ones that call no tools when it can't call any.
+   */
   listModels(): ModelOption[] {
     const nameFor = this.options.runtime.nameFor?.bind(this.options.runtime);
-    return this.models.map((m) => {
-      const kinds = nameFor ? SESSION_KINDS.filter((kind) => modelRuntime(m.id) === nameFor(kind)) : SESSION_KINDS;
+    return this.models.map((model) => {
+      const { tools: _tools, ...m } = model;
+      const kinds = SESSION_KINDS.filter((kind) => (!nameFor || modelRuntime(m.id) === nameFor(kind)) && runsKind(model, kind));
       return { ...m, ...(kinds.length < SESSION_KINDS.length ? { kinds: [...kinds] } : {}) };
     });
   }

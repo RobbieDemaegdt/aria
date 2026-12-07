@@ -457,6 +457,8 @@ interface AriaStore {
   setAnthropicApiKey(apiKey: string | null): Promise<boolean>;
   /** Saves the OpenAI API key ARIA Preview's own runtime signs in with, in the OS keychain; null removes it (D92, D96). */
   setOpenAIApiKey(apiKey: string | null): Promise<boolean>;
+  /** Offers local models from Ollama on ARIA's own runtime, or stops; on again, it looks for them again. */
+  setLocalModels(on: boolean): Promise<boolean>;
   /** Sets the AI credits per US dollar ARIA Preview's own runtime counts at; null goes back to Copilot's prices (D92, D96). */
   setNativeCreditRate(creditsPerUsd: number | null): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
@@ -1671,6 +1673,9 @@ export const useAria = create<AriaStore>((set, get) => {
     },
     async setOpenAIApiKey(apiKey) {
       return ok(async () => set({ nativeRuntime: await window.aria.setOpenAIApiKey({ apiKey }) }));
+    },
+    async setLocalModels(on) {
+      return ok(async () => set({ nativeRuntime: await window.aria.setLocalModels({ on }) }));
     },
     async setNativeCreditRate(creditsPerUsd) {
       return ok(async () => set({ nativeRuntime: await window.aria.setNativeCreditRate({ creditsPerUsd }) }));

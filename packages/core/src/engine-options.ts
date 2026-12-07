@@ -9,6 +9,7 @@ import type { McpDirectClient, TransportFactory } from "./integrations/mcp-clien
 import type { TelegramSecretStore } from "./relay/telegram.ts";
 import type { UpdateInstaller } from "./releases/updates.ts";
 import type { AnthropicKeyStore } from "./runtime/native/anthropic.ts";
+import type { LocalModelSource } from "./runtime/native/model.ts";
 import type { OpenAIKeyStore } from "./runtime/native/openai.ts";
 import type { AgentRuntime } from "./runtime/types.ts";
 import type { BackupHooks } from "./store/store.ts";
@@ -106,6 +107,11 @@ export interface EngineOptions {
    * by its OpenAI provider before each request). Without it there's no key to save.
    */
   openaiKeyStore?: OpenAIKeyStore;
+  /**
+   * Local models from Ollama for ARIA's own runtime, which ARIA Preview's runtime section turns on (the desktop app: its
+   * Ollama provider). Without it there are none to turn on.
+   */
+  localModels?: LocalModelSource;
   /** Phase 7A: Optional built-in MCP client override for tests. */
   mcpClient?: McpDirectClient;
   /** Phase 7A: Optional transport factory for NativeMcpClient in tests (e.g. InMemoryTransport). */

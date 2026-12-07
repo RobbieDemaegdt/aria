@@ -50,7 +50,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const COMPACT_TOKENS = 150_000;
 
 /** Tokens a conversation may fill before it's summarized: the cap above, inside the window, under a long prompt's price. */
-export const compactAt =(contextTokens: number, price: TokenPrice): number =>
+export const compactAt = (contextTokens: number, price: TokenPrice): number =>
   Math.min(COMPACT_TOKENS, Math.floor(contextTokens * 0.75), price.longPrompt ? Math.floor(price.longPrompt.over * 0.8) : Infinity);
 
 /**
