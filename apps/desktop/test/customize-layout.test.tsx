@@ -1,5 +1,5 @@
 /** D81: Customize's pages, their sections and the settings search, held to the pages as they render. */
-import { UiPatchInput, type AriaApi, type CustomizePage, type DataState } from "@aria/protocol";
+import { UiPatchInput, type AriaApi, type CustomizePage, type DataState, type OllamaState } from "@aria/protocol";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -193,6 +193,48 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
       const fixed = renderToStaticMarkup(<CustomizeModels />);
       expect(fixed).toMatch(/data-testid="native-credit-rate"[^>]*disabled=""/);
       expect(fixed).toContain("ARIA_NATIVE_CREDITS_PER_USD sets it to 7 AI credits per US dollar");
+    } finally {
+      useAria.setState({ appEdition, nativeRuntime });
+    }
+  });
+
+  it("in ARIA Preview, turns local models from Ollama on, and says what it found there or why it found none", () => {
+    const { appEdition, nativeRuntime } = useAria.getState();
+    const base = { available: true, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: {}, kinds };
+    const host = "http://127.0.0.1:11434";
+    const render = (ollama?: OllamaState) => {
+      useAria.setState({ appEdition: "preview", nativeRuntime: { ...base, ...(ollama ? { ollama } : {}) } });
+      return renderToStaticMarkup(<CustomizeModels />);
+    };
+    try {
+      // A build without Ollama's provider has no switch for it.
+      expect(render()).not.toContain('data-testid="ollama-on"');
+
+      const off = render({ on: false, host });
+      expect(off).toMatch(/data-testid="ollama-on"/);
+      expect(off).not.toMatch(/data-testid="ollama-on"[^>]*checked=""/);
+      expect(off).not.toContain('data-testid="ollama-look"');
+      expect(off).toContain("They run on this PC and cost nothing. Off: ARIA doesn&#x27;t connect to Ollama.");
+      expect(off).toContain("local ones from Ollama");
+
+      const found = render({ on: true, host, models: 3 });
+      expect(found).toMatch(/data-testid="ollama-on"[^>]*checked=""/);
+      expect(found).toContain('data-testid="ollama-look"');
+      expect(found).toContain(`3 models found at ${host}. One that can&#x27;t call tools runs only the Utility summaries.`);
+      expect(render({ on: true, host, models: 1 })).toContain(`1 model found at ${host}.`);
+
+      const none = render({ on: true, host, models: 0 });
+      expect(none).toContain(`Ollama at ${host} has no model ARIA can use. Pull one with <code>ollama pull</code>, then look again.`);
+      expect(none).toMatch(/class="text-warn" data-testid="ollama-status"/);
+
+      const down = render({ on: true, host, models: 0, problem: `ARIA couldn't reach Ollama at ${host}. Start Ollama, or set OLLAMA_HOST to where it runs.` });
+      expect(down).toContain("ARIA couldn&#x27;t reach Ollama at http://127.0.0.1:11434. Start Ollama, or set OLLAMA_HOST to where it runs.");
+      expect(down).toMatch(/class="text-warn" data-testid="ollama-status"/);
+
+      expect(render({ on: true, host })).toContain(`It looks for them at ${host} once ARIA has started.`);
+      expect(searchSettings("ollama", 10, "preview")[0]?.entry.title).toBe("ARIA's own runtime (preview)");
+      expect(searchSettings("local models", 10, "preview").map((m) => m.entry.title)).toContain("ARIA's own runtime (preview)");
+      expect(searchSettings("ollama").map((m) => m.entry.title)).not.toContain("ARIA's own runtime (preview)");
     } finally {
       useAria.setState({ appEdition, nativeRuntime });
     }

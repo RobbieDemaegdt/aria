@@ -238,8 +238,12 @@ export class NativeRuntime implements AgentRuntime {
     return usdToNano(usd, perUsd);
   }
 
-  /** Its providers' models, priced in AI credits at the rate it counts at; a provider's that has no key aren't offered. */
+  /**
+   * Its providers' models, priced in AI credits at the rate it counts at; a provider's that has no key aren't offered.
+   * A provider that finds its models (Ollama) looks again first.
+   */
   async listModels(): Promise<RuntimeModel[]> {
+    await Promise.all(this.providers.map((provider) => provider.refresh?.().catch(() => undefined)));
     const rate = await this.rateNow();
     return this.providers.flatMap((provider) => {
       const ready = provider.ready?.() ?? true;
@@ -251,6 +255,7 @@ export class NativeRuntime implements AgentRuntime {
         ...(rate !== undefined && model.outputUsd !== undefined ? { outputPrice: model.outputUsd * rate } : {}),
         efforts: [...model.efforts],
         enabled: ready,
+        ...(model.tools === false ? { tools: false as const } : {}),
       }));
     });
   }

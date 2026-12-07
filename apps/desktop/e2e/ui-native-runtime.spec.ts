@@ -10,11 +10,15 @@
  *   doesn't show it again), it's still there after a restart, and Remove key removes it.
  * - The OpenAI API key: without one, OpenAI's models are in the Utility model's list but not available; saved, they are,
  *   with no restart; still saved after a restart, and removed, they're not available again.
+ * - Local models from Ollama, against a stand-in for Ollama on this PC (`OLLAMA_HOST`): off, ARIA doesn't connect to it;
+ *   on, its models are in the Utility model's list with no restart, still there after a restart, and gone when it's off.
  * - The AI-credit rate it counts at: none from the scripted runtime's prices, a number set here (what isn't one is
  *   refused), still there after a restart, and emptied back to none.
  * Run after `npm run build`:  npx playwright test ui-native-runtime   (from apps/desktop)
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -25,6 +29,10 @@ const shots = path.join(appDir, "e2e", ".artifacts");
 let base = "";
 let env: Record<string, string> = {};
 let app: ElectronApplication | undefined;
+/** A stand-in for Ollama on this PC: two models, one that calls tools and one that doesn't; what ARIA asked it. */
+let ollama: http.Server | undefined;
+let ollamaHost = "";
+const ollamaAsked: string[] = [];
 
 async function launch(name: string, extra: Record<string, string> = {}): Promise<Page> {
   app = await electron.launch({ args: [appDir], env: { ...env, ARIA_DATA_DIR: path.join(base, name), ...extra }, timeout: 60_000 });
@@ -40,7 +48,25 @@ async function close(): Promise<void> {
   app = undefined;
 }
 
-test.beforeAll(() => {
+test.beforeAll(async () => {
+  ollama = http.createServer((req, res) => {
+    ollamaAsked.push(req.url ?? "");
+    let raw = "";
+    req.on("data", (chunk: Buffer) => (raw += chunk.toString()));
+    req.on("end", () => {
+      const model = raw ? ((JSON.parse(raw) as { model?: string }).model ?? "") : "";
+      const body =
+        req.url === "/api/tags"
+          ? { models: [{ name: "qwen3:8b" }, { name: "gemma3:4b" }] }
+          : req.url === "/api/show"
+            ? { capabilities: model === "qwen3:8b" ? ["completion", "tools"] : ["completion", "vision"], model_info: { "general.context_length": 32_768 } }
+            : { error: "not here" };
+      res.writeHead("error" in body ? 404 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+  });
+  await new Promise<void>((resolve) => ollama!.listen(0, "127.0.0.1", resolve));
+  ollamaHost = `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`;
   mkdirSync(shots, { recursive: true });
   base = mkdtempSync(path.join(os.tmpdir(), "aria-e2e-native-runtime-"));
   mkdirSync(path.join(base, "GitHub"), { recursive: true });
@@ -48,13 +74,14 @@ test.beforeAll(() => {
   // A development switch of the test's own shell would win over the setting: the test runs without it. And ARIA's own
   // runtime never reaches Anthropic or OpenAI here (a morning brief may start while the summaries run on it): no key of
   // yours, and an address on this PC that nothing answers on.
-  for (const name of Object.keys(inherited)) if (/^(ARIA_NATIVE_RUNTIME|ANTHROPIC_|OPENAI_)/i.test(name)) delete inherited[name];
+  for (const name of Object.keys(inherited)) if (/^(ARIA_NATIVE_RUNTIME|ANTHROPIC_|OPENAI_|OLLAMA_)/i.test(name)) delete inherited[name];
   env = {
     ...inherited,
     ...GIT_TEST_ENV,
     ANTHROPIC_API_KEY: "e2e-not-a-key",
     ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
     OPENAI_BASE_URL: "http://127.0.0.1:9/v1",
+    OLLAMA_HOST: ollamaHost,
     ARIA_FAKE_RUNTIME: "ui-cards",
     ARIA_E2E_HOOKS: "1",
     ARIA_PROJECT_ROOTS: path.join(base, "GitHub"),
@@ -64,12 +91,15 @@ test.beforeAll(() => {
 
 test.afterAll(async () => {
   await close();
+  ollama?.closeAllConnections();
+  await new Promise((resolve) => (ollama ? ollama.close(resolve) : resolve(undefined)));
   if (base) rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 });
 
 const PREVIEW = { ARIA_APP_VERSION: "99.0.0-beta.1" };
 const nativeOptions = (page: Page) => page.getByTestId("utility-model-select").locator('option[value^="anthropic/"]');
 const openaiOption = (page: Page) => page.getByTestId("utility-model-select").locator('option[value="openai/gpt-6-luna"]');
+const localOptions = (page: Page) => page.getByTestId("utility-model-select").locator('option[value^="ollama/"]');
 
 async function openModels(page: Page): Promise<void> {
   await page.getByTestId("nav-customize").click();
@@ -151,6 +181,17 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("openai-key-status")).toHaveText("saved in the OS keychain");
   await expect(openaiOption(page)).toHaveJSProperty("disabled", false);
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
+  // Local models from Ollama: off, ARIA hasn't connected to it (in ARIA either); on, its models are offered at once.
+  expect(ollamaAsked).toEqual([]);
+  await expect(page.getByTestId("ollama-status")).toContainText("Off: ARIA doesn't connect to Ollama.");
+  await expect(localOptions(page)).toHaveCount(0);
+  await page.getByTestId("ollama-on").check();
+  await expect(page.getByTestId("ollama-status")).toContainText(`2 models found at ${ollamaHost}.`);
+  await expect(localOptions(page)).toHaveCount(2);
+  // The one that can't call tools runs the summaries too.
+  await expect(localOptions(page).and(page.locator('[value="ollama/gemma3:4b"]'))).toHaveJSProperty("disabled", false);
+  await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic[/]/);
+  expect(ollamaAsked).toContain("/api/tags");
   await runtimeSection.screenshot({ path: path.join(shots, "ui-native-runtime-1-preview.png") });
 
   // The search finds it here.
@@ -178,6 +219,13 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await page.getByTestId("openai-key-remove").click();
   await expect(page.getByTestId("openai-key-saved")).toContainText("Removed.");
   await expect(openaiOption(page)).toHaveJSProperty("disabled", true);
+  // Local models are still on, found at start; off, they're gone.
+  await expect(page.getByTestId("ollama-on")).toBeChecked();
+  await expect(page.getByTestId("ollama-status")).toContainText(`2 models found at ${ollamaHost}.`);
+  await expect(localOptions(page)).toHaveCount(2);
+  await page.getByTestId("ollama-on").uncheck();
+  await expect(page.getByTestId("ollama-status")).toContainText("Off: ARIA doesn't connect to Ollama.");
+  await expect(localOptions(page)).toHaveCount(0);
   // The rate is still set; emptied, it's Copilot's prices', none here.
   await expect(page.getByTestId("native-credit-rate")).toHaveValue("100");
   await expect(page.getByTestId("native-credit-rate-status")).toContainText("the rate set here");

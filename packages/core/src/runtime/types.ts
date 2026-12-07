@@ -30,6 +30,8 @@ export interface RuntimeModel {
   outputPrice?: number;
   efforts: string[];
   enabled: boolean;
+  /** False when it can't call tools: only the sessions that call none (`TOOLLESS_KINDS`, the Utility summaries) run on it. */
+  tools?: false;
 }
 
 /** A tool ARIA implements itself (custom tool). */

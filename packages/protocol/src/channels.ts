@@ -157,6 +157,7 @@ export const CHANNELS = {
   setVoiceCloudApiKey: "aria:set-voice-cloud-api-key",
   setAnthropicApiKey: "aria:set-anthropic-api-key",
   setOpenAIApiKey: "aria:set-openai-api-key",
+  setLocalModels: "aria:set-local-models",
   setNativeCreditRate: "aria:set-native-credit-rate",
   setPhonePushSecrets: "aria:set-phone-push-secrets",
   testPhonePush: "aria:test-phone-push",

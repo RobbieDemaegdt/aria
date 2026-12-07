@@ -38,6 +38,12 @@ export type RuntimeName = "copilot" | "native";
 export const SESSION_KINDS = ["utility", "drafter", "timekeeper", "helper", "action", "conductor", "worker"] as const;
 export type SessionKind = (typeof SESSION_KINDS)[number];
 
+/** The kinds of session that call no tools (the Utility summaries): the only ones a model that can't call tools runs. */
+export const TOOLLESS_KINDS: readonly SessionKind[] = ["utility"];
+
+/** Whether a session of `kind` can run on `model`: one that can't call tools (a local model) runs only `TOOLLESS_KINDS`. */
+export const runsKind = (model: { tools?: false }, kind: SessionKind): boolean => model.tools !== false || TOOLLESS_KINDS.includes(kind);
+
 /** The providers of ARIA's own runtime (D92). A native model's id starts with its provider: `anthropic/<model>`. */
 export const NATIVE_PROVIDERS = ["anthropic", "openai", "ollama", "copilot"] as const;
 

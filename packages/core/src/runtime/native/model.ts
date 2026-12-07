@@ -1,7 +1,7 @@
 /**
  * The model interface of ARIA's own runtime (docs/standalone-harness-plan.md, Phase 1): one shape for every provider, so
  * the loop doesn't care whose model answers. Messages go in; streamed text, tool calls, what it cost and why it stopped
- * come out. Anthropic first (`anthropic.ts`), then OpenAI (`openai.ts`); Ollama follows.
+ * come out. Anthropic (`anthropic.ts`), OpenAI (`openai.ts`), and local models through Ollama (`ollama.ts`).
  */
 
 /** A tool as the model sees it: its name, what it's for, and its arguments as JSON schema (`tools.ts`). */
@@ -103,6 +103,8 @@ export interface ProviderModel {
    * costs more. None: it's never summarized.
    */
   compactAt?: number;
+  /** False when it can't call tools: it runs only the sessions that call none (the Utility summaries). */
+  tools?: false;
 }
 
 export interface ModelProvider {
@@ -114,6 +116,8 @@ export interface ModelProvider {
    * can't run. Without it, they always are (Anthropic's SDK finds its own credentials, which ARIA can't see).
    */
   ready?(): boolean;
+  /** Looks again for the models it offers, before the runtime lists them (Ollama's: those pulled on this PC). It doesn't throw. */
+  refresh?(): Promise<void>;
   answer(request: ModelRequest): Promise<ModelAnswer>;
 }
 
@@ -123,6 +127,19 @@ export interface ApiKeyStore {
   /** The key, or nothing when none is saved or it can't be read today. */
   getKey(): string | undefined;
   setKey(key: string | null): void;
+}
+
+/**
+ * Local models from Ollama, which ARIA Preview's runtime section turns on (D96). Off, ARIA doesn't connect to Ollama and
+ * offers none of its models.
+ */
+export interface LocalModelSource {
+  /** Where it looks: `OLLAMA_HOST`, else Ollama's own address on this PC. */
+  readonly host: string;
+  isOn(): boolean;
+  setOn(on: boolean): void;
+  /** What it found the last time it looked: how many models it offers, or why none. Nothing before it looked. */
+  found(): { models: number; problem?: string } | undefined;
 }
 
 /** The text of a message's text parts. */

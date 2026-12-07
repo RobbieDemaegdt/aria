@@ -50,12 +50,13 @@ export {
   shlexSplit,
 } from "./policy/aliases.ts";
 export { FakeRuntime, type FakeReply, type FakeWorkerScript, type FakeWorkerStep } from "./runtime/fake.ts";
-export { modelRuntime, nativeSwitch, RoutingRuntime, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
+export { modelRuntime, nativeSwitch, RoutingRuntime, runsKind, SESSION_KINDS, TOOLLESS_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
 export { NATIVE_KINDS, NativeRuntime, type NativeRuntimeOptions } from "./runtime/native/runtime.ts";
 export { parseCreditsPerUsd } from "./runtime/native/credits.ts";
 export { AnthropicProvider, type AnthropicKeyStore } from "./runtime/native/anthropic.ts";
 export { OpenAIProvider, type OpenAIKeyStore } from "./runtime/native/openai.ts";
-export type { ApiKeyStore } from "./runtime/native/model.ts";
+export { OllamaProvider, ollamaHost } from "./runtime/native/ollama.ts";
+export type { ApiKeyStore, LocalModelSource } from "./runtime/native/model.ts";
 export { ScriptedProvider, type ScriptedAnswer } from "./runtime/native/scripted.ts";
 export { MemorySessionStore, type NativeSessionStore } from "./runtime/native/sessions.ts";
 export type {
