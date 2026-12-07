@@ -39,6 +39,7 @@ import type {
   MemoryState,
   ModelOption,
   MyWorkState,
+  NativeCreditRate,
   NativeRuntimeKind,
   NativeRuntimeState,
   NoticeItem,
@@ -93,7 +94,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { editionForVersion, encodingDamageText, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
+import { editionForVersion, encodingDamageText, MAX_NATIVE_CREDITS_PER_USD, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -243,6 +244,12 @@ This is a fresh conversation: you now run on ${runtimeWords(to)}, and the previo
 
 const runtimeWords = (runtime: RuntimeName): string => (runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime");
 
+/** Where ARIA Preview keeps the AI credits per US dollar its own runtime counts at (D92, D96); null: Copilot's prices. */
+const NATIVE_CREDIT_RATE_SETTING = "native.creditsPerUsd";
+/** A rate the field takes: a number above 0, up to MAX_NATIVE_CREDITS_PER_USD. */
+const validCreditRate = (rate: unknown): rate is number =>
+  typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate <= MAX_NATIVE_CREDITS_PER_USD;
+
 export type { EngineOptions } from "./engine-options.ts";
 
 /** How long the Utility model may take to summarize ARIA's conversation (a long one is long to read). */
@@ -363,6 +370,8 @@ export class AriaEngine {
   /** The runtime has started (Refresh and Sign in need it). */
   private runtimeStarted = false;
   private models: RuntimeModel[] = [];
+  /** The AI-credit rate ARIA's own runtime counts at, as it was when the models were last listed (ARIA Preview's section). */
+  private nativeCreditRate: NativeCreditRate = {};
   private readonly activeTools = new Map<string, string>();
   /**
    * The user-initiated switch in flight, so its model_change event isn't reported as a runtime switch (D15), and
@@ -1005,8 +1014,10 @@ export class AriaEngine {
         this.dirs = undefined;
         this.dirsError = message(error);
       }
-      // ARIA Preview's setting moves kinds of session to ARIA's own runtime (D96) before any of them starts.
+      // ARIA Preview's setting moves kinds of session to ARIA's own runtime (D96) before any of them starts, and sets the
+      // rate it counts what it spends at.
       this.applyNativeRuntime();
+      this.applyNativeCreditRate();
       this.setStatus({ state: "starting", detail: "Starting the Copilot runtime" });
       await this.options.runtime.start(tempDir ? { tempDir } : {});
       if (this.stopped) return;
@@ -1027,6 +1038,8 @@ export class AriaEngine {
       if (this.stopped) return;
       this.setStatus({ state: "starting", detail: "Loading models and tools" });
       this.models = await this.options.runtime.listModels();
+      if (this.stopped) return;
+      if (this.nativeRuntimeAvailable()) this.nativeCreditRate = (await this.options.runtime.creditRate?.()) ?? {};
       if (this.stopped) return;
       this.emit({ type: "models", models: this.listModels() });
       this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
@@ -2423,6 +2436,7 @@ ${digest.text}` : note, note } : digest;
       available: this.nativeRuntimeAvailable(),
       fromEnvironment: this.options.nativeRuntimeFromEnvironment === true,
       anthropicKey: this.options.anthropicKeyStore?.hasKey() === true,
+      creditRate: this.nativeCreditRate,
       kinds: NATIVE_RUNTIME_KINDS.map((kind) => {
         const runtime = nameFor?.(kind) ?? "copilot";
         const note = this.models.length > 0 ? this.nativeKindNote(kind, runtime) : undefined;
@@ -2498,6 +2512,44 @@ ${digest.text}` : note, note } : digest;
     // A key is one word of printable characters: anything else couldn't go in a request's header.
     if (key && !/^[\x21-\x7e]+$/.test(key)) throw new Error("That isn't an Anthropic API key: a key has no spaces or special characters.");
     store.setKey(key);
+    this.emitNativeRuntime();
+    return this.nativeRuntimeState();
+  }
+
+  /** The rate set in ARIA Preview's runtime section, when there's a valid one (null or nothing: Copilot's prices). */
+  private storedNativeCreditRate(): number | undefined {
+    const rate = this.db.getSetting<unknown>(NATIVE_CREDIT_RATE_SETTING);
+    return validCreditRate(rate) ? rate : undefined;
+  }
+
+  /** Gives ARIA's own runtime the rate ARIA Preview's section set, at start (D92, D96). Stable ARIA ignores it. */
+  private applyNativeCreditRate(): void {
+    if (!this.nativeRuntimeAvailable()) return;
+    this.options.runtime.setCreditsPerUsd?.(this.storedNativeCreditRate());
+  }
+
+  /**
+   * Sets the AI credits per US dollar ARIA's own runtime counts what it spends at (ARIA Preview, D92, D96), or goes back
+   * to Copilot's prices (null). It counts at it from its next cost on, in a session that's running too; what it counted
+   * before stays as it was. Its models' prices in the pickers follow.
+   */
+  async setNativeCreditRate(creditsPerUsd: number | null): Promise<NativeRuntimeState> {
+    if (!this.nativeRuntimeAvailable()) throw new Error("ARIA's own runtime isn't there to set a rate for.");
+    if (creditsPerUsd !== null && !validCreditRate(creditsPerUsd)) {
+      throw new Error(`An AI-credit rate is a number above 0, up to ${MAX_NATIVE_CREDITS_PER_USD.toLocaleString("en-US")} credits per US dollar.`);
+    }
+    this.db.setSetting(NATIVE_CREDIT_RATE_SETTING, creditsPerUsd);
+    this.options.runtime.setCreditsPerUsd?.(creditsPerUsd ?? undefined);
+    this.nativeCreditRate = (await this.options.runtime.creditRate?.()) ?? {};
+    if (this.runtimeStarted && !this.stopped) {
+      // Its models' prices are in AI credits at this rate: the pickers show the new ones.
+      try {
+        this.models = await this.options.runtime.listModels();
+        this.emit({ type: "models", models: this.listModels() });
+      } catch (error) {
+        this.logFailure("Listing the models at the new AI-credit rate")(error);
+      }
+    }
     this.emitNativeRuntime();
     return this.nativeRuntimeState();
   }

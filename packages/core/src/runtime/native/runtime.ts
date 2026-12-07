@@ -8,7 +8,7 @@
  * and so do its setup checks, sign-ins and MCP actions: they're for the servers only that runtime reaches. ARIA's own MCP
  * client checks and calls the ones ARIA reaches itself, with no session at all, and this runtime reaches no others.
  */
-import type { TranscriptEntry } from "@aria/protocol";
+import type { NativeCreditRate, NativeCreditRateSource, TranscriptEntry } from "@aria/protocol";
 import type {
   AgentRuntime,
   ConductorConfig,
@@ -62,7 +62,10 @@ export interface NativeRuntimeOptions {
   providers?: ModelProvider[];
   /** Copilot's models, whose prices give the AI-credit rate (D92). */
   copilotModels?: () => Promise<RuntimeModel[]>;
-  /** AI credits per US dollar, set by hand; it wins over the rate from Copilot's prices. */
+  /**
+   * AI credits per US dollar, fixed by hand (`ARIA_NATIVE_CREDITS_PER_USD` in a development build): it wins over the rate
+   * set while it runs (`setCreditsPerUsd`) and over the one from Copilot's prices.
+   */
   creditsPerUsd?: number;
   /** Where to say what it couldn't do (no rate, so costs aren't counted; a server it couldn't reach). */
   log?: (line: string) => void;
@@ -114,7 +117,10 @@ export class NativeRuntime implements AgentRuntime {
   private running = false;
   private readonly providers: ModelProvider[];
   private readonly sessions = new Map<string, NativeSession>();
-  private rate: Promise<number | undefined> | undefined;
+  /** The rate Copilot's prices give, found once. */
+  private copilotRate: Promise<number | undefined> | undefined;
+  /** The rate set while it runs (ARIA Preview's runtime section, D96); a fixed one (`creditsPerUsd`) wins. */
+  private setRate: number | undefined;
   private warnedNoRate = false;
   private store: NativeSessionStore;
   private warnedNotSaved = false;
@@ -181,32 +187,59 @@ export class NativeRuntime implements AgentRuntime {
     return this.running;
   }
 
-  /** AI credits per US dollar: the one set by hand, else Copilot's prices', found once; undefined when there's neither. */
-  private creditRate(): Promise<number | undefined> {
-    if (this.options.creditsPerUsd !== undefined) return Promise.resolve(this.options.creditsPerUsd);
-    this.rate ??= (async () => {
+  /** AI credits per US dollar from Copilot's prices, found once; undefined while none of its models has one. */
+  private rateFromCopilot(): Promise<number | undefined> {
+    this.copilotRate ??= (async () => {
       const copilot = await this.options.copilotModels?.().catch(() => []);
       const rate = creditsPerUsd(copilot ?? [], this.providers.flatMap((p) => p.models()));
       // Copilot's list may simply not be there yet: ask again next time.
-      if (rate === undefined) this.rate = undefined;
+      if (rate === undefined) this.copilotRate = undefined;
       return rate;
     })();
-    return this.rate;
+    return this.copilotRate;
+  }
+
+  /**
+   * The AI-credit rate it counts at and where it comes from (D92): the one fixed when it was made
+   * (`ARIA_NATIVE_CREDITS_PER_USD`), else the one set while it runs, else Copilot's prices'. With none, it counts nothing.
+   */
+  async creditRate(): Promise<NativeCreditRate> {
+    const copilot = await this.rateFromCopilot();
+    const found: [number | undefined, NativeCreditRateSource][] = [
+      [this.options.creditsPerUsd, "environment"],
+      [this.setRate, "setting"],
+      [copilot, "copilot"],
+    ];
+    const [perUsd, source] = found.find(([rate]) => rate !== undefined) ?? [];
+    return { ...(perUsd !== undefined ? { perUsd, source } : {}), ...(copilot !== undefined ? { copilot } : {}) };
+  }
+
+  /** Sets the rate from its next cost on (ARIA Preview's runtime section, D96); undefined goes back to Copilot's prices. */
+  setCreditsPerUsd(rate: number | undefined): void {
+    if (rate !== undefined && !(Number.isFinite(rate) && rate > 0)) throw new Error(`${rate} isn't an AI-credit rate: it has to be a number above 0.`);
+    this.setRate = rate;
+  }
+
+  /** The AI credits per US dollar it counts at now, in `creditRate`'s order; Copilot's list is read only when needed. */
+  private async rateNow(): Promise<number | undefined> {
+    return this.options.creditsPerUsd ?? this.setRate ?? (await this.rateFromCopilot());
   }
 
   /** Nano AI credits for this cost, saying once when there's no rate to count it at. */
   private async nano(usd: number): Promise<number> {
     if (usd <= 0) return 0;
-    const rate = await this.creditRate();
-    if (rate === undefined && !this.warnedNoRate) {
+    const perUsd = await this.rateNow();
+    if (perUsd === undefined && !this.warnedNoRate) {
       this.warnedNoRate = true;
-      this.options.log?.("ARIA's own runtime has no AI-credit rate (no model of its own has a Copilot price), so what it spends isn't counted in the daily budget.");
+      this.options.log?.(
+        "ARIA's own runtime has no AI-credit rate (none set, and no model of its own has a Copilot price), so what it spends isn't counted in the daily budget.",
+      );
     }
-    return usdToNano(usd, rate);
+    return usdToNano(usd, perUsd);
   }
 
   async listModels(): Promise<RuntimeModel[]> {
-    const rate = await this.creditRate();
+    const rate = await this.rateNow();
     return this.providers.flatMap((provider) =>
       provider.models().map((model) => ({
         id: `${provider.name}/${model.id}`,

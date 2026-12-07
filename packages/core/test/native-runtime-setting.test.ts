@@ -74,6 +74,8 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
       available: true,
       fromEnvironment: false,
       anthropicKey: false,
+      // Fake Light: 10 and 50 AI credits on Copilot's runtime, $1 and $5 on ARIA's own.
+      creditRate: { perUsd: 10, source: "copilot", copilot: 10 },
       kinds: [
         { kind: "utility", runtime: "native" },
         { kind: "drafter", runtime: "copilot" },
@@ -201,5 +203,43 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     const { engine } = await engineFor(dataDir(), STABLE);
     expect(engine.nativeRuntimeState().anthropicKey).toBe(false);
     expect(() => engine.setAnthropicApiKey("sk-ant-api03-abc")).toThrow("ARIA has nowhere to keep an Anthropic API key here.");
+  });
+
+  it("counts at the AI-credit rate you set, keeps it, prices its models at it, and goes back to Copilot's prices (D92)", async () => {
+    const dir = dataDir();
+    const fakeLight = (engine: AriaEngine) => engine.listModels().find((m) => m.id === "anthropic/fake-light");
+    const first = await engineFor(dir, PREVIEW);
+    expect(first.engine.nativeRuntimeState().creditRate).toEqual({ perUsd: 10, source: "copilot", copilot: 10 });
+    expect(fakeLight(first.engine)).toMatchObject({ inputPrice: 10, outputPrice: 50 });
+    first.events.length = 0;
+
+    const state = await first.engine.setNativeCreditRate(25);
+    expect(state.creditRate).toEqual({ perUsd: 25, source: "setting", copilot: 10 });
+    expect(await first.routing.creditRate()).toEqual(state.creditRate);
+    // The pickers get its models' prices at the new rate.
+    expect(fakeLight(first.engine)).toMatchObject({ inputPrice: 25, outputPrice: 125 });
+    expect(first.events).toContainEqual({ type: "models", models: first.engine.listModels() });
+    expect(first.events).toContainEqual({ type: "native_runtime", nativeRuntime: state });
+    expect(first.engine.getState().nativeRuntime?.creditRate).toEqual(state.creditRate);
+
+    // Out of range: refused, and the rate stays.
+    await expect(first.engine.setNativeCreditRate(0)).rejects.toThrow("An AI-credit rate is a number above 0, up to 100,000 credits per US dollar.");
+    await expect(first.engine.setNativeCreditRate(100_001)).rejects.toThrow(/An AI-credit rate/);
+    await expect(first.engine.setNativeCreditRate(Number.NaN)).rejects.toThrow(/An AI-credit rate/);
+    expect(first.engine.nativeRuntimeState().creditRate.perUsd).toBe(25);
+    await stop(first.engine);
+
+    // Stable ARIA ignores it, and has no rate to set.
+    const stable = await engineFor(dir, STABLE);
+    expect(await stable.routing.creditRate()).toEqual({ perUsd: 10, source: "copilot", copilot: 10 });
+    await expect(stable.engine.setNativeCreditRate(30)).rejects.toThrow("ARIA's own runtime isn't there to set a rate for.");
+    await stop(stable.engine);
+
+    // ARIA Preview again: it counts at the rate set, before any session starts, and empty goes back to Copilot's prices.
+    const again = await engineFor(dir, PREVIEW);
+    expect(again.engine.nativeRuntimeState().creditRate).toEqual({ perUsd: 25, source: "setting", copilot: 10 });
+    expect(fakeLight(again.engine)).toMatchObject({ inputPrice: 25 });
+    expect((await again.engine.setNativeCreditRate(null)).creditRate).toEqual({ perUsd: 10, source: "copilot", copilot: 10 });
+    expect(fakeLight(again.engine)).toMatchObject({ inputPrice: 10 });
   });
 });

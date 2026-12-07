@@ -8,6 +8,8 @@
  *   moves them back, to the model they had.
  * - The Anthropic API key it signs in with: what isn't a key is refused, a key is saved in the OS keychain (the field
  *   doesn't show it again), it's still there after a restart, and Remove key removes it.
+ * - The AI-credit rate it counts at: none from the scripted runtime's prices, a number set here (what isn't one is
+ *   refused), still there after a restart, and emptied back to none.
  * Run after `npm run build`:  npx playwright test ui-native-runtime   (from apps/desktop)
  */
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -110,6 +112,18 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("anthropic-key-status")).toHaveText("saved in the OS keychain");
   await expect(page.getByTestId("anthropic-key")).toHaveValue("");
   await expect(runtimeSection.getByRole("alert")).toHaveCount(0);
+
+  // The AI-credit rate: the scripted runtime prices none of Anthropic's models, so there's none until one is set here.
+  await expect(page.getByTestId("native-credit-rate-status")).toContainText("No rate:");
+  await expect(page.getByTestId("native-credit-rate")).toHaveAttribute("placeholder", "None");
+  await page.getByTestId("native-credit-rate").fill("lots");
+  await expect(page.getByTestId("native-credit-rate-error")).toBeVisible();
+  await expect(page.getByTestId("native-credit-rate-save")).toBeDisabled();
+  await page.getByTestId("native-credit-rate").fill("100");
+  await page.getByTestId("native-credit-rate").press("Enter");
+  await expect(page.getByTestId("native-credit-rate-saved")).toContainText("Saved.");
+  await expect(page.getByTestId("native-credit-rate-status")).toContainText("It counts at 100 AI credits per US dollar, the rate set here.");
+  await expect(page.getByTestId("native-credit-rate-save")).toBeDisabled();
   // The Utility model, on and saved, offers Copilot's models only.
   await page.getByTestId("utility-enabled").check();
   await page.getByTestId("utility-save").click();
@@ -146,6 +160,13 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("anthropic-key-saved")).toContainText("Removed.");
   await expect(page.getByTestId("anthropic-key-status")).toHaveText("none saved");
   await expect(page.getByTestId("anthropic-key-remove")).toHaveCount(0);
+  // The rate is still set; emptied, it's Copilot's prices', none here.
+  await expect(page.getByTestId("native-credit-rate")).toHaveValue("100");
+  await expect(page.getByTestId("native-credit-rate-status")).toContainText("the rate set here");
+  await page.getByTestId("native-credit-rate").fill("");
+  await page.getByTestId("native-credit-rate-save").click();
+  await expect(page.getByTestId("native-credit-rate-saved")).toContainText("Cleared. Copilot's prices give no rate");
+  await expect(page.getByTestId("native-credit-rate-status")).toContainText("No rate:");
   await page.getByTestId("native-runtime-utility").uncheck();
   await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
   await expect(page.getByTestId("utility-model-select")).toHaveValue(copilotModel);
