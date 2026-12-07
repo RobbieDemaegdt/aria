@@ -58,12 +58,13 @@ export function modelMismatch(model: string, runtime: RuntimeName): string | und
 /**
  * The same model on `runtime`, from `models`: Copilot's `claude-sonnet-5.5` is ARIA's own `anthropic/claude-sonnet-5-5`.
  * For a session that borrows another's model (the tracker drafter, the Timekeeper's) and may run on the other runtime.
- * The model itself when it runs there already; undefined when that runtime has no such model.
+ * The model itself when it runs there already; undefined when that runtime has no such model, or none a session can run
+ * on (`enabled: false`: OpenAI's with no key, D92).
  */
-export function sameModelOn(model: string, runtime: RuntimeName, models: readonly { id: string }[]): string | undefined {
+export function sameModelOn(model: string, runtime: RuntimeName, models: readonly { id: string; enabled?: boolean }[]): string | undefined {
   if (modelRuntime(model) === runtime) return model;
   const bare = (id: string) => (modelRuntime(id) === "native" ? id.slice(id.indexOf("/") + 1) : id).replace(/\./g, "-");
-  return models.find((m) => modelRuntime(m.id) === runtime && bare(m.id) === bare(model))?.id;
+  return models.find((m) => modelRuntime(m.id) === runtime && m.enabled !== false && bare(m.id) === bare(model))?.id;
 }
 
 /**

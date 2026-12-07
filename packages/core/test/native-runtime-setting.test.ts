@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { NATIVE_RUNTIME_KINDS, type EngineEvent } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { AriaEngine, NATIVE_KINDS, NativeRuntime, RoutingRuntime, ScriptedProvider, type AnthropicKeyStore, type SessionKind } from "../src/index.ts";
+import { AriaEngine, NATIVE_KINDS, NativeRuntime, OpenAIProvider, RoutingRuntime, ScriptedProvider, type AnthropicKeyStore, type ApiKeyStore, type SessionKind } from "../src/index.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 
 const PREVIEW = "0.6.0-beta.2";
@@ -29,9 +29,11 @@ function dataDir(): string {
 }
 
 /** An engine of this version, routing between the scripted Copilot runtime and ARIA's own (Fake Light, as anthropic/fake-light). */
-async function engineFor(dir: string, appVersion: string, options: { nativeKinds?: SessionKind[]; fromEnvironment?: boolean; anthropicKeyStore?: AnthropicKeyStore } = {}) {
+async function engineFor(dir: string, appVersion: string, options: { nativeKinds?: SessionKind[]; fromEnvironment?: boolean; anthropicKeyStore?: AnthropicKeyStore; openaiKeyStore?: ApiKeyStore } = {}) {
   const copilot = new FakeRuntime();
-  const native = new NativeRuntime({ providers: [new ScriptedProvider()], copilotModels: () => copilot.listModels() });
+  // With an OpenAI keychain, OpenAI's models too, on a client that's never asked.
+  const openai = options.openaiKeyStore ? [new OpenAIProvider(() => ({ responses: { create: () => Promise.reject(new Error("not asked")) } }), options.openaiKeyStore)] : [];
+  const native = new NativeRuntime({ providers: [new ScriptedProvider(), ...openai], copilotModels: () => copilot.listModels() });
   const routing = new RoutingRuntime({ copilot, native, nativeKinds: options.nativeKinds ?? [] });
   const engine = new AriaEngine({
     dataDir: dir,
@@ -40,6 +42,7 @@ async function engineFor(dir: string, appVersion: string, options: { nativeKinds
     appVersion,
     ...(options.fromEnvironment ? { nativeRuntimeFromEnvironment: true } : {}),
     ...(options.anthropicKeyStore ? { anthropicKeyStore: options.anthropicKeyStore } : {}),
+    ...(options.openaiKeyStore ? { openaiKeyStore: options.openaiKeyStore } : {}),
   });
   engines.push(engine);
   const events: EngineEvent[] = [];
@@ -74,6 +77,7 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
       available: true,
       fromEnvironment: false,
       anthropicKey: false,
+      openaiKey: false,
       // Fake Light: 10 and 50 AI credits on Copilot's runtime, $1 and $5 on ARIA's own.
       creditRate: { perUsd: 10, source: "copilot", copilot: 10 },
       kinds: [
@@ -203,6 +207,41 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     const { engine } = await engineFor(dataDir(), STABLE);
     expect(engine.nativeRuntimeState().anthropicKey).toBe(false);
     expect(() => engine.setAnthropicApiKey("sk-ant-api03-abc")).toThrow("ARIA has nowhere to keep an Anthropic API key here.");
+    expect(engine.nativeRuntimeState().openaiKey).toBe(false);
+    await expect(engine.setOpenAIApiKey("sk-proj-abc")).rejects.toThrow("ARIA has nowhere to keep an OpenAI API key here.");
+  });
+
+  it("offers OpenAI's models once you save its key, refuses what isn't a key, and takes them away with it (D92)", async () => {
+    const before = process.env.OPENAI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    try {
+      let stored: string | null = null;
+      const keychain: ApiKeyStore = { hasKey: () => stored !== null, getKey: () => stored ?? undefined, setKey: (key) => void (stored = key) };
+      const { engine, events } = await engineFor(dataDir(), PREVIEW, { openaiKeyStore: keychain });
+      const offered = () => engine.listModels().filter((m) => m.id.startsWith("openai/") && m.enabled).map((m) => m.id);
+      expect(engine.nativeRuntimeState().openaiKey).toBe(false);
+      expect(engine.listModels().some((m) => m.id === "openai/gpt-6.2-sol")).toBe(true);
+      expect(offered()).toEqual([]);
+      events.length = 0;
+
+      const state = await engine.setOpenAIApiKey("  sk-proj-abc  ");
+      expect(state.openaiKey).toBe(true);
+      expect(stored).toBe("sk-proj-abc");
+      expect(offered()).toEqual(["openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra"]);
+      // The pickers hear of them at once, priced at the rate Copilot's prices give (10 AI credits per US dollar here).
+      expect(events).toContainEqual({ type: "models", models: engine.listModels() });
+      expect(engine.listModels().find((m) => m.id === "openai/gpt-6.2-sol")).toMatchObject({ inputPrice: 20, outputPrice: 100 });
+      expect(events).toContainEqual({ type: "native_runtime", nativeRuntime: engine.nativeRuntimeState() });
+
+      await expect(engine.setOpenAIApiKey("sk proj")).rejects.toThrow("That isn't an OpenAI API key: a key has no spaces or special characters.");
+      expect(stored).toBe("sk-proj-abc");
+
+      expect((await engine.setOpenAIApiKey(null)).openaiKey).toBe(false);
+      expect(stored).toBeNull();
+      expect(offered()).toEqual([]);
+    } finally {
+      if (before !== undefined) process.env.OPENAI_API_KEY = before;
+    }
   });
 
   it("counts at the AI-credit rate you set, keeps it, prices its models at it, and goes back to Copilot's prices (D92)", async () => {

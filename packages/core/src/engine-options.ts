@@ -9,6 +9,7 @@ import type { McpDirectClient, TransportFactory } from "./integrations/mcp-clien
 import type { TelegramSecretStore } from "./relay/telegram.ts";
 import type { UpdateInstaller } from "./releases/updates.ts";
 import type { AnthropicKeyStore } from "./runtime/native/anthropic.ts";
+import type { OpenAIKeyStore } from "./runtime/native/openai.ts";
 import type { AgentRuntime } from "./runtime/types.ts";
 import type { BackupHooks } from "./store/store.ts";
 import type { TaskTracker } from "./trackers/types.ts";
@@ -100,6 +101,11 @@ export interface EngineOptions {
    * read by its Anthropic provider before each request). Without it there's no key to save.
    */
   anthropicKeyStore?: AnthropicKeyStore;
+  /**
+   * Where ARIA Preview keeps the OpenAI API key ARIA's own runtime signs in with (the desktop app: the OS keychain, read
+   * by its OpenAI provider before each request). Without it there's no key to save.
+   */
+  openaiKeyStore?: OpenAIKeyStore;
   /** Phase 7A: Optional built-in MCP client override for tests. */
   mcpClient?: McpDirectClient;
   /** Phase 7A: Optional transport factory for NativeMcpClient in tests (e.g. InMemoryTransport). */

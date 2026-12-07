@@ -133,13 +133,13 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
     try {
       useAria.setState({
         appEdition: "preview",
-        nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, creditRate: { perUsd: 94.736842, source: "copilot", copilot: 94.736842 }, kinds },
+        nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: { perUsd: 94.736842, source: "copilot", copilot: 94.736842 }, kinds },
       });
       const html = renderToStaticMarkup(<CustomizeModels />);
       expect(html).toContain('data-testid="native-runtime"');
       expect(html).toMatch(/data-testid="native-runtime-utility"[^>]*checked=""/);
       expect(html).not.toMatch(/data-testid="native-runtime-drafter"[^>]*checked=""/);
-      expect(html).toContain("ARIA&#x27;s own (Anthropic)");
+      expect(html).toContain("ARIA&#x27;s own runtime");
       expect(html).toContain("Copilot&#x27;s runtime");
       expect(html).toContain('data-testid="native-runtime-drafter-note"');
       expect(html).toContain("Timesheet drafts");
@@ -150,6 +150,12 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
       expect(html).toMatch(/data-testid="anthropic-key"[^>]*type="password"|type="password"[^>]*data-testid="anthropic-key"/);
       expect(html).toContain('data-testid="anthropic-key-status">none saved<');
       expect(html).not.toContain('data-testid="anthropic-key-remove"');
+      // OpenAI's key field, next to it: its models are offered only with a key.
+      expect(html).toMatch(/data-testid="openai-key"[^>]*type="password"|type="password"[^>]*data-testid="openai-key"/);
+      expect(html).toContain('data-testid="openai-key-status">none saved<');
+      expect(html).not.toContain('data-testid="openai-key-remove"');
+      expect(html).toContain("OPENAI_API_KEY");
+      expect(html).toContain("models are offered only with a key");
       expect(html).not.toContain('data-testid="native-runtime-environment"');
       expect(searchSettings("anthropic", 10, "preview")[0]?.where).toBe("Models & budget › ARIA's own runtime (preview)");
       // The credit rate: from Copilot's prices, shown short, and the field empty with that rate as its hint.
@@ -162,24 +168,28 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
       // A development build's ARIA_NATIVE_RUNTIME decides: the switches say so, and don't switch.
       // A key is saved (and stays usable: it applies whatever decides where the kinds run). A rate is set here.
       useAria.setState({
-        nativeRuntime: { available: true, fromEnvironment: true, anthropicKey: true, creditRate: { perUsd: 120, source: "setting", copilot: 94.736842 }, kinds },
+        nativeRuntime: { available: true, fromEnvironment: true, anthropicKey: true, openaiKey: true, creditRate: { perUsd: 120, source: "setting", copilot: 94.736842 }, kinds },
       });
       const locked = renderToStaticMarkup(<CustomizeModels />);
       expect(locked).toContain('data-testid="native-runtime-environment"');
       expect(locked).toMatch(/data-testid="native-runtime-utility"[^>]*disabled=""/);
       expect(locked).toContain('data-testid="anthropic-key-status">saved in the OS keychain<');
       expect(locked).toContain('data-testid="anthropic-key-remove"');
+      expect(locked).toContain('data-testid="openai-key-status">saved in the OS keychain<');
+      expect(locked).toContain('data-testid="openai-key-remove"');
+      // The cloud voice's key is OpenAI's too: both are found.
+      expect(searchSettings("openai", 10, "preview").map((m) => m.entry.title)).toContain("ARIA's own runtime (preview)");
       expect(locked).toMatch(/data-testid="native-credit-rate"[^>]*value="120"/);
       expect(locked).toContain("It counts at 120 AI credits per US dollar, the rate set here. Copilot&#x27;s prices give 94.74.");
 
       // No rate: what it spends isn't counted, and the section says so.
-      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, creditRate: {}, kinds } });
+      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: {}, kinds } });
       const unpriced = renderToStaticMarkup(<CustomizeModels />);
       expect(unpriced).toMatch(/data-testid="native-credit-rate"[^>]*placeholder="None"/);
       expect(unpriced).toContain("No rate: none of its models has a price in Copilot&#x27;s list, so what it spends isn&#x27;t counted in the daily budget.");
 
       // ARIA_NATIVE_CREDITS_PER_USD in a development build: the field is locked, and says why.
-      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, creditRate: { perUsd: 7, source: "environment" }, kinds } });
+      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: { perUsd: 7, source: "environment" }, kinds } });
       const fixed = renderToStaticMarkup(<CustomizeModels />);
       expect(fixed).toMatch(/data-testid="native-credit-rate"[^>]*disabled=""/);
       expect(fixed).toContain("ARIA_NATIVE_CREDITS_PER_USD sets it to 7 AI credits per US dollar");

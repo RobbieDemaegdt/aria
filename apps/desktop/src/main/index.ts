@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, shell, Tray, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
-import { AnthropicProvider, AriaSignIns, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, NATIVE_KINDS, NativeRuntime, nativeSwitch, parseCreditsPerUsd, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type StoredAriaSignIn, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore, type AnthropicKeyStore } from "@aria/core";
+import { AnthropicProvider, AriaSignIns, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, MAX_CONFIG_BYTES, NATIVE_KINDS, NativeRuntime, nativeSwitch, OpenAIProvider, parseCreditsPerUsd, RoutingRuntime, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type StoredAriaSignIn, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore, type AnthropicKeyStore, type OpenAIKeyStore } from "@aria/core";
 import {
   AcceptOfferInput,
   AddMarketplaceInput,
@@ -124,6 +124,7 @@ import {
   SynthesizeSpeechInput,
   SetVoiceCloudApiKeyInput,
   SetAnthropicApiKeyInput,
+  SetOpenAIApiKeyInput,
   SetNativeCreditRateInput,
   SetPhonePushSecretsInput,
   SetTelegramBotTokenInput,
@@ -339,6 +340,13 @@ const anthropicKeyStore: AnthropicKeyStore = {
   getKey: () => anthropicKey.read(),
   setKey: (key) => anthropicKey.write(key),
 };
+/** The OpenAI API key ARIA Preview's own runtime signs in with (Customize › Models & budget, D92, D96). */
+const openaiKey = secretValue(safeStorage, secretSlots, "openaiApiKey", "the OpenAI API key");
+const openaiKeyStore: OpenAIKeyStore = {
+  hasKey: () => openaiKey.has(),
+  getKey: () => openaiKey.read(),
+  setKey: (key) => openaiKey.write(key),
+};
 
 const voiceSecretStore: VoiceSecretStore = {
   hasKey: () => voiceKey.has(),
@@ -470,7 +478,8 @@ if (hooks) hooks.runtime = copilotRuntime;
 // ARIA_NATIVE_RUNTIME=utility: the kinds of session that start on ARIA's own runtime instead of Copilot's
 // (docs/standalone-harness-plan.md, D92). It runs them on Anthropic's models, with the key ARIA Preview keeps in the OS
 // keychain or else the credentials the Anthropic SDK finds itself (ANTHROPIC_API_KEY, or the profile `ant auth login`
-// saved); a scripted run keeps everything on its script. Its costs count in AI credits at ARIA_NATIVE_CREDITS_PER_USD,
+// saved), and on OpenAI's, with the key ARIA Preview keeps or else OPENAI_API_KEY (with neither, they aren't offered);
+// a scripted run keeps everything on its script. Its costs count in AI credits at ARIA_NATIVE_CREDITS_PER_USD,
 // else the rate ARIA Preview's section sets, else the one Copilot's prices give. Both switches are for development: a
 // packaged build drops them.
 // ARIA Preview has a switch of its own for those kinds, in Customize › Models & budget (D96), so it always has ARIA's own
@@ -482,7 +491,10 @@ const creditsPerUsd = parseCreditsPerUsd(process.env.ARIA_NATIVE_CREDITS_PER_USD
 const nativeRuntime =
   nativeKinds.kinds.length > 0 || identity.edition === "preview"
     ? new NativeRuntime({
-        providers: [new AnthropicProvider(undefined, identity.edition === "preview" ? () => anthropicKeyStore.getKey() : undefined)],
+        providers: [
+          new AnthropicProvider(undefined, identity.edition === "preview" ? () => anthropicKeyStore.getKey() : undefined),
+          new OpenAIProvider(undefined, identity.edition === "preview" ? openaiKeyStore : undefined),
+        ],
         copilotModels: () => copilotRuntime.listModels(),
         ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}),
         log: (line) => console.warn(line),
@@ -509,7 +521,7 @@ engine = new AriaEngine({
   mcpSecretStore,
   ariaSignIns,
   nativeRuntimeFromEnvironment: nativeFromEnvironment,
-  ...(identity.edition === "preview" ? { anthropicKeyStore } : {}),
+  ...(identity.edition === "preview" ? { anthropicKeyStore, openaiKeyStore } : {}),
   phoneSecretStore,
   telegramSecretStore,
   ...(devBuild && process.env.ARIA_FAKE_PUSHOVER_URL ? { pushoverEndpoint: process.env.ARIA_FAKE_PUSHOVER_URL } : {}),
@@ -1266,6 +1278,7 @@ function registerIpc(): void {
   handle(CHANNELS.synthesizeSpeech, (_e, arg) => engine.synthesizeSpeech(SynthesizeSpeechInput.parse(arg)));
   handle(CHANNELS.setVoiceCloudApiKey, (_e, arg) => engine.setVoiceCloudApiKey(SetVoiceCloudApiKeyInput.parse(arg).apiKey));
   handle(CHANNELS.setAnthropicApiKey, (_e, arg) => engine.setAnthropicApiKey(SetAnthropicApiKeyInput.parse(arg).apiKey));
+  handle(CHANNELS.setOpenAIApiKey, (_e, arg) => engine.setOpenAIApiKey(SetOpenAIApiKeyInput.parse(arg).apiKey));
   handle(CHANNELS.setNativeCreditRate, (_e, arg) => engine.setNativeCreditRate(SetNativeCreditRateInput.parse(arg).creditsPerUsd));
   handle(CHANNELS.setPhonePushSecrets, (_e, arg) => engine.setPhonePushSecrets(SetPhonePushSecretsInput.parse(arg ?? {})));
   handle(CHANNELS.testPhonePush, () => engine.testPhonePush());

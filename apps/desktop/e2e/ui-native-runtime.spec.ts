@@ -8,6 +8,8 @@
  *   moves them back, to the model they had.
  * - The Anthropic API key it signs in with: what isn't a key is refused, a key is saved in the OS keychain (the field
  *   doesn't show it again), it's still there after a restart, and Remove key removes it.
+ * - The OpenAI API key: without one, OpenAI's models are in the Utility model's list but not available; saved, they are,
+ *   with no restart; still saved after a restart, and removed, they're not available again.
  * - The AI-credit rate it counts at: none from the scripted runtime's prices, a number set here (what isn't one is
  *   refused), still there after a restart, and emptied back to none.
  * Run after `npm run build`:  npx playwright test ui-native-runtime   (from apps/desktop)
@@ -44,14 +46,15 @@ test.beforeAll(() => {
   mkdirSync(path.join(base, "GitHub"), { recursive: true });
   const inherited = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
   // A development switch of the test's own shell would win over the setting: the test runs without it. And ARIA's own
-  // runtime never reaches Anthropic here (a morning brief may start while the summaries run on it): no key of yours, and
-  // an address on this PC that nothing answers on.
-  for (const name of Object.keys(inherited)) if (/^(ARIA_NATIVE_RUNTIME|ANTHROPIC_)/i.test(name)) delete inherited[name];
+  // runtime never reaches Anthropic or OpenAI here (a morning brief may start while the summaries run on it): no key of
+  // yours, and an address on this PC that nothing answers on.
+  for (const name of Object.keys(inherited)) if (/^(ARIA_NATIVE_RUNTIME|ANTHROPIC_|OPENAI_)/i.test(name)) delete inherited[name];
   env = {
     ...inherited,
     ...GIT_TEST_ENV,
     ANTHROPIC_API_KEY: "e2e-not-a-key",
     ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
+    OPENAI_BASE_URL: "http://127.0.0.1:9/v1",
     ARIA_FAKE_RUNTIME: "ui-cards",
     ARIA_E2E_HOOKS: "1",
     ARIA_PROJECT_ROOTS: path.join(base, "GitHub"),
@@ -66,6 +69,7 @@ test.afterAll(async () => {
 
 const PREVIEW = { ARIA_APP_VERSION: "99.0.0-beta.1" };
 const nativeOptions = (page: Page) => page.getByTestId("utility-model-select").locator('option[value^="anthropic/"]');
+const openaiOption = (page: Page) => page.getByTestId("utility-model-select").locator('option[value="openai/gpt-6-luna"]');
 
 async function openModels(page: Page): Promise<void> {
   await page.getByTestId("nav-customize").click();
@@ -134,9 +138,18 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
 
   // On: the next summary starts on ARIA's own runtime, with no restart.
   await page.getByTestId("native-runtime-utility").check();
-  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own (Anthropic)");
+  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own runtime");
   await expect(page.getByTestId("native-runtime-drafter-where")).toHaveText("Copilot's runtime");
   await expect(nativeOptions(page).first()).toBeAttached();
+  await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
+  // OpenAI's models are there, but not available without a key; saved, they are, with no restart.
+  await expect(openaiOption(page)).toHaveJSProperty("disabled", true);
+  await expect(page.getByTestId("openai-key-status")).toHaveText("none saved");
+  await page.getByTestId("openai-key").fill("sk-e2e-not-a-key");
+  await page.getByTestId("openai-key").press("Enter");
+  await expect(page.getByTestId("openai-key-saved")).toContainText("OpenAI's models are offered now");
+  await expect(page.getByTestId("openai-key-status")).toHaveText("saved in the OS keychain");
+  await expect(openaiOption(page)).toHaveJSProperty("disabled", false);
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
   await runtimeSection.screenshot({ path: path.join(shots, "ui-native-runtime-1-preview.png") });
 
@@ -152,7 +165,7 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   page = await launch("preview", PREVIEW);
   await openModels(page);
   await expect(page.getByTestId("native-runtime-utility")).toBeChecked();
-  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own (Anthropic)");
+  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own runtime");
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
   // The key is still saved; Remove key removes it.
   await expect(page.getByTestId("anthropic-key-status")).toHaveText("saved in the OS keychain");
@@ -160,6 +173,11 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("anthropic-key-saved")).toContainText("Removed.");
   await expect(page.getByTestId("anthropic-key-status")).toHaveText("none saved");
   await expect(page.getByTestId("anthropic-key-remove")).toHaveCount(0);
+  // So is OpenAI's: removed, its models aren't available again.
+  await expect(openaiOption(page)).toHaveJSProperty("disabled", false);
+  await page.getByTestId("openai-key-remove").click();
+  await expect(page.getByTestId("openai-key-saved")).toContainText("Removed.");
+  await expect(openaiOption(page)).toHaveJSProperty("disabled", true);
   // The rate is still set; emptied, it's Copilot's prices', none here.
   await expect(page.getByTestId("native-credit-rate")).toHaveValue("100");
   await expect(page.getByTestId("native-credit-rate-status")).toContainText("the rate set here");

@@ -924,6 +924,11 @@ export interface NativeRuntimeState {
    * `ANTHROPIC_API_KEY` or the profile `ant auth login` saved.
    */
   anthropicKey: boolean;
+  /**
+   * Whether an OpenAI API key is saved for it in the OS keychain. It signs in with that key; with none, with
+   * `OPENAI_API_KEY`. With neither, OpenAI's models aren't offered.
+   */
+  openaiKey: boolean;
   /** The AI-credit rate it counts what it spends at. */
   creditRate: NativeCreditRate;
   kinds: NativeRuntimeKindState[];
@@ -2819,6 +2824,10 @@ export const SetVoiceCloudApiKeyInput = z.object({
 export const SetAnthropicApiKeyInput = z.object({
   apiKey: z.string().max(500).nullable(),
 });
+/** The OpenAI API key ARIA Preview's own runtime signs in with (D92, D96); null removes it. */
+export const SetOpenAIApiKeyInput = z.object({
+  apiKey: z.string().max(500).nullable(),
+});
 /** The AI credits per US dollar ARIA Preview's own runtime counts what it spends at (D92, D96); null: Copilot's prices again. */
 export const SetNativeCreditRateInput = z.object({
   creditsPerUsd: z.number().positive().max(MAX_NATIVE_CREDITS_PER_USD).nullable(),
@@ -3744,6 +3753,8 @@ export interface AriaApi {
 
   // ARIA's own runtime in ARIA Preview (D96): the Anthropic API key it signs in with, kept in the OS keychain
   setAnthropicApiKey(input: z.infer<typeof SetAnthropicApiKeyInput>): Promise<NativeRuntimeState>;
+  /** The OpenAI API key it signs in with, kept in the OS keychain: OpenAI's models are offered with one. */
+  setOpenAIApiKey(input: z.infer<typeof SetOpenAIApiKeyInput>): Promise<NativeRuntimeState>;
   /** The AI-credit rate it counts what it spends at; null goes back to Copilot's prices. */
   setNativeCreditRate(input: z.infer<typeof SetNativeCreditRateInput>): Promise<NativeRuntimeState>;
 

@@ -1,7 +1,7 @@
 /**
  * The model interface of ARIA's own runtime (docs/standalone-harness-plan.md, Phase 1): one shape for every provider, so
  * the loop doesn't care whose model answers. Messages go in; streamed text, tool calls, what it cost and why it stopped
- * come out. Anthropic first (`anthropic.ts`); OpenAI and Ollama follow.
+ * come out. Anthropic first (`anthropic.ts`), then OpenAI (`openai.ts`); Ollama follows.
  */
 
 /** A tool as the model sees it: its name, what it's for, and its arguments as JSON schema (`tools.ts`). */
@@ -109,7 +109,20 @@ export interface ModelProvider {
   /** The prefix of its models' ids in ARIA (`anthropic` for `anthropic/claude-haiku-5-5`). */
   readonly name: string;
   models(): ProviderModel[];
+  /**
+   * Whether it has what it needs to answer (a key): its models are offered only then, so ARIA never picks one that
+   * can't run. Without it, they always are (Anthropic's SDK finds its own credentials, which ARIA can't see).
+   */
+  ready?(): boolean;
   answer(request: ModelRequest): Promise<ModelAnswer>;
+}
+
+/** Where ARIA keeps a provider's API key you saved for its own runtime (the desktop app: the OS keychain). */
+export interface ApiKeyStore {
+  hasKey(): boolean;
+  /** The key, or nothing when none is saved or it can't be read today. */
+  getKey(): string | undefined;
+  setKey(key: string | null): void;
 }
 
 /** The text of a message's text parts. */
