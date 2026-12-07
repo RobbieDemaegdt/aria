@@ -1,8 +1,10 @@
 /**
- * Proactive Outlook email watcher and two-stage triage (Work IQ Mail MCP + plain-code rules + optional Utility model):
- * - Polls `Work-IQ-Mail-SearchMessagesQueryParameters` (falling back to `Work-IQ-Mail-SearchMessages`) on a timer
- *   through `NativeMcpClient.callTool` with zero model calls for the poll itself. It asks only for the fields it reads
- *   (`$select`), and asks again with fewer emails when Work IQ Mail refuses a reply for its size.
+ * Proactive Outlook email watcher and two-stage triage (Work IQ Mail / unified Work IQ MCP + plain-code rules +
+ * optional Utility model):
+ * - Polls `Work-IQ-Mail-SearchMessagesQueryParameters` (falling back to `Work-IQ-Mail-SearchMessages`) or the unified
+ *   `workiq` server's `fetch` tool (`workiq-fetch` on `/me/messages?...`) on a timer through `NativeMcpClient.callTool`
+ *   with zero model calls for the poll itself. It asks only for the fields it reads (`$select`), and asks again with
+ *   fewer emails when the server refuses a reply for its size.
  * - Stage 1 (plain code): deduplicates by message ID, baselines on cold start (`"watchers.outlookState"` in SQLite
  *   `settings`), drops self-sent/draft/automated/no-reply/GitHub noise, and evaluates recipient role (`To` vs `CC`),
  *   importance, flag status, VIP senders, tracker task links, and direct action/question cues.
@@ -118,6 +120,19 @@ export interface OutlookRuleEvaluation {
 
 export function isWorkIqMailServer(server: string): boolean {
   return /work\s*-?\s*iq\s*-?\s*mail/i.test(server);
+}
+
+/**
+ * True for the unified `workiq` MCP server (which exposes `fetch` over Microsoft Graph paths instead of the legacy
+ * `Work IQ Mail` server's `SearchMessages*` tools). Excludes dedicated Calendar/Teams/Mail servers.
+ */
+export function isWorkIqUnifiedServer(
+  server: string,
+  options?: { sourcePlugin?: string; hasFetchTool?: boolean },
+): boolean {
+  if (/work\s*-?\s*iq\s*-?\s*(?:mail|calendar|teams)/i.test(server)) return false;
+  if (/^\s*work\s*-?\s*iq\s*$/i.test(server)) return true;
+  return options?.sourcePlugin?.toLowerCase() === "workiq" && options?.hasFetchTool === true;
 }
 
 /**
@@ -248,59 +263,158 @@ function parseSingleMailObject(tracker: TaskTracker, obj: Record<string, unknown
   };
 }
 
-function isRecognizedEmptyMailResponse(rawResult: unknown): boolean {
-  if (rawResult === null || rawResult === undefined) return false;
-  if (typeof rawResult === "string") {
-    const trimmed = rawResult.trim();
+function isMailMessageObject(obj: Record<string, unknown>): boolean {
+  return (
+    obj.id !== undefined ||
+    obj.ID !== undefined ||
+    obj.messageId !== undefined ||
+    obj.MessageId !== undefined ||
+    obj.internetMessageId !== undefined
+  );
+}
+
+function isFetchResultEnvelope(obj: Record<string, unknown>): boolean {
+  if (isMailMessageObject(obj)) return false;
+  if (typeof obj.statusCode === "number" || typeof obj.status === "number") return true;
+  if (obj.error !== undefined) return true;
+  if (obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)) return true;
+  if (obj.body && typeof obj.body === "object" && !Array.isArray(obj.body)) return true;
+  return false;
+}
+
+function extractEnvelopeErrorMessage(obj: Record<string, unknown>, statusCode?: number): string {
+  const candidates: unknown[] = [
+    obj.error,
+    (obj.error as { message?: unknown } | undefined)?.message,
+    (obj.data as { error?: { message?: unknown } } | undefined)?.error?.message,
+    (obj.data as { error?: unknown } | undefined)?.error,
+    (obj.body as { error?: { message?: unknown } } | undefined)?.error?.message,
+    (obj.body as { error?: unknown } | undefined)?.error,
+    obj.message,
+  ];
+  for (const cand of candidates) {
+    if (typeof cand === "string" && cand.trim()) {
+      const text = cand.trim();
+      if (statusCode === 401 && !isMcpAuthError(text)) return `401 Unauthorized: ${text}`;
+      return text;
+    }
+  }
+  if (statusCode === 401) return "401 Unauthorized: needs signing in.";
+  return statusCode !== undefined ? `Work IQ returned status ${statusCode}.` : "Work IQ returned an error.";
+}
+
+function hasRecognizedEmptyCollection(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
     if (trimmed === "[]") return true;
     return /no\s+(?:unread\s+)?(?:messages|emails|mail|results)\s+found|\b0\s+(?:messages|emails|results)\b/i.test(trimmed);
   }
-  if (Array.isArray(rawResult)) return rawResult.length === 0;
-  if (typeof rawResult === "object") {
-    const obj = rawResult as Record<string, unknown>;
-    if (typeof obj.content === "string" && isRecognizedEmptyMailResponse(obj.content)) return true;
+  if (Array.isArray(value)) {
+    if (value.length === 0) return true;
+    return value.every((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+      const obj = entry as Record<string, unknown>;
+      if (!isFetchResultEnvelope(obj)) return false;
+      const status = typeof obj.statusCode === "number" ? obj.statusCode : typeof obj.status === "number" ? obj.status : 200;
+      if (status >= 400 || obj.error !== undefined) return false;
+      const inner = obj.data ?? obj.body ?? obj.result;
+      return hasRecognizedEmptyCollection(inner);
+    });
+  }
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.content === "string" && hasRecognizedEmptyCollection(obj.content)) return true;
     for (const key of ["value", "messages", "items", "results", "data"]) {
-      if (Array.isArray(obj[key]) && (obj[key] as unknown[]).length === 0) return true;
+      if (key in obj && hasRecognizedEmptyCollection(obj[key])) return true;
+    }
+    if (isFetchResultEnvelope(obj)) {
+      const status = typeof obj.statusCode === "number" ? obj.statusCode : typeof obj.status === "number" ? obj.status : 200;
+      if (status >= 400 || obj.error !== undefined) return false;
+      return hasRecognizedEmptyCollection(obj.data ?? obj.body ?? obj.result);
     }
   }
   return false;
 }
 
+function isRecognizedEmptyMailResponse(rawResult: unknown): boolean {
+  return hasRecognizedEmptyCollection(rawResult);
+}
+
+function collectMailObjectsFromPayload(payload: unknown, depth = 0): { items: Record<string, unknown>[]; empty: boolean } {
+  if (depth > 4 || payload === null || payload === undefined) return { items: [], empty: false };
+  const rawList: unknown[] = Array.isArray(payload)
+    ? payload
+    : typeof payload === "object"
+      ? Array.isArray((payload as { value?: unknown }).value)
+        ? (payload as { value: unknown[] }).value
+        : Array.isArray((payload as { messages?: unknown }).messages)
+          ? (payload as { messages: unknown[] }).messages
+          : Array.isArray((payload as { items?: unknown }).items)
+            ? (payload as { items: unknown[] }).items
+            : Array.isArray((payload as { results?: unknown }).results)
+              ? (payload as { results: unknown[] }).results
+              : Array.isArray((payload as { data?: unknown }).data)
+                ? (payload as { data: unknown[] }).data
+                : [payload]
+      : [];
+
+  if (Array.isArray(payload) && payload.length === 0) {
+    return { items: [], empty: true };
+  }
+  if (
+    !Array.isArray(payload) &&
+    typeof payload === "object" &&
+    ["value", "messages", "items", "results", "data"].some(
+      (key) => Array.isArray((payload as Record<string, unknown>)[key]) && ((payload as Record<string, unknown>)[key] as unknown[]).length === 0,
+    )
+  ) {
+    return { items: [], empty: true };
+  }
+
+  const items: Record<string, unknown>[] = [];
+  let empty = false;
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    if (isFetchResultEnvelope(obj)) {
+      const statusCode = typeof obj.statusCode === "number" ? obj.statusCode : typeof obj.status === "number" ? obj.status : undefined;
+      if ((statusCode !== undefined && statusCode >= 400) || obj.error !== undefined) {
+        throw new Error(extractEnvelopeErrorMessage(obj, statusCode));
+      }
+      const inner = obj.data ?? obj.body ?? obj.result;
+      const nested = collectMailObjectsFromPayload(inner, depth + 1);
+      items.push(...nested.items);
+      if (nested.empty) empty = true;
+      continue;
+    }
+    items.push(obj);
+  }
+  return { items, empty };
+}
+
 /**
- * Parses and normalizes messages returned by `Work-IQ-Mail-SearchMessagesQueryParameters` or `Work-IQ-Mail-SearchMessages`.
+ * Parses and normalizes messages returned by `Work-IQ-Mail-SearchMessagesQueryParameters`, `Work-IQ-Mail-SearchMessages`,
+ * or unified `workiq-fetch` (`{ results: [{ statusCode, data: { value } }] }`).
  */
 export function parseOutlookMessagesPayload(tracker: TaskTracker, rawResult: unknown, nowMs = Date.now()): ParsedOutlookMessage[] {
   const byId = new Map<string, ParsedOutlookMessage>();
   const payloads = extractJsonPayloads(rawResult);
+  let recognizedEmpty = false;
 
   for (const payload of payloads) {
-    const items: unknown[] = Array.isArray(payload)
-      ? payload
-      : payload && typeof payload === "object"
-        ? Array.isArray((payload as { value?: unknown }).value)
-          ? ((payload as { value: unknown[] }).value)
-          : Array.isArray((payload as { messages?: unknown }).messages)
-            ? ((payload as { messages: unknown[] }).messages)
-            : Array.isArray((payload as { items?: unknown }).items)
-              ? ((payload as { items: unknown[] }).items)
-              : Array.isArray((payload as { results?: unknown }).results)
-                ? ((payload as { results: unknown[] }).results)
-                : Array.isArray((payload as { data?: unknown }).data)
-                  ? ((payload as { data: unknown[] }).data)
-                  : [payload]
-        : [];
-
-    for (const item of items) {
-      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-      const parsed = parseSingleMailObject(tracker, item as Record<string, unknown>, nowMs);
+    const collected = collectMailObjectsFromPayload(payload);
+    if (collected.empty) recognizedEmpty = true;
+    for (const item of collected.items) {
+      const parsed = parseSingleMailObject(tracker, item, nowMs);
       if (parsed && !byId.has(parsed.messageId)) {
         byId.set(parsed.messageId, parsed);
       }
     }
   }
 
-  if (byId.size === 0 && !isRecognizedEmptyMailResponse(rawResult)) {
-    throw new Error("Unrecognized response from Work IQ Mail.");
+  if (byId.size === 0 && !recognizedEmpty && !isRecognizedEmptyMailResponse(rawResult)) {
+    throw new Error("Unrecognized response from Work IQ.");
   }
 
   return [...byId.values()].sort((a, b) => b.receivedAt - a.receivedAt);
@@ -507,10 +621,14 @@ type ResolvedMailTarget =
   | {
       kind: "ready";
       server: string;
-      tool: "SearchMessagesQueryParameters" | "SearchMessages";
+      tool: "SearchMessagesQueryParameters" | "SearchMessages" | "fetch";
       wireName: string;
       fallbackTool?: { tool: "SearchMessages"; wireName: string };
     };
+
+type ServerMailResolution =
+  | ResolvedMailTarget
+  | { kind: "pending_runtime"; server: string };
 
 export class OutlookWatcher {
   private stopped = false;
@@ -522,6 +640,7 @@ export class OutlookWatcher {
   private status: MyWorkOutlookState["status"] = "off";
   private activeServer: string | undefined;
   private errorMessage: string | undefined;
+  private readonly runtimeNeedsAuth = new Set<string>();
 
   constructor(private readonly deps: OutlookWatcherDeps) {}
 
@@ -539,37 +658,17 @@ export class OutlookWatcher {
     }
   }
 
-  resolveTarget(): ResolvedMailTarget {
-    const att = this.deps.attentionSettings();
-    if (att.outlookWatchEnabled === false) {
-      return { kind: "off" };
+  private resolveServerTarget(
+    serverName: string,
+    mode: "mail" | "unified",
+    excludedServers?: ReadonlySet<string>,
+  ): ServerMailResolution {
+    if (excludedServers?.has(serverName)) {
+      return { kind: "off", server: serverName };
     }
-
     const catalog = this.deps.catalog();
     const mcpConfig = this.deps.mcpConfig();
     const rules = this.deps.toolRules();
-    const dupes = duplicates(catalog);
-
-    const candidateNames = [
-      ...new Set([
-        ...catalog.servers.filter((s) => isSeen(catalog, s)).map((s) => s.name),
-        ...mcpConfig.servers.map((s) => s.name),
-      ]),
-    ].filter((name) => isWorkIqMailServer(name) && !dupes.has(name));
-
-    const enabledNames = candidateNames.filter((name) => {
-      const cfg = mcpConfig.servers.find((s) => s.name === name);
-      if (cfg && !cfg.enabled) return false;
-      const cat = catalog.servers.find((s) => s.name === name);
-      if (cat?.status === "disabled") return false;
-      return true;
-    });
-
-    if (enabledNames.length === 0) {
-      return { kind: "off" };
-    }
-
-    const serverName = enabledNames[0]!;
     const catServer = catalog.servers.find((s) => s.name === serverName);
     const cfgServer = mcpConfig.servers.find((s) => s.name === serverName);
     const client = this.deps.mcpClient();
@@ -582,9 +681,6 @@ export class OutlookWatcher {
     };
 
     const views = viewTools(catalog, rules).filter((v) => v.entry.server === serverName && v.seen);
-    const queryView = views.find((v) => v.entry.tool === "SearchMessagesQueryParameters");
-    const nlView = views.find((v) => v.entry.tool === "SearchMessages");
-
     const explicitBlocked = (toolName: string): boolean => {
       const rule = rules.find(
         (r) =>
@@ -598,10 +694,54 @@ export class OutlookWatcher {
       return false;
     };
 
+    if (mode === "unified") {
+      const fetchWire = `${serverWirePrefix(serverName)}fetch`;
+      const fetchView = views.find((v) => v.entry.tool === "fetch");
+      const hasDirectAuth = canCallDirect("fetch", fetchView?.entry.wireName ?? fetchWire);
+
+      if ((catServer?.status === "needs-auth" || catServer?.status === "failed" || this.runtimeNeedsAuth.has(serverName)) && !hasDirectAuth) {
+        return { kind: "needs_auth", server: serverName };
+      }
+
+      // If the catalog already enumerated tools for a connected unified server and it has no `fetch` tool (e.g. an
+      // older ask-only workiq server), do not assume `workiq-fetch` exists.
+      if (views.length > 0 && !fetchView && catServer?.status === "connected") {
+        return { kind: "off", server: serverName };
+      }
+
+      let candidate: { tool: "fetch"; wireName: string } | undefined;
+      if (fetchView) {
+        if (fetchView.rules.aria.effect === "auto") {
+          candidate = { tool: "fetch", wireName: fetchView.entry.wireName };
+        }
+      } else if (!explicitBlocked("fetch")) {
+        const allowedByFilter = !cfgServer?.tools || cfgServer.tools.includes("*") || cfgServer.tools.includes("fetch");
+        if (allowedByFilter) {
+          candidate = { tool: "fetch", wireName: fetchWire };
+        }
+      }
+
+      if (!candidate) {
+        return { kind: "off", server: serverName };
+      }
+      if (!canCallDirect(candidate.tool, candidate.wireName)) {
+        return catServer?.status === "connected" ? { kind: "pending_runtime", server: serverName } : { kind: "off", server: serverName };
+      }
+      return {
+        kind: "ready",
+        server: serverName,
+        tool: candidate.tool,
+        wireName: candidate.wireName,
+      };
+    }
+
+    const queryView = views.find((v) => v.entry.tool === "SearchMessagesQueryParameters");
+    const nlView = views.find((v) => v.entry.tool === "SearchMessages");
+
     const hasDirectAuth =
       canCallDirect("SearchMessagesQueryParameters", `${serverWirePrefix(serverName)}SearchMessagesQueryParameters`) ||
       canCallDirect("SearchMessages", `${serverWirePrefix(serverName)}SearchMessages`);
-    if ((catServer?.status === "needs-auth" || catServer?.status === "failed") && !hasDirectAuth) {
+    if ((catServer?.status === "needs-auth" || catServer?.status === "failed" || this.runtimeNeedsAuth.has(serverName)) && !hasDirectAuth) {
       return { kind: "needs_auth", server: serverName };
     }
 
@@ -642,7 +782,7 @@ export class OutlookWatcher {
 
     const callable = candidates.filter((c) => canCallDirect(c.tool, c.wireName));
     if (callable.length === 0) {
-      return { kind: "off", server: serverName };
+      return catServer?.status === "connected" ? { kind: "pending_runtime", server: serverName } : { kind: "off", server: serverName };
     }
 
     const primary = callable[0]!;
@@ -657,6 +797,73 @@ export class OutlookWatcher {
       wireName: primary.wireName,
       ...(fallback ? { fallbackTool: fallback } : {}),
     };
+  }
+
+  resolveTarget(excludedServers?: ReadonlySet<string>): ResolvedMailTarget {
+    const att = this.deps.attentionSettings();
+    if (att.outlookWatchEnabled === false) {
+      return { kind: "off" };
+    }
+
+    const catalog = this.deps.catalog();
+    const mcpConfig = this.deps.mcpConfig();
+    const dupes = duplicates(catalog);
+
+    const allNames = [
+      ...new Set([
+        ...catalog.servers.filter((s) => isSeen(catalog, s)).map((s) => s.name),
+        ...mcpConfig.servers.map((s) => s.name),
+      ]),
+    ].filter((name) => {
+      if (dupes.has(name)) return false;
+      const cfg = mcpConfig.servers.find((s) => s.name === name);
+      if (cfg && !cfg.enabled) return false;
+      const cat = catalog.servers.find((s) => s.name === name);
+      if (cat?.status === "disabled") return false;
+      return true;
+    });
+
+    const mailCandidates: Array<{ server: string; mode: "mail" }> = [];
+    const unifiedCandidates: Array<{ server: string; mode: "unified" }> = [];
+    for (const name of allNames) {
+      if (isWorkIqMailServer(name)) {
+        mailCandidates.push({ server: name, mode: "mail" });
+        continue;
+      }
+      const cat = catalog.servers.find((s) => s.name === name);
+      const cfg = mcpConfig.servers.find((s) => s.name === name);
+      const hasFetchTool = catalog.tools.some((t) => t.server === name && isSeen(catalog, t) && t.tool === "fetch");
+      if (isWorkIqUnifiedServer(name, { sourcePlugin: cat?.sourcePlugin ?? cfg?.sourcePlugin, hasFetchTool })) {
+        unifiedCandidates.push({ server: name, mode: "unified" });
+      }
+    }
+
+    if (mailCandidates.length === 0 && unifiedCandidates.length === 0) {
+      return { kind: "off" };
+    }
+
+    const mailResolutions = mailCandidates.map((c) => this.resolveServerTarget(c.server, c.mode, excludedServers));
+    const unifiedResolutions = unifiedCandidates.map((c) => this.resolveServerTarget(c.server, c.mode, excludedServers));
+
+    // Prefer a ready `Work IQ Mail` server first, falling back to a ready unified `workiq` server.
+    const ready =
+      mailResolutions.find((r): r is Extract<ResolvedMailTarget, { kind: "ready" }> => r.kind === "ready") ??
+      unifiedResolutions.find((r): r is Extract<ResolvedMailTarget, { kind: "ready" }> => r.kind === "ready");
+    if (ready) return ready;
+
+    // If a connected candidate is only waiting for the runtime to finish starting, wait for `wake()` rather than
+    // showing a stale `needs_auth` error for another server during startup.
+    if ([...mailResolutions, ...unifiedResolutions].some((r) => r.kind === "pending_runtime")) {
+      return { kind: "off" };
+    }
+
+    // When nothing is ready and at least one server needs signing in, prefer unified `workiq` if present, else `Work IQ Mail`.
+    const needsAuth =
+      unifiedResolutions.find((r): r is Extract<ResolvedMailTarget, { kind: "needs_auth" }> => r.kind === "needs_auth") ??
+      mailResolutions.find((r): r is Extract<ResolvedMailTarget, { kind: "needs_auth" }> => r.kind === "needs_auth");
+    if (needsAuth) return needsAuth;
+
+    return { kind: "off" };
   }
 
   start(): void {
@@ -684,6 +891,7 @@ export class OutlookWatcher {
 
   wake(): void {
     if (this.stopped) return;
+    this.runtimeNeedsAuth.clear();
     const prevView = JSON.stringify(this.view());
     const target = this.resolveTarget();
     if (target.kind === "off") {
@@ -765,6 +973,10 @@ export class OutlookWatcher {
     if (this.stopped) return this.view();
     if (this.inFlight) return this.inFlight;
 
+    if (options.manual && this.status === "needs_auth") {
+      this.runtimeNeedsAuth.clear();
+    }
+
     const target = this.resolveTarget();
     if (target.kind === "off") {
       const changed = this.status !== "off";
@@ -804,10 +1016,17 @@ export class OutlookWatcher {
   }
 
   private buildCallArgs(
-    tool: "SearchMessagesQueryParameters" | "SearchMessages",
+    tool: "SearchMessagesQueryParameters" | "SearchMessages" | "fetch",
     now: number,
     top: number = OUTLOOK_PAGE_SIZES[0],
   ): Record<string, unknown> {
+    if (tool === "fetch") {
+      const sinceIso = new Date(now - 3 * 24 * 60 * 60_000).toISOString();
+      const filter = encodeURIComponent(`isRead eq false and isDraft eq false and receivedDateTime ge ${sinceIso}`);
+      return {
+        entityUrls: [`/me/messages?$filter=${filter}&$select=${OUTLOOK_SELECT_FIELDS}&$top=${top}`],
+      };
+    }
     if (tool === "SearchMessagesQueryParameters") {
       const sinceIso = new Date(now - 3 * 24 * 60 * 60_000).toISOString();
       return {
@@ -820,120 +1039,150 @@ export class OutlookWatcher {
     };
   }
 
-  private async executePoll(target: Extract<ResolvedMailTarget, { kind: "ready" }>): Promise<MyWorkOutlookState> {
+  private async executePoll(
+    initialTarget: Extract<ResolvedMailTarget, { kind: "ready" }>,
+    triedServers = new Set<string>(),
+  ): Promise<MyWorkOutlookState> {
     const client = this.deps.mcpClient();
     if (!client) return this.view();
 
-    const abort = new AbortController();
-    this.abortController = abort;
-    this.status = "loading";
-    this.activeServer = target.server;
-    this.deps.onStateChanged?.();
+    const failedInThisPoll = new Set<string>(triedServers);
+    let target: Extract<ResolvedMailTarget, { kind: "ready" }> = initialTarget;
+    while (!this.stopped) {
+      triedServers.add(target.server);
+      const abort = new AbortController();
+      this.abortController = abort;
+      this.status = "loading";
+      this.activeServer = target.server;
+      this.deps.onStateChanged?.();
 
-    try {
-      const nowBeforeCall = this.deps.clock.now();
-      let outcome = await client.callTool({
-        server: target.server,
-        tool: target.tool,
-        wireName: target.wireName,
-        approvedArgs: this.buildCallArgs(target.tool, nowBeforeCall),
-        signal: abort.signal,
-      });
+      try {
+        const nowBeforeCall = this.deps.clock.now();
+        let outcome = await client.callTool({
+          server: target.server,
+          tool: target.tool,
+          wireName: target.wireName,
+          approvedArgs: this.buildCallArgs(target.tool, nowBeforeCall),
+          signal: abort.signal,
+        });
 
-      if (target.tool === "SearchMessagesQueryParameters") {
-        for (const top of OUTLOOK_PAGE_SIZES.slice(1)) {
-          if (outcome.ok || !isMailResponseTooLarge(outcome.error) || this.stopped || abort.signal.aborted) break;
-          this.deps.log?.(`Outlook watcher: Work IQ Mail's reply was too big, asking for ${top} emails.`);
+        if (target.tool === "SearchMessagesQueryParameters" || target.tool === "fetch") {
+          for (const top of OUTLOOK_PAGE_SIZES.slice(1)) {
+            if (outcome.ok || !isMailResponseTooLarge(outcome.error) || this.stopped || abort.signal.aborted) break;
+            this.deps.log?.(`Outlook watcher: ${target.server}'s reply was too big, asking for ${top} emails.`);
+            outcome = await client.callTool({
+              server: target.server,
+              tool: target.tool,
+              wireName: target.wireName,
+              approvedArgs: this.buildCallArgs(target.tool, nowBeforeCall, top),
+              signal: abort.signal,
+            });
+          }
+        }
+
+        if (
+          !outcome.ok &&
+          target.fallbackTool &&
+          !isMcpAuthError(outcome.error) &&
+          /unknown tool|not found|not implemented|no tool|not allowed/i.test(outcome.error)
+        ) {
           outcome = await client.callTool({
             server: target.server,
-            tool: target.tool,
-            wireName: target.wireName,
-            approvedArgs: this.buildCallArgs(target.tool, nowBeforeCall, top),
+            tool: target.fallbackTool.tool,
+            wireName: target.fallbackTool.wireName,
+            approvedArgs: this.buildCallArgs(target.fallbackTool.tool, nowBeforeCall),
             signal: abort.signal,
           });
         }
-      }
 
-      if (
-        !outcome.ok &&
-        target.fallbackTool &&
-        !isMcpAuthError(outcome.error) &&
-        /unknown tool|not found|not implemented|no tool|not allowed/i.test(outcome.error)
-      ) {
-        outcome = await client.callTool({
-          server: target.server,
-          tool: target.fallbackTool.tool,
-          wireName: target.fallbackTool.wireName,
-          approvedArgs: this.buildCallArgs(target.fallbackTool.tool, nowBeforeCall),
-          signal: abort.signal,
-        });
-      }
-
-      if (this.stopped || abort.signal.aborted) {
-        return this.view();
-      }
-      const currentTarget = this.resolveTarget();
-      if (currentTarget.kind !== "ready" || currentTarget.server !== target.server) {
-        return this.view();
-      }
-
-      const now = this.deps.clock.now();
-      if (!outcome.ok) {
-        this.consecutiveFailures++;
-        this.lastPollAt = now;
-        if (isMcpAuthError(outcome.error)) {
-          this.status = "needs_auth";
-          this.errorMessage = `${target.server} needs signing in in Customize › Integrations.`;
-        } else if (isMailResponseTooLarge(outcome.error)) {
-          this.status = "error";
-          this.errorMessage = `${target.server}'s reply was too big, even for ${OUTLOOK_PAGE_SIZES.at(-1)} emails. ARIA tries again at the next check.`;
-        } else {
-          this.status = "error";
-          this.errorMessage = cleanUntrustedText(outcome.error, 240) || "Couldn't read Outlook emails.";
+        if (this.stopped || abort.signal.aborted) {
+          return this.view();
         }
+        const currentTarget = this.resolveTarget(failedInThisPoll);
+        if (currentTarget.kind !== "ready" || currentTarget.server !== target.server) {
+          return this.view();
+        }
+
+        const now = this.deps.clock.now();
+        if (!outcome.ok) {
+          if (isMcpAuthError(outcome.error)) {
+            this.runtimeNeedsAuth.add(target.server);
+            failedInThisPoll.add(target.server);
+            const fallbackTarget = this.resolveTarget(triedServers);
+            if (fallbackTarget.kind === "ready") {
+              target = fallbackTarget;
+              continue;
+            }
+            this.consecutiveFailures++;
+            this.lastPollAt = now;
+            this.status = "needs_auth";
+            this.errorMessage = `${target.server} needs signing in in Customize › Integrations.`;
+          } else if (isMailResponseTooLarge(outcome.error)) {
+            this.consecutiveFailures++;
+            this.lastPollAt = now;
+            this.status = "error";
+            this.errorMessage = `${target.server}'s reply was too big, even for ${OUTLOOK_PAGE_SIZES.at(-1)} emails. ARIA tries again at the next check.`;
+          } else {
+            this.consecutiveFailures++;
+            this.lastPollAt = now;
+            this.status = "error";
+            this.errorMessage = cleanUntrustedText(outcome.error, 240) || "Couldn't read Outlook emails.";
+          }
+          this.scheduleNext();
+          this.deps.onStateChanged?.();
+          return this.view();
+        }
+
+        const parsed = parseOutlookMessagesPayload(this.deps.tracker(), outcome.result, now);
+        await this.processPolledMessages(parsed, target.server, now, abort.signal);
+
+        if (this.stopped || abort.signal.aborted) {
+          return this.view();
+        }
+
+        this.runtimeNeedsAuth.delete(target.server);
+        this.consecutiveFailures = 0;
+        this.lastPollAt = now;
+        this.status = "ok";
+        this.errorMessage = undefined;
         this.scheduleNext();
         this.deps.onStateChanged?.();
         return this.view();
-      }
-
-      const parsed = parseOutlookMessagesPayload(this.deps.tracker(), outcome.result, now);
-      await this.processPolledMessages(parsed, target.server, now, abort.signal);
-
-      if (this.stopped || abort.signal.aborted) {
+      } catch (error) {
+        if (this.stopped || abort.signal.aborted) {
+          return this.view();
+        }
+        const now = this.deps.clock.now();
+        const errText = error instanceof Error ? error.message : String(error);
+        if (isMcpAuthError(errText)) {
+          this.runtimeNeedsAuth.add(target.server);
+          failedInThisPoll.add(target.server);
+          const fallbackTarget = this.resolveTarget(triedServers);
+          if (fallbackTarget.kind === "ready") {
+            target = fallbackTarget;
+            continue;
+          }
+          this.consecutiveFailures++;
+          this.lastPollAt = now;
+          this.status = "needs_auth";
+          this.errorMessage = `${target.server} needs signing in in Customize › Integrations.`;
+        } else {
+          this.consecutiveFailures++;
+          this.lastPollAt = now;
+          this.status = "error";
+          this.errorMessage = cleanUntrustedText(errText, 240) || "Couldn't read Outlook emails.";
+        }
+        this.deps.log?.(`Outlook watcher poll failed: ${this.errorMessage}`);
+        this.scheduleNext();
+        this.deps.onStateChanged?.();
         return this.view();
-      }
-
-      this.consecutiveFailures = 0;
-      this.lastPollAt = now;
-      this.status = "ok";
-      this.errorMessage = undefined;
-      this.scheduleNext();
-      this.deps.onStateChanged?.();
-      return this.view();
-    } catch (error) {
-      if (this.stopped || abort.signal.aborted) {
-        return this.view();
-      }
-      const now = this.deps.clock.now();
-      this.consecutiveFailures++;
-      this.lastPollAt = now;
-      const errText = error instanceof Error ? error.message : String(error);
-      if (isMcpAuthError(errText)) {
-        this.status = "needs_auth";
-        this.errorMessage = `${target.server} needs signing in in Customize › Integrations.`;
-      } else {
-        this.status = "error";
-        this.errorMessage = cleanUntrustedText(errText, 240) || "Couldn't read Outlook emails.";
-      }
-      this.deps.log?.(`Outlook watcher poll failed: ${this.errorMessage}`);
-      this.scheduleNext();
-      this.deps.onStateChanged?.();
-      return this.view();
-    } finally {
-      if (this.abortController === abort) {
-        this.abortController = undefined;
+      } finally {
+        if (this.abortController === abort) {
+          this.abortController = undefined;
+        }
       }
     }
+    return this.view();
   }
 
   private async processPolledMessages(

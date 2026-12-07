@@ -365,6 +365,7 @@ export {
   formatOutlookDigestLine,
   formatOutlookToastTitle,
   isWorkIqMailServer,
+  isWorkIqUnifiedServer,
   MAX_ACTIONABLE_OUTLOOK_MESSAGES,
   MAX_SEEN_OUTLOOK_IDS,
   MAX_UTILITY_TRIAGE_BATCH,

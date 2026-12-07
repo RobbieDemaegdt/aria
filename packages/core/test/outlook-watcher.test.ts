@@ -12,6 +12,7 @@ import {
   formatOutlookDigestLine,
   formatOutlookToastTitle,
   formatSpokenText,
+  isWorkIqUnifiedServer,
   AriaEngine,
   ManualClock,
   parseOutlookMessagesPayload,
@@ -559,5 +560,258 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     expect(afterReconnect.outlook?.status).toBe("ok");
     expect(afterReconnect.outlook?.messages).toHaveLength(1);
     expect(afterReconnect.outlook?.messages[0]?.messageId).toBe("msg-oauth-1");
+  });
+
+  it("unwraps workiq-fetch envelopes, recognizes empty collections, and surfaces inner statusCode errors", () => {
+    expect(isWorkIqUnifiedServer("workiq")).toBe(true);
+    expect(isWorkIqUnifiedServer("WorkIQ")).toBe(true);
+    expect(isWorkIqUnifiedServer("Work IQ Calendar")).toBe(false);
+    expect(isWorkIqUnifiedServer("Work IQ Teams")).toBe(false);
+    expect(isWorkIqUnifiedServer("Work IQ Mail")).toBe(false);
+    expect(isWorkIqUnifiedServer("M365", { sourcePlugin: "workiq", hasFetchTool: true })).toBe(true);
+    expect(isWorkIqUnifiedServer("Work IQ Calendar", { sourcePlugin: "workiq", hasFetchTool: true })).toBe(false);
+
+    const parsed = parseOutlookMessagesPayload(
+      acmeTracker,
+      JSON.stringify({
+        results: [
+          {
+            statusCode: 200,
+            data: {
+              value: [
+                {
+                  id: "msg-workiq-1",
+                  subject: "Review ACME-42?",
+                  from: { emailAddress: { name: "Bob", address: "bob@example.com" } },
+                  toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+                  receivedDateTime: "2026-12-06T10:00:00Z",
+                  isRead: false,
+                  isDraft: false,
+                  importance: "normal",
+                  bodyPreview: "Can you check ACME-42?",
+                  webLink: "https://outlook.office.com/mail/inbox/id/msg-workiq-1",
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      1_700_000_000_000,
+    );
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({
+      messageId: "msg-workiq-1",
+      subject: "Review ACME-42?",
+      fromName: "Bob",
+      trackerTaskId: "ACME-42",
+    });
+
+    expect(
+      parseOutlookMessagesPayload(acmeTracker, JSON.stringify({ results: [{ statusCode: 200, data: { value: [] } }] })),
+    ).toEqual([]);
+
+    expect(() =>
+      parseOutlookMessagesPayload(acmeTracker, JSON.stringify({ results: [{ statusCode: 401, error: "Token expired" }] })),
+    ).toThrow(/401 Unauthorized/);
+
+    expect(() =>
+      parseOutlookMessagesPayload(
+        acmeTracker,
+        JSON.stringify({ results: [{ statusCode: 400, data: { error: { message: "Invalid filter" } } }] }),
+      ),
+    ).toThrow(/Invalid filter/);
+  });
+
+  it("uses connected workiq (workiq-fetch) when Work IQ Mail needs signing in, and falls back when Work IQ Mail fails auth at runtime", async () => {
+    const dir = makeTempDir();
+    const clock = new ManualClock(1_700_000_000_000);
+    const calls: Array<{ server: string; tool: string; args: Record<string, unknown> }> = [];
+
+    const runtime = new FakeRuntime();
+    (runtime as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
+    (runtime as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    runtime.runMcpAction = async (req) => {
+      calls.push({ server: req.server, tool: req.tool, args: req.approvedArgs });
+      if (req.server === "Work IQ Mail") {
+        return { ok: false, error: "Work IQ Mail needs signing in first (Customize › Integrations)." };
+      }
+      return {
+        ok: true,
+        result: JSON.stringify({
+          results: [
+            {
+              statusCode: 200,
+              data: {
+                value: [
+                  {
+                    id: "msg-unified-1",
+                    subject: "Urgent: approve release",
+                    from: { emailAddress: { name: "Alice", address: "alice@example.com" } },
+                    toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+                    receivedDateTime: new Date(clock.now() - 30_000).toISOString(),
+                    isRead: false,
+                    isDraft: false,
+                    importance: "high",
+                    bodyPreview: "Please approve before 17:00.",
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    // Case 1: Work IQ Mail is needs-auth while unified workiq is connected
+    runtime.inventoryResult = {
+      servers: [
+        { name: "Work IQ Mail", status: "needs-auth" },
+        { name: "workiq", status: "connected", source: "plugin", sourcePlugin: "workiq" },
+      ],
+      tools: [
+        { name: "Work-IQ-Mail-SearchMessagesQueryParameters", server: "Work IQ Mail", tool: "SearchMessagesQueryParameters" },
+        { name: "workiq-fetch", server: "workiq", tool: "fetch" },
+        { name: "workiq-ask", server: "workiq", tool: "ask" },
+      ],
+    };
+
+    const engine = new AriaEngine({
+      dataDir: path.join(dir, "data"),
+      runtime,
+      projectRoots: [],
+      tracker: acmeTracker,
+      attentionClock: clock,
+      watchClock: clock,
+      watchJitter: 0,
+    });
+    engines.push(engine);
+    await engine.start();
+
+    for (let i = 0; i < 40 && calls.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.server).toBe("workiq");
+    expect(calls[0]!.tool).toBe("fetch");
+    expect((calls[0]!.args.entityUrls as string[])[0]).toMatch(/^\/me\/messages\?\$filter=/);
+    expect((calls[0]!.args.entityUrls as string[])[0]).toContain("$top=25");
+
+    const myWork = await engine.myWork(false);
+    expect(myWork.outlook?.status).toBe("ok");
+    expect(myWork.outlook?.server).toBe("workiq");
+    expect(myWork.outlook?.messages).toHaveLength(1);
+    expect(myWork.outlook?.messages[0]?.messageId).toBe("msg-unified-1");
+
+    // Respects user rule disabling workiq-fetch in Customize > Integrations
+    engine.setIntegrationRule({ server: "workiq", wireName: "workiq-fetch", scope: "aria", effect: "never" });
+    const whenBlocked = await engine.myWork(false);
+    expect(whenBlocked.outlook?.status).toBe("needs_auth");
+    expect(whenBlocked.outlook?.server).toBe("Work IQ Mail");
+
+    // Case 2: When Work IQ Mail is listed connected (stale) and fails auth at runtime, fall back to workiq immediately
+    const dir2 = makeTempDir();
+    const calls2: Array<{ server: string; tool: string; args: Record<string, unknown> }> = [];
+    const runtime2 = new FakeRuntime();
+    (runtime2 as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
+    (runtime2 as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    runtime2.runMcpAction = async (req) => {
+      calls2.push({ server: req.server, tool: req.tool, args: req.approvedArgs });
+      if (req.server === "Work IQ Mail") {
+        return { ok: false, error: "Work IQ Mail needs signing in first (Customize › Integrations)." };
+      }
+      if (req.tool === "fetch" && String((req.approvedArgs.entityUrls as string[])[0]).includes("$top=25")) {
+        return { ok: false, error: TOO_BIG };
+      }
+      return {
+        ok: true,
+        result: JSON.stringify({
+          results: [
+            {
+              statusCode: 200,
+              data: {
+                value: [
+                  {
+                    id: "msg-unified-2",
+                    subject: "Please review PR #9",
+                    from: { emailAddress: { name: "Bob", address: "bob@example.com" } },
+                    toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+                    receivedDateTime: new Date(clock.now() - 20_000).toISOString(),
+                    isRead: false,
+                    isDraft: false,
+                    importance: "normal",
+                    bodyPreview: "Could you take a look?",
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    };
+    runtime2.inventoryResult = {
+      servers: [
+        { name: "Work IQ Mail", status: "connected" },
+        { name: "workiq", status: "connected", source: "plugin", sourcePlugin: "workiq" },
+      ],
+      tools: [
+        { name: "Work-IQ-Mail-SearchMessagesQueryParameters", server: "Work IQ Mail", tool: "SearchMessagesQueryParameters" },
+        { name: "workiq-fetch", server: "workiq", tool: "fetch" },
+      ],
+    };
+
+    const engine2 = new AriaEngine({
+      dataDir: path.join(dir2, "data"),
+      runtime: runtime2,
+      projectRoots: [],
+      tracker: acmeTracker,
+      attentionClock: clock,
+      watchClock: clock,
+      watchJitter: 0,
+    });
+    engines.push(engine2);
+    await engine2.start();
+
+    for (let i = 0; i < 40 && calls2.length < 3; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(calls2.map((c) => c.server)).toEqual(["Work IQ Mail", "workiq", "workiq"]);
+    expect((calls2[1]!.args.entityUrls as string[])[0]).toContain("$top=25");
+    expect((calls2[2]!.args.entityUrls as string[])[0]).toContain("$top=10");
+    const afterFallback = await engine2.myWork(false);
+    expect(afterFallback.outlook?.status).toBe("ok");
+    expect(afterFallback.outlook?.server).toBe("workiq");
+    expect(afterFallback.outlook?.messages.map((m) => m.messageId)).toEqual(["msg-unified-2"]);
+
+    // Case 3: Ask-only legacy workiq (without workiq-fetch) does not try to call fetch
+    const dir3 = makeTempDir();
+    let askCalls = 0;
+    const runtime3 = new FakeRuntime();
+    (runtime3 as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
+    (runtime3 as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    runtime3.runMcpAction = async () => {
+      askCalls++;
+      return { ok: true, result: "[]" };
+    };
+    runtime3.inventoryResult = {
+      servers: [{ name: "workiq", status: "connected", source: "plugin", sourcePlugin: "workiq" }],
+      tools: [{ name: "workiq-ask", server: "workiq", tool: "ask" }],
+    };
+    const engine3 = new AriaEngine({
+      dataDir: path.join(dir3, "data"),
+      runtime: runtime3,
+      projectRoots: [],
+      tracker: acmeTracker,
+      attentionClock: clock,
+      watchClock: clock,
+      watchJitter: 0,
+    });
+    engines.push(engine3);
+    await engine3.start();
+    expect(askCalls).toBe(0);
+    expect((await engine3.myWork(false)).outlook).toBeUndefined();
   });
 });
