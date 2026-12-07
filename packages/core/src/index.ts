@@ -54,6 +54,8 @@ export { modelRuntime, nativeSwitch, RoutingRuntime, SESSION_KINDS, type Runtime
 export { NATIVE_KINDS, NativeRuntime, type NativeRuntimeOptions } from "./runtime/native/runtime.ts";
 export { parseCreditsPerUsd } from "./runtime/native/credits.ts";
 export { AnthropicProvider, type AnthropicKeyStore } from "./runtime/native/anthropic.ts";
+export { OpenAIProvider, type OpenAIKeyStore } from "./runtime/native/openai.ts";
+export type { ApiKeyStore } from "./runtime/native/model.ts";
 export { ScriptedProvider, type ScriptedAnswer } from "./runtime/native/scripted.ts";
 export { MemorySessionStore, type NativeSessionStore } from "./runtime/native/sessions.ts";
 export type {

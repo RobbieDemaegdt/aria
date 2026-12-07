@@ -202,8 +202,8 @@ const NATIVE_KIND_LABELS: Record<NativeRuntimeKind, { title: string; detail: str
 };
 
 /**
- * ARIA Preview only (D96): which kinds of session start on ARIA's own runtime, on Anthropic's models, instead of
- * Copilot's. Each switch applies to the next session of its kind; one that's running stays where it started.
+ * ARIA Preview only (D96): which kinds of session start on ARIA's own runtime, on Anthropic's or OpenAI's models, instead
+ * of Copilot's. Each switch applies to the next session of its kind; one that's running stays where it started.
  */
 function NativeRuntimeSlot() {
   const state = useAria((s) => s.nativeRuntime);
@@ -215,16 +215,18 @@ function NativeRuntimeSlot() {
       <div>
         <div className="font-medium">ARIA's own runtime (preview)</div>
         <div className="text-xs text-muted">
-          ARIA Preview can run these on ARIA's own runtime, on Anthropic's models, instead of Copilot's. A change applies to
-          the next one that starts; one that's running stays where it started.
+          ARIA Preview can run these on ARIA's own runtime, on Anthropic's or OpenAI's models, instead of Copilot's. A change
+          applies to the next one that starts; one that's running stays where it started.
         </div>
         <div className="mt-1 text-xs text-muted" data-testid="native-runtime-credentials">
-          It signs in to Anthropic with the key you save here. With none, it uses <code>ANTHROPIC_API_KEY</code>, or the
-          profile <code className="whitespace-nowrap">ant auth login</code> saved. Its calls go to your own Anthropic account, and count in AI credits here.
+          It signs in with the keys you save here. With none, it uses <code>ANTHROPIC_API_KEY</code> or the profile{" "}
+          <code className="whitespace-nowrap">ant auth login</code> saved for Anthropic, and <code>OPENAI_API_KEY</code> for OpenAI, whose
+          models are offered only with a key. Its calls go to your own accounts there, and count in AI credits here.
         </div>
       </div>
 
-      <AnthropicKeyField saved={state.anthropicKey} />
+      <ApiKeyField provider="anthropic" saved={state.anthropicKey} />
+      <ApiKeyField provider="openai" saved={state.openaiKey} />
       <NativeCreditRateField rate={state.creditRate} />
 
       {state.fromEnvironment && (
@@ -265,7 +267,7 @@ function NativeRuntimeSlot() {
                       }
                     }}
                   />
-                  <span data-testid={`native-runtime-${k.kind}-where`}>{native ? "ARIA's own (Anthropic)" : "Copilot's runtime"}</span>
+                  <span data-testid={`native-runtime-${k.kind}-where`}>{native ? "ARIA's own runtime" : "Copilot's runtime"}</span>
                 </label>
               </div>
               {k.note && (
@@ -281,12 +283,37 @@ function NativeRuntimeSlot() {
   );
 }
 
+/** What each provider's key field says: its name, what a key looks like, and what it signs in with once removed. */
+const API_KEY_FIELDS = {
+  anthropic: {
+    label: "Anthropic API key",
+    placeholder: "sk-ant-…",
+    saved: "Saved in the OS keychain. ARIA's own runtime signs in to Anthropic with it from its next request.",
+    removed: (
+      <>
+        Removed. ARIA's own runtime signs in with <code>ANTHROPIC_API_KEY</code> or <code className="whitespace-nowrap">ant auth login</code> again.
+      </>
+    ),
+  },
+  openai: {
+    label: "OpenAI API key",
+    placeholder: "sk-…",
+    saved: "Saved in the OS keychain. OpenAI's models are offered now, and ARIA's own runtime signs in to OpenAI with it from its next request.",
+    removed: (
+      <>
+        Removed. OpenAI's models are offered only while <code>OPENAI_API_KEY</code> is set.
+      </>
+    ),
+  },
+} as const;
+
 /**
- * The Anthropic API key ARIA's own runtime signs in with (D96), kept in the OS keychain: you can replace it or remove it,
- * not read it back. Its next request to Anthropic uses the key saved here.
+ * A provider's API key ARIA's own runtime signs in with (D92, D96), kept in the OS keychain: you can replace it or remove
+ * it, not read it back. Its next request to that provider uses the key saved here.
  */
-function AnthropicKeyField({ saved }: { saved: boolean }) {
-  const setKey = useAria((s) => s.setAnthropicApiKey);
+function ApiKeyField({ provider, saved }: { provider: keyof typeof API_KEY_FIELDS; saved: boolean }) {
+  const field = API_KEY_FIELDS[provider];
+  const setKey = useAria((s) => (provider === "anthropic" ? s.setAnthropicApiKey : s.setOpenAIApiKey));
   const actionError = useAria((s) => s.actionError);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -315,25 +342,25 @@ function AnthropicKeyField({ saved }: { saved: boolean }) {
         }}
       >
         <label className="min-w-[220px] flex-1 text-muted">
-          Anthropic API key (<span data-testid="anthropic-key-status">{saved ? "saved in the OS keychain" : "none saved"}</span>)
+          {field.label} (<span data-testid={`${provider}-key-status`}>{saved ? "saved in the OS keychain" : "none saved"}</span>)
           <input
             type="password"
-            data-testid="anthropic-key"
+            data-testid={`${provider}-key`}
             autoComplete="off"
             spellCheck={false}
             value={input}
-            placeholder={saved ? "A new key replaces it…" : "sk-ant-…"}
+            placeholder={saved ? "A new key replaces it…" : field.placeholder}
             onChange={(e) => setInput(e.target.value)}
             className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 font-mono text-fg outline-none focus:border-accent"
           />
         </label>
-        <button type="submit" data-testid="anthropic-key-save" disabled={busy || !input.trim()} className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40">
+        <button type="submit" data-testid={`${provider}-key-save`} disabled={busy || !input.trim()} className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40">
           Save key
         </button>
         {saved && (
           <button
             type="button"
-            data-testid="anthropic-key-remove"
+            data-testid={`${provider}-key-remove`}
             disabled={busy}
             onClick={() => void save(null)}
             className="rounded border border-line px-2.5 py-1 text-muted hover:border-bad hover:text-bad disabled:opacity-40"
@@ -343,13 +370,13 @@ function AnthropicKeyField({ saved }: { saved: boolean }) {
         )}
       </form>
       {result === "saved" && (
-        <div className="text-ok" data-testid="anthropic-key-saved" role="status">
-          Saved in the OS keychain. ARIA's own runtime signs in with it from its next request.
+        <div className="text-ok" data-testid={`${provider}-key-saved`} role="status">
+          {field.saved}
         </div>
       )}
       {result === "removed" && (
-        <div className="text-ok" data-testid="anthropic-key-saved" role="status">
-          Removed. ARIA's own runtime signs in with <code>ANTHROPIC_API_KEY</code> or <code className="whitespace-nowrap">ant auth login</code> again.
+        <div className="text-ok" data-testid={`${provider}-key-saved`} role="status">
+          {field.removed}
         </div>
       )}
       {result === "failed" && actionError && (
@@ -365,7 +392,7 @@ function AnthropicKeyField({ saved }: { saved: boolean }) {
 const rateText = (rate: number): string => String(Number(rate.toPrecision(4)));
 
 /**
- * The AI credits per US dollar ARIA's own runtime counts what it spends at (D92): Anthropic bills in US dollars, ARIA's
+ * The AI credits per US dollar ARIA's own runtime counts what it spends at (D92): Anthropic and OpenAI bill in US dollars, ARIA's
  * daily budget and its models' prices are in AI credits. Empty: Copilot's prices give it. In a development build,
  * `ARIA_NATIVE_CREDITS_PER_USD` wins.
  */
@@ -438,7 +465,7 @@ function NativeCreditRateField({ rate }: { rate: NativeCreditRate }) {
         </button>
       </form>
       <div className={rate.perUsd === undefined ? "text-warn" : "text-muted"} data-testid="native-credit-rate-status">
-        Anthropic bills in US dollars, and ARIA counts what that comes to in AI credits. {status}
+        Anthropic and OpenAI bill in US dollars, and ARIA counts what that comes to in AI credits. {status}
       </div>
       {!valid && (
         <div className="text-bad" data-testid="native-credit-rate-error">

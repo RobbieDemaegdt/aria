@@ -169,6 +169,7 @@ const api: AriaApi = {
   synthesizeSpeech: (input) => ipcRenderer.invoke(CHANNELS.synthesizeSpeech, input),
   setVoiceCloudApiKey: (input) => ipcRenderer.invoke(CHANNELS.setVoiceCloudApiKey, input),
   setAnthropicApiKey: (input) => ipcRenderer.invoke(CHANNELS.setAnthropicApiKey, input),
+  setOpenAIApiKey: (input) => ipcRenderer.invoke(CHANNELS.setOpenAIApiKey, input),
   setNativeCreditRate: (input) => ipcRenderer.invoke(CHANNELS.setNativeCreditRate, input),
   setPhonePushSecrets: (input) => ipcRenderer.invoke(CHANNELS.setPhonePushSecrets, input),
   testPhonePush: () => ipcRenderer.invoke(CHANNELS.testPhonePush),

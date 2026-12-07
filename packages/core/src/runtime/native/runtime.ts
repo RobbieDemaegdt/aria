@@ -238,19 +238,21 @@ export class NativeRuntime implements AgentRuntime {
     return usdToNano(usd, perUsd);
   }
 
+  /** Its providers' models, priced in AI credits at the rate it counts at; a provider's that has no key aren't offered. */
   async listModels(): Promise<RuntimeModel[]> {
     const rate = await this.rateNow();
-    return this.providers.flatMap((provider) =>
-      provider.models().map((model) => ({
+    return this.providers.flatMap((provider) => {
+      const ready = provider.ready?.() ?? true;
+      return provider.models().map((model) => ({
         id: `${provider.name}/${model.id}`,
         name: model.name,
         ...(model.category ? { category: model.category } : {}),
         ...(rate !== undefined && model.inputUsd !== undefined ? { inputPrice: model.inputUsd * rate } : {}),
         ...(rate !== undefined && model.outputUsd !== undefined ? { outputPrice: model.outputUsd * rate } : {}),
         efforts: [...model.efforts],
-        enabled: true,
-      })),
-    );
+        enabled: ready,
+      }));
+    });
   }
 
   /** The provider and its own id for one of ARIA's model ids (`anthropic/claude-haiku-5-5`). */

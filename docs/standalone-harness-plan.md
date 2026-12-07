@@ -28,13 +28,14 @@ As of 2026-12-07. Nothing here is in main or in stable ARIA yet.
 | [Phase 3](#phase-3-the-conductor-m--built): the sessions that borrow the Conductor's model | Built | [#35](https://github.com/RobbieDemaegdt/aria/pull/35), on #34 |
 | [Phase 3](#phase-3-the-conductor-m--built): the switch moves ARIA's conversation, in a fresh one | Built | [#36](https://github.com/RobbieDemaegdt/aria/pull/36), on #35 |
 | [ARIA Preview's switch](#aria-previews-switch-d96): a field for the AI-credit rate | Built | [#37](https://github.com/RobbieDemaegdt/aria/pull/37), on #36 |
+| [Phase 1](#phase-1-the-loop-and-the-utility-summary-sm--built): OpenAI's models, offered with a key, and a field for it | Built | [#39](https://github.com/RobbieDemaegdt/aria/pull/39), on #37 |
 | [Phase 3](#phase-3-the-conductor-m--built): a week of daily use on the native Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #37), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#37's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #39), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#39's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -48,11 +49,13 @@ When a preview has been tried, #12 goes into main first, then each pull request 
 is the first build where all of them can be tried. Not yet tried for real:
 
 - Summaries, config drafts and timesheet drafts on Anthropic's API, with a real key (Phases 1 and 2, D96).
+- Anything on OpenAI's API with a real key. The official SDK is checked against a stand-in on this PC; whether OpenAI takes
+  an answer's items back as they came, with nothing stored there, is not.
 - ARIA's own sign-in against Entra, with an app an organization registered (D95).
 
 **Still to do in what's built.**
 
-- OpenAI and Ollama as providers. Only Anthropic is built.
+- Ollama as a provider. Anthropic and OpenAI are built.
 - Comparing both runtimes on the same inputs, and a run against a real model ([Testing](#testing)).
 
 ## Context
@@ -175,13 +178,27 @@ In [runtime/native/](../packages/core/src/runtime/native/):
   read before each request: a key saved, changed or removed applies to the next one, with a new client. With no key saved,
   and in stable ARIA, which has no such field, the credentials are what the SDK finds itself: `ANTHROPIC_API_KEY`, or the
   profile `ant auth login` saved. A refused key, or none found, is said in words that point at the field where there is
-  one. OpenAI and Ollama follow, not built yet. Ollama also serves an OpenAI-compatible API, so the OpenAI client with a local base URL may
+  one.
+- **`openai.ts`**: OpenAI's models through the official SDK (`openai`) and its Responses API, as `openai/gpt-6-luna`
+  (lightweight), `…/gpt-6.1-terra` and `…/gpt-6.2-sol` (versatile) and `…/gpt-6.2-astra` (powerful). Answers stream with
+  `max_output_tokens` 64,000, and the effort goes in `reasoning.effort`. Nothing is kept at OpenAI (`store: false`): ARIA
+  keeps the conversation, and an answer's items go back as they came, its encrypted reasoning included. The system prompt
+  goes first as a developer message, then the environment, then the conversation; tools are functions. It signs in with
+  the key saved in ARIA Preview's runtime section (D96), read before each request like Anthropic's, else with
+  `OPENAI_API_KEY`. With neither, its models are listed but not offered (`ModelProvider.ready`, so `enabled` is false):
+  ARIA never picks one by default, the pickers show them greyed out, and a kind's model doesn't follow to one
+  (`sameModelOn` skips them). With a key, the cheapest model of a category is the default as before, so the native
+  versatile default becomes GPT-6.1 Terra. A refused key, an account with no credit, a rate limit and a model the key
+  can't use are each said in words that point at the field.
+- **Ollama** follows, not built yet. It also serves an OpenAI-compatible API, so the OpenAI client with a local base URL may
   cover it; check tool calls on the local models before relying on that.
 - **Cost**: tokens × ARIA's price table (Anthropic's list prices of 2026-11-03, with cache reads and writes, Haiku's long-prompt
-  price, and each attempt of a fallback at its own model's price from `usage.iterations`), converted to AI credits
+  price, and each attempt of a fallback at its own model's price from `usage.iterations`; OpenAI's list prices of 2026-12-07,
+  with cache reads and writes and the long-prompt price over 272,000 input tokens), converted to AI credits
   ([credits.ts](../packages/core/src/runtime/native/credits.ts)) at a rate in AI credits per US dollar: the one set in ARIA
   Preview's runtime section ([D96](#aria-previews-switch-d96)), else Copilot's own prices for the models both runtimes list
-  (Copilot's `claude-haiku-5.5` is `anthropic/claude-haiku-5-5`), the middle one when several match.
+  (Copilot's `claude-haiku-5.5` is `anthropic/claude-haiku-5-5`, and its `gpt-6.2-sol` is `openai/gpt-6.2-sol`), the middle
+  one when several match.
   `ARIA_NATIVE_CREDITS_PER_USD` sets it by hand in development, and wins over both (`creditRate` says which one counts).
   Without a rate the runtime says so once and counts nothing. A local model costs nothing.
 - **Summaries count in the daily budget, on both runtimes.** `runUtilitySummary` reports what it cost (`onUsage`), and the engine
@@ -313,7 +330,8 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 
 - One switch for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
   a test): Utility summaries, Draft a config, Timesheet drafts (since the Timekeeper went native) and ARIA's conversation
-  (since Phase 3), on Copilot's runtime or on ARIA's own (Anthropic). The section says that its calls go to your own Anthropic account and count in AI credits. For
+  (since Phase 3), on Copilot's runtime or on ARIA's own. The section says that its calls go to your own Anthropic or OpenAI
+  account and count in AI credits, and that OpenAI's models are offered only with a key. For
   Timesheet drafts it names the servers ARIA can't reach itself, which keep the drafts on Copilot's runtime; it's told again
   when an integration changes, such as ARIA's own sign-in.
 - A field for the Anthropic API key ARIA's own signs in with, kept in the OS keychain (`anthropicApiKey`, next to the voice
@@ -321,6 +339,9 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   special characters, and tells the section whether one is saved (`anthropicKey`); the Anthropic provider reads it before each
   request. A saved key wins over `ANTHROPIC_API_KEY` and the profile `ant auth login` saved, which it signs in with when
   there's none. It works whatever decides where the kinds run, `ARIA_NATIVE_RUNTIME` included.
+- A field for the OpenAI API key, the same way (`openaiApiKey`, `openaiKey`); a saved key wins over `OPENAI_API_KEY`. Since
+  OpenAI's models are offered only with a key, saving or removing one lists the models again, so the pickers offer them
+  or grey them out at once, with no restart.
 - A field for the rate it counts what it spends at, in AI credits per US dollar (`native.creditsPerUsd` in ARIA's store).
   Empty, it's Copilot's prices' ([Phase 1's cost](#phase-1-the-loop-and-the-utility-summary-sm--built)), and the field shows
   that rate as its hint. The section says the rate it counts at and where it comes from; with none at all (none of its
@@ -344,7 +365,8 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   [routing.test.ts](../packages/core/test/routing.test.ts),
   [customize-layout.test.tsx](../apps/desktop/test/customize-layout.test.tsx), and the key and the rate in
   [native-runtime.test.ts](../packages/core/test/native-runtime.test.ts), the key against a stand-in for Anthropic's API on
-  this PC that shows which key the SDK sent) and end to end as ARIA Preview
+  this PC that shows which key the SDK sent; OpenAI's key, and the request and answer, in
+  [native-openai.test.ts](../packages/core/test/native-openai.test.ts), the same way) and end to end as ARIA Preview
   ([ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts), `ARIA_APP_VERSION=99.0.0-beta.1`).
 
 ## Phase 3: The Conductor (M) — built
@@ -464,6 +486,10 @@ What's left is a week of daily use on the native Conductor.
     seconds apart. A call made once (a Utility summary, a summary of the conversation) isn't cached: the write would cost
     more and nothing would read it.
   - **What a cache write costs** is priced by how long it's kept (the usage splits it), so a session's cost stays right.
+  - **On OpenAI** ([openai.ts](../packages/core/src/runtime/native/openai.ts)) the same two points: a breakpoint after the
+    system prompt, and OpenAI's own after the conversation. OpenAI keeps a cache 30 minutes or 12 hours, so the
+    Conductor's is kept 12 hours (2.5 times the input price to write) and the helpers' 30 minutes (1.25 times). A call
+    that isn't cached asks for explicit breakpoints only and sets none, so OpenAI writes nothing.
   - **What breaks it**: anything that changes the start of the prompt. That's the tools (a skill or profile added),
     ARIA's prompt (a memory saved), the model, the effort, or a summary of the conversation. Each makes one call write the
     cache again.
@@ -610,8 +636,8 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 1. ~~**What problem is this for?**~~ Getting off the preview SDK, so option D.
 2. ~~**Which provider first**~~ Anthropic, OpenAI, Copilot and Ollama (Qwen, Mistral), with Anthropic first. Keys are kept in
    the keychain, like MCP secrets. Copilot waits for a supported way in (see [Risks](#risks)).
-3. ~~**The cost unit.**~~ AI credits, with a provider's prices converted at a rate you set. Local models cost nothing. Until
-   that setting exists, the rate comes from Copilot's prices (Phase 1).
+3. ~~**The cost unit.**~~ AI credits, with a provider's prices converted at a rate you set (in ARIA Preview's runtime
+   section, D96). Local models cost nothing. With none set, the rate comes from Copilot's prices (Phase 1).
 4. ~~**Sandboxed workers.**~~ They stay on Copilot. A spike of a sandbox of ARIA's own comes later.
 5. **Plugin marketplaces.** Keep them through Copilot, or drop them if Copilot goes. Still open; it only matters if Copilot goes.
 

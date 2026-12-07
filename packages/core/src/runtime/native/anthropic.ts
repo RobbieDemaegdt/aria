@@ -23,7 +23,7 @@ import type {
   BetaUsage,
   BetaMessageStreamParams,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import type { CacheTime, ModelAnswer, ModelImage, ModelMessage, ModelProvider, ModelRequest, ModelStop, ModelToolCall, ProviderModel } from "./model.ts";
+import type { ApiKeyStore, CacheTime, ModelAnswer,ModelImage, ModelMessage, ModelProvider, ModelRequest, ModelStop, ModelToolCall, ProviderModel } from "./model.ts";
 
 /** US dollars per million tokens. Above `longPrompt.over` prompt tokens a call is priced at `longPrompt`. */
 export interface TokenPrice {
@@ -50,7 +50,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const COMPACT_TOKENS = 150_000;
 
 /** Tokens a conversation may fill before it's summarized: the cap above, inside the window, under a long prompt's price. */
-const compactAt = (contextTokens: number, price: TokenPrice): number =>
+export const compactAt =(contextTokens: number, price: TokenPrice): number =>
   Math.min(COMPACT_TOKENS, Math.floor(contextTokens * 0.75), price.longPrompt ? Math.floor(price.longPrompt.over * 0.8) : Infinity);
 
 /**
@@ -208,12 +208,7 @@ export type MakeAnthropicClient = (apiKey: string | undefined) => AnthropicClien
 const sdkClient: MakeAnthropicClient = (apiKey) => (apiKey ? new Anthropic({ apiKey }) : new Anthropic()) as unknown as AnthropicClientLike;
 
 /** Where ARIA keeps the Anthropic API key you saved for its own runtime (the desktop app: the OS keychain). */
-export interface AnthropicKeyStore {
-  hasKey(): boolean;
-  /** The key, or nothing when none is saved or it can't be read today. */
-  getKey(): string | undefined;
-  setKey(key: string | null): void;
-}
+export type AnthropicKeyStore = ApiKeyStore;
 
 export class AnthropicProvider implements ModelProvider {
   readonly name = "anthropic";

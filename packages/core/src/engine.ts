@@ -2436,6 +2436,7 @@ ${digest.text}` : note, note } : digest;
       available: this.nativeRuntimeAvailable(),
       fromEnvironment: this.options.nativeRuntimeFromEnvironment === true,
       anthropicKey: this.options.anthropicKeyStore?.hasKey() === true,
+      openaiKey: this.options.openaiKeyStore?.hasKey() === true,
       creditRate: this.nativeCreditRate,
       kinds: NATIVE_RUNTIME_KINDS.map((kind) => {
         const runtime = nameFor?.(kind) ?? "copilot";
@@ -2516,6 +2517,39 @@ ${digest.text}` : note, note } : digest;
     return this.nativeRuntimeState();
   }
 
+  /**
+   * Saves the OpenAI API key ARIA's own runtime signs in with (ARIA Preview, D92, D96), or removes it (null or blank).
+   * OpenAI's models are offered only with a key, so the pickers hear of them at once; its next request to OpenAI uses
+   * it, in a session that's running too.
+   */
+  async setOpenAIApiKey(apiKey: string | null): Promise<NativeRuntimeState> {
+    const store = this.options.openaiKeyStore;
+    if (!store) throw new Error("ARIA has nowhere to keep an OpenAI API key here.");
+    const key = apiKey?.trim() || null;
+    // A key is one word of printable characters: anything else couldn't go in a request's header.
+    if (key && !/^[\x21-\x7e]+$/.test(key)) throw new Error("That isn't an OpenAI API key: a key has no spaces or special characters.");
+    store.setKey(key);
+    await this.listModelsAgain("Listing the models with OpenAI's key changed");
+    this.emitNativeRuntime();
+    return this.nativeRuntimeState();
+  }
+
+  /**
+   * Lists the runtime's models again and tells the pickers, once ARIA runs (a key or a rate that changes them), and the
+   * slots whose model may have come back or gone with them.
+   */
+  private async listModelsAgain(what: string): Promise<void> {
+    if (!this.runtimeStarted || this.stopped) return;
+    try {
+      this.models = await this.options.runtime.listModels();
+      this.emit({ type: "models", models: this.listModels() });
+      this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
+      this.emit({ type: "utility", utility: this.utilitySettings() });
+    } catch (error) {
+      this.logFailure(what)(error);
+    }
+  }
+
   /** The rate set in ARIA Preview's runtime section, when there's a valid one (null or nothing: Copilot's prices). */
   private storedNativeCreditRate(): number | undefined {
     const rate = this.db.getSetting<unknown>(NATIVE_CREDIT_RATE_SETTING);
@@ -2541,15 +2575,8 @@ ${digest.text}` : note, note } : digest;
     this.db.setSetting(NATIVE_CREDIT_RATE_SETTING, creditsPerUsd);
     this.options.runtime.setCreditsPerUsd?.(creditsPerUsd ?? undefined);
     this.nativeCreditRate = (await this.options.runtime.creditRate?.()) ?? {};
-    if (this.runtimeStarted && !this.stopped) {
-      // Its models' prices are in AI credits at this rate: the pickers show the new ones.
-      try {
-        this.models = await this.options.runtime.listModels();
-        this.emit({ type: "models", models: this.listModels() });
-      } catch (error) {
-        this.logFailure("Listing the models at the new AI-credit rate")(error);
-      }
-    }
+    // Its models' prices are in AI credits at this rate: the pickers show the new ones.
+    await this.listModelsAgain("Listing the models at the new AI-credit rate");
     this.emitNativeRuntime();
     return this.nativeRuntimeState();
   }

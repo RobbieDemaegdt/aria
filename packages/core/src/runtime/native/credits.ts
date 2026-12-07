@@ -1,7 +1,7 @@
 /**
  * AI credits for what ARIA's own runtime spends (D92). A provider bills in US dollars; ARIA's daily budget and its model
  * prices are in AI credits, as Copilot's are. The rate comes from Copilot's own prices: for each model both list (Copilot's
- * `claude-haiku-5.5` is Anthropic's `claude-haiku-5-5`), Copilot's AI credits per million tokens over the provider's
+ * `claude-haiku-5.5` is Anthropic's `claude-haiku-5-5`, its `gpt-6.2-sol` OpenAI's), Copilot's AI credits per million tokens over the provider's
  * dollars, the middle one when several match. A local model costs nothing at any rate.
  */
 import type { RuntimeModel } from "../types.ts";
@@ -10,8 +10,11 @@ import type { ProviderModel } from "./model.ts";
 /** Nano AI credits in one AI credit (the unit the daily budget records). */
 export const NANO_PER_CREDIT = 1e9;
 
-/** Whether Copilot's model id names the provider's model (Copilot writes versions with dots, Anthropic with dashes). */
-const sameModel = (copilotId: string, providerId: string): boolean => copilotId.replace(/\./g, "-") === providerId;
+/**
+ * Whether Copilot's model id names the provider's model: Copilot writes versions with dots, Anthropic with dashes, and
+ * OpenAI with dots too (`gpt-6.2-sol`), so both are read with dashes.
+ */
+const sameModel = (copilotId: string, providerId: string): boolean => copilotId.replace(/\./g, "-") === providerId.replace(/\./g, "-");
 
 /** AI credits per US dollar, from the models both runtimes price; undefined when none does. */
 export function creditsPerUsd(copilotModels: readonly RuntimeModel[], providerModels: readonly ProviderModel[]): number | undefined {

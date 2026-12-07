@@ -156,6 +156,7 @@ export const CHANNELS = {
   synthesizeSpeech: "aria:synthesize-speech",
   setVoiceCloudApiKey: "aria:set-voice-cloud-api-key",
   setAnthropicApiKey: "aria:set-anthropic-api-key",
+  setOpenAIApiKey: "aria:set-openai-api-key",
   setNativeCreditRate: "aria:set-native-credit-rate",
   setPhonePushSecrets: "aria:set-phone-push-secrets",
   testPhonePush: "aria:test-phone-push",
