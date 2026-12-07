@@ -25,13 +25,14 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 3](#phase-3-the-conductor-m--started): the whole system prompt, the runtime's part written by ARIA | Built | [#32](https://github.com/RobbieDemaegdt/aria/pull/32), on #31 |
 | [Phase 3](#phase-3-the-conductor-m--started): prompt caching, the Conductor's kept for an hour | Built | [#33](https://github.com/RobbieDemaegdt/aria/pull/33), on #32 |
 | [Phase 3](#phase-3-the-conductor-m--started): GitHub's MCP server, reached with gh's token | Built | [#34](https://github.com/RobbieDemaegdt/aria/pull/34), on #33 |
+| [Phase 3](#phase-3-the-conductor-m--started): the sessions that borrow the Conductor's model | Built | [#35](https://github.com/RobbieDemaegdt/aria/pull/35), on #34 |
 | [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #34), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#34's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #35), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#35's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -341,8 +342,9 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 **Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)), context
 ([#29](https://github.com/RobbieDemaegdt/aria/pull/29)), the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30)),
 attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)), the whole system prompt
-([#32](https://github.com/RobbieDemaegdt/aria/pull/32)), prompt caching ([#33](https://github.com/RobbieDemaegdt/aria/pull/33))
-and GitHub's MCP server ([#34](https://github.com/RobbieDemaegdt/aria/pull/34)).
+([#32](https://github.com/RobbieDemaegdt/aria/pull/32)), prompt caching ([#33](https://github.com/RobbieDemaegdt/aria/pull/33)),
+GitHub's MCP server ([#34](https://github.com/RobbieDemaegdt/aria/pull/34)) and the sessions that borrow the Conductor's
+model ([#35](https://github.com/RobbieDemaegdt/aria/pull/35)).
 The rest is still to do; the switch doesn't move the Conductor until it's built.
 
 - **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
@@ -482,9 +484,19 @@ The rest is still to do; the switch doesn't move the Conductor until it's built.
     GitHub's server: the headers and the token on every request to it and on none to another server, a token that changes,
     only read tools, a server of that name in the config, no token from gh and a token GitHub refuses (said, never with
     the token), a native Conductor calling a GitHub tool, and when `GitHubAccess` gives the token.
-- **The sessions that borrow the Conductor's model.** An approved MCP action on a server only Copilot's runtime reaches
-  (`runMcpAction`) runs on the Conductor's model, so it has to stay on a Copilot model or get a pick of its own. Approved
-  writes to the servers ARIA reaches itself use no model at all (Phase 2).
+- **The sessions that borrow the Conductor's model** (`AriaEngine.actionModel`). Built. An approved call on a server only
+  Copilot's runtime reaches runs in a session of its own there (`runMcpAction`): a card's Send, a timesheet's submit, and
+  ARIA's own MCP client when it can't call such a server directly. That session runs on the Conductor's model, and it
+  stays on Copilot's runtime (`action` is fixed there). With the Conductor on ARIA's own runtime, its model is the same
+  model on Copilot's (`sameModelOn`: `anthropic/claude-sonnet-5-5` is `claude-sonnet-5.5`), with the Conductor's effort
+  when it takes it. When Copilot's runtime doesn't have that model, it's Copilot's default for the Conductor (the
+  configured default, else the cheapest usable lightweight model), as D96 does for the Utility model and the Timekeeper.
+  There's no setting of its own: the session only makes the one call you approved, with the arguments you saw. Approved
+  writes to the servers ARIA reaches itself use no model at all (Phase 2). Nothing else borrows the Conductor's model: the
+  drafter borrows the Timekeeper's, and the setup checks and sign-ins take none.
+  - Tested offline ([native-borrowers.test.ts](../packages/core/test/native-borrowers.test.ts)): a native Conductor
+    proposes a write on a server only Copilot's runtime reaches, and Send runs it there on the same model, then on
+    Copilot's default when Copilot's runtime doesn't have it; with the Conductor on Copilot's runtime, nothing changes.
 - **Switching.** The Copilot conversation (`aria-conductor`) can't move over. The native Conductor starts fresh with
   `FRESH_CONVERSATION_NOTE`, as after a failed resume, and your chat in ARIA's window stays. Switching back works the same way.
 
@@ -581,7 +593,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments, the whole system prompt, prompt caching, GitHub's MCP server |
+| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments, the whole system prompt, prompt caching, GitHub's MCP server, the sessions that borrow the Conductor's model |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 

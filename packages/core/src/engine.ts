@@ -522,7 +522,7 @@ export class AriaEngine {
         this.outlookWatcher?.wake();
       },
       refreshConductorTools: () => this.refreshConductorTools(),
-      conductorSettings: () => this.conductorSettings(),
+      actionModel: () => this.actionModel(),
       timekeeperSettings: () => this.timekeeperSettings(),
       helperSessions: this.helperSessions,
     });
@@ -831,7 +831,7 @@ export class AriaEngine {
       runtime: this.options.runtime,
       catalog: () => this.catalog,
       rules: () => this.toolRules,
-      conductorSettings: () => this.conductorSettings(),
+      actionModel: () => this.actionModel(),
       runtimeReady: () => this.runtimeStarted && !this.stopped,
       helperId: () => this.helperSessions.helperId(),
       helperDone: (id) => this.helperSessions.helperDone(id),
@@ -2439,8 +2439,27 @@ export class AriaEngine {
    */
   conductorSettings(): ConductorSettings {
     const stored = this.store ? this.db.getSetting<ConductorSettings>("conductor.settings") : undefined;
-    const defaultProfileModel = this.store && this.profilesStore ? this.profilesStore.default()?.model : undefined;
-    return conductorSettingsFrom(stored, this.modelsFor("conductor"), this.options.defaultModel ?? defaultProfileModel);
+    return conductorSettingsFrom(stored, this.modelsFor("conductor"), this.defaultConductorModel());
+  }
+
+  /** The model a Conductor starts on when none is picked: the configured default, else the default profile's. */
+  private defaultConductorModel(): string | undefined {
+    return this.options.defaultModel ?? (this.store && this.profilesStore ? this.profilesStore.default()?.model : undefined);
+  }
+
+  /**
+   * The model an approved MCP call borrows when it needs a session of its own (`runMcpAction`: a server only Copilot's
+   * runtime reaches; a card's Send, a timesheet's submit): the Conductor's, on the runtime that session runs on. That's
+   * Copilot's (`action` is fixed there), so with the Conductor on ARIA's own runtime it's the same model on Copilot's
+   * (`sameModelOn`: anthropic/claude-sonnet-5-5 is claude-sonnet-5.5), with the Conductor's effort when it takes it;
+   * else Copilot's default for the Conductor. Before the catalog is loaded, the Conductor's as is.
+   */
+  actionModel(): ConductorSettings {
+    const conductor = this.conductorSettings();
+    const runtime = this.options.runtime.nameFor?.("action");
+    if (!conductor.model || !runtime || modelRuntime(conductor.model) === runtime || this.models.length === 0) return conductor;
+    const same = sameModelOn(conductor.model, runtime, this.models);
+    return conductorSettingsFrom(same ? { ...conductor, model: same } : undefined, this.modelsFor("action"), this.defaultConductorModel());
   }
 
   /**
