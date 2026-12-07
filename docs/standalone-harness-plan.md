@@ -18,21 +18,22 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): the setup checks and approved writes for the servers ARIA reaches itself | Built | [#22](https://github.com/RobbieDemaegdt/aria/pull/22), on #21 |
 | [ARIA Preview's switch](#aria-previews-switch-d96): a field for the Anthropic key, kept in the OS keychain | Built | [#23](https://github.com/RobbieDemaegdt/aria/pull/23), on #22 |
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): a week of drafts on both runtimes, compared | Not started | |
-| [Phase 3](#phase-3-the-conductor-m--started): sessions in ARIA's store | Built | [#28](https://github.com/RobbieDemaegdt/aria/pull/28), on #23 |
-| [Phase 3](#phase-3-the-conductor-m--started): context, the conversation summarized to make room | Built | [#29](https://github.com/RobbieDemaegdt/aria/pull/29), on #28 |
-| [Phase 3](#phase-3-the-conductor-m--started): the Conductor's built-in tools (`view`, `glob`, `grep`, `skill`) | Built | [#30](https://github.com/RobbieDemaegdt/aria/pull/30), on #29 |
-| [Phase 3](#phase-3-the-conductor-m--started): attachments, a picture as a picture and a PDF as a document | Built | [#31](https://github.com/RobbieDemaegdt/aria/pull/31), on #30 |
-| [Phase 3](#phase-3-the-conductor-m--started): the whole system prompt, the runtime's part written by ARIA | Built | [#32](https://github.com/RobbieDemaegdt/aria/pull/32), on #31 |
-| [Phase 3](#phase-3-the-conductor-m--started): prompt caching, the Conductor's kept for an hour | Built | [#33](https://github.com/RobbieDemaegdt/aria/pull/33), on #32 |
-| [Phase 3](#phase-3-the-conductor-m--started): GitHub's MCP server, reached with gh's token | Built | [#34](https://github.com/RobbieDemaegdt/aria/pull/34), on #33 |
-| [Phase 3](#phase-3-the-conductor-m--started): the sessions that borrow the Conductor's model | Built | [#35](https://github.com/RobbieDemaegdt/aria/pull/35), on #34 |
-| [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
+| [Phase 3](#phase-3-the-conductor-m--built): sessions in ARIA's store | Built | [#28](https://github.com/RobbieDemaegdt/aria/pull/28), on #23 |
+| [Phase 3](#phase-3-the-conductor-m--built): context, the conversation summarized to make room | Built | [#29](https://github.com/RobbieDemaegdt/aria/pull/29), on #28 |
+| [Phase 3](#phase-3-the-conductor-m--built): the Conductor's built-in tools (`view`, `glob`, `grep`, `skill`) | Built | [#30](https://github.com/RobbieDemaegdt/aria/pull/30), on #29 |
+| [Phase 3](#phase-3-the-conductor-m--built): attachments, a picture as a picture and a PDF as a document | Built | [#31](https://github.com/RobbieDemaegdt/aria/pull/31), on #30 |
+| [Phase 3](#phase-3-the-conductor-m--built): the whole system prompt, the runtime's part written by ARIA | Built | [#32](https://github.com/RobbieDemaegdt/aria/pull/32), on #31 |
+| [Phase 3](#phase-3-the-conductor-m--built): prompt caching, the Conductor's kept for an hour | Built | [#33](https://github.com/RobbieDemaegdt/aria/pull/33), on #32 |
+| [Phase 3](#phase-3-the-conductor-m--built): GitHub's MCP server, reached with gh's token | Built | [#34](https://github.com/RobbieDemaegdt/aria/pull/34), on #33 |
+| [Phase 3](#phase-3-the-conductor-m--built): the sessions that borrow the Conductor's model | Built | [#35](https://github.com/RobbieDemaegdt/aria/pull/35), on #34 |
+| [Phase 3](#phase-3-the-conductor-m--built): the switch moves ARIA's conversation, in a fresh one | Built | [#36](https://github.com/RobbieDemaegdt/aria/pull/36), on #35 |
+| [Phase 3](#phase-3-the-conductor-m--built): a week of daily use on the native Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #35), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#35's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #36), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#36's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -148,7 +149,8 @@ directly. It moves one kind of session at a time, and some things stay on Copilo
 - **A switch per kind of session.** A development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`; dropped in a packaged
   build like every `ARIA_` switch), and in ARIA Preview a choice in Customize › Models & budget
   ([below](#aria-previews-switch-d96)). It moves only the kinds the native runtime runs (`NATIVE_KINDS`: `utility` since
-  Phase 1, `drafter` and `timekeeper` since Phase 2) and warns about the rest, which stay on Copilot's.
+  Phase 1, `drafter` and `timekeeper` since Phase 2, `conductor` since Phase 3) and warns about the rest, which stay on
+  Copilot's.
 - **A contract suite** ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)): start and stop, the model
   list, creating and resuming a session, a message and its history, ARIA's own tools and the policy, deleting a session, and the
   Utility summary. It runs on `FakeRuntime`, `CopilotRuntime` on a stand-in SDK client that plays a scripted model, and
@@ -310,8 +312,8 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 *ARIA's own runtime (preview)*:
 
 - One switch for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
-  a test): Utility summaries, Draft a config and, since the Timekeeper went native, Timesheet drafts, on Copilot's runtime or on
-  ARIA's own (Anthropic). The section says that its calls go to your own Anthropic account and count in AI credits. For
+  a test): Utility summaries, Draft a config, Timesheet drafts (since the Timekeeper went native) and ARIA's conversation
+  (since Phase 3), on Copilot's runtime or on ARIA's own (Anthropic). The section says that its calls go to your own Anthropic account and count in AI credits. For
   Timesheet drafts it names the servers ARIA can't reach itself, which keep the drafts on Copilot's runtime; it's told again
   when an integration changes, such as ARIA's own sign-in.
 - A field for the Anthropic API key ARIA's own signs in with, kept in the OS keychain (`anthropicApiKey`, next to the voice
@@ -337,15 +339,15 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   that shows which key the SDK sent) and end to end as ARIA Preview
   ([ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts), `ARIA_APP_VERSION=99.0.0-beta.1`).
 
-## Phase 3: The Conductor (M) — started
+## Phase 3: The Conductor (M) — built
 
 **Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)), context
 ([#29](https://github.com/RobbieDemaegdt/aria/pull/29)), the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30)),
 attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)), the whole system prompt
 ([#32](https://github.com/RobbieDemaegdt/aria/pull/32)), prompt caching ([#33](https://github.com/RobbieDemaegdt/aria/pull/33)),
-GitHub's MCP server ([#34](https://github.com/RobbieDemaegdt/aria/pull/34)) and the sessions that borrow the Conductor's
-model ([#35](https://github.com/RobbieDemaegdt/aria/pull/35)).
-The rest is still to do; the switch doesn't move the Conductor until it's built.
+GitHub's MCP server ([#34](https://github.com/RobbieDemaegdt/aria/pull/34)), the sessions that borrow the Conductor's
+model ([#35](https://github.com/RobbieDemaegdt/aria/pull/35)) and the switch ([#36](https://github.com/RobbieDemaegdt/aria/pull/36)).
+What's left is a week of daily use on the native Conductor.
 
 - **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
   log of events in ARIA's store (`native_session_events`): that it was made, each change to the conversation as the model gets
@@ -497,8 +499,27 @@ The rest is still to do; the switch doesn't move the Conductor until it's built.
   - Tested offline ([native-borrowers.test.ts](../packages/core/test/native-borrowers.test.ts)): a native Conductor
     proposes a write on a server only Copilot's runtime reaches, and Send runs it there on the same model, then on
     Copilot's default when Copilot's runtime doesn't have it; with the Conductor on Copilot's runtime, nothing changes.
-- **Switching.** The Copilot conversation (`aria-conductor`) can't move over. The native Conductor starts fresh with
-  `FRESH_CONVERSATION_NOTE`, as after a failed resume, and your chat in ARIA's window stays. Switching back works the same way.
+- **Switching** ([engine.ts](../packages/core/src/engine.ts), `openConductor`). Built. ARIA Preview's switch has a row for
+  *ARIA's conversation* (`conductor`, in `NATIVE_KINDS` and `NATIVE_RUNTIME_KINDS`).
+  - **A fresh conversation.** The conversation on the runtime the Conductor leaves can't move over, so it starts a fresh one
+    on the other. The engine keeps which runtime its conversation is on (`conductor.runtime`). When the switch names
+    another, at start or while ARIA runs, the Conductor opens a new session there instead of resuming the old one.
+  - **When**: at once when ARIA is between answers, else before your next message (`ensureCurrentPrompt`), so an answer
+    isn't cut. A routine's turn moves it the same way.
+  - **What it's told**: the first message after the move carries a note, once (`movedConversationNote`): it runs on the
+    other runtime now and doesn't have the earlier conversation, so `list_tasks` and its memories have the current state.
+    A message that fails to send keeps the note for the next one. The chat says ARIA moved and doesn't remember the earlier
+    conversation; your messages in it stay.
+  - **Your model**: the Conductor runs on the same model on the other runtime (`sameModelOn`), else that runtime's
+    default, as D96 does for the Utility model and the Timekeeper, and the section says so. Your pick stays saved, so
+    it's back when the Conductor moves back; it isn't replaced as "not available anymore".
+  - **What the section says**: that it moves in a fresh conversation, and, on ARIA's own runtime, the servers ARIA can't
+    reach itself (a server only in your Copilot CLI setup, a plugin's), whose tools ARIA doesn't have there.
+  - **Back** works the same way: a fresh conversation on Copilot's runtime, not the old `aria-conductor`, which missed what
+    was said meanwhile. A conversation that starts on ARIA's own runtime with none before it is a plain one.
+  - Tested offline ([native-conductor-switch.test.ts](../packages/core/test/native-conductor-switch.test.ts)): over and back
+    while ARIA runs, the note once, the model kept, the section's note; at start after a move; and a new install. The section
+    shows the switch in [ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts).
 
 Done after a week of daily use on the native Conductor without switching back.
 
@@ -593,7 +614,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments, the whole system prompt, prompt caching, GitHub's MCP server, the sessions that borrow the Conductor's model |
+| 3. The Conductor | M | Yes | Built; the week of daily use is still to do |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 
