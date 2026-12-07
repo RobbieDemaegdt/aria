@@ -1940,6 +1940,14 @@ export class AriaEngine {
     return this.github.retryGitHub();
   }
 
+  /**
+   * gh's token for GitHub's own MCP server, which ARIA's own runtime reaches itself (runtime/native/mcp.ts): the
+   * account gh has active, on github.com only (none in a test run). The runtime sends it only to that server's address.
+   */
+  githubMcpToken(): Promise<string | undefined> {
+    return this.githubAccess?.mcpToken() ?? Promise.resolve(undefined);
+  }
+
   retryInbox(): void {
     this.github.retryInbox();
   }
