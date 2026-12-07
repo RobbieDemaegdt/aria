@@ -38,7 +38,7 @@ import { conductorPromptParts } from "./prompt.ts";
 import { MemorySessionStore, replay, type NativeSessionStore, type SessionEvent } from "./sessions.ts";
 
 /** The kinds of session ARIA's own runtime runs so far (what `ARIA_NATIVE_RUNTIME` can move to it). */
-export const NATIVE_KINDS: readonly SessionKind[] = ["utility", "drafter", "timekeeper"];
+export const NATIVE_KINDS: readonly SessionKind[] = ["utility", "drafter", "timekeeper", "conductor"];
 
 /** How long a summary may take, every model call included, when the caller doesn't say. */
 const SUMMARY_TIMEOUT_MS = 60_000;

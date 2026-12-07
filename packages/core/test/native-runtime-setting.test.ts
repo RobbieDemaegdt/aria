@@ -1,6 +1,6 @@
 /**
  * ARIA Preview's switch for ARIA's own runtime (D96), in the engine: the setting moves the kinds of session that runtime
- * runs (the Utility summaries, Draft a config, the Timekeeper's drafts) at start and while ARIA runs, their models
+ * runs (the Utility summaries, Draft a config, the Timekeeper's drafts, ARIA's conversation) at start and while ARIA runs, their models
  * follow them to the same model on the other runtime (or that runtime's default, and the section says so), stable ARIA
  * ignores it, and a development build's ARIA_NATIVE_RUNTIME wins over it. Offline: ARIA's own runtime has a scripted model.
  */
@@ -78,6 +78,7 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
         { kind: "utility", runtime: "native" },
         { kind: "drafter", runtime: "copilot" },
         { kind: "timekeeper", runtime: "copilot" },
+        { kind: "conductor", runtime: "copilot" },
       ],
     });
     expect(preview.engine.getState().nativeRuntime).toEqual(preview.engine.nativeRuntimeState());
@@ -106,7 +107,7 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
     expect(models?.models.find((m) => m.id === "anthropic/fake-light")?.kinds).toEqual(["utility"]);
     expect(events).toContainEqual({ type: "utility", utility: engine.utilitySettings() });
     expect(events).toContainEqual({ type: "native_runtime", nativeRuntime: engine.nativeRuntimeState() });
-    expect(where(engine)).toEqual({ utility: "native", drafter: "copilot", timekeeper: "copilot" });
+    expect(where(engine)).toEqual({ utility: "native", drafter: "copilot", timekeeper: "copilot", conductor: "copilot" });
 
     // Back on Copilot's runtime, the model it was set to.
     engine.setAttention({ nativeRuntimeKinds: [] });
@@ -167,7 +168,7 @@ describe("ARIA Preview's switch for ARIA's own runtime (D96)", () => {
   it("lets a development build's ARIA_NATIVE_RUNTIME win over the setting", async () => {
     const { engine, routing } = await engineFor(dataDir(), PREVIEW, { nativeKinds: ["drafter"], fromEnvironment: true });
     engine.setAttention({ nativeRuntimeKinds: ["utility"] });
-    expect(where(engine)).toEqual({ utility: "copilot", drafter: "native", timekeeper: "copilot" });
+    expect(where(engine)).toEqual({ utility: "copilot", drafter: "native", timekeeper: "copilot", conductor: "copilot" });
     expect(routing.nameFor("utility")).toBe("copilot");
     expect(engine.nativeRuntimeState()).toMatchObject({ available: true, fromEnvironment: true });
   });
