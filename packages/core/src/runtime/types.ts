@@ -17,6 +17,7 @@ import type { RuntimeAttachment } from "../attachments.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
 import type { ServerEntry, ToolEntry } from "../integrations/scope.ts";
+import type { NativeSessionStore } from "./native/sessions.ts";
 import type { RuntimeName, SessionKind } from "./routing.ts";
 
 export interface RuntimeModel {
@@ -75,6 +76,13 @@ export interface PolicyDecider {
   decide(ask: PermissionAsk): PermissionVerdict | Promise<PermissionVerdict>;
 }
 
+/** A skill as a runtime of ARIA's own offers it: its name, what it's for, and its SKILL.md (or the folder that has it). */
+export interface SkillRef {
+  name: string;
+  description: string;
+  path: string;
+}
+
 export interface ConductorConfig {
   sessionId: string;
   name: string;
@@ -90,7 +98,18 @@ export interface ConductorConfig {
   skillDirectories?: string[];
   agentDirectories?: string[];
   disabledSkills?: string[];
+  /**
+   * The skills a runtime of ARIA's own offers through its `skill` tool (docs/standalone-harness-plan.md, Phase 3), read
+   * at each turn: the ones in Customize › Plugins & skills that you haven't turned off. Copilot's runtime finds its own.
+   */
+  skills?: () => SkillRef[];
   policy: PolicyDecider;
+  /**
+   * Summarizes the conversation (`conversation`, as text) when a runtime of ARIA's own makes room in it
+   * (docs/standalone-harness-plan.md, Phase 3): the engine's Utility model, its cost counted in the daily budget.
+   * Nothing (or a failure): that runtime summarizes with the session's own model. Copilot's runtime compacts by itself.
+   */
+  summarize?: (conversation: string, signal: AbortSignal) => Promise<string | undefined>;
   /** Registered before the session is created or resumed, so early events (resume warnings) aren't missed. */
   onEvent: (event: RuntimeEvent) => void;
 }
@@ -467,6 +486,11 @@ export interface AgentRuntime {
   setNativeKinds?(kinds: Iterable<SessionKind>): void;
   /** Whether this routing has a native runtime to move kinds of session to. */
   hasNative?(): boolean;
+  /**
+   * Where a runtime of ARIA's own keeps its sessions: ARIA's store, given as it opens, before the runtime starts
+   * (docs/standalone-harness-plan.md, Phase 3). Copilot's runtime keeps its own.
+   */
+  useSessionStore?(store: NativeSessionStore): void;
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;

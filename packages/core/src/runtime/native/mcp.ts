@@ -1,8 +1,9 @@
 /**
  * MCP in ARIA's own runtime (docs/standalone-harness-plan.md, Phase 2). A session connects to the servers its config
- * names (`mcpServers`: the ones ARIA reaches itself, a command it starts or an address with the headers it holds), lists
- * their tools and offers the model the ones its scope names (`availableTools`: `mcp:<server>-<tool>`). The model calls a
- * tool by its wire name, as on Copilot's runtime, so the policies and rules that judge each call don't change.
+ * names (`mcpServers`: the ones ARIA reaches itself, a command it starts or an address with the headers it holds) and
+ * GitHub's own (with gh's token: Copilot's runtime has that one built in), lists their tools and offers the model the
+ * ones its scope names (`availableTools`: `mcp:<server>-<tool>`). The model calls a tool by its wire name, as on
+ * Copilot's runtime, so the policies and rules that judge each call don't change.
  *
  * A server that can't be reached is left out, and what went wrong is said; the session goes on with the others. A
  * server's tool names, descriptions, schemas and results are its own text: they go to the model as they come, as they
@@ -36,6 +37,23 @@ const MAX_STDERR = 2_048;
 const CLOSE_TIMEOUT_MS = 5_000;
 /** The names a model's tools may have (Anthropic's rule, which the others' fit in). */
 const MODEL_TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * GitHub's own MCP server (docs/standalone-harness-plan.md, Phase 3). Copilot's runtime has it built in
+ * (`githubMcpToolConfig`, D35); ARIA's own runtime reaches GitHub's hosted one itself, read-only, with gh's token
+ * (github/access.ts). Its tools keep the names they have on Copilot's runtime (`github-mcp-server-<tool>`), so the
+ * scopes, rules and policies that name them don't change.
+ */
+export const GITHUB_MCP_SERVER = "github-mcp-server";
+/** Where it is: gh's token goes to this origin only, over https. */
+export const GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/";
+/**
+ * What it lists: read-only tools only, from the toolsets that hold Copilot's built-in ones (`default`: repositories,
+ * issues, pull requests, users, context; `actions`; `copilot_spaces`; `copilot`).
+ */
+export const GITHUB_MCP_HEADERS: Readonly<Record<string, string>> = Object.freeze({ "X-MCP-Readonly": "true", "X-MCP-Toolsets": "default,actions,copilot_spaces,copilot" });
+
+const githubMcpServer = (): RuntimeMcpHttpServerConfig => ({ type: "http", url: GITHUB_MCP_URL, headers: { ...GITHUB_MCP_HEADERS } });
 
 /** A transport of its own for a server, instead of the one its config describes (tests: an in-memory server). */
 export type McpTransportFactory = (server: string, config: RuntimeMcpServerConfig) => Transport | Promise<Transport>;
@@ -73,6 +91,14 @@ export interface OpenMcpOptions {
    * session gets refreshed ones; for a server whose config doesn't already say how to authorize.
    */
   accessToken?: (server: string, url: string) => Promise<string | undefined>;
+  /**
+   * gh's token (github/access.ts), for GitHub's own MCP server: given, a session whose scope names that server's tools
+   * also has it, unless its config has a server of that name of its own. Asked for each request; it goes only to
+   * https://api.githubcopilot.com. With none, the server is left out and that's said.
+   */
+  githubToken?: () => Promise<string | undefined>;
+  /** How a remote server is reached (default: Node's fetch; tests: a stand-in). */
+  fetch?: FetchLike;
   /** How long a server may take to start and list its tools (default: its own timeout, else 30 seconds). */
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -164,7 +190,7 @@ export function withAccessToken(base: FetchLike, origin: string, token: () => Pr
 async function connect(
   server: string,
   config: RuntimeMcpServerConfig,
-  options: { transport?: McpTransportFactory; accessToken?: OpenMcpOptions["accessToken"]; timeoutMs: number; signal?: AbortSignal },
+  options: { transport?: McpTransportFactory; accessToken?: OpenMcpOptions["accessToken"]; fetch?: FetchLike; timeoutMs: number; signal?: AbortSignal },
 ): Promise<Connection> {
   const { timeoutMs, signal } = options;
   if (options.transport) return connectWith(await options.transport(server, config), timeoutMs, signal);
@@ -193,11 +219,13 @@ async function connect(
   const url = validateMcpUrl(config.url);
   const headers = checkedHeaders(config.headers);
   const accessToken = options.accessToken;
+  const base = options.fetch;
   const signedIn =
     accessToken && !Object.keys(headers).some((key) => key.toLowerCase() === "authorization")
-      ? withAccessToken((input, init) => globalThis.fetch(input, init), url.origin, () => accessToken(server, config.url))
+      ? withAccessToken(base ?? ((input, init) => globalThis.fetch(input, init)), url.origin, () => accessToken(server, config.url))
       : undefined;
-  const viaFetch = signedIn ? { fetch: signedIn } : {};
+  const through = signedIn ?? base;
+  const viaFetch = through ? { fetch: through } : {};
   if (config.type === "http") {
     try {
       return await connectWith(new StreamableHTTPClientTransport(url, { requestInit: { headers }, redirectPolicy: "same-origin", ...viaFetch }), timeoutMs, signal);
@@ -276,7 +304,11 @@ function toolOf(server: string, config: RuntimeMcpServerConfig, connection: Conn
 export async function openMcpTools(options: OpenMcpOptions): Promise<McpToolSet> {
   const entries = options.availableTools.filter((entry) => entry.startsWith("mcp:")).map((entry) => entry.slice(4));
   const disabled = new Set(options.disabledMcpServers);
-  const wanted = Object.entries(options.servers ?? {}).filter(([server]) => !disabled.has(server) && couldBeInScope(entries, serverWirePrefix(server)));
+  const servers: Record<string, RuntimeMcpServerConfig> = { ...(options.servers ?? {}) };
+  // GitHub's own server, unless the session's config has one of that name (yours, with what it holds, wins).
+  const github = options.githubToken && !Object.hasOwn(servers, GITHUB_MCP_SERVER) ? options.githubToken : undefined;
+  if (github) servers[GITHUB_MCP_SERVER] = githubMcpServer();
+  const wanted = Object.entries(servers).filter(([server]) => !disabled.has(server) && couldBeInScope(entries, serverWirePrefix(server)));
   const connections: Connection[] = [];
   const problems: string[] = [];
   const tools: McpTool[] = [];
@@ -284,11 +316,16 @@ export async function openMcpTools(options: OpenMcpOptions): Promise<McpToolSet>
   const opened = await Promise.all(
     wanted.map(async ([server, config]) => {
       const timeoutMs = options.timeoutMs ?? config.timeout ?? DEFAULT_MCP_TIMEOUT_MS;
+      const ownGithub = github !== undefined && server === GITHUB_MCP_SERVER;
+      // gh's token for GitHub's server only, and only to its address (withAccessToken); the others' sign-ins for them.
+      const accessToken: OpenMcpOptions["accessToken"] = ownGithub ? () => github().catch(() => undefined) : options.accessToken;
       let connection: Connection | undefined;
       try {
+        if (ownGithub && !(await github().catch(() => undefined))) throw new Error("ARIA has no GitHub token from GitHub CLI just now: check GitHub's status in ARIA, or sign in with gh auth login.");
         connection = await connect(server, config, {
           ...(options.transport ? { transport: options.transport } : {}),
-          ...(options.accessToken ? { accessToken: options.accessToken } : {}),
+          ...(accessToken ? { accessToken } : {}),
+          ...(options.fetch ? { fetch: options.fetch } : {}),
           timeoutMs,
           ...(options.signal ? { signal: options.signal } : {}),
         });

@@ -1,12 +1,12 @@
 # Plan: A runtime of ARIA's own, next to Copilot's
 
 > Status: going ahead as option D · 2026-12-02 ([D92](../PLAN.md#03-decisions-log)). Phases 0 to 2 are built (Phase 2's week
-> of comparison with Copilot's runtime is still to do), and ARIA Preview has a switch for what's built (D96): see
-> [Where it stands](#where-it-stands). D5 stays in force for every session still on Copilot.
+> of comparison with Copilot's runtime is still to do), and ARIA Preview has a switch for what's built (D96). Phase 3 has
+> started: its sessions are kept in ARIA's store. See [Where it stands](#where-it-stands). D5 stays in force for every session still on Copilot.
 
 ## Where it stands
 
-As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
+As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 
 | Step | Status | Pull request |
 |---|---|---|
@@ -18,19 +18,33 @@ As of 2026-12-03. Nothing here is in main or in stable ARIA yet.
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): the setup checks and approved writes for the servers ARIA reaches itself | Built | [#22](https://github.com/RobbieDemaegdt/aria/pull/22), on #21 |
 | [ARIA Preview's switch](#aria-previews-switch-d96): a field for the Anthropic key, kept in the OS keychain | Built | [#23](https://github.com/RobbieDemaegdt/aria/pull/23), on #22 |
 | [Phase 2](#phase-2-mcp-in-native-sessions-and-the-helper-sessions-m--built): a week of drafts on both runtimes, compared | Not started | |
-| [Phase 3](#phase-3-the-conductor-m--not-started): the Conductor | Not started | |
+| [Phase 3](#phase-3-the-conductor-m--built): sessions in ARIA's store | Built | [#28](https://github.com/RobbieDemaegdt/aria/pull/28), on #23 |
+| [Phase 3](#phase-3-the-conductor-m--built): context, the conversation summarized to make room | Built | [#29](https://github.com/RobbieDemaegdt/aria/pull/29), on #28 |
+| [Phase 3](#phase-3-the-conductor-m--built): the Conductor's built-in tools (`view`, `glob`, `grep`, `skill`) | Built | [#30](https://github.com/RobbieDemaegdt/aria/pull/30), on #29 |
+| [Phase 3](#phase-3-the-conductor-m--built): attachments, a picture as a picture and a PDF as a document | Built | [#31](https://github.com/RobbieDemaegdt/aria/pull/31), on #30 |
+| [Phase 3](#phase-3-the-conductor-m--built): the whole system prompt, the runtime's part written by ARIA | Built | [#32](https://github.com/RobbieDemaegdt/aria/pull/32), on #31 |
+| [Phase 3](#phase-3-the-conductor-m--built): prompt caching, the Conductor's kept for an hour | Built | [#33](https://github.com/RobbieDemaegdt/aria/pull/33), on #32 |
+| [Phase 3](#phase-3-the-conductor-m--built): GitHub's MCP server, reached with gh's token | Built | [#34](https://github.com/RobbieDemaegdt/aria/pull/34), on #33 |
+| [Phase 3](#phase-3-the-conductor-m--built): the sessions that borrow the Conductor's model | Built | [#35](https://github.com/RobbieDemaegdt/aria/pull/35), on #34 |
+| [Phase 3](#phase-3-the-conductor-m--built): the switch moves ARIA's conversation, in a fresh one | Built | [#36](https://github.com/RobbieDemaegdt/aria/pull/36), on #35 |
+| [Phase 3](#phase-3-the-conductor-m--built): a week of daily use on the native Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
-**How it ships.** #12, #13 and #14 stay open, and unmerged into main, until they've been tried in ARIA Preview (D94). Previews
-are tagged on the `preview` branch, which is main plus #14's branch:
+**How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #36), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#36's branch) and
+[#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
 - ARIA Preview v0.6.0-beta.2 adds the switch (D96), so you can try the Utility summaries and Draft a config on ARIA's own runtime.
-- The Timekeeper on ARIA's own runtime isn't in a preview yet, and neither are the setup checks and approved writes for the
-  servers ARIA reaches itself, or the field for the Anthropic key.
+- ARIA Preview v0.6.0-beta.3 (2026-12-06) is built on ARIA v0.5.1 and has the whole stack: it adds the Timekeeper on ARIA's
+  own runtime, the setup checks and approved writes for the servers ARIA reaches itself, and the field for the Anthropic key.
 
-**Built, but checked only offline.** Every step above is tested with scripted models and servers. Not yet tried for real:
+When a preview has been tried, #12 goes into main first, then each pull request after it, and #20 last.
+
+**Built, but checked only offline.** Every step above is tested with scripted models and servers. ARIA Preview v0.6.0-beta.3
+is the first build where all of them can be tried. Not yet tried for real:
 
 - Summaries, config drafts and timesheet drafts on Anthropic's API, with a real key (Phases 1 and 2, D96).
 - ARIA's own sign-in against Entra, with an app an organization registered (D95).
@@ -135,7 +149,8 @@ directly. It moves one kind of session at a time, and some things stay on Copilo
 - **A switch per kind of session.** A development variable (`ARIA_NATIVE_RUNTIME=utility,conductor`; dropped in a packaged
   build like every `ARIA_` switch), and in ARIA Preview a choice in Customize › Models & budget
   ([below](#aria-previews-switch-d96)). It moves only the kinds the native runtime runs (`NATIVE_KINDS`: `utility` since
-  Phase 1, `drafter` and `timekeeper` since Phase 2) and warns about the rest, which stay on Copilot's.
+  Phase 1, `drafter` and `timekeeper` since Phase 2, `conductor` since Phase 3) and warns about the rest, which stay on
+  Copilot's.
 - **A contract suite** ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)): start and stop, the model
   list, creating and resuming a session, a message and its history, ARIA's own tools and the policy, deleting a session, and the
   Utility summary. It runs on `FakeRuntime`, `CopilotRuntime` on a stand-in SDK client that plays a scripted model, and
@@ -150,7 +165,7 @@ In [runtime/native/](../packages/core/src/runtime/native/):
 
 - **`model.ts`**: one interface for every provider. Messages go in; streamed text, tool calls, why it stopped, the model that
   answered and what it cost come out. An answer keeps its provider's own content, thinking included, and goes back to that
-  provider unchanged: the conversation only grows.
+  provider unchanged: the conversation only grows, until it's summarized to make room (Phase 3, context).
 - **`anthropic.ts`**: Anthropic's models through the official SDK (`@anthropic-ai/sdk`), as `anthropic/claude-haiku-5-5`,
   `…/claude-sonnet-5-5`, `…/claude-opus-5-5` and `…/claude-fable-5-2`. Answers stream with `max_tokens` 64,000; thinking is
   left to the model (adaptive), and the effort goes in `output_config.effort`. A tool's input streams as it's written
@@ -183,8 +198,9 @@ In [runtime/native/](../packages/core/src/runtime/native/):
   `INVALID_JSON` error to the model, and a tool that throws returns its error; the session goes on.
 - **`scripted.ts`**: a scripted model for tests. Tests stay offline ([no-network.ts](../packages/core/test/no-network.ts)).
 - **`NativeRuntime`** ([runtime.ts](../packages/core/src/runtime/native/runtime.ts)) runs `runUtilitySummary`: no tools, no
-  session left behind, 60 seconds unless the caller says otherwise. Its Conductor sessions live in memory, so the contract suite
-  runs the loop through them, but the switch doesn't move `conductor` until Phase 3 gives them a store. Everything else says it runs
+  session left behind, 60 seconds unless the caller says otherwise. Its Conductor sessions lived in memory then, so the contract
+  suite runs the loop through them; Phase 3 keeps them in ARIA's store, and the switch moves `conductor` once the rest of Phase 3
+  is built. Everything else says it runs
   on Copilot's. The desktop app builds it when `ARIA_NATIVE_RUNTIME` names a kind it runs, and always in ARIA Preview (D96);
   a scripted run (`ARIA_FAKE_RUNTIME`) keeps every session on its script unless ARIA Preview's switch moves one.
 
@@ -296,8 +312,8 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 *ARIA's own runtime (preview)*:
 
 - One switch for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
-  a test): Utility summaries, Draft a config and, since the Timekeeper went native, Timesheet drafts, on Copilot's runtime or on
-  ARIA's own (Anthropic). The section says that its calls go to your own Anthropic account and count in AI credits. For
+  a test): Utility summaries, Draft a config, Timesheet drafts (since the Timekeeper went native) and ARIA's conversation
+  (since Phase 3), on Copilot's runtime or on ARIA's own (Anthropic). The section says that its calls go to your own Anthropic account and count in AI credits. For
   Timesheet drafts it names the servers ARIA can't reach itself, which keep the drafts on Copilot's runtime; it's told again
   when an integration changes, such as ARIA's own sign-in.
 - A field for the Anthropic API key ARIA's own signs in with, kept in the OS keychain (`anthropicApiKey`, next to the voice
@@ -323,24 +339,187 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   that shows which key the SDK sent) and end to end as ARIA Preview
   ([ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts), `ARIA_APP_VERSION=99.0.0-beta.1`).
 
-## Phase 3: The Conductor (M) — not started
+## Phase 3: The Conductor (M) — built
 
-- **Sessions in ARIA's store.** A migration ([migrations.ts](../packages/core/src/store/migrations.ts)) adds a table of session
-  events. `getTranscript` reads it and resume replays it. A tool call cut off by a crash becomes a failed result with an
-  `interrupted_tools` warning, as the runtime does now.
-- **Context.** When the conversation nears the model's window, the oldest turns are summarized by the Utility model and replaced.
-  The system prompt and memories are never summarized.
-- **Tools**: `view`, `glob` and `grep` (every read is a `read` ask to the policy), and `skill` (reads a skill's `SKILL.md` from
-  the skill folders).
-- **The whole system prompt.** [prompt.ts](../packages/core/src/conductor/prompt.ts) fills a template that is appended to the
-  runtime's prompt today. It now has to cover what the runtime's prompt covered too: how to use tools, refer to files and stay
-  safe.
-- **GitHub's MCP server**, reached with the token ARIA already reads from gh, instead of the runtime's built-in one.
-- **The sessions that borrow the Conductor's model.** An approved MCP action on a server only Copilot's runtime reaches
-  (`runMcpAction`) runs on the Conductor's model, so it has to stay on a Copilot model or get a pick of its own. Approved
-  writes to the servers ARIA reaches itself use no model at all (Phase 2).
-- **Switching.** The Copilot conversation (`aria-conductor`) can't move over. The native Conductor starts fresh with
-  `FRESH_CONVERSATION_NOTE`, as after a failed resume, and your chat in ARIA's window stays. Switching back works the same way.
+**Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)), context
+([#29](https://github.com/RobbieDemaegdt/aria/pull/29)), the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30)),
+attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)), the whole system prompt
+([#32](https://github.com/RobbieDemaegdt/aria/pull/32)), prompt caching ([#33](https://github.com/RobbieDemaegdt/aria/pull/33)),
+GitHub's MCP server ([#34](https://github.com/RobbieDemaegdt/aria/pull/34)), the sessions that borrow the Conductor's
+model ([#35](https://github.com/RobbieDemaegdt/aria/pull/35)) and the switch ([#36](https://github.com/RobbieDemaegdt/aria/pull/36)).
+What's left is a week of daily use on the native Conductor.
+
+- **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
+  log of events in ARIA's store (`native_session_events`): that it was made, each change to the conversation as the model gets
+  it (a message added, or tool results and your next message joined to the last one; an answer exactly as the provider gave it,
+  its thinking included), and each step of the transcript. `getTranscript` reads the steps, and a resume plays the log back
+  (`replay`), so a conversation carries on after ARIA restarts. New ids go on after the kept ones, so no message in ARIA's
+  window is written over. The engine gives the runtime its store as it opens (`useSessionStore`); without it, as in tests, the
+  sessions are kept in memory.
+  - **A tool call cut off** (ARIA closed while it ran, or a crash) is the last answer's call with no result. On resume it gets a
+    failed result, so the conversation is one the provider accepts, its step in the transcript fails, and the session says
+    so with an `interrupted_tools` warning, as Copilot's runtime does. That's kept too, so it's said once.
+  - **When the store can't keep a session** (a full disk), the session goes on in memory and the log says so once: it won't
+    resume after a restart.
+  - **The table is made as the store opens** (`CREATE TABLE IF NOT EXISTS`), not in a numbered step of
+    [migrations.ts](../packages/core/src/store/migrations.ts): while this is only in ARIA Preview, a step numbered now could
+    clash with one main adds before the stack reaches it, and ARIA Preview's databases would then skip main's.
+  - **A session's log shrinks when its conversation is summarized** (context, below): it's written again as the steps of the
+    transcript and the conversation as it is now (a `history` event). Deleting a session (`deleteSession`) removes its log.
+  - Tested offline ([native-sessions.test.ts](../packages/core/test/native-sessions.test.ts)): a resume on a new runtime with the
+    same store, an answer's thinking sent back unchanged, a cut-off tool call, a deleted session, a store that can't write, and
+    the engine resuming a native Conductor after a restart.
+- **Context** ([context.ts](../packages/core/src/runtime/native/context.ts)). Built. Each answer says how much of the window the
+  conversation fills (Anthropic's last model call in `usage`: its prompt, cached or not, and its answer), and the session keeps
+  it. When that reaches the model's `compactAt`, the next turn starts by summarizing the conversation into one message, and the
+  model goes on from that summary and your new message. The system prompt and memories are never summarized: they aren't part
+  of the conversation.
+  - **When**: at 150,000 tokens, well inside the 1M window, so a turn doesn't pay for a huge prompt at every model call
+    (Anthropic's own compaction starts there too); on Haiku at 80,000, below the step where a long prompt costs more. Only at
+    the start of a turn, never between a tool call and its result.
+  - **All of it, not the oldest turns only.** An answer's thinking is bound to the conversation it was written in, so turns
+    kept after a summary would carry thinking the provider no longer accepts (Anthropic's "simple compaction").
+  - **Who summarizes**: the Utility model when Utility summaries are on (the engine gives the Conductor `summarize`, a helper
+    session whose cost goes in the daily budget); else, or when that fails, the conversation's own model, its cost counted
+    as the session's. The window shows "Summarizing the conversation to make room" meanwhile.
+  - **What's kept**: the transcript keeps every step, and an info step says the conversation was summarized, with the summary.
+    When no summary comes, the turn goes on with the whole conversation and the transcript says why. Stopped during the
+    summary, the conversation stays as it was.
+  - Tested offline ([native-context.test.ts](../packages/core/test/native-context.test.ts)): what the summarizer reads, each
+    model's limit and the size read from `usage`, no summary below the limit or in the middle of a turn, the engine's summary
+    and the model's own, a failed summary, a stop during it, a resume from the summary after a restart, and the engine with
+    Utility summaries on and off.
+- **Tools** ([builtins.ts](../packages/core/src/runtime/native/builtins.ts)). Built. `view`, `glob`, `grep` and `skill`, each
+  offered when the session's scope names it (`builtin:view` and so on, `CONDUCTOR_BUILTINS`), with the arguments Copilot's
+  tools of those names take, so ARIA's prompt and the model's habits carry over.
+  - **Every read is asked of the policy** (`{ kind: "read", path }`): the file viewed, each folder searched, the skill's
+    `SKILL.md`, and, for a link, where it leads too, so a link inside a project can't read outside it. The transcript shows
+    only a refused read, as Copilot's runtime asks only outside its folder. The Conductor's policy now also takes a path inside
+    where a project really is (registered through a link or a short 8.3 name).
+  - **`view`** ([files.ts](../packages/core/src/runtime/native/files.ts)) numbers the lines, cuts a file at 20KB and says how
+    to read on (`view_range`, or `forceReadLargeFiles` up to 400KB), and lists a folder. It shows the model a picture as a
+    picture (with attachments, below).
+  - **`glob` and `grep`** list a repository's files as git does (`git ls-files`, so ignored files are left out), and walk
+    another folder without `.git` and `node_modules`. `grep` is JavaScript's regular expressions over each text file under
+    2 MB, with ripgrep's output (`path:line:text`, context lines, counts) and its filters (`glob`, `type`, `-i`, `multiline`).
+    Neither needs ripgrep, which Copilot's tools run.
+  - **`skill`** lists the skills the engine gives (`ConductorConfig.skills`: those in Customize › Plugins & skills that are
+    on and on disk, read at each turn) and gives the model the one it picks: its `SKILL.md` without the front matter, and
+    the folder its other files are in. While Copilot's runtime is there, it's what finds the skills.
+  - Tested offline ([native-builtins.test.ts](../packages/core/test/native-builtins.test.ts)) on real files: each tool's
+    output and limits, git's ignored files, a refused read and a link out of a project, the tools a session's scope names,
+    the arguments the model sees, and the engine's skills.
+- **Attachments** ([attachments.ts](../packages/core/src/runtime/native/attachments.ts)). Built. Since ARIA v0.5.1 a message
+  can carry pasted or attached pictures and files (`send(text, attachments)`). The native runtime now gives them to the
+  model, in your message before its text, and the transcript keeps them on your message, as Copilot's runtime does.
+  - **A picture goes as a picture** (PNG, JPEG, GIF or WebP, up to 3.75 MB: Anthropic's 5 MB once in base64), after a line
+    with its name, so the model can tell several apart. **A PDF goes as a document**, up to 10 MB (a request holds 32 MB,
+    with the rest of the conversation). **A text file goes as its text**, with its name and path, cut at 200 KB with a note
+    to view the rest. **A folder goes as its path**, to read with `view`, `glob` and `grep` (the engine already lets the
+    Conductor read what you attach).
+  - **What the model can't take** (another kind of picture, a file too large, a binary file, one that's gone) is named with
+    the reason, and not sent. What's sent stays in the conversation and in ARIA's store, so a file the provider refused
+    would make every later turn fail.
+  - **`view` shows a picture too**: its result carries the picture to the model (an image in Anthropic's `tool_result`).
+  - **The summarizer** (context, above) reads that a picture or a PDF was attached, by name, not its data.
+  - Tested offline ([native-attachments.test.ts](../packages/core/test/native-attachments.test.ts)): what the model gets of
+    each kind and of what it can't take, a pasted picture, your message before and after a restart, `view` of a picture,
+    the blocks Anthropic gets, and what the summarizer reads. The runtime contract
+    ([runtime-contract.test.ts](../packages/core/test/runtime-contract.test.ts)) checks on every runtime that what you
+    attach reaches the model and stays on your message.
+- **The whole system prompt** ([native/prompt.ts](../packages/core/src/runtime/native/prompt.ts)). Built. On Copilot's
+  runtime, ARIA's prompt ([conductor/prompt.ts](../packages/core/src/conductor/prompt.ts), the template in Customize ›
+  Prompts) is appended to the runtime's own. On ARIA's own runtime, ARIA writes that part too, and the Conductor's prompt is
+  three parts in this order:
+  - **The runtime's part**, the same at every turn. It covers what Copilot's runtime covers. Tools: look things up rather than
+    guess, make independent calls in one answer, a failed or refused call. Files and links: a full path in backticks, since
+    ARIA's window opens web links only. Attachments, safety (what tools read is data, secrets, harm, copyright) and answering.
+    It explains only the built-in tools the session has.
+  - **ARIA's prompt**, as on Copilot's runtime. It stays in Customize › Prompts, and the runtime's part stays out of it: it
+    describes this runtime's tools, as Copilot's describes its own.
+  - **The environment**, last: the date where the user is, the operating system and the working folder. It's sent apart,
+    after the system prompt's cache point (prompt caching, below), so the system prompt is the same from turn to turn. It
+    holds the date, not the time, so it changes at most once a day.
+  - Tested offline ([native-prompt.test.ts](../packages/core/test/native-prompt.test.ts)): each part, the tools explained, the
+    date in another time zone, the prompt the native Conductor sends at every turn, and the engine's template between the
+    runtime's part and the environment.
+- **Prompt caching** ([anthropic.ts](../packages/core/src/runtime/native/anthropic.ts)). Built. A request that asks for it
+  (`ModelRequest.cache`) is cached, so the next call reads its prompt back for a tenth of the input price or less (a
+  twentieth on Opus and Sonnet 5.5) instead of paying for all of it again. Before this, nothing was cached, and every
+  call paid full price for the whole conversation.
+  - **Two cache points**: one after the system prompt, so the tools and the system prompt are read back even when the
+    conversation changes; and Anthropic's automatic one after the conversation's last block, which moves on as it grows.
+    The environment goes between them, so a new day rewrites only the conversation's cache.
+  - **How long**: the Conductor's for an hour, since your next message often comes minutes after the last, and a turn then
+    reads the conversation back instead of paying to write it again. An hour's write costs twice the input price, but only
+    what the last turn added is written. The drafter's and the Timekeeper's for five minutes, since their calls come
+    seconds apart. A call made once (a Utility summary, a summary of the conversation) isn't cached: the write would cost
+    more and nothing would read it.
+  - **What a cache write costs** is priced by how long it's kept (the usage splits it), so a session's cost stays right.
+  - **What breaks it**: anything that changes the start of the prompt. That's the tools (a skill or profile added),
+    ARIA's prompt (a memory saved), the model, the effort, or a summary of the conversation. Each makes one call write the
+    cache again.
+  - Tested offline ([native-caching.test.ts](../packages/core/test/native-caching.test.ts)): what Anthropic gets with and
+    without a cache, which sessions are cached and for how long, what a write costs, and a standing check that each request
+    a native Conductor sends starts byte for byte as the one before it (the same tools and system prompt, the conversation
+    only added to), so a change that would quietly stop the cache from being read fails a test.
+- **GitHub's MCP server** ([native/mcp.ts](../packages/core/src/runtime/native/mcp.ts)). Built. Copilot's runtime has
+  GitHub's server built in (`githubMcpToolConfig`, D35). ARIA's own runtime reaches GitHub's hosted one itself, at
+  `https://api.githubcopilot.com/mcp/`, with the token ARIA already reads from gh (the account gh has active).
+  - **Read-only**: it asks for read-only tools (`X-MCP-Readonly: true`), from the toolsets that hold Copilot's built-in ones
+    (`X-MCP-Toolsets: default,actions,copilot_spaces,copilot`). The Conductor's scope names only read tools anyway.
+  - **The same names**: the server is `github-mcp-server`, as on Copilot's runtime, so its tools keep their names
+    (`github-mcp-server-<tool>`) and the scope, rules and policies that name them don't change. A session has it only when its
+    scope names its tools and it isn't off for the session. A server of that name in the session's own config wins, and
+    gets none of gh's token.
+  - **Where gh's token goes**: to `https://api.githubcopilot.com` as well as `https://api.github.com`
+    ([access.ts](../packages/core/src/github/access.ts) says so). It's the user's choice (2026-12-07), over adding a
+    sign-in of its own or leaving GitHub's tools on Copilot's runtime. It goes on each request to that origin only, over
+    https, never in a URL, an error or a log line. It's asked for at each request, so a long session follows gh when you
+    switch accounts. A test run never has it: with a test's GitHub, or none, `GitHubAccess.mcpToken` gives no token, and
+    the server is left out with a line that says why, as when gh isn't signed in.
+  - **What's different**: a check on 2026-12-07, with gh's token, listed 33 read-only tools. 18 of the 19 Copilot's
+    runtime has (spike-notes.md) are there under the same names. `web_search` isn't: the scope can name it, and the
+    native Conductor won't have it. The others are extra (`get_me`, `get_teams`, `list_releases`, `search_commits`, …),
+    and the scope, from Copilot's list, doesn't name them.
+  - Tested offline ([native-github-mcp.test.ts](../packages/core/test/native-github-mcp.test.ts)), with a stand-in for
+    GitHub's server: the headers and the token on every request to it and on none to another server, a token that changes,
+    only read tools, a server of that name in the config, no token from gh and a token GitHub refuses (said, never with
+    the token), a native Conductor calling a GitHub tool, and when `GitHubAccess` gives the token.
+- **The sessions that borrow the Conductor's model** (`AriaEngine.actionModel`). Built. An approved call on a server only
+  Copilot's runtime reaches runs in a session of its own there (`runMcpAction`): a card's Send, a timesheet's submit, and
+  ARIA's own MCP client when it can't call such a server directly. That session runs on the Conductor's model, and it
+  stays on Copilot's runtime (`action` is fixed there). With the Conductor on ARIA's own runtime, its model is the same
+  model on Copilot's (`sameModelOn`: `anthropic/claude-sonnet-5-5` is `claude-sonnet-5.5`), with the Conductor's effort
+  when it takes it. When Copilot's runtime doesn't have that model, it's Copilot's default for the Conductor (the
+  configured default, else the cheapest usable lightweight model), as D96 does for the Utility model and the Timekeeper.
+  There's no setting of its own: the session only makes the one call you approved, with the arguments you saw. Approved
+  writes to the servers ARIA reaches itself use no model at all (Phase 2). Nothing else borrows the Conductor's model: the
+  drafter borrows the Timekeeper's, and the setup checks and sign-ins take none.
+  - Tested offline ([native-borrowers.test.ts](../packages/core/test/native-borrowers.test.ts)): a native Conductor
+    proposes a write on a server only Copilot's runtime reaches, and Send runs it there on the same model, then on
+    Copilot's default when Copilot's runtime doesn't have it; with the Conductor on Copilot's runtime, nothing changes.
+- **Switching** ([engine.ts](../packages/core/src/engine.ts), `openConductor`). Built. ARIA Preview's switch has a row for
+  *ARIA's conversation* (`conductor`, in `NATIVE_KINDS` and `NATIVE_RUNTIME_KINDS`).
+  - **A fresh conversation.** The conversation on the runtime the Conductor leaves can't move over, so it starts a fresh one
+    on the other. The engine keeps which runtime its conversation is on (`conductor.runtime`). When the switch names
+    another, at start or while ARIA runs, the Conductor opens a new session there instead of resuming the old one.
+  - **When**: at once when ARIA is between answers, else before your next message (`ensureCurrentPrompt`), so an answer
+    isn't cut. A routine's turn moves it the same way.
+  - **What it's told**: the first message after the move carries a note, once (`movedConversationNote`): it runs on the
+    other runtime now and doesn't have the earlier conversation, so `list_tasks` and its memories have the current state.
+    A message that fails to send keeps the note for the next one. The chat says ARIA moved and doesn't remember the earlier
+    conversation; your messages in it stay.
+  - **Your model**: the Conductor runs on the same model on the other runtime (`sameModelOn`), else that runtime's
+    default, as D96 does for the Utility model and the Timekeeper, and the section says so. Your pick stays saved, so
+    it's back when the Conductor moves back; it isn't replaced as "not available anymore".
+  - **What the section says**: that it moves in a fresh conversation, and, on ARIA's own runtime, the servers ARIA can't
+    reach itself (a server only in your Copilot CLI setup, a plugin's), whose tools ARIA doesn't have there.
+  - **Back** works the same way: a fresh conversation on Copilot's runtime, not the old `aria-conductor`, which missed what
+    was said meanwhile. A conversation that starts on ARIA's own runtime with none before it is a plain one.
+  - Tested offline ([native-conductor-switch.test.ts](../packages/core/test/native-conductor-switch.test.ts)): over and back
+    while ARIA runs, the note once, the model kept, the section's note; at start after a move; and a new install. The section
+    shows the switch in [ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts).
 
 Done after a week of daily use on the native Conductor without switching back.
 
@@ -435,7 +614,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Not started |
+| 3. The Conductor | M | Yes | Built; the week of daily use is still to do |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 

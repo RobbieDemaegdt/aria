@@ -439,7 +439,8 @@ export interface ActionRunnerDeps {
   runtime?: AgentRuntime;
   catalog(): Catalog;
   rules(): readonly StoredRule[];
-  conductorSettings?(): ConductorSettings;
+  /** The model a session of its own for an approved call runs on: the Conductor's, on that session's runtime (`AriaEngine.actionModel`). */
+  actionModel?(): ConductorSettings;
   runtimeReady(): boolean;
   helperId?(): string;
   helperDone?(id: string): void;
@@ -598,7 +599,7 @@ export class ActionRunner {
         `${view.entry.server} needs a bearer token in Customize › Integrations to execute writes directly without a model.`,
       );
     }
-    const settings = this.deps.conductorSettings?.() ?? {};
+    const settings = this.deps.actionModel?.() ?? {};
     if (!settings.model) throw new Error("No model is configured for ARIA.");
     const disabledMcpServers = catalog.servers
       .filter((s) => isSeen(catalog, s) && s.name !== view.entry.server)

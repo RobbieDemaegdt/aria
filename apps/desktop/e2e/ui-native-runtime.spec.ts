@@ -82,7 +82,7 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("settings-result")).toHaveCount(0);
   await close();
 
-  // ARIA Preview: both kinds start on Copilot's runtime.
+  // ARIA Preview: every kind starts on Copilot's runtime, ARIA's conversation too.
   page = await launch("preview", PREVIEW);
   await openModels(page);
   await page.getByTestId("customize-section-native-runtime").click();
@@ -92,6 +92,8 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
   await expect(page.getByTestId("native-runtime-drafter-where")).toHaveText("Copilot's runtime");
   await expect(page.getByTestId("native-runtime-timekeeper-where")).toHaveText("Copilot's runtime");
+  await expect(page.getByTestId("native-runtime-conductor-where")).toHaveText("Copilot's runtime");
+  await expect(page.getByTestId("native-runtime-kind-conductor")).toContainText("in a fresh conversation");
   await expect(page.getByTestId("native-runtime-utility")).not.toBeChecked();
   await expect(page.getByTestId("native-runtime-environment")).toHaveCount(0);
 

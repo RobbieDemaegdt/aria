@@ -55,6 +55,7 @@ export { NATIVE_KINDS, NativeRuntime, type NativeRuntimeOptions } from "./runtim
 export { parseCreditsPerUsd } from "./runtime/native/credits.ts";
 export { AnthropicProvider, type AnthropicKeyStore } from "./runtime/native/anthropic.ts";
 export { ScriptedProvider, type ScriptedAnswer } from "./runtime/native/scripted.ts";
+export { MemorySessionStore, type NativeSessionStore } from "./runtime/native/sessions.ts";
 export type {
   AgentRuntime,
   CloudWorkerConfig,

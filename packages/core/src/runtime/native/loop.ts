@@ -7,16 +7,19 @@
  * The conversation only grows: an answer goes back to the model as it came (`ModelMessage.raw`), and a tool call that
  * didn't run still gets a result, so the history stays one the provider accepts.
  */
-import type { TranscriptEntry } from "@aria/protocol";
+import type { TranscriptAttachment, TranscriptEntry } from "@aria/protocol";
 import type { AnyAriaTool, PermissionAsk, PermissionVerdict, PolicyDecider, RuntimeEvent } from "../types.ts";
 import type { McpTool } from "./mcp.ts";
-import type { ModelAnswer, ModelMessage, ModelPart, ModelProvider, ModelToolCall, ModelToolSpec } from "./model.ts";
-import { parseInput, resultText, toolSpec } from "./tools.ts";
+import type { CacheTime, ModelAnswer, ModelImage, ModelMessage, ModelPart, ModelProvider, ModelToolCall, ModelToolSpec } from "./model.ts";
+import { parseInput, resultText, toolSpec, type AnyBuiltinTool } from "./tools.ts";
 
 /** Where a tool's arguments, result and error are cut in the transcript (as the Copilot adapter cuts them). */
 const MAX_TOOL_TEXT = 4_000;
 /** Model calls one turn may make (each round of tool calls is one more). */
 const MAX_MODEL_CALLS = 25;
+
+/** How a turn changes the conversation: a message added, or parts joined to the last one (both user messages). */
+export type HistoryChange = { type: "message"; message: ModelMessage } | { type: "parts"; parts: ModelPart[] };
 
 export interface TurnOptions {
   provider: ModelProvider;
@@ -24,10 +27,27 @@ export interface TurnOptions {
   model: string;
   effort?: string;
   system: string;
+  /** What changes from day to day (`ModelRequest.environment`). */
+  environment?: string;
+  /** How long the provider keeps the prompt to read back between this turn's calls and the next turn's (`ModelRequest.cache`). */
+  cache?: CacheTime;
+  /** What you attached, as the model gets it (attachments.ts): it goes in your message, before its text. */
+  attachmentParts?: readonly ModelPart[];
+  /** What you attached, as the transcript shows it on your message. */
+  attachments?: TranscriptAttachment[];
   /** The conversation so far; the turn's messages are added to it. */
   history: ModelMessage[];
+  /** Each change to `history` as it's made, for a session that's kept (the native runtime's store). */
+  onHistory?: (change: HistoryChange) => void;
+  /** How many tokens the conversation fills after each answer, when the provider says (`ModelAnswer.tokens`). */
+  onTokens?: (tokens: number) => void;
   tools: readonly AnyAriaTool[];
-  /** The MCP servers' tools in the session's scope; an ARIA tool of the same name wins. */
+  /**
+   * The runtime's own tools (`view`, `glob`, `grep`, `skill`: builtins.ts). Each asks the policy for every path it reads
+   * (`{ kind: "read", path }`); the transcript shows only a refusal, as Copilot's runtime asks only outside its folder.
+   */
+  builtins?: readonly AnyBuiltinTool[];
+  /** The MCP servers' tools in the session's scope; an ARIA tool or a built-in one of the same name wins. */
   mcpTools?: readonly McpTool[];
   /**
    * Asked before a tool that changes something runs (a read-only one runs without asking), and before every MCP call,
@@ -53,11 +73,21 @@ function cut(field: "args" | "result" | "error", value: string): Record<string, 
   return value.length > MAX_TOOL_TEXT ? { [field]: value.slice(0, MAX_TOOL_TEXT), [`${field}Cut`]: value.length - MAX_TOOL_TEXT } : { [field]: value };
 }
 
-/** Adds a user message, or joins it to the last one when that's a user message too (tool results the model hasn't seen). */
-function addUser(history: ModelMessage[], parts: ModelPart[]): void {
+/**
+ * Adds a user message, or joins it to the last one when that's a user message too (tool results the model hasn't seen),
+ * and says which to `onHistory`.
+ */
+function addUser(options: Pick<TurnOptions, "history" | "onHistory">, parts: ModelPart[]): void {
+  const { history } = options;
   const last = history.at(-1);
-  if (last?.role === "user") last.parts.push(...parts);
-  else history.push({ role: "user", parts });
+  if (last?.role === "user") {
+    last.parts.push(...parts);
+    options.onHistory?.({ type: "parts", parts });
+  } else {
+    const message: ModelMessage = { role: "user", parts };
+    history.push(message);
+    options.onHistory?.({ type: "message", message });
+  }
 }
 
 /** Runs one turn for this message. Emits `turn_start` first and `idle` last, whatever happens in between. */
@@ -70,8 +100,14 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
   options.signal?.addEventListener("abort", onAbort, { once: true });
   if (options.signal?.aborted) deadline.abort();
   const ariaNames = new Set(options.tools.map((t) => t.name));
-  const mcpTools = (options.mcpTools ?? []).filter((t) => !ariaNames.has(t.name));
-  const specs: ModelToolSpec[] = [...options.tools.map(toolSpec), ...mcpTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))];
+  const builtins = (options.builtins ?? []).filter((t) => !ariaNames.has(t.name));
+  const ownNames = new Set([...ariaNames, ...builtins.map((t) => t.name)]);
+  const mcpTools = (options.mcpTools ?? []).filter((t) => !ownNames.has(t.name));
+  const specs: ModelToolSpec[] = [
+    ...options.tools.map(toolSpec),
+    ...builtins.map(toolSpec),
+    ...mcpTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+  ];
 
   const fail = (error: string): TurnResult => {
     record({ kind: "info", id: newId("error"), at: Date.now(), level: "error", text: error });
@@ -79,8 +115,8 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
     return { ok: false, error };
   };
 
-  addUser(history, [{ type: "text", text: prompt }]);
-  record({ kind: "user", id: newId("user"), at: Date.now(), text: prompt });
+  addUser(options, [...(options.attachmentParts ?? []), { type: "text", text: prompt }]);
+  record({ kind: "user", id: newId("user"), at: Date.now(), text: prompt, ...(options.attachments?.length ? { attachments: options.attachments } : {}) });
   emit({ type: "turn_start" });
   try {
     for (let call = 1; call <= (options.maxModelCalls ?? MAX_MODEL_CALLS); call++) {
@@ -94,6 +130,8 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
           model: options.model,
           ...(options.effort ? { effort: options.effort } : {}),
           system: options.system,
+          ...(options.environment ? { environment: options.environment } : {}),
+          ...(options.cache ? { cache: options.cache } : {}),
           messages: history,
           tools: specs,
           signal: deadline.signal,
@@ -105,7 +143,9 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
         return fail(error instanceof Error ? error.message : String(error));
       }
       history.push(answer.message);
+      options.onHistory?.({ type: "message", message: answer.message });
       options.onCost(answer.costUsd);
+      if (answer.tokens !== undefined) options.onTokens?.(answer.tokens);
       const served = `${provider.name}/${answer.model}`;
       if (answer.model !== options.model) {
         emit({ type: "warning", warningType: "fallback", message: `${fullModel} declined this request; ${served} answered it.` });
@@ -114,7 +154,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
       if (answer.text.trim()) record({ kind: "assistant", id: messageId, at: Date.now(), text: answer.text });
       if (answer.stop === "refusal" || answer.stop === "max_tokens") {
         // A refusal or a cut-off answer can end inside a tool call: none of them runs.
-        if (answer.toolCalls.length > 0) addUser(history, answer.toolCalls.map((c) => ({ type: "tool_result", callId: c.id, content: "Not run: the answer stopped early.", isError: true })));
+        if (answer.toolCalls.length > 0) addUser(options, answer.toolCalls.map((c) => ({ type: "tool_result", callId: c.id, content: "Not run: the answer stopped early.", isError: true })));
         if (answer.text.trim()) emit({ type: "message", messageId, text: answer.text, model: served });
         return fail(answer.stop === "refusal" ? "The model declined to answer." : "The answer ran out of room before it ended.");
       }
@@ -126,9 +166,9 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
 
       const results: ModelPart[] = [];
       for (const toolCall of answer.toolCalls) {
-        results.push(await runTool(toolCall, options, mcpTools, deadline.signal));
+        results.push(await runTool(toolCall, options, builtins, mcpTools, deadline.signal));
       }
-      addUser(history, results);
+      addUser(options, results);
     }
     return fail(`The turn stopped after ${options.maxModelCalls ?? MAX_MODEL_CALLS} model calls.`);
   } finally {
@@ -139,22 +179,23 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
 }
 
 /**
- * One tool call: the schema check, the policy (for a tool that changes something, and for every MCP call), then the
- * tool. An MCP tool shows as `<server>/<tool>` in the transcript, as on Copilot's runtime.
+ * One tool call: the schema check, the policy (for a tool that changes something, for every MCP call, and for each path
+ * a built-in tool reads), then the tool. An MCP tool shows as `<server>/<tool>` in the transcript, as on Copilot's runtime.
  */
-async function runTool(call: ModelToolCall, options: TurnOptions, mcpTools: readonly McpTool[], signal: AbortSignal): Promise<ModelPart> {
+async function runTool(call: ModelToolCall, options: TurnOptions, builtins: readonly AnyBuiltinTool[], mcpTools: readonly McpTool[], signal: AbortSignal): Promise<ModelPart> {
   const { emit, record } = options;
   const tool = options.tools.find((t) => t.name === call.name);
-  const mcp = tool ? undefined : mcpTools.find((t) => t.name === call.name);
+  const builtin = tool ? undefined : builtins.find((t) => t.name === call.name);
+  const mcp = tool || builtin ? undefined : mcpTools.find((t) => t.name === call.name);
   const at = Date.now();
   const step: TranscriptEntry = { kind: "tool", id: call.id, at, name: mcp ? `${mcp.server}/${mcp.tool}` : call.name, ...cut("args", JSON.stringify(call.input ?? null, null, 1)) };
   record(step);
   emit({ type: "tool_start", toolCallId: call.id, toolName: mcp?.wireName ?? call.name });
 
-  const finish = (success: boolean, text: string): ModelPart => {
+  const finish = (success: boolean, text: string, images?: ModelImage[]): ModelPart => {
     record({ ...step, success, ms: Date.now() - at, ...cut(success ? "result" : "error", text) } as TranscriptEntry);
     emit({ type: "tool_end", toolCallId: call.id, success });
-    return { type: "tool_result", callId: call.id, content: text, ...(success ? {} : { isError: true }) };
+    return { type: "tool_result", callId: call.id, content: text, ...(images?.length ? { images } : {}), ...(success ? {} : { isError: true }) };
   };
   /** Asks the policy, and says in the transcript what it said: undefined when it may run, else why not. */
   const refusal = async (ask: PermissionAsk, detail: string): Promise<string | undefined> => {
@@ -179,6 +220,24 @@ async function runTool(call: ModelToolCall, options: TurnOptions, mcpTools: read
       }
     }
     return finish(!result.isError, result.text);
+  }
+
+  if (builtin) {
+    const input = parseInput(builtin, call.input);
+    if (!input.ok) return finish(false, input.error);
+    const mayRead = async (target: string): Promise<string | undefined> => {
+      const verdict: PermissionVerdict = options.policy ? await options.policy.decide({ kind: "read", path: target }) : { approve: false, reason: "Nothing can approve it here." };
+      if (verdict.approve) return undefined;
+      record({ kind: "permission", id: `permission-${call.id}`, at: Date.now(), detail: `Read ${target}`, approved: false, reason: verdict.reason, toolCallId: call.id });
+      return verdict.unavailable ? "The user isn't available to approve it." : `Not allowed: ${verdict.reason}`;
+    };
+    try {
+      const result = await builtin.run(input.args, { mayRead, signal });
+      return typeof result === "string" ? finish(true, result) : finish(true, result.text, result.images);
+    } catch (error) {
+      if (signal.aborted) return finish(false, "Cancelled.");
+      return finish(false, error instanceof Error ? error.message : String(error));
+    }
   }
 
   if (!tool) return finish(false, `There's no tool named ${call.name}.`);

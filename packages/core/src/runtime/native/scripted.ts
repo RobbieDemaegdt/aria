@@ -12,6 +12,8 @@ export interface ScriptedAnswer {
   /** The model that answers (default: the one asked), as when a provider falls back. */
   model?: string;
   costUsd?: number;
+  /** How many tokens the conversation fills after this answer (`ModelAnswer.tokens`). */
+  tokens?: number;
   /** The request fails with this message instead. */
   error?: string;
 }
@@ -54,6 +56,7 @@ export class ScriptedProvider implements ModelProvider {
       stop: next.stop ?? (toolCalls.length > 0 ? "tool_calls" : "end"),
       model: next.model ?? request.model,
       costUsd: next.costUsd ?? 0,
+      ...(next.tokens !== undefined ? { tokens: next.tokens } : {}),
     };
   }
 }

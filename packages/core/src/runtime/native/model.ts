@@ -17,10 +17,22 @@ export interface ModelToolCall {
   input: unknown;
 }
 
+/** A picture, in base64, of a type the provider takes (attachments.ts: `IMAGE_TYPES`). */
+export interface ModelImage {
+  mimeType: string;
+  data: string;
+  name?: string;
+}
+
 export type ModelPart =
   | { type: "text"; text: string }
+  /** A picture you attached (Phase 3). */
+  | ({ type: "image" } & ModelImage)
+  /** A PDF you attached, in base64 (Phase 3). */
+  | { type: "document"; mimeType: string; data: string; name?: string }
   | { type: "tool_call"; call: ModelToolCall }
-  | { type: "tool_result"; callId: string; content: string; isError?: boolean };
+  /** A tool's result: its text, and the pictures it shows (`view` of a picture). */
+  | { type: "tool_result"; callId: string; content: string; images?: ModelImage[]; isError?: boolean };
 
 export interface ModelMessage {
   role: "user" | "assistant";
@@ -35,11 +47,23 @@ export interface ModelMessage {
 /** Why the model stopped: it answered, it wants tools run, it ran out of room, or it declined. */
 export type ModelStop = "end" | "tool_calls" | "max_tokens" | "refusal" | "other";
 
+/** How long the provider keeps a prompt to read back (prompt caching): `5m` for calls minutes apart, `1h` across pauses. */
+export type CacheTime = "5m" | "1h";
+
 export interface ModelRequest {
   /** The provider's own id for the model (`claude-haiku-5-5`, without `anthropic/`). */
   model: string;
   effort?: string;
+  /** The system prompt: what stays the same from call to call (cached with the tools). */
   system: string;
+  /** What changes from day to day (the date, the folder): sent after the system prompt, past its cache point. */
+  environment?: string;
+  /**
+   * Keep the prompt in the provider's cache this long, so the next call reads it back for a fraction of the price: the
+   * tools, the system prompt and the conversation so far. None for a call made once (a summary): writing the cache
+   * costs more than sending the prompt, and nothing would read it.
+   */
+  cache?: CacheTime;
   messages: readonly ModelMessage[];
   tools: readonly ModelToolSpec[];
   signal?: AbortSignal;
@@ -57,6 +81,11 @@ export interface ModelAnswer {
   model: string;
   /** What the answer cost in US dollars, every attempt included (0 for a local model or one without a price). */
   costUsd: number;
+  /**
+   * How many tokens the conversation fills after this answer: the prompt it answered and the answer itself. It says when
+   * to summarize the conversation (`ProviderModel.compactAt`); none when the provider doesn't say.
+   */
+  tokens?: number;
 }
 
 /** A model a provider offers: its own id, and its prices in US dollars per million tokens (none: it costs nothing). */
@@ -68,6 +97,12 @@ export interface ProviderModel {
   efforts: string[];
   inputUsd?: number;
   outputUsd?: number;
+  /**
+   * How many tokens a conversation may fill before ARIA's own runtime summarizes it, at the start of the next turn
+   * (docs/standalone-harness-plan.md, Phase 3): well inside the model's window, and below the step where a long prompt
+   * costs more. None: it's never summarized.
+   */
+  compactAt?: number;
 }
 
 export interface ModelProvider {

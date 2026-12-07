@@ -199,7 +199,8 @@ import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
 import { modelRuntime, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
-import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
+import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, SkillRef, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
+import { CONTEXT_SUMMARY_PROMPT, SUMMARIZE_ACTIVITY } from "./runtime/native/context.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
@@ -230,7 +231,22 @@ const UNFINISHED_ANSWER = /missing_finish_reason|ended without completing/i;
 const FRESH_CONVERSATION_NOTE =
   "<fresh_conversation>\nThis is a fresh conversation: the previous one couldn't continue on this model, so you don't have its history. list_tasks and your memories have the current state; ask the user for anything else you need from before.\n</fresh_conversation>";
 
+/**
+ * Before the first message after ARIA Preview's switch moved the Conductor to the other runtime (D96): the conversation
+ * on the runtime it left can't move with it, so it starts a fresh one there.
+ */
+function movedConversationNote(to: RuntimeName): string {
+  return `<fresh_conversation>
+This is a fresh conversation: you now run on ${runtimeWords(to)}, and the previous conversation couldn't move with you, so you don't have its history. list_tasks and your memories have the current state; ask the user for anything else you need from before.
+</fresh_conversation>`;
+}
+
+const runtimeWords = (runtime: RuntimeName): string => (runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime");
+
 export type { EngineOptions } from "./engine-options.ts";
+
+/** How long the Utility model may take to summarize ARIA's conversation (a long one is long to read). */
+const CONVERSATION_SUMMARY_TIMEOUT_MS = 180_000;
 
 /** How often a routine's turn looks again when no status change woke it (a turn can end without one). */
 const ROUTINE_RECHECK_MS = 250;
@@ -238,9 +254,11 @@ const ROUTINE_RECHECK_MS = 250;
 const DEFAULT_UI: UiState = { sidebarCollapsed: false, view: "chat" };
 /** What the window shows while ARIA runs one of its own tools. */
 const builtinActivity = (trackerLabel: string): Record<string, string> => ({
+  [SUMMARIZE_ACTIVITY]: "Summarizing the conversation to make room",
   view: "Reading a file",
   glob: "Looking for files",
   grep: "Searching files",
+  skill: "Reading a skill",
   list_repos: "Checking your projects",
   register_repo: "Adding a project",
   set_project_account: "Setting a project's GitHub account",
@@ -364,6 +382,10 @@ export class AriaEngine {
   private conductorQueue: Promise<void> = Promise.resolve();
   /** A Conductor session that's still letting go of its id after a reopen timed out: nothing opens it again until then. */
   private conductorClosing: Promise<void> | undefined;
+  /** The runtime the open Conductor runs on (a routing runtime's), so a move of ARIA Preview's switch can reopen it. */
+  private conductorRuntime: RuntimeName | undefined;
+  /** Goes before the next message's digest, once: why ARIA starts without the earlier conversation (`movedConversationNote`). */
+  private freshNote: string | undefined;
   /** The runtime is up and the model catalog and tool scope are loaded, so the Conductor can be (re)opened. */
   private runtimeReady = false;
   /** The next check whether the runtime still answers, while it's up. */
@@ -516,7 +538,7 @@ export class AriaEngine {
         this.outlookWatcher?.wake();
       },
       refreshConductorTools: () => this.refreshConductorTools(),
-      conductorSettings: () => this.conductorSettings(),
+      actionModel: () => this.actionModel(),
       timekeeperSettings: () => this.timekeeperSettings(),
       helperSessions: this.helperSessions,
     });
@@ -700,6 +722,8 @@ export class AriaEngine {
   async start(): Promise<void> {
     if (this.stopped) return;
     this.store = new Store(path.join(this.options.dataDir, "aria.db"), this.options.storeBackup ? { backup: this.options.storeBackup } : {});
+    // ARIA's own runtime keeps its sessions here (docs/standalone-harness-plan.md, Phase 3).
+    this.options.runtime.useSessionStore?.(this.store);
     const storedLogLevel = this.db.getSetting<string>("log.level");
     const effectiveLogLevel = this.options.logLevel ?? parseLogLevel(storedLogLevel ?? process.env.ARIA_LOG_LEVEL, "info");
     this.fileLogger = new FileLogger({
@@ -823,7 +847,7 @@ export class AriaEngine {
       runtime: this.options.runtime,
       catalog: () => this.catalog,
       rules: () => this.toolRules,
-      conductorSettings: () => this.conductorSettings(),
+      actionModel: () => this.actionModel(),
       runtimeReady: () => this.runtimeStarted && !this.stopped,
       helperId: () => this.helperSessions.helperId(),
       helperDone: (id) => this.helperSessions.helperDone(id),
@@ -1196,8 +1220,17 @@ export class AriaEngine {
     const settings = this.conductorSettings();
     const model = settings.model;
     if (!model) throw new Error("No model is available for ARIA.");
-    // A saved choice the runtime no longer offers (model gone or disabled, effort dropped) is replaced, and said so.
-    if (stored?.model && (stored.model !== settings.model || stored.reasoningEffort !== settings.reasoningEffort)) {
+    // Where it runs now (a routing runtime's: ARIA Preview's switch moves it, D96), and where its conversation is.
+    const runtime = this.options.runtime.nameFor?.("conductor");
+    const previous = this.db.getSetting<string>("conductor.sessionId");
+    const was = this.db.getSetting<RuntimeName>("conductor.runtime") ?? "copilot";
+    // The switch moved it: the conversation on the runtime it left can't move, so it starts a fresh one here.
+    const moved = !options.fresh && runtime !== undefined && previous !== undefined && runtime !== was;
+    // A saved choice the runtime no longer offers (model gone or disabled, effort dropped) is replaced, and said so. One
+    // of the other runtime stays saved: the Conductor runs on its twin here (`conductorSettings`), and it's back when the
+    // Conductor moves back.
+    const ownModel = stored?.model !== undefined && (runtime === undefined || modelRuntime(stored.model) === runtime);
+    if (stored?.model && ownModel && (stored.model !== settings.model || stored.reasoningEffort !== settings.reasoningEffort)) {
       this.db.setSetting("conductor.settings", settings);
       if (stored.model !== settings.model) {
         this.notice("warning", `Your saved model for ARIA, ${stored.model}, isn't available anymore, so ARIA uses ${settings.model} now. You can pick another one in Customize › Models.`, "model_unavailable");
@@ -1206,9 +1239,8 @@ export class AriaEngine {
       }
     }
     this.emit({ type: "settings", conductor: settings });
-    const preferred = options.fresh
-      ? `${DEFAULT_CONDUCTOR_SESSION_ID}-${Date.now()}`
-      : (this.options.conductorSessionId ?? this.db.getSetting<string>("conductor.sessionId") ?? DEFAULT_CONDUCTOR_SESSION_ID);
+    const preferred =
+      options.fresh || moved ? `${DEFAULT_CONDUCTOR_SESSION_ID}-${Date.now()}` : (this.options.conductorSessionId ?? previous ?? DEFAULT_CONDUCTOR_SESSION_ID);
     const toolsVersion = this.toolsVersion;
     // A change of the scope while it opens: the next message reopens it (ensureCurrentPrompt), as for a changed prompt.
     const opensWith = this.integrations.ariaOpensWith();
@@ -1233,6 +1265,9 @@ export class AriaEngine {
       ...(mcpConfigState.skillDirectories?.length ? { skillDirectories: mcpConfigState.skillDirectories } : {}),
       ...(mcpConfigState.agentDirectories?.length ? { agentDirectories: mcpConfigState.agentDirectories } : {}),
       ...(mcpConfigState.disabledSkills?.length ? { disabledSkills: mcpConfigState.disabledSkills } : {}),
+      // On ARIA's own runtime, the skills its `skill` tool offers, and the conversation summarized by the Utility model (Phase 3).
+      skills: () => this.conductorSkills(),
+      summarize: (conversation: string, signal: AbortSignal) => this.summarizeConversation(conversation, signal),
       // Your rules are read on every request: a tool you turn off is refused at once, also before the reopen.
       policy: new ConductorPolicy({
         mcp: (server, wireName) => this.scopes.lookup("aria", server, wireName),
@@ -1268,7 +1303,8 @@ export class AriaEngine {
     try {
       handle = await attempt(preferred);
     } catch (error) {
-      if (this.stopped || !this.runtimeReady) throw error;
+      // A fresh one that couldn't open: another wouldn't either.
+      if (this.stopped || !this.runtimeReady || moved) throw error;
       // A damaged or incompatible session: continue in a fresh one; the timeline above stays visible.
       resumeError = error;
       handle = await attempt(`${DEFAULT_CONDUCTOR_SESSION_ID}-${Date.now()}`);
@@ -1280,7 +1316,17 @@ export class AriaEngine {
     if (resumeError !== undefined) {
       this.notice("warning", `ARIA couldn't resume the previous conversation (${message(resumeError)}), so it started a fresh one. Your messages above are kept.`, "resume_failed");
     }
+    if (moved) {
+      this.freshNote = movedConversationNote(runtime);
+      this.notice(
+        "info",
+        `ARIA runs on ${runtimeWords(runtime)} now, in a fresh conversation: the one on ${runtimeWords(was)} can't move over. Your messages above stay here, but ARIA doesn't remember the earlier conversation.`,
+        "conductor_moved",
+      );
+    }
     this.conductor = handle;
+    this.conductorRuntime = runtime;
+    if (runtime) this.db.setSetting("conductor.runtime", runtime);
     if (!handle.resumed) {
       this.db.markTranscriptBackfilled("conductor");
     }
@@ -1585,7 +1631,7 @@ export class AriaEngine {
     this.lastConductorAttachedPaths = new Set(
       grantablePaths(cleanAttachments.map((a) => a.path), [this.options.dataDir]).map((p) => this.normalizeAttachmentKey(p)),
     );
-    const digest = this.digest.build();
+    const digest = this.nextDigest();
     const baseText = conductorText.trim() ? conductorText : EMPTY_ATTACHMENT_PROMPT;
     const wireText = cleanAttachments.length > 0
       ? `${baseText}\n\n<attached_files>\n${cleanAttachments.map((a) => `- ${a.name}: ${a.path}`).join("\n")}\n</attached_files>`
@@ -1614,7 +1660,7 @@ export class AriaEngine {
     this.setStatus({ ...this.status, state: "busy" });
     try {
       await conductor.send(prompt, runtimeAttachments.length ? runtimeAttachments : undefined);
-      this.digest.drain(digest.upTo);
+      this.digestSent(digest);
     } catch (error) {
       // It never reached the session, so no entry will match it (a retry is a message of its own).
       this.inspector.promptNotSent(sent);
@@ -1624,6 +1670,21 @@ export class AriaEngine {
       // If the runtime is gone, that shows now instead of at the next check.
       if (this.runtimeWatch) this.watchRuntime(0);
     }
+  }
+
+  /** The digest for the Conductor's next message: the note of a fresh conversation (`freshNote`) first, while one is due. */
+  private nextDigest(): ReturnType<Digest["build"]> & { note?: string } {
+    const digest = this.digest.build();
+    const note = this.freshNote;
+    return note ? { ...digest, text: digest.text ? `${note}
+
+${digest.text}` : note, note } : digest;
+  }
+
+  /** A message carried this digest: its lines are told, and its note too (a send that failed keeps both for the next one). */
+  private digestSent(digest: ReturnType<Digest["build"]> & { note?: string }): void {
+    this.digest.drain(digest.upTo);
+    if (digest.note !== undefined && this.freshNote === digest.note) this.freshNote = undefined;
   }
 
   /** A prompt didn't reach the session, so no turn is coming. If the runtime went meanwhile, the status stays as it says. */
@@ -1726,7 +1787,11 @@ export class AriaEngine {
     const outdated = () =>
       this.conductor !== undefined &&
       this.status.state === "ready" &&
-      (this.conductorPromptText !== this.conductorSystemPrompt() || this.conductorOpenedWith !== this.integrations.ariaOpensWith() || this.conductorSignIns !== this.integrations.signInsConnected);
+      (this.conductorPromptText !== this.conductorSystemPrompt() ||
+        this.conductorOpenedWith !== this.integrations.ariaOpensWith() ||
+        this.conductorSignIns !== this.integrations.signInsConnected ||
+        // ARIA Preview's switch moved it to the other runtime: it opens there, in a fresh conversation (openConductor).
+        this.conductorRuntime !== this.options.runtime.nameFor?.("conductor"));
     if (!outdated()) return;
     await this.inConductorQueue(async () => {
       if (!outdated()) return;
@@ -1929,6 +1994,14 @@ export class AriaEngine {
     return this.github.retryGitHub();
   }
 
+  /**
+   * gh's token for GitHub's own MCP server, which ARIA's own runtime reaches itself (runtime/native/mcp.ts): the
+   * account gh has active, on github.com only (none in a test run). The runtime sends it only to that server's address.
+   */
+  githubMcpToken(): Promise<string | undefined> {
+    return this.githubAccess?.mcpToken() ?? Promise.resolve(undefined);
+  }
+
   retryInbox(): void {
     this.github.retryInbox();
   }
@@ -2040,6 +2113,11 @@ export class AriaEngine {
       this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
       this.emit({ type: "utility", utility: this.utilitySettings() });
       this.emitNativeRuntime();
+      // The Conductor moves between turns, in a fresh conversation: now when it's ready, else before your next message.
+      if (this.conductor && this.conductorRuntime !== this.options.runtime.nameFor?.("conductor")) {
+        this.emit({ type: "settings", conductor: this.conductorSettings() });
+        void this.ensureCurrentPrompt().catch(this.logFailure("Moving ARIA to the other runtime"));
+      }
     }
     if (this.runtimeReady && !this.stopped) {
       this.telegram.sync();
@@ -2146,6 +2224,43 @@ export class AriaEngine {
     return this.dailyBudget.budgetSettings();
   }
 
+  /**
+   * The skills ARIA's own runtime offers the Conductor (docs/standalone-harness-plan.md, Phase 3): the ones in
+   * Customize › Plugins & skills that you haven't turned off and that are on disk (a path to read their SKILL.md from).
+   */
+  private conductorSkills(): SkillRef[] {
+    const disabled = new Set(this.mcpConfigStore?.getState().disabledSkills ?? []);
+    return (this.catalog.skills ?? []).flatMap((skill) =>
+      skill.enabled !== false && !disabled.has(skill.name) && skill.path ? [{ name: skill.name, description: skill.description, path: skill.path }] : [],
+    );
+  }
+
+  /**
+   * ARIA's conversation summarized to make room, on ARIA's own runtime (docs/standalone-harness-plan.md, Phase 3): by the
+   * Utility model, when Utility summaries are on, in a helper session. Undefined otherwise, or when it fails: the runtime
+   * then summarizes with the conversation's own model.
+   */
+  private async summarizeConversation(conversation: string, signal: AbortSignal): Promise<string | undefined> {
+    const utility = this.utilitySettings();
+    if (!utility.enabled || !utility.model || !this.options.runtime.runUtilitySummary) return undefined;
+    const sessionId = this.helperSessions.helperId();
+    try {
+      const result = await this.runUtilitySummary({
+        sessionId,
+        model: utility.model,
+        ...(utility.reasoningEffort ? { reasoningEffort: utility.reasoningEffort } : {}),
+        systemPrompt: CONTEXT_SUMMARY_PROMPT,
+        prompt: conversation,
+        disabledMcpServers: this.catalog.servers.map((s) => s.name),
+        timeoutMs: CONVERSATION_SUMMARY_TIMEOUT_MS,
+        signal,
+      });
+      return result.ok ? result.text : undefined;
+    } finally {
+      this.helperSessions.helperDone(sessionId);
+    }
+  }
+
   /** A Utility summary (the morning brief, the triage notes), its cost counted in the daily budget whichever runtime runs it. */
   private runUtilitySummary(request: UtilitySummaryRequest): Promise<UtilitySummaryResult> {
     return this.options.runtime.runUtilitySummary!({
@@ -2250,18 +2365,24 @@ export class AriaEngine {
   /**
    * Where a Timekeeper run reading `servers` goes: the Timekeeper's runtime, but Copilot's when that's ARIA's own and ARIA
    * can't reach one of them itself (Work IQ without an app of your organization for ARIA's own sign-in). GitHub's server
-   * of Copilot's runtime doesn't hold it back: ARIA's own runtime goes without it until Phase 3, and the GitHub work it
-   * drafts from is collected by ARIA itself.
+   * of Copilot's runtime doesn't hold it back: ARIA's own runtime reaches GitHub's own server itself, with gh's token
+   * (runtime/native/mcp.ts), and the GitHub work it drafts from is collected by ARIA itself.
    */
   private timekeeperRuntime(servers: readonly string[]): RuntimeName | undefined {
     const runtime = this.options.runtime.nameFor?.("timekeeper");
     return runtime === "native" && this.outOfReach(servers).length > 0 ? "copilot" : runtime;
   }
 
-  /** Of `servers`, those ARIA can't reach itself, but for GitHub's (see `timekeeperRuntime`). */
+  /** Of `servers`, those ARIA can't reach itself, but for GitHub's, which ARIA's own runtime reaches (see `timekeeperRuntime`). */
   private outOfReach(servers: readonly string[]): string[] {
     const github = new Set(this.catalog.servers.filter((s) => s.github).map((s) => s.name));
     return servers.filter((server) => !github.has(server) && !this.integrations.reachesItself(server));
+  }
+
+  /** The servers ARIA's conversation uses now (its scope), for ARIA Preview's runtime section. */
+  private conductorServers(): string[] {
+    const off = new Set(this.scopes.aria.disabledMcpServers);
+    return [...new Set(this.catalog.servers.filter((s) => isSeen(this.catalog, s) && !off.has(s.name)).map((s) => s.name))];
   }
 
   /** The servers the Timekeeper reads now (its scope), for ARIA Preview's runtime section. */
@@ -2339,6 +2460,25 @@ export class AriaEngine {
       }
       return notes.length > 0 ? notes.join(" ") : undefined;
     }
+    if (kind === "conductor") {
+      const notes: string[] = [];
+      const stored = this.store ? this.db.getSetting<ConductorSettings>("conductor.settings")?.model : undefined;
+      if (stored && !sameModelOn(stored, runtime, this.models)) {
+        const now = this.conductorSettings().model;
+        notes.push(
+          now
+            ? `ARIA's model, ${name(stored)}, isn't on ${where}: it uses ${name(now)} there until you pick another for ARIA.`
+            : `ARIA's model, ${name(stored)}, isn't on ${where}, which has none for it.`,
+        );
+      }
+      const missing = runtime === "native" ? this.outOfReach(this.conductorServers()) : [];
+      if (missing.length > 0) {
+        notes.push(
+          `ARIA can't reach ${missing.join(", ")} itself, so ARIA doesn't have ${missing.length === 1 ? "its" : "their"} tools there. ARIA's own sign-in, in Customize › Integrations, can change that.`,
+        );
+      }
+      return notes.length > 0 ? notes.join(" ") : undefined;
+    }
     const tk = this.timekeeperSettings().model;
     if (!tk || sameModelOn(tk, runtime, this.models)) return undefined;
     const fallback = this.timekeeperDefaultOn(runtime)?.model;
@@ -2383,8 +2523,28 @@ export class AriaEngine {
    */
   conductorSettings(): ConductorSettings {
     const stored = this.store ? this.db.getSetting<ConductorSettings>("conductor.settings") : undefined;
-    const defaultProfileModel = this.store && this.profilesStore ? this.profilesStore.default()?.model : undefined;
-    return conductorSettingsFrom(stored, this.modelsFor("conductor"), this.options.defaultModel ?? defaultProfileModel);
+    // On the runtime the Conductor runs on now (ARIA Preview's switch): the same model there, else its default (D96).
+    return conductorSettingsFrom(this.onRuntimeOf("conductor", stored), this.modelsFor("conductor"), this.defaultConductorModel());
+  }
+
+  /** The model a Conductor starts on when none is picked: the configured default, else the default profile's. */
+  private defaultConductorModel(): string | undefined {
+    return this.options.defaultModel ?? (this.store && this.profilesStore ? this.profilesStore.default()?.model : undefined);
+  }
+
+  /**
+   * The model an approved MCP call borrows when it needs a session of its own (`runMcpAction`: a server only Copilot's
+   * runtime reaches; a card's Send, a timesheet's submit): the Conductor's, on the runtime that session runs on. That's
+   * Copilot's (`action` is fixed there), so with the Conductor on ARIA's own runtime it's the same model on Copilot's
+   * (`sameModelOn`: anthropic/claude-sonnet-5-5 is claude-sonnet-5.5), with the Conductor's effort when it takes it;
+   * else Copilot's default for the Conductor. Before the catalog is loaded, the Conductor's as is.
+   */
+  actionModel(): ConductorSettings {
+    const conductor = this.conductorSettings();
+    const runtime = this.options.runtime.nameFor?.("action");
+    if (!conductor.model || !runtime || modelRuntime(conductor.model) === runtime || this.models.length === 0) return conductor;
+    const same = sameModelOn(conductor.model, runtime, this.models);
+    return conductorSettingsFrom(same ? { ...conductor, model: same } : undefined, this.modelsFor("action"), this.defaultConductorModel());
   }
 
   /**
@@ -4806,7 +4966,7 @@ export class AriaEngine {
       }
 
       const text = `[Scheduled routine: ${routine.name}] ${promptText}`;
-      const digest = this.digest.build();
+      const digest = this.nextDigest();
       const prompt = withDigest(text, digest.text);
       this.addToTimeline({
         kind: "chat",
@@ -4823,7 +4983,7 @@ export class AriaEngine {
       this.setStatus({ ...this.status, state: "busy" });
       try {
         await conductor.send(prompt);
-        this.digest.drain(digest.upTo);
+        this.digestSent(digest);
       } catch (error) {
         this.inspector.promptNotSent(sent);
         this.turnNotSent();

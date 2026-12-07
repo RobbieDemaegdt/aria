@@ -5,18 +5,25 @@
  * streams as it's written (`eager_input_streaming`), so the loop checks every input against the tool's schema before
  * running it. Where a model offers it, a request the model declines is retried server-side on its default fallback
  * model (`fallbacks: "default"`).
+ *
+ * A request that asks for it (`ModelRequest.cache`) is cached: one cache point after the system prompt, so the tools and
+ * the system prompt are read back even when the conversation changes, and the top-level `cache_control`, which puts the
+ * other after the conversation's last block and moves it on as the conversation grows. The environment (the date) goes
+ * after the first, so a new day rewrites only the conversation's cache.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type {
+  BetaCacheControlEphemeral,
   BetaContentBlock,
   BetaContentBlockParam,
+  BetaImageBlockParam,
   BetaMessage,
   BetaMessageParam,
   BetaToolUnion,
   BetaUsage,
   BetaMessageStreamParams,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import type { ModelAnswer, ModelMessage, ModelProvider, ModelRequest, ModelStop, ModelToolCall, ProviderModel } from "./model.ts";
+import type { CacheTime, ModelAnswer, ModelImage, ModelMessage, ModelProvider, ModelRequest, ModelStop, ModelToolCall, ProviderModel } from "./model.ts";
 
 /** US dollars per million tokens. Above `longPrompt.over` prompt tokens a call is priced at `longPrompt`. */
 export interface TokenPrice {
@@ -30,22 +37,35 @@ interface AnthropicModel extends ProviderModel {
   price: TokenPrice;
   /** Whether a request this model declines can fall back server-side to another model. */
   fallbacks: boolean;
+  /** The model's context window, in tokens. */
+  contextTokens: number;
 }
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /**
- * ARIA's price table for Anthropic's current models (Anthropic's list prices, 2026-11-03). Cache writes cost 1.25 times
- * the input price (5-minute entries, the default).
+ * Where a conversation is summarized at the latest (Phase 3): the trigger of Anthropic's own server-side compaction. A
+ * request with a whole 1M window costs many times one with this, so the conversation is summarized long before.
+ */
+const COMPACT_TOKENS = 150_000;
+
+/** Tokens a conversation may fill before it's summarized: the cap above, inside the window, under a long prompt's price. */
+const compactAt = (contextTokens: number, price: TokenPrice): number =>
+  Math.min(COMPACT_TOKENS, Math.floor(contextTokens * 0.75), price.longPrompt ? Math.floor(price.longPrompt.over * 0.8) : Infinity);
+
+/**
+ * ARIA's price table for Anthropic's current models (Anthropic's list prices, 2026-11-03), with their context windows.
+ * Cache writes cost 1.25 times the input price (5-minute entries, the default).
  */
 export const ANTHROPIC_MODELS: readonly AnthropicModel[] = [
-  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5 (Anthropic)", category: "lightweight", efforts: EFFORTS, fallbacks: false, price: { input: 0.1, output: 0.5, cacheRead: 0.01, longPrompt: { over: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } } },
-  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 (Anthropic)", category: "versatile", efforts: EFFORTS, fallbacks: true, price: { input: 2, output: 10, cacheRead: 0.1 } },
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, price: { input: 4, output: 20, cacheRead: 0.2 } },
-  { id: "claude-fable-5-2", name: "Claude Fable 5.2 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, price: { input: 8, output: 40, cacheRead: 0.2 } },
-].map((model) => ({ ...model, inputUsd: model.price.input, outputUsd: model.price.output }));
+  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5 (Anthropic)", category: "lightweight", efforts: EFFORTS, fallbacks: false, contextTokens: 1_000_000, price: { input: 0.1, output: 0.5, cacheRead: 0.01, longPrompt: { over: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05 } } },
+  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 (Anthropic)", category: "versatile", efforts: EFFORTS, fallbacks: true, contextTokens: 1_000_000, price: { input: 2, output: 10, cacheRead: 0.1 } },
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, contextTokens: 1_000_000, price: { input: 4, output: 20, cacheRead: 0.2 } },
+  { id: "claude-fable-5-2", name: "Claude Fable 5.2 (Anthropic)", category: "powerful", efforts: EFFORTS, fallbacks: true, contextTokens: 1_000_000, price: { input: 8, output: 40, cacheRead: 0.2 } },
+].map((model) => ({ ...model, inputUsd: model.price.input, outputUsd: model.price.output, compactAt: compactAt(model.contextTokens, model.price) }));
 
-const CACHE_WRITE = 1.25;
+/** What writing a token to the cache costs, as a share of its input price: more for the longer time. */
+const CACHE_WRITE: Record<CacheTime, number> = { "5m": 1.25, "1h": 2 };
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 /** Room for an answer and the thinking before it (an answer that needs more stops with `max_tokens`). */
 const MAX_TOKENS = 64_000;
@@ -55,6 +75,8 @@ interface Tokens {
   output_tokens: number;
   cache_creation_input_tokens?: number | null;
   cache_read_input_tokens?: number | null;
+  /** The tokens written to the cache, by how long they're kept. */
+  cache_creation?: { ephemeral_1h_input_tokens?: number | null; ephemeral_5m_input_tokens?: number | null } | null;
 }
 
 /** What these tokens cost on this model, in US dollars (0 for a model ARIA has no price for). */
@@ -65,7 +87,10 @@ export function tokenCost(model: string, tokens: Tokens): number {
   const read = tokens.cache_read_input_tokens ?? 0;
   const prompt = tokens.input_tokens + written + read;
   const rate = price.longPrompt && prompt > price.longPrompt.over ? price.longPrompt : price;
-  return (tokens.input_tokens * rate.input + written * rate.input * CACHE_WRITE + read * rate.cacheRead + tokens.output_tokens * rate.output) / 1_000_000;
+  // Written for an hour at twice the input price; the rest for five minutes.
+  const hour = Math.min(written, tokens.cache_creation?.ephemeral_1h_input_tokens ?? 0);
+  const writes = (written - hour) * CACHE_WRITE["5m"] + hour * CACHE_WRITE["1h"];
+  return (tokens.input_tokens * rate.input + writes * rate.input + read * rate.cacheRead + tokens.output_tokens * rate.output) / 1_000_000;
 }
 
 /**
@@ -77,6 +102,16 @@ export function answerCost(requested: string, served: string, usage: BetaUsage):
     return usage.iterations.reduce((sum, attempt) => sum + tokenCost(("model" in attempt && attempt.model) || requested, attempt), 0);
   }
   return tokenCost(served, usage);
+}
+
+/**
+ * How many tokens the conversation fills after an answer: the prompt and the answer of its last model call (Anthropic's
+ * usage says to read the window from the last `message` entry; a server-side fallback's is one too).
+ */
+export function conversationTokens(usage: BetaUsage): number {
+  const last = usage.iterations?.filter((entry) => entry.type === "message" || entry.type === "fallback_message").at(-1);
+  const tokens = last ?? usage;
+  return (tokens.input_tokens ?? 0) + (tokens.cache_creation_input_tokens ?? 0) + (tokens.cache_read_input_tokens ?? 0) + tokens.output_tokens;
 }
 
 function stopOf(reason: BetaMessage["stop_reason"]): ModelStop {
@@ -96,19 +131,50 @@ function stopOf(reason: BetaMessage["stop_reason"]): ModelStop {
   }
 }
 
+const cacheControl = (time: CacheTime): BetaCacheControlEphemeral => ({ type: "ephemeral", ttl: time });
+
+/**
+ * The system prompt: a string, or blocks when it's cached (its cache point) or has an environment after it. Undefined
+ * when there's none (the API refuses an empty block).
+ */
+function systemOf(request: ModelRequest): BetaMessageStreamParams["system"] | undefined {
+  if (!request.cache && !request.environment) return request.system;
+  const blocks = [
+    ...(request.system ? [{ type: "text" as const, text: request.system, ...(request.cache ? { cache_control: cacheControl(request.cache) } : {}) }] : []),
+    ...(request.environment ? [{ type: "text" as const, text: request.environment }] : []),
+  ];
+  return blocks.length > 0 ? blocks : undefined;
+}
+
+/** A picture for the API: one of the four types it takes (native/attachments.ts makes only those). */
+const imageBlock = (image: ModelImage): BetaImageBlockParam => ({
+  type: "image",
+  source: { type: "base64", media_type: image.mimeType as "image/png" | "image/jpeg" | "image/gif" | "image/webp", data: image.data },
+});
+
 /** A message for the API: an answer Anthropic gave goes back exactly as it came (its thinking included). */
 function toParam(message: ModelMessage): BetaMessageParam {
   if (message.role === "assistant" && message.raw?.provider === "anthropic") {
     return { role: "assistant", content: message.raw.content as BetaContentBlockParam[] };
   }
-  const content: BetaContentBlockParam[] = message.parts.map((part) => {
+  const content = message.parts.map((part): BetaContentBlockParam => {
     switch (part.type) {
       case "text":
         return { type: "text", text: part.text };
+      case "image":
+        return imageBlock(part);
+      case "document":
+        return { type: "document", source: { type: "base64", media_type: "application/pdf", data: part.data }, ...(part.name ? { title: part.name } : {}) };
       case "tool_call":
         return { type: "tool_use", id: part.call.id, name: part.call.name, input: part.call.input };
       case "tool_result":
-        return { type: "tool_result", tool_use_id: part.callId, content: part.content, ...(part.isError ? { is_error: true } : {}) };
+        return {
+          type: "tool_result",
+          tool_use_id: part.callId,
+          // The pictures a tool shows (`view` of one) go with its text.
+          content: part.images?.length ? [...(part.content ? [{ type: "text" as const, text: part.content }] : []), ...part.images.map(imageBlock)] : part.content,
+          ...(part.isError ? { is_error: true } : {}),
+        };
     }
   });
   return { role: message.role, content };
@@ -164,7 +230,15 @@ export class AnthropicProvider implements ModelProvider {
   ) {}
 
   models(): ProviderModel[] {
-    return ANTHROPIC_MODELS.map(({ id, name, category, efforts, inputUsd, outputUsd }) => ({ id, name, ...(category ? { category } : {}), efforts, ...(inputUsd !== undefined ? { inputUsd } : {}), ...(outputUsd !== undefined ? { outputUsd } : {}) }));
+    return ANTHROPIC_MODELS.map(({ id, name, category, efforts, inputUsd, outputUsd, compactAt }) => ({
+      id,
+      name,
+      ...(category ? { category } : {}),
+      efforts,
+      ...(inputUsd !== undefined ? { inputUsd } : {}),
+      ...(outputUsd !== undefined ? { outputUsd } : {}),
+      ...(compactAt !== undefined ? { compactAt } : {}),
+    }));
   }
 
   async answer(request: ModelRequest): Promise<ModelAnswer> {
@@ -175,11 +249,13 @@ export class AnthropicProvider implements ModelProvider {
       input_schema: { ...tool.inputSchema, type: "object" },
       eager_input_streaming: true,
     }));
+    const system = systemOf(request);
     const body: BetaMessageStreamParams = {
       model: request.model,
       max_tokens: MAX_TOKENS,
-      system: request.system,
+      ...(system !== undefined ? { system } : {}),
       messages: request.messages.map(toParam),
+      ...(request.cache ? { cache_control: cacheControl(request.cache) } : {}),
       ...(tools.length > 0 ? { tools } : {}),
       ...(request.effort ? { output_config: { effort: request.effort as "low" | "medium" | "high" | "xhigh" | "max" } } : {}),
       ...(known?.fallbacks ? { fallbacks: "default" as const, betas: [FALLBACK_BETA] } : {}),
@@ -204,6 +280,7 @@ export class AnthropicProvider implements ModelProvider {
       stop: stopOf(message.stop_reason),
       model: message.model,
       costUsd: answerCost(request.model, message.model, message.usage),
+      tokens: conversationTokens(message.usage),
     };
   }
 
