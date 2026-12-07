@@ -34,7 +34,7 @@ import { creditsPerUsd, usdToNano } from "./credits.ts";
 import { runTurn } from "./loop.ts";
 import { openMcpTools, type McpToolSet, type McpTransportFactory } from "./mcp.ts";
 import type { ModelMessage, ModelProvider, ModelToolCall } from "./model.ts";
-import { conductorSystemPrompt } from "./prompt.ts";
+import { conductorPromptParts } from "./prompt.ts";
 import { MemorySessionStore, replay, type NativeSessionStore, type SessionEvent } from "./sessions.ts";
 
 /** The kinds of session ARIA's own runtime runs so far (what `ARIA_NATIVE_RUNTIME` can move to it). */
@@ -317,6 +317,7 @@ export class NativeRuntime implements AgentRuntime {
         session.mcp ??= this.openMcp(current, (message) => emit({ type: "warning", warningType: "mcp", message }));
         const mcp = await session.mcp;
         const builtins = builtinTools(current);
+        const prompt = conductorPromptParts(current.systemPrompt, { builtins: builtins.map((tool) => tool.name), workingDirectory: current.workingDirectory });
         await runTurn(text, {
           provider,
           model: id,
@@ -324,7 +325,10 @@ export class NativeRuntime implements AgentRuntime {
           ...(attachments.length ? { attachmentParts: await attachmentParts(attachments), attachments: toTranscriptAttachments(attachments) } : {}),
           ...(current.reasoningEffort ? { effort: current.reasoningEffort } : {}),
           // ARIA's prompt, with the part Copilot's runtime writes there before it (how tools work, files, safety) and the date after.
-          system: conductorSystemPrompt(current.systemPrompt, { builtins: builtins.map((tool) => tool.name), workingDirectory: current.workingDirectory }),
+          system: prompt.system,
+          environment: prompt.environment,
+          // Kept for an hour: your next message often comes minutes after the last, and then reads the conversation back.
+          cache: "1h",
           history: session.history,
           onHistory: (change) => this.save(session, [change]),
           onTokens: (tokens) => {
@@ -530,6 +534,8 @@ export class NativeRuntime implements AgentRuntime {
         model: target.id,
         ...(request.reasoningEffort ? { effort: request.reasoningEffort } : {}),
         system: request.systemPrompt,
+        // Its calls come seconds apart, each reading back what the one before it sent.
+        cache: "5m",
         history: [],
         tools: request.tools,
         mcpTools: mcp.tools,

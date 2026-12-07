@@ -23,13 +23,14 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 3](#phase-3-the-conductor-m--started): the Conductor's built-in tools (`view`, `glob`, `grep`, `skill`) | Built | [#30](https://github.com/RobbieDemaegdt/aria/pull/30), on #29 |
 | [Phase 3](#phase-3-the-conductor-m--started): attachments, a picture as a picture and a PDF as a document | Built | [#31](https://github.com/RobbieDemaegdt/aria/pull/31), on #30 |
 | [Phase 3](#phase-3-the-conductor-m--started): the whole system prompt, the runtime's part written by ARIA | Built | [#32](https://github.com/RobbieDemaegdt/aria/pull/32), on #31 |
+| [Phase 3](#phase-3-the-conductor-m--started): prompt caching, the Conductor's kept for an hour | Built | [#33](https://github.com/RobbieDemaegdt/aria/pull/33), on #32 |
 | [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #32), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#32's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #33), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#33's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -338,8 +339,8 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 
 **Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)), context
 ([#29](https://github.com/RobbieDemaegdt/aria/pull/29)), the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30)),
-attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)) and the whole system prompt
-([#32](https://github.com/RobbieDemaegdt/aria/pull/32)).
+attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)), the whole system prompt
+([#32](https://github.com/RobbieDemaegdt/aria/pull/32)) and prompt caching ([#33](https://github.com/RobbieDemaegdt/aria/pull/33)).
 The rest is still to do; the switch doesn't move the Conductor until it's built.
 
 - **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
@@ -430,12 +431,32 @@ The rest is still to do; the switch doesn't move the Conductor until it's built.
     It explains only the built-in tools the session has.
   - **ARIA's prompt**, as on Copilot's runtime. It stays in Customize › Prompts, and the runtime's part stays out of it: it
     describes this runtime's tools, as Copilot's describes its own.
-  - **The environment**, last: the date where the user is, the operating system and the working folder. It's last so the
-    start of the prompt is the same from turn to turn, and it holds the date, not the time, so the prompt changes at most
-    once a day.
+  - **The environment**, last: the date where the user is, the operating system and the working folder. It's sent apart,
+    after the system prompt's cache point (prompt caching, below), so the system prompt is the same from turn to turn. It
+    holds the date, not the time, so it changes at most once a day.
   - Tested offline ([native-prompt.test.ts](../packages/core/test/native-prompt.test.ts)): each part, the tools explained, the
     date in another time zone, the prompt the native Conductor sends at every turn, and the engine's template between the
     runtime's part and the environment.
+- **Prompt caching** ([anthropic.ts](../packages/core/src/runtime/native/anthropic.ts)). Built. A request that asks for it
+  (`ModelRequest.cache`) is cached, so the next call reads its prompt back for a tenth of the input price or less (a
+  twentieth on Opus and Sonnet 5.5) instead of paying for all of it again. Before this, nothing was cached, and every
+  call paid full price for the whole conversation.
+  - **Two cache points**: one after the system prompt, so the tools and the system prompt are read back even when the
+    conversation changes; and Anthropic's automatic one after the conversation's last block, which moves on as it grows.
+    The environment goes between them, so a new day rewrites only the conversation's cache.
+  - **How long**: the Conductor's for an hour, since your next message often comes minutes after the last, and a turn then
+    reads the conversation back instead of paying to write it again. An hour's write costs twice the input price, but only
+    what the last turn added is written. The drafter's and the Timekeeper's for five minutes, since their calls come
+    seconds apart. A call made once (a Utility summary, a summary of the conversation) isn't cached: the write would cost
+    more and nothing would read it.
+  - **What a cache write costs** is priced by how long it's kept (the usage splits it), so a session's cost stays right.
+  - **What breaks it**: anything that changes the start of the prompt. That's the tools (a skill or profile added),
+    ARIA's prompt (a memory saved), the model, the effort, or a summary of the conversation. Each makes one call write the
+    cache again.
+  - Tested offline ([native-caching.test.ts](../packages/core/test/native-caching.test.ts)): what Anthropic gets with and
+    without a cache, which sessions are cached and for how long, what a write costs, and a standing check that each request
+    a native Conductor sends starts byte for byte as the one before it (the same tools and system prompt, the conversation
+    only added to), so a change that would quietly stop the cache from being read fails a test.
 - **GitHub's MCP server**, reached with the token ARIA already reads from gh, instead of the runtime's built-in one.
 - **The sessions that borrow the Conductor's model.** An approved MCP action on a server only Copilot's runtime reaches
   (`runMcpAction`) runs on the Conductor's model, so it has to stay on a Copilot model or get a pick of its own. Approved
@@ -536,7 +557,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments, the whole system prompt |
+| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments, the whole system prompt, prompt caching |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 

@@ -1,8 +1,9 @@
 /**
  * Phase 3 of the standalone harness plan, the whole system prompt: on ARIA's own runtime the Conductor's prompt is the
  * runtime's part (how its tools work, files and links, attachments, safety, answering), then ARIA's prompt from
- * Customize › Prompts, then the environment (the date, this PC, the working folder). On Copilot's runtime only ARIA's
- * prompt is given, and the runtime writes the rest. Offline: a scripted model.
+ * Customize › Prompts, then the environment (the date, this PC, the working folder), sent apart so it doesn't change the
+ * cached system prompt. On Copilot's runtime only ARIA's prompt is given, and the runtime writes the rest. Offline: a
+ * scripted model.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -11,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AriaEngine, NativeRuntime, RoutingRuntime, ScriptedProvider } from "../src/index.ts";
 import { DEFAULT_CONDUCTOR_PROMPT } from "../src/prompts/templates.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
-import { conductorSystemPrompt, environmentPrompt, runtimePrompt } from "../src/runtime/native/prompt.ts";
+import { conductorPromptParts, environmentPrompt, runtimePrompt } from "../src/runtime/native/prompt.ts";
 import type { ConductorConfig, RuntimeEvent } from "../src/runtime/types.ts";
 import { commitFile, makeRepo } from "./helpers.ts";
 
@@ -80,9 +81,9 @@ describe("the environment", () => {
 });
 
 describe("the whole prompt", () => {
-  it("is the runtime's part, then ARIA's prompt, then the environment", () => {
+  it("is the system prompt (the runtime's part, then ARIA's prompt), and the environment apart, to go after it", () => {
     const environment = { builtins: ["view"], workingDirectory: "C:\\work", now: new Date("2026-12-06T12:00:00Z"), timeZone: "UTC", platform: "win32" as const };
-    expect(conductorSystemPrompt("You are ARIA.\n", environment)).toBe(`${runtimePrompt(["view"])}\n\nYou are ARIA.\n\n${environmentPrompt(environment)}`);
+    expect(conductorPromptParts("You are ARIA.\n", environment)).toEqual({ system: `${runtimePrompt(["view"])}\n\nYou are ARIA.`, environment: environmentPrompt(environment) });
   });
 
   it("is what the native Conductor sends the model, at every turn", async () => {
@@ -109,16 +110,18 @@ describe("the whole prompt", () => {
     await handle.send("Still there?");
     for (let i = 0; i < 500 && events.filter((e) => e.type === "idle").length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 5));
     expect(provider.requests).toHaveLength(2);
-    const system = provider.requests[0]!.system;
-    expect(system.startsWith(runtimePrompt(["view", "glob", "grep"]))).toBe(true);
-    expect(system).toContain("\n\nYou are ARIA, on Sam's PC.\n\n<environment>\n");
-    expect(system.endsWith(`Working folder: ${cwd}\n</environment>`)).toBe(true);
-    expect(provider.requests[1]!.system).toBe(system);
+    const [first, second] = provider.requests;
+    expect(first!.system).toBe(`${runtimePrompt(["view", "glob", "grep"])}\n\nYou are ARIA, on Sam's PC.`);
+    expect(first!.environment).toMatch(/^<environment>\nToday is .+\nWorking folder: .+\n<\/environment>$/s);
+    expect(first!.environment!.endsWith(`Working folder: ${cwd}\n</environment>`)).toBe(true);
+    // Cached for an hour, and the same at the next turn, so it's read back.
+    expect(first!.cache).toBe("1h");
+    expect([second!.system, second!.environment, second!.cache]).toEqual([first!.system, first!.environment, "1h"]);
   });
 });
 
 describe("the Conductor's prompt in the engine", () => {
-  it("is ARIA's template, filled in, between the runtime's part and the environment on ARIA's own runtime", async () => {
+  it("is ARIA's template, filled in, after the runtime's part, with the environment after it, on ARIA's own runtime", async () => {
     const base = tempDir();
     const projects = path.join(base, "GitHub");
     commitFile(makeRepo(projects, "Moonrise"), "README.md", "# Moonrise\n", "Initial commit");
@@ -146,7 +149,7 @@ describe("the Conductor's prompt in the engine", () => {
     expect(system).toContain(`\n\n${first}\n`);
     expect(system).toContain(`Projects live under: ${projects}.`);
     expect(system.indexOf(first)).toBeGreaterThan(system.indexOf("Answering\n"));
-    // The environment last, with the working folder the engine gives the Conductor.
-    expect(system.endsWith(`Working folder: ${projects}\n</environment>`)).toBe(true);
+    // The environment after it, with the working folder the engine gives the Conductor.
+    expect(provider.requests[0]!.environment!.endsWith(`Working folder: ${projects}\n</environment>`)).toBe(true);
   });
 });
