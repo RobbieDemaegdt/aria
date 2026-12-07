@@ -23,6 +23,43 @@ export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REP
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.5.2",
+    date: "2026-12-07",
+    headline: "Unified Work IQ fallback for Outlook in My work",
+    features: [],
+    fixes: [
+      "My work's Outlook check now falls back to the unified workiq MCP server (workiq-fetch) when Work IQ Mail is missing, disabled, needs signing in, or fails auth at runtime, while still respecting your tool rules in Customize › Integrations.",
+    ],
+  },
+  {
+    version: "0.5.1",
+    date: "2026-12-06",
+    headline: "Multi-account GitHub, image & file attachments, and generic always-allow command stems",
+    features: [
+      {
+        title: "Multi-Account GitHub Support",
+        description:
+          "ARIA polls and routes projects across all GitHub accounts signed in to GitHub CLI concurrently, binds per-project accounts, and offers fallback account switches when a push or check lacks access.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "github", label: "Open GitHub" },
+      },
+      {
+        title: "Image & File Attachments",
+        description:
+          "Paste images or attach files directly across Chat, Quick Prompt, New Task, and task replies or feedback inputs, with thumbnail previews and safe read access for tasks.",
+      },
+      {
+        title: "Generic Always-Allow Command Stems & Workspace Sandbox",
+        description:
+          "Approve & always allow on permission cards defaults to reusable git and gh command stems with an Exact command toggle and an unsandboxed option; Workspace sandbox is now the default for task worktrees.",
+        action: { kind: "view", view: "customize", customizePage: "permissions", customizeSection: "commands", label: "Open Commands" },
+      },
+    ],
+    fixes: [
+      "Approved grants in a task's session view collapse into a height-capped list so long grant lists don't crowd out Transcript, Plan, or Diff.",
+      "Shutting down ARIA now awaits the SQLite checkpoint worker before closing the database cleanly.",
+    ],
+  },
+  {
     version: "0.5.0",
     date: "2026-12-03",
     headline: "Tasks that reach your branches, a sandbox per project, and ARIA Preview",
