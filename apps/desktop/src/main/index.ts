@@ -485,6 +485,8 @@ const nativeRuntime =
         ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}),
         log: (line) => console.warn(line),
         mcpAccessToken: (server, url) => ariaSignIns.tokenFor(server, url),
+        // GitHub's own MCP server, read-only, with the account gh has active: none in a test run (github-options.ts).
+        githubToken: () => engine.githubMcpToken(),
       })
     : undefined;
 const activeRuntime = new RoutingRuntime({ copilot: copilotRuntime, ...(nativeRuntime ? { native: nativeRuntime } : {}), nativeKinds: nativeKinds.kinds });

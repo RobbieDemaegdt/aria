@@ -24,13 +24,14 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 3](#phase-3-the-conductor-m--started): attachments, a picture as a picture and a PDF as a document | Built | [#31](https://github.com/RobbieDemaegdt/aria/pull/31), on #30 |
 | [Phase 3](#phase-3-the-conductor-m--started): the whole system prompt, the runtime's part written by ARIA | Built | [#32](https://github.com/RobbieDemaegdt/aria/pull/32), on #31 |
 | [Phase 3](#phase-3-the-conductor-m--started): prompt caching, the Conductor's kept for an hour | Built | [#33](https://github.com/RobbieDemaegdt/aria/pull/33), on #32 |
+| [Phase 3](#phase-3-the-conductor-m--started): GitHub's MCP server, reached with gh's token | Built | [#34](https://github.com/RobbieDemaegdt/aria/pull/34), on #33 |
 | [Phase 3](#phase-3-the-conductor-m--started): the rest of the Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #33), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#33's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #34), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#34's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
@@ -340,7 +341,8 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
 **Built**: sessions in ARIA's store ([#28](https://github.com/RobbieDemaegdt/aria/pull/28)), context
 ([#29](https://github.com/RobbieDemaegdt/aria/pull/29)), the built-in tools ([#30](https://github.com/RobbieDemaegdt/aria/pull/30)),
 attachments ([#31](https://github.com/RobbieDemaegdt/aria/pull/31)), the whole system prompt
-([#32](https://github.com/RobbieDemaegdt/aria/pull/32)) and prompt caching ([#33](https://github.com/RobbieDemaegdt/aria/pull/33)).
+([#32](https://github.com/RobbieDemaegdt/aria/pull/32)), prompt caching ([#33](https://github.com/RobbieDemaegdt/aria/pull/33))
+and GitHub's MCP server ([#34](https://github.com/RobbieDemaegdt/aria/pull/34)).
 The rest is still to do; the switch doesn't move the Conductor until it's built.
 
 - **Sessions in ARIA's store** ([sessions.ts](../packages/core/src/runtime/native/sessions.ts)). Built. Each native session is a
@@ -457,7 +459,29 @@ The rest is still to do; the switch doesn't move the Conductor until it's built.
     without a cache, which sessions are cached and for how long, what a write costs, and a standing check that each request
     a native Conductor sends starts byte for byte as the one before it (the same tools and system prompt, the conversation
     only added to), so a change that would quietly stop the cache from being read fails a test.
-- **GitHub's MCP server**, reached with the token ARIA already reads from gh, instead of the runtime's built-in one.
+- **GitHub's MCP server** ([native/mcp.ts](../packages/core/src/runtime/native/mcp.ts)). Built. Copilot's runtime has
+  GitHub's server built in (`githubMcpToolConfig`, D35). ARIA's own runtime reaches GitHub's hosted one itself, at
+  `https://api.githubcopilot.com/mcp/`, with the token ARIA already reads from gh (the account gh has active).
+  - **Read-only**: it asks for read-only tools (`X-MCP-Readonly: true`), from the toolsets that hold Copilot's built-in ones
+    (`X-MCP-Toolsets: default,actions,copilot_spaces,copilot`). The Conductor's scope names only read tools anyway.
+  - **The same names**: the server is `github-mcp-server`, as on Copilot's runtime, so its tools keep their names
+    (`github-mcp-server-<tool>`) and the scope, rules and policies that name them don't change. A session has it only when its
+    scope names its tools and it isn't off for the session. A server of that name in the session's own config wins, and
+    gets none of gh's token.
+  - **Where gh's token goes**: to `https://api.githubcopilot.com` as well as `https://api.github.com`
+    ([access.ts](../packages/core/src/github/access.ts) says so). It's the user's choice (2026-12-07), over adding a
+    sign-in of its own or leaving GitHub's tools on Copilot's runtime. It goes on each request to that origin only, over
+    https, never in a URL, an error or a log line. It's asked for at each request, so a long session follows gh when you
+    switch accounts. A test run never has it: with a test's GitHub, or none, `GitHubAccess.mcpToken` gives no token, and
+    the server is left out with a line that says why, as when gh isn't signed in.
+  - **What's different**: a check on 2026-12-07, with gh's token, listed 33 read-only tools. 18 of the 19 Copilot's
+    runtime has (spike-notes.md) are there under the same names. `web_search` isn't: the scope can name it, and the
+    native Conductor won't have it. The others are extra (`get_me`, `get_teams`, `list_releases`, `search_commits`, …),
+    and the scope, from Copilot's list, doesn't name them.
+  - Tested offline ([native-github-mcp.test.ts](../packages/core/test/native-github-mcp.test.ts)), with a stand-in for
+    GitHub's server: the headers and the token on every request to it and on none to another server, a token that changes,
+    only read tools, a server of that name in the config, no token from gh and a token GitHub refuses (said, never with
+    the token), a native Conductor calling a GitHub tool, and when `GitHubAccess` gives the token.
 - **The sessions that borrow the Conductor's model.** An approved MCP action on a server only Copilot's runtime reaches
   (`runMcpAction`) runs on the Conductor's model, so it has to stay on a Copilot model or get a pick of its own. Approved
   writes to the servers ARIA reaches itself use no model at all (Phase 2).
@@ -557,7 +581,7 @@ Decisions 1 to 4 were settled on 2026-12-02 (D92).
 | 0. Decisions and the routing runtime | S | Yes, with no change in behavior | Built |
 | 1. The loop, and the Utility summary | S–M | Yes | Built |
 | 2. MCP, and the helper sessions | M | Yes; Work IQ natively only with an app of your organization (D95) | Built; the week of comparison is still to do |
-| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments, the whole system prompt, prompt caching |
+| 3. The Conductor | M | Yes | Started: sessions in ARIA's store, context, the built-in tools, attachments, the whole system prompt, prompt caching, GitHub's MCP server |
 | 4. Workers | L–XL | Yes, unsandboxed tasks first | Not started |
 | 5. Plugins, skills and agents | M | Yes | Not started |
 

@@ -32,7 +32,7 @@ import { builtinTools } from "./builtins.ts";
 import { CONTEXT_SUMMARY_PROMPT, renderConversation, SUMMARIZE_ACTIVITY, summaryMessage } from "./context.ts";
 import { creditsPerUsd, usdToNano } from "./credits.ts";
 import { runTurn } from "./loop.ts";
-import { openMcpTools, type McpToolSet, type McpTransportFactory } from "./mcp.ts";
+import { openMcpTools, type McpToolSet, type McpTransportFactory, type OpenMcpOptions } from "./mcp.ts";
 import type { ModelMessage, ModelProvider, ModelToolCall } from "./model.ts";
 import { conductorPromptParts } from "./prompt.ts";
 import { MemorySessionStore, replay, type NativeSessionStore, type SessionEvent } from "./sessions.ts";
@@ -73,6 +73,13 @@ export interface NativeRuntimeOptions {
    * signed in only through Copilot's runtime isn't reachable here without it.
    */
   mcpAccessToken?: (server: string, url: string) => Promise<string | undefined>;
+  /**
+   * gh's token (the desktop app's `AriaEngine.githubMcpToken`), for GitHub's own MCP server: Copilot's runtime has that
+   * server built in, and this one reaches GitHub's hosted one itself (mcp.ts) when a session's scope names its tools.
+   */
+  githubToken?: () => Promise<string | undefined>;
+  /** How it reaches a remote MCP server (default: Node's fetch; tests: a stand-in). */
+  mcpFetch?: OpenMcpOptions["fetch"];
   /** Where its sessions are kept until ARIA's store is given (`useSessionStore`); default: in memory. */
   sessions?: NativeSessionStore;
 }
@@ -258,6 +265,8 @@ export class NativeRuntime implements AgentRuntime {
       disabledMcpServers: scope.disabledMcpServers,
       ...(this.options.mcpTransport ? { transport: this.options.mcpTransport } : {}),
       ...(this.options.mcpAccessToken ? { accessToken: this.options.mcpAccessToken } : {}),
+      ...(this.options.githubToken ? { githubToken: this.options.githubToken } : {}),
+      ...(this.options.mcpFetch ? { fetch: this.options.mcpFetch } : {}),
       ...(signal ? { signal } : {}),
     }).then((set) => {
       for (const problem of set.problems) say(problem);
