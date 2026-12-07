@@ -28,14 +28,14 @@ As of 2026-12-07. Nothing here is in main or in stable ARIA yet.
 | [Phase 3](#phase-3-the-conductor-m--built): the sessions that borrow the Conductor's model | Built | [#35](https://github.com/RobbieDemaegdt/aria/pull/35), on #34 |
 | [Phase 3](#phase-3-the-conductor-m--built): the switch moves ARIA's conversation, in a fresh one | Built | [#36](https://github.com/RobbieDemaegdt/aria/pull/36), on #35 |
 | [ARIA Preview's switch](#aria-previews-switch-d96): a field for the AI-credit rate | Built | [#37](https://github.com/RobbieDemaegdt/aria/pull/37), on #36 |
-| [Phase 1](#phase-1-the-loop-and-the-utility-summary-sm--built): OpenAI's models, offered with a key, and a field for it | Built | |
+| [Phase 1](#phase-1-the-loop-and-the-utility-summary-sm--built): OpenAI's models, offered with a key, and a field for it | Built | [#39](https://github.com/RobbieDemaegdt/aria/pull/39), on #37 |
 | [Phase 3](#phase-3-the-conductor-m--built): a week of daily use on the native Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
 
 **How it ships.** The pull requests above stay open, and unmerged into main, until they've been tried in ARIA Preview (D94).
-When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #37), so each pull request stays
-current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#37's branch) and
+When main moves, it's merged down the stack (into #12, then #12 into #13, and so on to #39), so each pull request stays
+current with main. Previews are tagged on the `preview` branch, which is main plus the top of the stack (#39's branch) and
 [#20](https://github.com/RobbieDemaegdt/aria/pull/20) (D97, releases from main only):
 
 - ARIA Preview v0.6.0-beta.1 had Phases 0 to 2, but nothing could turn them on (a packaged build drops `ARIA_NATIVE_RUNTIME`).
