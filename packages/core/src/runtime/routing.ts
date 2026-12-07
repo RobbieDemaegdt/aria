@@ -8,6 +8,7 @@
  * ARIA's store needs no record of its own. Only a new session goes where the switch sends its kind. The switch can move
  * while ARIA runs (`setNativeKinds`, D96): each new session asks it then.
  */
+import type { NativeCreditRate } from "@aria/protocol";
 import type { NativeSessionStore } from "./native/sessions.ts";
 import type {
   AgentRuntime,
@@ -201,6 +202,15 @@ export class RoutingRuntime implements AgentRuntime {
   /** Whether there's a native runtime to move kinds of session to. */
   hasNative(): boolean {
     return this.native !== undefined;
+  }
+
+  /** The native runtime's AI-credit rate: Copilot's runtime bills in AI credits itself. */
+  async creditRate(): Promise<NativeCreditRate | undefined> {
+    return this.native?.creditRate?.();
+  }
+
+  setCreditsPerUsd(rate: number | undefined): void {
+    this.native?.setCreditsPerUsd?.(rate);
   }
 
   /** The native runtime keeps its sessions in ARIA's store; Copilot's keeps its own. */

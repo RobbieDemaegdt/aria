@@ -6,7 +6,7 @@
 
 ## Where it stands
 
-As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
+As of 2026-12-07. Nothing here is in main or in stable ARIA yet.
 
 | Step | Status | Pull request |
 |---|---|---|
@@ -27,6 +27,7 @@ As of 2026-12-06. Nothing here is in main or in stable ARIA yet.
 | [Phase 3](#phase-3-the-conductor-m--built): GitHub's MCP server, reached with gh's token | Built | [#34](https://github.com/RobbieDemaegdt/aria/pull/34), on #33 |
 | [Phase 3](#phase-3-the-conductor-m--built): the sessions that borrow the Conductor's model | Built | [#35](https://github.com/RobbieDemaegdt/aria/pull/35), on #34 |
 | [Phase 3](#phase-3-the-conductor-m--built): the switch moves ARIA's conversation, in a fresh one | Built | [#36](https://github.com/RobbieDemaegdt/aria/pull/36), on #35 |
+| [ARIA Preview's switch](#aria-previews-switch-d96): a field for the AI-credit rate | Built | |
 | [Phase 3](#phase-3-the-conductor-m--built): a week of daily use on the native Conductor | Not started | |
 | [Phase 4](#phase-4-workers-lxl-optional--not-started): workers | Not started | |
 | [Phase 5](#phase-5-plugins-skills-and-agents-m-optional--not-started): plugins, skills and agents | Not started | |
@@ -51,8 +52,6 @@ is the first build where all of them can be tried. Not yet tried for real:
 
 **Still to do in what's built.**
 
-- A setting in Customize › Models & budget for the credit rate. For now it comes from Copilot's own prices, or
-  `ARIA_NATIVE_CREDITS_PER_USD` in development.
 - OpenAI and Ollama as providers. Only Anthropic is built.
 - Comparing both runtimes on the same inputs, and a run against a real model ([Testing](#testing)).
 
@@ -180,9 +179,10 @@ In [runtime/native/](../packages/core/src/runtime/native/):
   cover it; check tool calls on the local models before relying on that.
 - **Cost**: tokens × ARIA's price table (Anthropic's list prices of 2026-11-03, with cache reads and writes, Haiku's long-prompt
   price, and each attempt of a fallback at its own model's price from `usage.iterations`), converted to AI credits
-  ([credits.ts](../packages/core/src/runtime/native/credits.ts)). For now the rate comes from Copilot's own prices for the models
-  both runtimes list (Copilot's `claude-haiku-5.5` is `anthropic/claude-haiku-5-5`), the middle one when several match.
-  `ARIA_NATIVE_CREDITS_PER_USD` sets it by hand in development. Not built yet: a setting for it in Customize › Models & budget.
+  ([credits.ts](../packages/core/src/runtime/native/credits.ts)) at a rate in AI credits per US dollar: the one set in ARIA
+  Preview's runtime section ([D96](#aria-previews-switch-d96)), else Copilot's own prices for the models both runtimes list
+  (Copilot's `claude-haiku-5.5` is `anthropic/claude-haiku-5-5`), the middle one when several match.
+  `ARIA_NATIVE_CREDITS_PER_USD` sets it by hand in development, and wins over both (`creditRate` says which one counts).
   Without a rate the runtime says so once and counts nothing. A local model costs nothing.
 - **Summaries count in the daily budget, on both runtimes.** `runUtilitySummary` reports what it cost (`onUsage`), and the engine
   records it. Copilot's summaries weren't counted before either.
@@ -321,6 +321,14 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   special characters, and tells the section whether one is saved (`anthropicKey`); the Anthropic provider reads it before each
   request. A saved key wins over `ANTHROPIC_API_KEY` and the profile `ant auth login` saved, which it signs in with when
   there's none. It works whatever decides where the kinds run, `ARIA_NATIVE_RUNTIME` included.
+- A field for the rate it counts what it spends at, in AI credits per US dollar (`native.creditsPerUsd` in ARIA's store).
+  Empty, it's Copilot's prices' ([Phase 1's cost](#phase-1-the-loop-and-the-utility-summary-sm--built)), and the field shows
+  that rate as its hint. The section says the rate it counts at and where it comes from; with none at all (none of its
+  models has a Copilot price), that what it spends isn't counted in the daily budget, so you can set one. The engine
+  refuses a rate that isn't above 0 and up to 100,000, gives it to the runtime at start and whenever it changes
+  (`setCreditsPerUsd`), and lists the models again, so their prices in the pickers follow. It counts at a new rate from its
+  next cost on, in a running session too; what it counted before stays. In a development build `ARIA_NATIVE_CREDITS_PER_USD`
+  wins over it, and the section says so and locks the field.
 - The setting is `nativeRuntimeKinds` in the attention settings. The engine gives it to the routing (`setNativeKinds`) at
   start and whenever it changes; the routing picks a summary's, a draft's and a timesheet draft's runtime when each starts, so
   a change applies to the next one with no restart, and a running session stays where it started (D92). The pickers, the
@@ -334,9 +342,9 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   `ARIA_NATIVE_RUNTIME`, when set, wins over the setting, and the section says so.
 - Tested offline ([native-runtime-setting.test.ts](../packages/core/test/native-runtime-setting.test.ts),
   [routing.test.ts](../packages/core/test/routing.test.ts),
-  [customize-layout.test.tsx](../apps/desktop/test/customize-layout.test.tsx), and the key in
-  [native-runtime.test.ts](../packages/core/test/native-runtime.test.ts), against a stand-in for Anthropic's API on this PC
-  that shows which key the SDK sent) and end to end as ARIA Preview
+  [customize-layout.test.tsx](../apps/desktop/test/customize-layout.test.tsx), and the key and the rate in
+  [native-runtime.test.ts](../packages/core/test/native-runtime.test.ts), the key against a stand-in for Anthropic's API on
+  this PC that shows which key the SDK sent) and end to end as ARIA Preview
   ([ui-native-runtime.spec.ts](../apps/desktop/e2e/ui-native-runtime.spec.ts), `ARIA_APP_VERSION=99.0.0-beta.1`).
 
 ## Phase 3: The Conductor (M) — built

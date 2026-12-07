@@ -924,8 +924,30 @@ export interface NativeRuntimeState {
    * `ANTHROPIC_API_KEY` or the profile `ant auth login` saved.
    */
   anthropicKey: boolean;
+  /** The AI-credit rate it counts what it spends at. */
+  creditRate: NativeCreditRate;
   kinds: NativeRuntimeKindState[];
 }
+
+/** Where a native credit rate comes from: the field in ARIA Preview's runtime section, Copilot's prices, or a development build's `ARIA_NATIVE_CREDITS_PER_USD`. */
+export type NativeCreditRateSource = "setting" | "copilot" | "environment";
+
+/**
+ * The AI-credit rate ARIA's own runtime counts what it spends at (D92): a provider bills in US dollars, and ARIA's daily
+ * budget is in AI credits. In order: a development build's `ARIA_NATIVE_CREDITS_PER_USD`, the rate set in ARIA Preview's
+ * runtime section (D96), Copilot's prices for the models both runtimes have.
+ */
+export interface NativeCreditRate {
+  /** AI credits per US dollar it counts at now. None: what it spends isn't counted in the daily budget. */
+  perUsd?: number;
+  /** Where `perUsd` comes from. */
+  source?: NativeCreditRateSource;
+  /** What Copilot's prices give, which it counts at with none set; none while none of its models has a Copilot price. */
+  copilot?: number;
+}
+
+/** The highest rate the field takes, in AI credits per US dollar. */
+export const MAX_NATIVE_CREDITS_PER_USD = 100_000;
 
 export interface NativeRuntimeKindState {
   kind: NativeRuntimeKind;
@@ -2797,6 +2819,10 @@ export const SetVoiceCloudApiKeyInput = z.object({
 export const SetAnthropicApiKeyInput = z.object({
   apiKey: z.string().max(500).nullable(),
 });
+/** The AI credits per US dollar ARIA Preview's own runtime counts what it spends at (D92, D96); null: Copilot's prices again. */
+export const SetNativeCreditRateInput = z.object({
+  creditsPerUsd: z.number().positive().max(MAX_NATIVE_CREDITS_PER_USD).nullable(),
+});
 /** `turns`: how many of your messages; `reload`: read the session again (when the inspector opens). */
 export const ConductorTranscriptInput = z.object({ turns: z.number().int().min(1).max(CONDUCTOR_TRANSCRIPT_MAX_TURNS).optional(), reload: z.boolean().optional() });
 /** A page of a task's transcript (`transcriptPage`): the newest steps, the ones before `before`, or a jump's `through`. */
@@ -3718,6 +3744,8 @@ export interface AriaApi {
 
   // ARIA's own runtime in ARIA Preview (D96): the Anthropic API key it signs in with, kept in the OS keychain
   setAnthropicApiKey(input: z.infer<typeof SetAnthropicApiKeyInput>): Promise<NativeRuntimeState>;
+  /** The AI-credit rate it counts what it spends at; null goes back to Copilot's prices. */
+  setNativeCreditRate(input: z.infer<typeof SetNativeCreditRateInput>): Promise<NativeRuntimeState>;
 
   // Phase 8B: Phone push notifications & two-way Telegram relay
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<AttentionSettings>;

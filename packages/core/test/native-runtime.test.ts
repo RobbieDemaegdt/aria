@@ -408,4 +408,35 @@ describe("NativeRuntime", () => {
     expect(await runtime.runUtilitySummary({ ...request, model: "anthropic/claude-nope" })).toEqual({ ok: false, error: expect.stringContaining("isn't one of the models") });
     expect(await runtime.runUtilitySummary({ ...request, model: "anthropic/fake-light" })).toEqual({ ok: false, error: "The utility model returned an empty summary." });
   });
+
+  it("counts at a rate set while it runs from its next cost on, and a rate fixed by hand wins over it (D96)", async () => {
+    const provider = new ScriptedProvider();
+    provider.script({ text: "One.", costUsd: 0.05 }, { text: "Two.", costUsd: 0.05 }, { text: "Three.", costUsd: 0.05 });
+    const runtime = new NativeRuntime({ providers: [provider], copilotModels });
+    const usage: number[] = [];
+    const request = { sessionId: "s", model: "anthropic/fake-light", systemPrompt: "", prompt: "", disabledMcpServers: [], onUsage: (nano: number) => usage.push(nano) };
+    expect(await runtime.creditRate()).toEqual({ perUsd: 10, source: "copilot", copilot: 10 });
+    await runtime.runUtilitySummary(request);
+
+    runtime.setCreditsPerUsd(40);
+    expect(await runtime.creditRate()).toEqual({ perUsd: 40, source: "setting", copilot: 10 });
+    // Its models' prices follow: $1 and $5 per million tokens.
+    expect(await runtime.listModels()).toEqual([expect.objectContaining({ id: "anthropic/fake-light", inputPrice: 40, outputPrice: 200 })]);
+    await runtime.runUtilitySummary(request);
+
+    runtime.setCreditsPerUsd(undefined);
+    expect(await runtime.creditRate()).toEqual({ perUsd: 10, source: "copilot", copilot: 10 });
+    await runtime.runUtilitySummary(request);
+    // $0.05 at 10 AI credits per dollar, then at 40, then at 10 again.
+    expect(usage).toEqual([0.5e9, 2e9, 0.5e9]);
+    expect(() => runtime.setCreditsPerUsd(0)).toThrow("0 isn't an AI-credit rate");
+    expect(() => runtime.setCreditsPerUsd(Number.POSITIVE_INFINITY)).toThrow("isn't an AI-credit rate");
+
+    // ARIA_NATIVE_CREDITS_PER_USD, in a development build.
+    const fixed = new NativeRuntime({ providers: [new ScriptedProvider()], copilotModels, creditsPerUsd: 7 });
+    fixed.setCreditsPerUsd(40);
+    expect(await fixed.creditRate()).toEqual({ perUsd: 7, source: "environment", copilot: 10 });
+    // No rate at all: neither set nor from Copilot's prices.
+    expect(await new NativeRuntime({ providers: [new ScriptedProvider()] }).creditRate()).toEqual({});
+  });
 });

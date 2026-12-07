@@ -1,4 +1,13 @@
-import type { ModelOption, NativeRuntimeKind, Profile, ProfilePolicy, TaskMode, TimesheetRounding } from "@aria/protocol";
+import {
+  MAX_NATIVE_CREDITS_PER_USD,
+  type ModelOption,
+  type NativeCreditRate,
+  type NativeRuntimeKind,
+  type Profile,
+  type ProfilePolicy,
+  type TaskMode,
+  type TimesheetRounding,
+} from "@aria/protocol";
 import { Pencil, Plus, Star, Trash } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { offeredTo } from "../models";
@@ -216,6 +225,7 @@ function NativeRuntimeSlot() {
       </div>
 
       <AnthropicKeyField saved={state.anthropicKey} />
+      <NativeCreditRateField rate={state.creditRate} />
 
       {state.fromEnvironment && (
         <div className="rounded-md border border-line bg-canvas/50 px-3 py-2 text-xs" data-testid="native-runtime-environment">
@@ -340,6 +350,109 @@ function AnthropicKeyField({ saved }: { saved: boolean }) {
       {result === "removed" && (
         <div className="text-ok" data-testid="anthropic-key-saved" role="status">
           Removed. ARIA's own runtime signs in with <code>ANTHROPIC_API_KEY</code> or <code className="whitespace-nowrap">ant auth login</code> again.
+        </div>
+      )}
+      {result === "failed" && actionError && (
+        <div className="text-bad" role="alert">
+          {actionError}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A rate as the section shows it: four significant digits at most (94.74, 100, 0.5). */
+const rateText = (rate: number): string => String(Number(rate.toPrecision(4)));
+
+/**
+ * The AI credits per US dollar ARIA's own runtime counts what it spends at (D92): Anthropic bills in US dollars, ARIA's
+ * daily budget and its models' prices are in AI credits. Empty: Copilot's prices give it. In a development build,
+ * `ARIA_NATIVE_CREDITS_PER_USD` wins.
+ */
+function NativeCreditRateField({ rate }: { rate: NativeCreditRate }) {
+  const setRate = useAria((s) => s.setNativeCreditRate);
+  const actionError = useAria((s) => s.actionError);
+  const setHere = rate.source === "setting" && rate.perUsd !== undefined ? rate.perUsd : null;
+  const [input, setInput] = useState(setHere === null ? "" : String(setHere));
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<"saved" | "cleared" | "failed" | null>(null);
+  useEffect(() => setInput(setHere === null ? "" : String(setHere)), [setHere]);
+
+  const fromEnvironment = rate.source === "environment";
+  const parsed = input.trim() ? Number(input.trim()) : null;
+  const valid = parsed === null || (Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_NATIVE_CREDITS_PER_USD);
+  const unchanged = parsed === setHere;
+  const save = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      setResult((await setRate(parsed)) ? (parsed === null ? "cleared" : "saved") : "failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let status: string;
+  if (rate.perUsd === undefined) {
+    status = "No rate: none of its models has a price in Copilot's list, so what it spends isn't counted in the daily budget. Set one here to count it.";
+  } else if (fromEnvironment) {
+    status = `In this development build, ARIA_NATIVE_CREDITS_PER_USD sets it to ${rateText(rate.perUsd)} AI credits per US dollar, so this field changes nothing until it's unset.`;
+  } else if (rate.source === "setting") {
+    status = `It counts at ${rateText(rate.perUsd)} AI credits per US dollar, the rate set here.${rate.copilot !== undefined ? ` Copilot's prices give ${rateText(rate.copilot)}.` : ""}`;
+  } else {
+    status = `It counts at ${rateText(rate.perUsd)} AI credits per US dollar, from Copilot's prices for the models both runtimes have.`;
+  }
+
+  return (
+    <div className="space-y-1 text-xs">
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid && !unchanged && !busy && !fromEnvironment) void save();
+        }}
+      >
+        <label className="min-w-[220px] flex-1 text-muted">
+          AI credits per US dollar
+          <input
+            data-testid="native-credit-rate"
+            inputMode="decimal"
+            autoComplete="off"
+            value={input}
+            disabled={fromEnvironment}
+            placeholder={rate.copilot !== undefined ? `Copilot's prices: ${rateText(rate.copilot)}` : "None"}
+            onChange={(e) => {
+              setResult(null);
+              setInput(e.target.value);
+            }}
+            className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent disabled:opacity-40"
+          />
+        </label>
+        <button
+          type="submit"
+          data-testid="native-credit-rate-save"
+          disabled={busy || !valid || unchanged || fromEnvironment}
+          className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40"
+        >
+          Save rate
+        </button>
+      </form>
+      <div className={rate.perUsd === undefined ? "text-warn" : "text-muted"} data-testid="native-credit-rate-status">
+        Anthropic bills in US dollars, and ARIA counts what that comes to in AI credits. {status}
+      </div>
+      {!valid && (
+        <div className="text-bad" data-testid="native-credit-rate-error">
+          Enter a number above 0, up to {MAX_NATIVE_CREDITS_PER_USD.toLocaleString("en-US")}, or leave it empty for Copilot's prices.
+        </div>
+      )}
+      {result === "saved" && (
+        <div className="text-ok" data-testid="native-credit-rate-saved" role="status">
+          Saved. It counts at this rate from its next cost on; what it counted before stays.
+        </div>
+      )}
+      {result === "cleared" && (
+        <div className="text-ok" data-testid="native-credit-rate-saved" role="status">
+          {rate.copilot !== undefined ? "Cleared. It counts at Copilot's prices from its next cost on." : "Cleared. Copilot's prices give no rate, so what it spends isn't counted."}
         </div>
       )}
       {result === "failed" && actionError && (
