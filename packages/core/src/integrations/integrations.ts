@@ -58,7 +58,8 @@ export interface IntegrationsDeps {
   /** Wakes the tracker and Outlook watchers: their tools come from your servers. */
   wakeTracker: () => void;
   refreshConductorTools: () => Promise<void>;
-  conductorSettings: () => ConductorSettings;
+  /** The model a session of its own for an approved call runs on: the Conductor's, on that session's runtime (`AriaEngine.actionModel`). */
+  actionModel: () => ConductorSettings;
   timekeeperSettings?: () => { model?: string; reasoningEffort?: string };
   helperSessions: HelperSessions;
 }
@@ -164,7 +165,7 @@ export class Integrations {
           if (this.deps.options.runtime.callMcpToolDirect) {
             return this.deps.options.runtime.callMcpToolDirect(req);
           }
-          const conductor = this.deps.conductorSettings();
+          const conductor = this.deps.actionModel();
           const tk = this.deps.timekeeperSettings?.();
           const model = conductor.model ?? tk?.model;
           const reasoningEffort = conductor.model ? conductor.reasoningEffort : tk?.reasoningEffort;
