@@ -143,7 +143,7 @@ export interface ToolInventory {
 
 export interface McpActionRequest {
   sessionId: string;
-  model: string;
+  model?: string;
   reasoningEffort?: string;
   server: string;
   tool: string;

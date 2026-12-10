@@ -1360,7 +1360,9 @@ export class CopilotRuntime implements AgentRuntime {
     let session: CopilotSession | undefined;
     let preToolAttempts = 0;
     let permAttempts = 0;
+    let preApprovedOnce = false;
     let approvedOnce = false;
+    let permRejected = false;
     let approvedCallId: string | undefined;
     let firstCallRejectedReason: string | undefined;
     let startedCallId: string | undefined;
@@ -1378,10 +1380,20 @@ export class CopilotRuntime implements AgentRuntime {
       const blocks = toolBlockTexts(raw);
       if (blocks.length > 0) return blocks.join("\n");
       if (raw && typeof raw === "object") {
-        const obj = raw as { content?: unknown; message?: unknown; detailedContent?: unknown };
+        const obj = raw as {
+          textResultForLlm?: unknown;
+          content?: unknown;
+          message?: unknown;
+          detailedContent?: unknown;
+          error?: unknown;
+          resultType?: unknown;
+        };
+        if (typeof obj.textResultForLlm === "string" && obj.textResultForLlm.trim()) return obj.textResultForLlm;
         if (typeof obj.content === "string" && obj.content.trim()) return obj.content;
         if (typeof obj.detailedContent === "string" && obj.detailedContent.trim()) return obj.detailedContent;
         if (typeof obj.message === "string" && obj.message.trim()) return obj.message;
+        if (typeof obj.error === "string" && obj.error.trim()) return obj.error;
+        if (obj.resultType === "success" && typeof obj.textResultForLlm === "string") return "Done";
       }
       try {
         return JSON.stringify(raw ?? "Done", null, 2);
@@ -1390,14 +1402,34 @@ export class CopilotRuntime implements AgentRuntime {
       }
     };
 
+    const formatAuthAwareError = (raw: unknown): string => {
+      const blocks = toolBlockTexts(raw);
+      const obj = raw && typeof raw === "object" ? (raw as { error?: unknown; textResultForLlm?: unknown; toolTelemetry?: { properties?: { failure_category?: unknown } } }) : undefined;
+      const failureCategory = obj?.toolTelemetry?.properties?.failure_category;
+      const text =
+        blocks.length > 0
+          ? blocks.join("\n")
+          : typeof obj?.error === "string" && obj.error.trim()
+            ? obj.error
+            : typeof obj?.textResultForLlm === "string" && obj.textResultForLlm.trim()
+              ? obj.textResultForLlm
+              : formatOutput(raw ?? "The server rejected the action.");
+      if (failureCategory === "auth_required" || /re-?authentication required|run \/mcp auth/i.test(text)) {
+        return `${server} needs signing in first (Customize › Integrations).`;
+      }
+      return text;
+    };
+
     try {
       session = await this.c.createSession({
         sessionId,
         clientName: "aria",
         remoteSession: "off",
         enableConfigDiscovery: true,
-        model,
-        ...(reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
+        ...(model ? { model } : {}),
+        ...(model && reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
+        largeOutput: { enabled: false },
+        toolSearch: { enabled: false },
         mcpOAuthTokenStorage: "persistent",
         ...(github ? GITHUB_TOOLS : {}),
         disabledMcpServers,
@@ -1428,17 +1460,19 @@ export class CopilotRuntime implements AgentRuntime {
             rejectFirstAndAbort("the action was cancelled");
             return { kind: "reject", feedback: "Cancelled." };
           }
-          if (permAttempts > 1) {
+          if (permAttempts > 1 || completedTool !== undefined) {
             // The first call was already decided; block any second call and abort the turn without erasing the first call's outcome.
             void session?.abort().catch(ignoreCleanupFailure);
             return { kind: "reject", feedback: "Blocked: only one tool call was approved." };
           }
           if (req.kind !== "mcp" || req.serverName !== server || (req.toolName !== wireName && req.toolName !== tool)) {
+            permRejected = true;
             rejectFirstAndAbort(`only ${wireName} on ${server} was approved`);
             return { kind: "reject", feedback: `Blocked: only ${wireName} is allowed.` };
           }
           const check = checkExactPayload(req.args, approvedArgs);
           if (!check.ok) {
+            permRejected = true;
             rejectFirstAndAbort(check.reason);
             return { kind: "reject", feedback: `Blocked: ${check.reason}` };
           }
@@ -1466,6 +1500,7 @@ export class CopilotRuntime implements AgentRuntime {
               rejectFirstAndAbort(check.reason);
               return { permissionDecision: "deny", permissionDecisionReason: `Blocked: ${check.reason}` };
             }
+            preApprovedOnce = true;
             return undefined;
           },
         },
@@ -1490,6 +1525,84 @@ export class CopilotRuntime implements AgentRuntime {
         }
         if (signal?.aborted) return { ok: false, error: "The action was cancelled." };
 
+        const toolsRpc = session.rpc?.tools as
+          | {
+              initializeAndValidate?: () => Promise<unknown>;
+              execute?: (params: { name: string; arguments: Record<string, unknown> }) => Promise<unknown>;
+            }
+          | undefined;
+
+        if (typeof toolsRpc?.execute === "function") {
+          try {
+            if (typeof toolsRpc.initializeAndValidate === "function") {
+              await toolsRpc.initializeAndValidate();
+            }
+            if (signal?.aborted) return { ok: false, error: "The action was cancelled." };
+
+            const effectiveTimeoutMs = timeoutMs ?? 120_000;
+            let timer: NodeJS.Timeout | undefined;
+            let timedOut = false;
+            const execOutcome = await Promise.race([
+              toolsRpc.execute({ name: wireName, arguments: approvedArgs }),
+              new Promise<undefined>((resolve) => {
+                timer = setTimeout(() => {
+                  timedOut = true;
+                  void session?.abort().catch(ignoreCleanupFailure);
+                  resolve(undefined);
+                }, effectiveTimeoutMs);
+              }),
+            ]).finally(() => {
+              if (timer) clearTimeout(timer);
+            });
+
+            const directApproved = (approvedOnce || preApprovedOnce) && !permRejected;
+            if (!directApproved && firstCallRejectedReason !== undefined) {
+              return { ok: false, error: `Blocked by ARIA's exact-payload check: ${firstCallRejectedReason}.`, blocked: true };
+            }
+            if (timedOut) {
+              return {
+                ok: false,
+                error: directApproved
+                  ? "The approved call was sent, but the session ended before the server answered. Check whether it went through before trying again."
+                  : `Timed out waiting for ${server}.`,
+                ...(directApproved ? {} : { blocked: true }),
+              };
+            }
+            if (signal?.aborted) {
+              return { ok: false, error: "The action was cancelled." };
+            }
+            if (typeof execOutcome === "string") {
+              return { ok: true, result: execOutcome };
+            }
+            if (execOutcome && typeof execOutcome === "object") {
+              const resultType = (execOutcome as { resultType?: unknown }).resultType;
+              if (resultType === undefined || resultType === "success") {
+                return { ok: true, result: formatOutput(execOutcome) };
+              }
+              return { ok: false, error: formatAuthAwareError(execOutcome) };
+            }
+            return { ok: true, result: formatOutput(execOutcome) };
+          } catch (rpcErr) {
+            const msg = rpcErr instanceof Error ? rpcErr.message : String(rpcErr);
+            const canFallbackToModel =
+              !approvedOnce &&
+              !preApprovedOnce &&
+              firstCallRejectedReason === undefined &&
+              /method not found|unknown method|-32601|not supported/i.test(msg);
+            if (!canFallbackToModel) {
+              if (signal?.aborted) return { ok: false, error: "The action was cancelled." };
+              if (/re-?authentication required|run \/mcp auth/i.test(msg)) {
+                return { ok: false, error: `${server} needs signing in first (Customize › Integrations).` };
+              }
+              return { ok: false, error: `The action couldn't run: ${msg}` };
+            }
+          }
+        }
+
+        if (!model) {
+          return { ok: false, error: "No model is configured for ARIA.", blocked: true };
+        }
+
         const payloadJson = JSON.stringify(approvedArgs);
         let nonce = randomBytes(8).toString("hex");
         while (payloadJson.includes(nonce)) nonce = randomBytes(8).toString("hex");
@@ -1513,16 +1626,18 @@ export class CopilotRuntime implements AgentRuntime {
         signal?.removeEventListener("abort", onAbort);
       }
 
-      if (!approvedOnce && firstCallRejectedReason !== undefined) {
+      // Read-only MCP tools (`readOnlyHint: true`) run `hooks.onPreToolUse` without triggering `onPermissionRequest`.
+      const callApproved = (approvedOnce || preApprovedOnce) && !permRejected;
+      if (!callApproved && firstCallRejectedReason !== undefined) {
         return { ok: false, error: `Blocked by ARIA's exact-payload check: ${firstCallRejectedReason}.`, blocked: true };
       }
-      if (approvedOnce && completedTool) {
+      if (callApproved && completedTool) {
         if (!completedTool.success) {
-          return { ok: false, error: formatOutput(completedTool.error ?? completedTool.result ?? "The server rejected the action.") };
+          return { ok: false, error: formatAuthAwareError(completedTool.error ?? completedTool.result ?? "The server rejected the action.") };
         }
         return { ok: true, result: formatOutput(completedTool.result) };
       }
-      if (approvedOnce) {
+      if (callApproved) {
         return {
           ok: false,
           error: "The approved call was sent, but the session ended before the server answered. Check whether it went through before trying again.",

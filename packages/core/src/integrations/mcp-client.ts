@@ -192,7 +192,7 @@ export function isMcpAuthError(error: unknown): boolean {
   const code = (error as { code?: unknown; status?: unknown }).code ?? (error as { status?: unknown }).status;
   if (code === 401) return true;
   const msg = error instanceof Error ? error.message : String(error);
-  return /\b401\b|unauthorized|needs[- ]auth|needs signing in|bearer token|authentication required|invalid[ _]token/i.test(msg);
+  return /\b401\b|unauthorized|needs[- ]auth|needs signing in|bearer token|re-?authentication required|authentication required|auth[_ -]required|invalid[ _]token/i.test(msg);
 }
 
 function shouldFallbackToSse(error: unknown): boolean {

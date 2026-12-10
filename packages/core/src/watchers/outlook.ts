@@ -1084,7 +1084,7 @@ export class OutlookWatcher {
           !outcome.ok &&
           target.fallbackTool &&
           !isMcpAuthError(outcome.error) &&
-          /unknown tool|not found|not implemented|no tool|not allowed/i.test(outcome.error)
+          /unknown tool|not found|not implemented|no tool|not allowed|does not exist/i.test(outcome.error)
         ) {
           outcome = await client.callTool({
             server: target.server,

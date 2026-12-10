@@ -824,7 +824,7 @@ export class FakeRuntime implements AgentRuntime {
         tool: request.tool,
         wireName: request.wireName,
         args: structuredClone(request.approvedArgs),
-        model: request.model,
+        model: request.model ?? "none",
         ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
       });
       if (script.serverError) {
