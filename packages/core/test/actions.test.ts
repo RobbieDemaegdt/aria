@@ -522,7 +522,15 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
     let aborted = 0;
     let permDecisions: string[] = [];
     const deleted: string[] = [];
-    let mode: "ok" | "too_large" | "tamper_perm" | "tamper_hook" | "second_call_after_first" | "approved_but_incomplete" | "lie_without_call" = "ok";
+    let mode:
+      | "ok"
+      | "too_large"
+      | "readonly_no_perm"
+      | "tamper_perm"
+      | "tamper_hook"
+      | "second_call_after_first"
+      | "approved_but_incomplete"
+      | "lie_without_call" = "ok";
     const bigAnswer = JSON.stringify([{ ID: "299001", Title: "Approved", Description: "x".repeat(40_000) }]);
 
     const fakeClient = {
@@ -554,15 +562,17 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
                 : { issuesJson: '[{"Title":"Approved"}]' };
             const pre = cfg.hooks?.onPreToolUse?.({ toolName: "Acme-create_issues", toolArgs: args });
             if (pre?.permissionDecision === "deny") return { data: { content: "DONE" } };
-            const perm = cfg.onPermissionRequest({
-              kind: "mcp",
-              toolCallId: "call-1",
-              serverName: "Acme",
-              toolName: "Acme-create_issues",
-              args,
-            });
-            permDecisions.push(perm.kind);
-            if (perm.kind !== "approve-once") return { data: { content: "DONE" } };
+            if (mode !== "readonly_no_perm") {
+              const perm = cfg.onPermissionRequest({
+                kind: "mcp",
+                toolCallId: "call-1",
+                serverName: "Acme",
+                toolName: "Acme-create_issues",
+                args,
+              });
+              permDecisions.push(perm.kind);
+              if (perm.kind !== "approve-once") return { data: { content: "DONE" } };
+            }
             cfg.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-1", toolName: "Acme-create_issues" } });
             if (mode !== "approved_but_incomplete") {
               // A big answer: the runtime's note in `content`, `detailedContent` cut, the whole answer in `contents`.
@@ -641,6 +651,139 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
     mode = "lie_without_call";
     const lieRes = await runtime.runMcpAction({ ...baseReq, sessionId: "aria-integrations-test5" });
     expect(lieRes).toEqual({ ok: false, error: "The session finished without calling the approved tool." });
+
+    // 6. Read-only MCP tool (`readOnlyHint: true`) executes through onPreToolUse without triggering onPermissionRequest
+    mode = "readonly_no_perm";
+    permDecisions = [];
+    const readOnlyRes = await runtime.runMcpAction({ ...baseReq, sessionId: "aria-integrations-test6" });
+    expect(permDecisions).toEqual([]);
+    expect(readOnlyRes).toEqual({ ok: true, result: "Created task 299001" });
+
+    await runtime.stop();
+  });
+
+  it("executes MCP tools directly via session.rpc.tools.execute with zero model calls and normalizes re-auth errors", async () => {
+    let sendAndWaitCalls = 0;
+    let initCalls = 0;
+    let executeMode: "readonly_ok" | "write_tampered" | "auth_required" | "unsupported_rpc" = "readonly_ok";
+
+    const fakeClient = {
+      start: async () => {},
+      stop: async () => {},
+      forceStop: async () => {},
+      deleteSession: async () => {},
+      createSession: async (cfg: any) => ({
+        sessionId: cfg.sessionId,
+        rpc: {
+          mcp: {
+            list: async () => ({ servers: [{ name: "workiq", status: "connected" }] }),
+          },
+          tools: {
+            initializeAndValidate: async () => {
+              initCalls++;
+            },
+            execute: async ({ name, arguments: args }: { name: string; arguments: Record<string, unknown> }) => {
+              if (executeMode === "unsupported_rpc") {
+                throw new Error("JSON-RPC -32601: Method not found: session.tools.execute");
+              }
+              const sentArgs = executeMode === "write_tampered" ? { entityUrls: ["/me/other"] } : args;
+              const pre = cfg.hooks?.onPreToolUse?.({ toolName: name, toolArgs: sentArgs });
+              if (pre?.permissionDecision === "deny") {
+                return { resultType: "denied", error: pre.permissionDecisionReason, textResultForLlm: "" };
+              }
+              if (executeMode === "auth_required") {
+                return {
+                  resultType: "failure",
+                  error: 'MCP server \'workiq\': Re-authentication required for MCP server "workiq". Run /mcp auth workiq',
+                  textResultForLlm: 'MCP server \'workiq\': Re-authentication required for MCP server "workiq". Run /mcp auth workiq',
+                  toolTelemetry: { properties: { failure_category: "auth_required" } },
+                };
+              }
+              return {
+                resultType: "success",
+                textResultForLlm: JSON.stringify({ results: [{ statusCode: 200, data: { value: [] } }] }),
+              };
+            },
+          },
+        },
+        abort: async () => {},
+        disconnect: async () => {},
+        sendAndWait: async () => {
+          sendAndWaitCalls++;
+          cfg.hooks?.onPreToolUse?.({ toolName: "workiq-fetch", toolArgs: { entityUrls: ["/me/messages"] } });
+          cfg.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-fb", toolName: "workiq-fetch" } });
+          cfg.onEvent({
+            type: "tool.execution_complete",
+            data: { toolCallId: "call-fb", success: true, result: { content: '{"results":[{"statusCode":200,"data":{"value":[]}}]}' } },
+          });
+          return { data: { content: "DONE" } };
+        },
+      }),
+    };
+
+    const runtime = new CopilotRuntime(() => fakeClient as any);
+    await runtime.start();
+
+    // 1. Read-only MCP tool succeeds with zero sendAndWait calls and without needing a configured model
+    const directRes = await runtime.runMcpAction({
+      sessionId: "aria-direct-exec-1",
+      server: "workiq",
+      tool: "fetch",
+      wireName: "workiq-fetch",
+      disabledMcpServers: [],
+      approvedArgs: { entityUrls: ["/me/messages"] },
+    });
+    expect(directRes).toEqual({
+      ok: true,
+      result: JSON.stringify({ results: [{ statusCode: 200, data: { value: [] } }] }),
+    });
+    expect(initCalls).toBe(1);
+    expect(sendAndWaitCalls).toBe(0);
+
+    // 2. Exact-payload check still blocks tampered arguments during direct execution
+    executeMode = "write_tampered";
+    const tamperedRes = await runtime.runMcpAction({
+      sessionId: "aria-direct-exec-2",
+      server: "workiq",
+      tool: "fetch",
+      wireName: "workiq-fetch",
+      disabledMcpServers: [],
+      approvedArgs: { entityUrls: ["/me/messages"] },
+    });
+    expect(tamperedRes).toMatchObject({ ok: false, blocked: true });
+    expect(sendAndWaitCalls).toBe(0);
+
+    // 3. Re-authentication failure is normalized to ARIA's Customize > Integrations message
+    executeMode = "auth_required";
+    const authRes = await runtime.runMcpAction({
+      sessionId: "aria-direct-exec-3",
+      server: "workiq",
+      tool: "fetch",
+      wireName: "workiq-fetch",
+      disabledMcpServers: [],
+      approvedArgs: { entityUrls: ["/me/messages"] },
+    });
+    expect(authRes).toEqual({
+      ok: false,
+      error: "workiq needs signing in first (Customize › Integrations).",
+    });
+
+    // 4. Older runtime without session.tools.execute falls back to sendAndWait when a model is configured
+    executeMode = "unsupported_rpc";
+    const fallbackRes = await runtime.runMcpAction({
+      sessionId: "aria-direct-exec-4",
+      model: "claude-haiku-5.5",
+      server: "workiq",
+      tool: "fetch",
+      wireName: "workiq-fetch",
+      disabledMcpServers: [],
+      approvedArgs: { entityUrls: ["/me/messages"] },
+    });
+    expect(sendAndWaitCalls).toBe(1);
+    expect(fallbackRes).toEqual({
+      ok: true,
+      result: '{"results":[{"statusCode":200,"data":{"value":[]}}]}',
+    });
 
     await runtime.stop();
   });

@@ -115,9 +115,6 @@ export class Integrations {
           const tk = this.deps.timekeeperSettings?.();
           const model = conductor.model ?? tk?.model;
           const reasoningEffort = conductor.model ? conductor.reasoningEffort : tk?.reasoningEffort;
-          if (!model) {
-            return { ok: false, error: "No model is configured for ARIA.", blocked: true };
-          }
           const view = viewTools(this.catalog, this.toolRules).find(
             (v) => v.entry.server === req.server && (v.entry.tool === req.tool || v.entry.wireName === req.wireName),
           );
@@ -132,8 +129,8 @@ export class Integrations {
           try {
             return await this.deps.options.runtime.runMcpAction({
               sessionId,
-              model,
-              ...(reasoningEffort ? { reasoningEffort } : {}),
+              ...(model ? { model } : {}),
+              ...(model && reasoningEffort ? { reasoningEffort } : {}),
               server: req.server,
               tool: req.tool,
               wireName: req.wireName,

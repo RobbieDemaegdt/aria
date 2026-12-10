@@ -813,5 +813,63 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     await engine3.start();
     expect(askCalls).toBe(0);
     expect((await engine3.myWork(false)).outlook).toBeUndefined();
+
+    // Case 4: Polls OAuth workiq via runMcpAction even before a Conductor model is configured, and falls back on "does not exist"
+    const dir4 = makeTempDir();
+    const calls4: Array<{ server: string; tool: string; model?: string }> = [];
+    const runtime4 = new FakeRuntime();
+    runtime4.models = []; // No Conductor model available/configured yet
+    (runtime4 as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
+    (runtime4 as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    runtime4.runMcpAction = async (req) => {
+      calls4.push({ server: req.server, tool: req.tool, ...(req.model ? { model: req.model } : {}) });
+      if (req.tool === "SearchMessagesQueryParameters") {
+        return { ok: false, error: "Tool 'Work-IQ-Mail-SearchMessagesQueryParameters' does not exist." };
+      }
+      return {
+        ok: true,
+        result: JSON.stringify({
+          value: [
+            {
+              id: "msg-nomodel-1",
+              subject: "Can you check this?",
+              from: { emailAddress: { name: "Dana", address: "dana@example.com" } },
+              toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+              receivedDateTime: new Date(clock.now() - 10_000).toISOString(),
+              isRead: false,
+              isDraft: false,
+              importance: "high",
+              bodyPreview: "Urgent question.",
+            },
+          ],
+        }),
+      };
+    };
+    runtime4.inventoryResult = {
+      servers: [{ name: "Work IQ Mail", status: "connected", source: "plugin", sourcePlugin: "workiq" }],
+      tools: [{ name: "Work-IQ-Mail-SearchMessages", server: "Work IQ Mail", tool: "SearchMessages" }],
+    };
+    const engine4 = new AriaEngine({
+      dataDir: path.join(dir4, "data"),
+      runtime: runtime4,
+      projectRoots: [],
+      tracker: acmeTracker,
+      attentionClock: clock,
+      watchClock: clock,
+      watchJitter: 0,
+    });
+    engines.push(engine4);
+    await engine4.start();
+
+    for (let i = 0; i < 40 && calls4.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(calls4.map((c) => c.tool)).toEqual(["SearchMessagesQueryParameters", "SearchMessages"]);
+    expect(calls4[0]!.model).toBeUndefined();
+    const myWork4 = await engine4.myWork(false);
+    expect(myWork4.outlook?.status).toBe("ok");
+    expect(myWork4.outlook?.messages.map((m) => m.messageId)).toEqual(["msg-nomodel-1"]);
   });
 });
