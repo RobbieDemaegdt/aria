@@ -1,0 +1,205 @@
+/**
+ * The routing runtime (docs/standalone-harness-plan.md, Phase 0; D92): which runtime each kind of session goes to, that
+ * a session stays where it started, and that a model can't run on the other runtime's sessions. Two scripted runtimes
+ * stand in for Copilot's and ARIA's own.
+ */
+import { describe, expect, it } from "vitest";
+import { FakeRuntime } from "../src/runtime/fake.ts";
+import { modelRuntime, nativeSwitch, RoutingRuntime, SESSION_KINDS, type SessionKind } from "../src/runtime/routing.ts";
+import type { AgentRuntime, ConductorConfig, WorkerConfig, WorkerSandbox } from "../src/runtime/types.ts";
+
+const NATIVE_MODEL = "anthropic/claude-test";
+
+function runtimes(nativeKinds: SessionKind[] = []) {
+  const copilot = new FakeRuntime();
+  const native = new FakeRuntime();
+  native.models = [{ id: NATIVE_MODEL, name: "Claude (test)", efforts: ["low", "high"], enabled: true }];
+  const routing = new RoutingRuntime({ copilot, native, nativeKinds });
+  return { copilot, native, routing };
+}
+
+const conductor = (sessionId: string, model = "fake-light"): ConductorConfig => ({
+  sessionId,
+  name: "ARIA",
+  model,
+  workingDirectory: "C:\\projects",
+  systemPrompt: "You are ARIA.",
+  tools: [],
+  availableTools: [],
+  disabledMcpServers: [],
+  policy: { decide: () => ({ approve: true }) },
+  onEvent: () => {},
+});
+
+const worker = (sessionId: string, extra: Partial<WorkerConfig> = {}): WorkerConfig => ({
+  sessionId,
+  name: "ARIA · Task",
+  model: "fake-light",
+  mode: "interactive",
+  workingDirectory: "C:\\wt\\repo\\task",
+  availableTools: [],
+  disabledMcpServers: [],
+  policy: { decide: () => ({ approve: true }) },
+  onQuestion: async () => ({ answer: "", wasFreeform: true }),
+  onPlan: async () => ({ approved: true }),
+  onEvent: () => {},
+  ...extra,
+});
+
+const sandbox: WorkerSandbox = { readwrite: [], readonly: [], allowedHosts: [], blockedHosts: [], initScript: "", processFlags: [] };
+
+describe("models say their runtime", () => {
+  it("runs a model with a native provider's prefix on ARIA's own runtime, and any other on Copilot's", () => {
+    for (const id of ["anthropic/claude-x", "openai/gpt-x", "ollama/qwen3:8b", "ollama/hf.co/org/model", "copilot/gpt-x"]) expect(modelRuntime(id)).toBe("native");
+    for (const id of ["gpt-6.1-terra", "claude-haiku-5.5", "fake-light", "someone/model", "/anthropic", "anthropic"]) expect(modelRuntime(id)).toBe("copilot");
+  });
+});
+
+describe("the switch (ARIA_NATIVE_RUNTIME)", () => {
+  it("reads the kinds it moves, and warns about a name it doesn't know", () => {
+    expect(nativeSwitch(" Utility, conductor,utility ,", true)).toEqual({ kinds: ["utility", "conductor"], warnings: [] });
+    const odd = nativeSwitch("utility,summaries", true);
+    expect(odd.kinds).toEqual(["utility"]);
+    expect(odd.warnings).toEqual([expect.stringContaining("summaries, which isn't a kind of session")]);
+    expect(nativeSwitch(undefined, true)).toEqual({ kinds: [], warnings: [] });
+  });
+
+  it("moves nothing without a native runtime, and says so", () => {
+    expect(nativeSwitch("utility", false)).toEqual({ kinds: [], warnings: [expect.stringContaining("isn't built yet")] });
+    expect(nativeSwitch("", false)).toEqual({ kinds: [], warnings: [] });
+    expect(() => new RoutingRuntime({ copilot: new FakeRuntime(), nativeKinds: ["utility"] })).toThrow(/No native runtime/);
+  });
+});
+
+describe("RoutingRuntime with only Copilot's runtime (Phase 0: ARIA as today)", () => {
+  it("sends every kind of session to Copilot's runtime", async () => {
+    const copilot = new FakeRuntime();
+    const routing = new RoutingRuntime({ copilot });
+    for (const kind of SESSION_KINDS) expect(routing.nameFor(kind)).toBe("copilot");
+    await routing.start({ tempDir: "C:\\tmp" });
+    expect(copilot.startOptions).toEqual({ tempDir: "C:\\tmp" });
+    expect(await routing.isAlive()).toBe(true);
+    expect(await routing.listModels()).toEqual(copilot.models);
+    const handle = await routing.openConductor(conductor("aria-conductor"));
+    expect(copilot.sessions.has("aria-conductor")).toBe(true);
+    expect(await routing.sessionExists("aria-conductor")).toBe(true);
+    await handle.setModel("fake-strong", "high");
+    expect(copilot.sessions.get("aria-conductor")!.model).toBe("fake-strong");
+    expect(await routing.runUtilitySummary!({ sessionId: "aria-integrations-u", model: "fake-light", systemPrompt: "", prompt: "Facts", disabledMcpServers: [] })).toMatchObject({ ok: true });
+    expect(copilot.utilityCalls).toHaveLength(1);
+    await routing.deleteSession("aria-conductor");
+    expect(copilot.deletedSessions).toContain("aria-conductor");
+    await routing.stop();
+    expect(await routing.isAlive()).toBe(false);
+  });
+
+  it("has the optional methods Copilot's runtime has, and no others", () => {
+    const routing = new RoutingRuntime({ copilot: new FakeRuntime() });
+    for (const name of ["callMcpToolDirect", "testMcpServerDirect", "runUtilitySummary", "runTrackerDrafter", "readCliMcpConfig", "installPlugin", "runtimeFallback"] as const) {
+      expect(typeof routing[name]).toBe("function");
+    }
+    // A runtime without them (Copilot's has no callMcpToolDirect: an approved write then starts a session).
+    const bare: AgentRuntime = Object.assign(new FakeRuntime(), { callMcpToolDirect: undefined, testMcpServerDirect: undefined, runUtilitySummary: undefined, installPlugin: undefined });
+    const plain = new RoutingRuntime({ copilot: bare });
+    expect(plain.callMcpToolDirect).toBeUndefined();
+    expect(plain.testMcpServerDirect).toBeUndefined();
+    expect(plain.runUtilitySummary).toBeUndefined();
+    expect(plain.installPlugin).toBeUndefined();
+  });
+
+  it("looks a method up when it's called, so one replaced later is the one that runs", async () => {
+    const copilot = new FakeRuntime();
+    const routing = new RoutingRuntime({ copilot });
+    let delayed = 0;
+    const open = copilot.openConductor.bind(copilot);
+    copilot.openConductor = async (config) => {
+      delayed++;
+      return open(config);
+    };
+    await routing.openConductor(conductor("aria-conductor"));
+    expect(delayed).toBe(1);
+  });
+
+  it("refuses a native model for a Copilot session, also on a switch", async () => {
+    const copilot = new FakeRuntime();
+    const routing = new RoutingRuntime({ copilot });
+    await expect(routing.openConductor(conductor("aria-conductor", NATIVE_MODEL))).rejects.toThrow(/model of ARIA's own runtime, but this session runs on Copilot's/);
+    expect(copilot.conductorOpens).toBe(0);
+    const handle = await routing.openConductor(conductor("aria-conductor"));
+    await expect(handle.setModel(NATIVE_MODEL)).rejects.toThrow(/runs on Copilot's/);
+    expect(copilot.sessions.get("aria-conductor")!.model).toBe("fake-light");
+    const task = await routing.openWorker(worker("aria-task-1"));
+    await expect(task.setModel(NATIVE_MODEL)).rejects.toThrow(/runs on Copilot's/);
+    // The worker's own optional methods are still there.
+    expect(typeof task.setMode).toBe("function");
+    expect(await routing.runUtilitySummary!({ sessionId: "u", model: NATIVE_MODEL, systemPrompt: "", prompt: "", disabledMcpServers: [] })).toEqual({ ok: false, error: expect.stringContaining("runs on Copilot's") });
+    expect(copilot.utilityCalls).toHaveLength(0);
+  });
+});
+
+describe("RoutingRuntime with a native runtime", () => {
+  it("starts a new session of a moved kind on the native runtime, and every other on Copilot's", async () => {
+    const { copilot, native, routing } = runtimes(["conductor", "utility"]);
+    await routing.start();
+    expect(await routing.listModels()).toEqual([...copilot.models, ...native.models]);
+    await routing.openConductor(conductor("aria-conductor-2", NATIVE_MODEL));
+    expect(native.sessions.has("aria-conductor-2")).toBe(true);
+    expect(copilot.sessions.size).toBe(0);
+    await routing.runUtilitySummary!({ sessionId: "u", model: NATIVE_MODEL, systemPrompt: "", prompt: "Facts", disabledMcpServers: [] });
+    expect(native.utilityCalls).toHaveLength(1);
+    await routing.openWorker(worker("aria-task-1"));
+    expect(copilot.workers.has("aria-task-1")).toBe(true);
+    // Its model must be the native runtime's.
+    await expect(routing.openConductor(conductor("aria-conductor-3"))).rejects.toThrow(/is a Copilot model, but this session runs on ARIA's own runtime/);
+  });
+
+  it("resumes a session on the runtime that started it, whatever the switch says now", async () => {
+    // Started on Copilot's before the Conductor moved.
+    const { copilot, native, routing } = runtimes(["conductor", "worker"]);
+    await new RoutingRuntime({ copilot }).openConductor(conductor("aria-conductor"));
+    const resumed = await routing.openConductor(conductor("aria-conductor"));
+    expect(resumed.resumed).toBe(true);
+    expect(native.conductorOpens).toBe(0);
+    await expect(resumed.setModel(NATIVE_MODEL)).rejects.toThrow(/runs on Copilot's/);
+
+    // Started on the native runtime, then the switch moved workers back.
+    await routing.openWorker(worker("aria-task-2", { model: NATIVE_MODEL }));
+    expect(native.workers.has("aria-task-2")).toBe(true);
+    const back = new RoutingRuntime({ copilot, native });
+    const task = await back.openWorker(worker("aria-task-2", { model: NATIVE_MODEL }));
+    expect(task.resumed).toBe(true);
+    expect(copilot.workers.has("aria-task-2")).toBe(false);
+    expect(await back.sessionExists("aria-task-2")).toBe(true);
+    await back.deleteSession("aria-task-2");
+    expect(native.deletedSessions).toEqual(["aria-task-2"]);
+    expect(copilot.deletedSessions).toEqual([]);
+    expect(await back.sessionExists("aria-task-2")).toBe(false);
+  });
+
+  it("keeps a task in the sandbox, in the cloud or shared to GitHub on Copilot's runtime (D92)", async () => {
+    const { copilot, native, routing } = runtimes(["worker"]);
+    await routing.openWorker(worker("aria-task-sandboxed", { sandbox }));
+    await routing.openWorker(worker("aria-cloud-1", { cloud: { repository: { owner: "me", name: "repo" } }, workingDirectory: undefined }));
+    await routing.openWorker(worker("aria-task-remote", { remote: true }));
+    expect([...copilot.workers.keys()]).toEqual(["aria-task-sandboxed", "aria-cloud-1", "aria-task-remote"]);
+    await routing.openWorker(worker("aria-task-plain", { model: NATIVE_MODEL }));
+    expect([...native.workers.keys()]).toEqual(["aria-task-plain"]);
+    // The sandbox there is is Copilot's.
+    copilot.sandboxSupported = false;
+    expect(await routing.sandboxSupport()).toEqual({ supported: false, reason: expect.any(String) });
+  });
+
+  it("starts, checks and stops both, and stops the other when one fails to stop", async () => {
+    const { copilot, native, routing } = runtimes();
+    await routing.start();
+    expect(copilot.started && native.started).toBe(true);
+    native.started = false;
+    expect(await routing.isAlive()).toBe(false);
+    native.started = true;
+    copilot.stop = async () => {
+      throw new Error("fake: stuck");
+    };
+    await expect(routing.stop()).rejects.toThrow("fake: stuck");
+    expect(native.started).toBe(false);
+  });
+});
