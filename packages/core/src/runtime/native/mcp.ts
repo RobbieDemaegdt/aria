@@ -23,6 +23,7 @@ import { formatMcpCallToolResult, isMcpAuthError, shouldFallbackToSse } from "..
 import { untrusted } from "../../integrations/rules.ts";
 import { serverWirePrefix } from "../../integrations/scope.ts";
 import { ignoreCleanupFailure } from "../../util/ignore.ts";
+import { toolBlockTexts } from "../../util/mcp-payloads.ts";
 import { runtimeEnv } from "../copilot.ts";
 import type { ModelToolSpec } from "./model.ts";
 
@@ -68,9 +69,9 @@ export interface McpTool extends ModelToolSpec {
   check(input: unknown): string | undefined;
   /**
    * Calls it; a failure comes back as an error result, never thrown. `text` is the model's copy, cut when it's long;
-   * `result` is the server's whole answer, when it gave one.
+   * `result` is the server's whole answer and `texts` its text blocks, uncut, when it gave one.
    */
-  call(args: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; isError: boolean; result?: unknown }>;
+  call(args: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; isError: boolean; result?: unknown; texts?: readonly string[] }>;
 }
 
 export interface McpToolSet {
@@ -289,7 +290,9 @@ function toolOf(server: string, config: RuntimeMcpServerConfig, connection: Conn
       try {
         const result = await connection.client.callTool({ name: tool.name, arguments: args }, CallToolResultSchema, { timeout, ...(signal ? { signal } : {}) });
         const { text, isError } = formatMcpCallToolResult(result);
-        return { text: cutResult(text), isError, result };
+        // Its blocks one by one, as `toolBlockTexts` reads Copilot's `contents`; an answer without any is its text.
+        const blocks = toolBlockTexts({ contents: (result as { content?: unknown }).content });
+        return { text: cutResult(text), isError, result, texts: blocks.length ? blocks : [text] };
       } catch (error) {
         return { text: failure(server, error), isError: true };
       }

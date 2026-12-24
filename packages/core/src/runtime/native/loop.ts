@@ -56,6 +56,11 @@ export interface TurnOptions {
   policy?: PolicyDecider;
   /** Each MCP call that succeeded: the tool's wire name and the server's whole answer (the model's copy may be cut). */
   onMcpResult?: (wireName: string, result: unknown) => void;
+  /**
+   * Told each MCP call's end, with the answer's whole texts (`failed`: there is none). What it returns is what the model
+   * gets in place of an answer (undefined: the answer as it is). The tracker drafter's `shapeResult` (D98).
+   */
+  shapeMcpResult?: (answer: { tool: string; texts: readonly string[]; failed?: boolean }) => string | undefined;
   maxModelCalls?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -67,7 +72,7 @@ export interface TurnOptions {
   onCost: (usd: number) => void;
 }
 
-export type TurnResult = { ok: true; text: string; model: string } | { ok: false; error: string; cancelled?: boolean };
+export type TurnResult = { ok: true; text: string; model: string } | { ok: false; error: string; cancelled?: boolean; timedOut?: boolean };
 
 function cut(field: "args" | "result" | "error", value: string): Record<string, string | number> {
   return value.length > MAX_TOOL_TEXT ? { [field]: value.slice(0, MAX_TOOL_TEXT), [`${field}Cut`]: value.length - MAX_TOOL_TEXT } : { [field]: value };
@@ -109,10 +114,10 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
     ...mcpTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   ];
 
-  const fail = (error: string): TurnResult => {
+  const fail = (error: string, timedOut?: boolean): TurnResult => {
     record({ kind: "info", id: newId("error"), at: Date.now(), level: "error", text: error });
     emit({ type: "error", message: error });
-    return { ok: false, error };
+    return { ok: false, error, ...(timedOut ? { timedOut } : {}) };
   };
 
   addUser(options, [...(options.attachmentParts ?? []), { type: "text", text: prompt }]);
@@ -122,7 +127,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
     for (let call = 1; call <= (options.maxModelCalls ?? MAX_MODEL_CALLS); call++) {
       // Stopped or out of time while the tools ran: the model isn't asked again.
       if (options.signal?.aborted) return { ok: false, error: "Cancelled.", cancelled: true };
-      if (deadline.signal.aborted) return fail("The model didn't finish in time.");
+      if (deadline.signal.aborted) return fail("The model didn't finish in time.", true);
       const messageId = newId("message");
       let answer: ModelAnswer;
       try {
@@ -139,7 +144,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
         });
       } catch (error) {
         if (options.signal?.aborted) return { ok: false, error: "Cancelled.", cancelled: true };
-        if (deadline.signal.aborted) return fail("The model didn't finish in time.");
+        if (deadline.signal.aborted) return fail("The model didn't finish in time.", true);
         return fail(error instanceof Error ? error.message : String(error));
       }
       history.push(answer.message);
@@ -219,7 +224,15 @@ async function runTool(call: ModelToolCall, options: TurnOptions, builtins: read
         // What the caller makes of a result is its own business: the model still gets it, and the turn goes on.
       }
     }
-    return finish(!result.isError, result.text);
+    let text = result.text;
+    try {
+      const answer = result.isError ? { texts: [], failed: true } : { texts: result.texts ?? [result.text] };
+      const shorter = options.shapeMcpResult?.({ tool: mcp.wireName, ...answer });
+      if (!result.isError) text = shorter ?? text;
+    } catch {
+      // As above: the model still gets the answer.
+    }
+    return finish(!result.isError, text);
   }
 
   if (builtin) {

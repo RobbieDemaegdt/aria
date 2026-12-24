@@ -350,7 +350,7 @@ describe("the loop", () => {
     const slow = new ScriptedProvider();
     slow.answer = (request) =>
       new Promise((_resolve, reject) => request.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
-    expect(await runTurn("Hi", turn(slow, { timeoutMs: 20 }).options)).toEqual({ ok: false, error: "The model didn't finish in time." });
+    expect(await runTurn("Hi", turn(slow, { timeoutMs: 20 }).options)).toEqual({ ok: false, error: "The model didn't finish in time.", timedOut: true });
   });
 
   it("says when another model answered than the one asked", async () => {

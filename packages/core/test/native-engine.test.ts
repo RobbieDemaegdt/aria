@@ -94,14 +94,14 @@ const ISSUES = { issues: [{ key: "ACME-1", fields: { summary: "Fix login", statu
 const ANSWERS: Record<string, unknown> = { list_my_issues: ISSUES, get_issues: ISSUES, list_worklogs: { worklogs: [] }, get_current_user: { name: "Sam" } };
 
 /** Acme Cloud as an in-memory MCP server, for the native drafter and for the engine's own tries alike. */
-function acmeServer() {
+function acmeServer(answers = ANSWERS) {
   const calls: string[] = [];
   const transport = async () => {
     const server = new Server({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: ACME_TOOLS.map((name) => ({ name, description: `Acme: ${name}`, inputSchema: { type: "object" as const } })) }));
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
       calls.push(request.params.name);
-      return { content: [{ type: "text" as const, text: JSON.stringify(ANSWERS[request.params.name] ?? { ok: true }) }] };
+      return { content: [{ type: "text" as const, text: JSON.stringify(answers[request.params.name] ?? { ok: true }) }] };
     });
     const [client, side] = InMemoryTransport.createLinkedPair();
     await server.connect(side);
@@ -122,7 +122,7 @@ async function settled(engine: AriaEngine, id: string): Promise<DraftCard> {
 }
 
 /** An engine with the drafter on ARIA's own runtime, and Acme Cloud in your Copilot CLI setup as a command ARIA starts. */
-async function drafting() {
+async function drafting(answers = ANSWERS) {
   const base = mkdtempSync(path.join(os.tmpdir(), "aria-native-drafter-"));
   temps.push(base);
   const dataDir = path.join(base, "data");
@@ -136,7 +136,7 @@ async function drafting() {
   writeFileSync(cliConfig, JSON.stringify({ mcpServers: { [SERVER]: { type: "stdio", command: "acme-mcp", tools: ["*"] } } }));
   // ARIA's own runtime has Fake Strong (the Timekeeper's model on Copilot's), at $4/$20: 100 AI credits per dollar.
   const provider = new ScriptedProvider("anthropic", [{ id: "fake-strong", name: "Fake Strong (native)", category: "powerful", efforts: ["low", "high"], inputUsd: 4, outputUsd: 20 }]);
-  const acme = acmeServer();
+  const acme = acmeServer(answers);
   const native = new NativeRuntime({ providers: [provider], copilotModels: () => copilot.listModels(), mcpTransport: acme.transport });
   const engine = new AriaEngine({
     dataDir,
@@ -176,6 +176,27 @@ describe("the tracker drafter on ARIA's own runtime (Phase 2)", () => {
     expect(acme.calls).not.toContain("add_worklogs");
     // $0.03 at 100 AI credits per dollar.
     expect(engine.dailyBudgetState().usedCredits).toBe(3);
+  });
+
+  it("gives the model a sample of a large answer, and shows the read and its size on the card (D98)", async () => {
+    const many = { issues: Array.from({ length: 200 }, (_, i) => ({ ...ISSUES.issues[0]!, key: `ACME-${i + 1}` })) };
+    const { engine, provider } = await drafting({ ...ANSWERS, list_my_issues: many });
+    engine.setTimekeeperSettings({ model: "fake-strong", reasoningEffort: "high" });
+    provider.script(
+      { toolCalls: [{ name: "Acme-Cloud-list_my_issues", input: {} }] },
+      { toolCalls: [{ name: "propose_tracker_config", input: { config: structuredClone(DRAFT_EXAMPLE) } }] },
+      { text: "The draft loads." },
+    );
+
+    const start = engine.draftTrackerConfig({ server: SERVER });
+    if ("error" in start) throw new Error(start.error);
+    const card = await settled(engine, start.cardId);
+
+    const bytes = Buffer.byteLength(JSON.stringify(many));
+    expect(card.payload).toMatchObject({ status: "ready", reads: { count: 1, last: "list_my_issues", bytes } });
+    const [read] = provider.requests[1]!.messages.at(-1)!.parts as Array<{ content: string }>;
+    expect(read!.content).toContain("more items left out");
+    expect(Buffer.byteLength(read!.content)).toBeLessThanOrEqual(16 * 1024);
   });
 
   it("drafts with ARIA's runtime's own default when it doesn't have the Timekeeper's model, and says so (D96)", async () => {

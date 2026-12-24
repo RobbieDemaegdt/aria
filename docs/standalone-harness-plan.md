@@ -229,7 +229,8 @@ for a week is still to do (below).
   (Copilot's `claude-sonnet-5.5` is `anthropic/claude-sonnet-5-5`, `sameModelOn`), with the Timekeeper's effort when that model
   has it; when there's no such model, it uses that runtime's default, and ARIA Preview's switch says so (D96). On Copilot's
   runtime, the servers of your Copilot CLI setup come by themselves; a native drafter gets them in its config. A server that
-  needs a sign-in ARIA doesn't hold yet isn't reachable natively.
+  needs a sign-in ARIA doesn't hold yet isn't reachable natively. A large answer reaches a native drafter's model as the
+  same sample as on Copilot's (D98).
 - **The Timekeeper natively** (`runTimekeeper`, and `timekeeper` in what the switch can move). The same session as the
   drafter's, on ARIA's own loop: one turn with `propose_timesheet` and the read tools its scope names, the Timekeeper's policy
   asked for every MCP call, at most 180 seconds (as on Copilot's) and 40 model calls. Each MCP result goes to the Timekeeper

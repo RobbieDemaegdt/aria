@@ -253,6 +253,69 @@ describe("the tracker drafter on ARIA's own runtime", () => {
     expect(fake.open()).toBe(0);
   });
 
+  it("gives the model the shorter copy the drafter makes of an answer, and tells it of each call's end (D98)", async () => {
+    // Longer than the 100,000 characters a model gets from a result: the drafter still reads all of it.
+    const long = "x".repeat(120_000);
+    const answer = (tool: string) => {
+      if (tool === "get_issue") throw new Error("No such issue");
+      return long;
+    };
+    const fake = servers({ "Acme Cloud": { tools: ACME.tools, answer } });
+    const provider = new ScriptedProvider();
+    const native = new NativeRuntime({ providers: [provider], creditsPerUsd: 10, mcpTransport: fake.transport });
+    provider.script({ toolCalls: [{ name: "Acme-Cloud-list_issues", input: {} }, { name: "Acme-Cloud-get_issue", input: { key: "ACME-9" } }] }, { text: "Read." });
+    const told: Array<{ tool: string; texts: readonly string[]; failed?: boolean }> = [];
+
+    const result = await native.runTrackerDrafter({
+      sessionId: "helper-3",
+      model: "anthropic/fake-light",
+      systemPrompt: "",
+      prompt: "",
+      tools: [],
+      availableTools: ["mcp:Acme-Cloud-list_issues", "mcp:Acme-Cloud-get_issue"],
+      disabledMcpServers: [],
+      mcpServers: { "Acme Cloud": command("acme") },
+      policy: { decide: () => ({ approve: true }) },
+      shapeResult: (call) => {
+        told.push(call);
+        return "A sample.";
+      },
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(told).toEqual([
+      { tool: "Acme-Cloud-list_issues", texts: [long] },
+      { tool: "Acme-Cloud-get_issue", texts: [], failed: true },
+    ]);
+    const [read, missed] = provider.requests[1]!.messages.at(-1)!.parts;
+    expect(read).toEqual({ type: "tool_result", callId: "call-1", content: "A sample." });
+    // A failure reaches the model as it is.
+    expect(missed).toMatchObject({ isError: true, content: expect.stringContaining("No such issue") });
+  });
+
+  it("says when its time ran out (D98)", async () => {
+    const fake = servers({ "Acme Cloud": ACME });
+    const provider = new ScriptedProvider();
+    const native = new NativeRuntime({ providers: [provider], creditsPerUsd: 10, mcpTransport: fake.transport });
+    provider.script({ toolCalls: [{ name: "Acme-Cloud-list_issues", input: {} }] });
+
+    const result = await native.runTrackerDrafter({
+      sessionId: "helper-4",
+      model: "anthropic/fake-light",
+      systemPrompt: "",
+      prompt: "",
+      tools: [],
+      availableTools: ["mcp:Acme-Cloud-list_issues"],
+      disabledMcpServers: [],
+      mcpServers: { "Acme Cloud": command("acme") },
+      // The read is still waiting for its approval when the time runs out.
+      policy: { decide: () => new Promise((resolve) => setTimeout(() => resolve({ approve: true }), 200)) },
+      timeoutMs: 50,
+    });
+
+    expect(result).toEqual({ ok: false, error: "The model didn't finish in time.", timedOut: true });
+  });
+
   it("says when its model isn't one of the runtime's, and starts no server", async () => {
     const fake = servers({ "Acme Cloud": ACME });
     const native = new NativeRuntime({ providers: [new ScriptedProvider()], creditsPerUsd: 10, mcpTransport: fake.transport });

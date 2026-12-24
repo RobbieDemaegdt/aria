@@ -43,7 +43,7 @@ export const NATIVE_KINDS: readonly SessionKind[] = ["utility", "drafter", "time
 /** How long a summary may take, every model call included, when the caller doesn't say. */
 const SUMMARY_TIMEOUT_MS = 60_000;
 /** How long a drafting session may take, as on Copilot's runtime. */
-const DRAFTER_TIMEOUT_MS = 360_000;
+const DRAFTER_TIMEOUT_MS = 600_000;
 /**
  * Model calls a drafting session may make: room for its own limits (30 reads, a few drafts) even one call each, since its
  * policy and its tool stop it, not the loop. Copilot's runtime has no such limit.
@@ -514,7 +514,10 @@ export class NativeRuntime implements AgentRuntime {
     });
   }
 
-  /** The tracker drafter's session (D83): one turn with its own tool (`propose_tracker_config`) and the server's read tools. */
+  /**
+   * The tracker drafter's session (D83): one turn with its own tool (`propose_tracker_config`) and the server's read
+   * tools. The loop asks `policy` before every MCP call, so `beforeTool` isn't needed here (D98).
+   */
   async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
     return this.runReadSession(request, { timeoutMs: DRAFTER_TIMEOUT_MS, maxModelCalls: DRAFTER_MODEL_CALLS });
   }
@@ -550,6 +553,7 @@ export class NativeRuntime implements AgentRuntime {
         mcpTools: mcp.tools,
         policy: request.policy,
         ...(limits.onMcpResult ? { onMcpResult: limits.onMcpResult } : {}),
+        ...(request.shapeResult ? { shapeMcpResult: request.shapeResult } : {}),
         timeoutMs: request.timeoutMs ?? limits.timeoutMs,
         maxModelCalls: limits.maxModelCalls,
         ...(request.signal ? { signal: request.signal } : {}),
@@ -564,7 +568,7 @@ export class NativeRuntime implements AgentRuntime {
           ),
       });
       await Promise.all(costs);
-      return result.ok ? { ok: true } : { ok: false, error: result.error };
+      return result.ok ? { ok: true } : { ok: false, error: result.error, ...(result.timedOut ? { timedOut: true } : {}) };
     } finally {
       await mcp.close();
     }
