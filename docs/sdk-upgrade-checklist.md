@@ -57,7 +57,8 @@ Before upgrading `@github/copilot-sdk`, verify that every class, method, RPC nam
 
 ### 2.5 Session Callbacks, Hooks & Events
 - **Callbacks**: `onPermissionRequest`, `onUserInputRequest`, `onExitPlanModeRequest`, `onAutoModeSwitchRequest`, `onEvent`.
-- **Hooks**: `hooks.onPreToolUse` (enforces exact-payload and single-call invariants in `runMcpAction` and tool-free execution in `runUtilitySummary`).
+- **Hooks**: `hooks.onPreToolUse` (enforces exact-payload and single-call invariants in `runMcpAction` and tool-free execution in `runUtilitySummary`; in `openWorker` and `openConductor` it has every MCP call reach the policy, D95).
+  - The stand-in client in `packages/core/test/mcp-permissions.test.ts` repeats what D95 relies on, so check it on the real runtime: the hook runs for every MCP call, a sub-agent's too; its `ask` raises one request of kind `hook` and no `mcp` one to answer, also for a tool marked `readOnlyHint: true`; `session.rpc.tools.getCurrentMetadata()` and `session.rpc.mcp.listTools` answer while that request waits; and the `permission.requested` with `resolvedByHook` that follows an approval is what `TranscriptMapper` leaves out.
 - **Events (`SessionEvent["type"]`)**:
   - `session.start`, `session.resume`, `session.idle`, `session.error`, `session.warning`, `session.info`, `session.model_change`, `session.task_complete`, `session.compaction_complete`, `session.mcp_server_status_changed`
   - `user.message`, `assistant.turn_start`, `assistant.intent`, `assistant.reasoning`, `assistant.message_delta`, `assistant.message`, `assistant.usage`

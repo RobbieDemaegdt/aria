@@ -53,6 +53,9 @@ export function describePermission(request: PermissionRequest): string {
       return `Open ${request.url}`;
     case "custom-tool":
       return `Use ${request.toolName}`;
+    // An MCP call ARIA's pre-tool hook asked about (runtime/copilot.ts).
+    case "hook":
+      return `Use ${request.toolName}`;
     default:
       return `Use ${request.kind}`;
   }
@@ -78,6 +81,8 @@ export interface MapperOptions {
 export class TranscriptMapper {
   private readonly entries = new Map<string, TranscriptEntry>();
   private readonly order: string[] = [];
+  /** Calls a pre-tool hook had the runtime ask about (ARIA's does, for MCP tools), until they complete. */
+  private readonly hookAsked = new Set<string>();
 
   constructor(private readonly options: MapperOptions = {}) {}
 
@@ -158,6 +163,7 @@ export class TranscriptMapper {
         );
       }
       case "tool.execution_complete": {
+        this.hookAsked.delete(event.data.toolCallId);
         const previous = this.entries.get(event.data.toolCallId);
         if (!previous) return [];
         const output = event.data.result?.content ?? "";
@@ -171,6 +177,11 @@ export class TranscriptMapper {
       case "permission.requested": {
         const request = event.data.permissionRequest;
         const toolCallId = "toolCallId" in request && typeof request.toolCallId === "string" ? request.toolCallId : undefined;
+        if (toolCallId) {
+          // Once approved, such a call comes by again as resolved by a hook, with nothing to answer: one line per call.
+          if (request.kind === "hook") this.hookAsked.add(toolCallId);
+          else if (event.data.resolvedByHook && this.hookAsked.has(toolCallId)) return [];
+        }
         return this.put({ kind: "permission", id: event.data.requestId, at, detail: clip(describePermission(request)), ...(toolCallId ? { toolCallId } : {}) }, true);
       }
       case "permission.completed": {

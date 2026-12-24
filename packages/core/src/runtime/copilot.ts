@@ -30,6 +30,7 @@ import type {
   McpActionRequest,
   PermissionAsk,
   PermissionVerdict,
+  PolicyDecider,
   RuntimeEvent,
   RuntimeFallback,
   RuntimeModel,
@@ -166,6 +167,57 @@ function toAsk(request: PermissionRequest): PermissionAsk {
 
 const toResult = (verdict: PermissionVerdict): PermissionRequestResult =>
   verdict.approve ? { kind: "approve-once" } : verdict.unavailable ? { kind: "user-not-available" } : { kind: "reject", feedback: verdict.reason };
+
+/**
+ * Which of the session's servers a tool is from, by its wire name: the runtime says. The root agent's tool list names
+ * it. A sub-agent's tool may not be in that list, and then it's the one connected server whose own list has it; when two
+ * do, nothing says which of them runs, so neither's rule applies.
+ */
+async function serverOfMcpTool(session: CopilotSession, wireName: string): Promise<string | undefined> {
+  const listed = (await session.rpc.tools.getCurrentMetadata()).tools?.find((t) => t.name === wireName);
+  if (listed?.mcpServerName) return listed.mcpServerName;
+  const owners: string[] = [];
+  for (const { name, status } of (await session.rpc.mcp.list()).servers) {
+    const prefix = serverWirePrefix(name);
+    if (status !== "connected" || !wireName.startsWith(prefix)) continue;
+    const { tools } = await session.rpc.mcp.listTools({ serverName: name });
+    if (tools.some((t) => t.name === wireName.slice(prefix.length))) owners.push(name);
+  }
+  return owners.length === 1 ? owners[0] : undefined;
+}
+
+/**
+ * The `mcp` ask for a call that came as the pre-tool hook's request, which names no server. A tool whose server can't be
+ * told is asked as `other`, which the policy refuses.
+ */
+async function hookedMcpAsk(session: CopilotSession | undefined, tool: string, args: unknown): Promise<PermissionAsk> {
+  const server = session ? await serverOfMcpTool(session, tool) : undefined;
+  return server !== undefined ? { kind: "mcp", server, tool, args } : { kind: "other", detail: tool };
+}
+
+/**
+ * How a task's session and ARIA's own ask their policy.
+ *
+ * The runtime raises no permission request for an MCP tool its server marks read-only (`readOnlyHint: true`), though it
+ * does run `onPreToolUse` for it. So for every MCP tool the session is given, that hook has the runtime raise one. It
+ * comes as kind `hook`, is then the only request for the call, and the policy decides it as any MCP call. The hook leaves
+ * the deciding to the handler: its `allow` would skip the request, and a hook that fails lets the call run.
+ */
+function policyWiring(policy: PolicyDecider, availableTools: readonly string[], session: () => CopilotSession | undefined) {
+  // Every MCP tool the session can call: the runtime refuses one that `availableTools` doesn't name.
+  const mcpTools = new Set(availableTools.filter((t) => t.startsWith("mcp:")).map((t) => t.slice("mcp:".length)));
+  return {
+    hooks: {
+      onPreToolUse: (input: { toolName: string }) =>
+        // The reason is what the model reads first when the call is refused; the policy's own follows it.
+        mcpTools.has(input.toolName) ? { permissionDecision: "ask" as const, permissionDecisionReason: "ARIA's policy decides every MCP tool call" } : undefined,
+    },
+    onPermissionRequest: async (request: PermissionRequest): Promise<PermissionRequestResult> => {
+      const ask = request.kind === "hook" && mcpTools.has(request.toolName) ? await hookedMcpAsk(session(), request.toolName, request.toolArgs) : toAsk(request);
+      return toResult(await policy.decide(ask));
+    },
+  };
+}
 
 /** Root-agent events only (sub-agent events carry an agentId). */
 function mapEvent(event: SessionEvent): RuntimeEvent | undefined {
@@ -988,6 +1040,7 @@ export class CopilotRuntime implements AgentRuntime {
 
   async openConductor(config: ConductorConfig): Promise<ConductorHandle> {
     const live = new TranscriptMapper({ ...CONDUCTOR_MAPPER, live: true });
+    let opened: CopilotSession | undefined;
     const base = {
       clientName: "aria",
       remoteSession: "off" as const,
@@ -1011,7 +1064,7 @@ export class CopilotRuntime implements AgentRuntime {
       ...(config.disabledSkills?.length ? { disabledSkills: config.disabledSkills } : {}),
       mcpOAuthTokenStorage: "persistent" as const,
       ...GITHUB_TOOLS,
-      onPermissionRequest: async (request: PermissionRequest) => toResult(await config.policy.decide(toAsk(request))),
+      ...policyWiring(config.policy, config.availableTools, () => opened),
       onAutoModeSwitchRequest: () => "no" as const,
       onEvent: (event: SessionEvent) => {
         const mapped = mapEvent(event);
@@ -1030,6 +1083,7 @@ export class CopilotRuntime implements AgentRuntime {
     const session = resumed
       ? await this.c.resumeSession(config.sessionId, base)
       : await this.c.createSession({ ...base, sessionId: config.sessionId, name: sanitizeSessionName(config.name) });
+    opened = session;
     return {
       sessionId: session.sessionId,
       resumed,
@@ -1959,7 +2013,7 @@ export class CopilotRuntime implements AgentRuntime {
       ...(config.disabledSkills?.length ? { disabledSkills: config.disabledSkills } : {}),
       mcpOAuthTokenStorage: "persistent" as const,
       ...GITHUB_TOOLS,
-      onPermissionRequest: async (request: PermissionRequest) => toResult(await config.policy.decide(toAsk(request))),
+      ...policyWiring(config.policy, config.availableTools, () => session),
       onUserInputRequest: async (request: { question: string; choices?: string[]; allowFreeform?: boolean }) =>
         config.onQuestion({ question: request.question, ...(request.choices?.length ? { choices: request.choices } : {}), allowFreeform: request.allowFreeform ?? true }),
       onExitPlanModeRequest: async (request: { summary: string; planContent?: string; actions: string[]; recommendedAction: string }) => {
