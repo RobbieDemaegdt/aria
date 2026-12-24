@@ -2039,11 +2039,13 @@ export interface TranscriptPage {
 export { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, pageStart, startsTurn, TRANSCRIPT_PAGE, transcriptPage, widenTo, writesPlan } from "./transcript.ts";
 export { ENCODING_DAMAGE_MAX_PATHS, encodingDamageText, type EncodingDamage } from "./encoding.ts";
 export {
+  draftReadsText,
   trackerTaskUrl,
   type TrackerChangePreview,
   type TrackerConfigListing,
   type TrackerDraft,
   type TrackerDraftCardPayload,
+  type TrackerDraftReads,
   type TrackerDraftStatus,
   type TrackerImportResult,
   type TrackerInfo,

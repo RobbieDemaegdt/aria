@@ -890,6 +890,7 @@ export class AriaEngine {
       now: () => clock.now(),
       zone: () => normalizeTimeZone(),
       ...(this.options.shutdownWaitMs !== undefined ? { shutdownWaitMs: this.options.shutdownWaitMs } : {}),
+      ...(this.fileLogger ? { log: this.fileLogger.child("tracker-drafter") } : {}),
     });
     this.drafter.recover();
     this.scheduler = new Scheduler({

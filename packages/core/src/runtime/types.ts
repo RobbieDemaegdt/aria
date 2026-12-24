@@ -181,6 +181,8 @@ export interface TimekeeperSessionRequest {
 export interface TimekeeperSessionResult {
   ok: boolean;
   error?: string;
+  /** The session didn't finish within its time limit. */
+  timedOut?: boolean;
 }
 
 /**
@@ -189,6 +191,16 @@ export interface TimekeeperSessionResult {
  */
 export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequest, "onMcpToolResult"> {
   onUsage?: (nanoAiu: number) => void;
+  /**
+   * Asked before every MCP call (D98): the runtime asks no permission for a tool marked read-only, so `policy` alone
+   * can't refuse one. A call it refuses doesn't run; one it approves runs without a permission request.
+   */
+  beforeTool?: (call: { tool: string; args: Record<string, unknown> }) => PermissionVerdict | Promise<PermissionVerdict>;
+  /**
+   * Told each MCP call's end, with the whole answer's texts however large (`failed`: there is none). What it returns is
+   * what the model gets in place of an answer (undefined: the answer as it is).
+   */
+  shapeResult?: (answer: { tool: string; texts: readonly string[]; failed?: boolean }) => string | undefined;
 }
 
 export interface UtilitySummaryRequest {

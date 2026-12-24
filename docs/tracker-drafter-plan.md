@@ -1,7 +1,7 @@
 # Plan: A tracker draft that doesn't time out with nothing
 
-> Status: proposed · 2026-12-24 · nothing built yet. It changes **Draft a config…** ([trackers.md](trackers.md#drafting-a-config),
-> [tracker-setup-plan.md](tracker-setup-plan.md)).
+> Status: built · 2026-12-24 · D98 in [PLAN.md](../PLAN.md). Still to do before a tag: one draft against a real tracker with a large task
+> list. It changes **Draft a config…** ([trackers.md](trackers.md#drafting-a-config), [tracker-setup-plan.md](tracker-setup-plan.md)).
 
 ## What happens
 

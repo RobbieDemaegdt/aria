@@ -5,7 +5,8 @@
  * 1. Plain code finds the server's read tools ARIA may call on its own (`drafterScope`), with their descriptions and
  *    input schemas, and the server's other tools (for the time-log writes a config names).
  * 2. A short-lived session gets those reads and `propose_tracker_config`, and no write tool. It reads what it needs and
- *    proposes a config.
+ *    proposes a config. A large answer reaches its model as a sample (`sample.ts`), and every read goes past the
+ *    policy, read-only ones too (D98).
  * 3. Plain code finishes each proposal (`finishDraft`: the keys that reach prompts are its own) and runs the loader.
  *    A draft that doesn't load gets its `path: message` lines back, up to `MAX_INVALID` times.
  * 4. A draft that loads is tried (Try it, D82: the same reads, on that server, with no model) and the report goes back,
@@ -14,13 +15,14 @@
  *    for the Time view, with Import and Discard. Nothing is written to the trackers folder before Import.
  */
 import { randomUUID } from "node:crypto";
-import type { CardItem, TrackerDraft, TrackerDraftCardPayload, TrackerTryReport } from "@aria/protocol";
+import { draftReadsText, type CardItem, type TrackerDraft, type TrackerDraftCardPayload, type TrackerDraftReads, type TrackerTryReport } from "@aria/protocol";
 import { z } from "zod";
 import type { RuntimeMcpServerConfig } from "../../integrations/config.ts";
 import { serverWirePrefix } from "../../integrations/scope.ts";
-import type { AgentRuntime, AriaTool } from "../../runtime/types.ts";
+import type { AgentRuntime, AriaTool, PermissionAsk, PermissionVerdict } from "../../runtime/types.ts";
 import { epochToLocalWallTime } from "../../timekeeper/checks.ts";
 import { cleanUntrustedText } from "../../util/clean-text.ts";
+import type { Logger } from "../../util/logger.ts";
 import { parseTrackerConfig } from "../config/load.ts";
 import { createConfigTracker } from "../config/tracker.ts";
 import type { ReadToolContext } from "../servers.ts";
@@ -29,7 +31,8 @@ import { previousWorkday } from "../try.ts";
 import type { TaskTracker } from "../types.ts";
 import { draftId, finishDraft, OWN_KEYS } from "./own.ts";
 import { DRAFTER_SYSTEM_PROMPT, drafterPrompt } from "./prompt.ts";
-import { DrafterPolicy, drafterScope, PROPOSE_TOOL, type DrafterScope } from "./scope.ts";
+import { sampleAnswer } from "./sample.ts";
+import { DRAFTER_READ_MS, DRAFTER_TIMEOUT_MS, DrafterPolicy, drafterScope, MAX_DRAFTER_READS, PROPOSE_TOOL, type DrafterScope } from "./scope.ts";
 
 export type TrackerDraftCard = Extract<CardItem, { cardType: "tracker_draft" }>;
 
@@ -69,6 +72,8 @@ export interface TrackerDrafterDeps {
   now(): number;
   zone(): string;
   shutdownWaitMs?: number;
+  /** ARIA's log: each call of the drafting session by name, size and time, never an answer's text. */
+  log?: Logger;
 }
 
 const STATE_RANK = { failed: 0, warning: 1, ok: 2 } as const;
@@ -121,6 +126,17 @@ interface Tally {
   done: boolean;
   best?: { draft: TrackerDraft; report: TrackerTryReport };
   lastErrors?: string[];
+  reads?: TrackerDraftReads;
+}
+
+/** Why there is no draft, with what the session did: a failure with no trace can't be looked into (D98). */
+function failureText({ proposed, reads }: Tally, sessionError: string | undefined, timedOut: boolean): string {
+  const drafts = proposed === 0 ? "" : proposed === 1 ? "The draft didn't load" : `None of the ${proposed} drafts loaded`;
+  const made = reads ? draftReadsText(reads) : "";
+  if (timedOut) return [`No draft after ${DRAFTER_TIMEOUT_MS / 60_000} minutes: ${made || "no reads"}.`, drafts && `${drafts}.`].filter(Boolean).join(" ");
+  const after = made ? `, after ${made}` : "";
+  if (sessionError) return `The drafting session stopped before a draft loaded${after}: ${sessionError}`;
+  return `${drafts || "The drafter proposed no config"}${after}.`;
 }
 
 const ProposeArgs = z.object({
@@ -180,7 +196,9 @@ export class TrackerDrafter {
     const abort = new AbortController();
     const promise = this.run(card.id, server, scoped.scope, model, abort.signal, run)
       .catch((error: unknown) => {
-        if (!abort.signal.aborted) this.update(card.id, { status: "failed", error: `Drafting stopped: ${cleanError(error)}`, endedAt: this.deps.now() });
+        if (abort.signal.aborted) return;
+        this.deps.log?.warn("Drafting stopped", { server, error: cleanError(error) });
+        this.update(card.id, { status: "failed", error: `Drafting stopped: ${cleanError(error)}`, endedAt: this.deps.now() });
       })
       .finally(() => {
         if (this.running?.cardId === card.id) this.running = undefined;
@@ -237,6 +255,53 @@ export class TrackerDrafter {
     this.deps.saveCard({ ...card, payload, updatedAt: this.deps.now() });
   }
 
+  /**
+   * The drafting session's MCP calls: the policy decides each (the pre-tool hook asks it for read-only ones too), the
+   * card counts them, the log names them, and a large answer is sampled for the model (D98).
+   */
+  private sessionCalls(server: string, policy: DrafterPolicy, tally: Tally, progress: () => void) {
+    const prefix = serverWirePrefix(server);
+    const toolOf = (wire: string) => (wire.startsWith(prefix) ? wire.slice(prefix.length) : wire);
+    /** The calls with no answer yet, by wire name: when each started, and which read it was. */
+    const open = new Map<string, Array<{ at: number; read: number }>>();
+    const decide = (ask: PermissionAsk): PermissionVerdict => {
+      const verdict = policy.decide(ask);
+      if (ask.kind !== "mcp") return verdict;
+      const tool = toolOf(ask.tool);
+      if (!verdict.approve) {
+        this.deps.log?.info("Refused a read", { server, tool, reason: verdict.reason });
+        return verdict;
+      }
+      open.set(ask.tool, [...(open.get(ask.tool) ?? []), { at: this.deps.now(), read: policy.readCount }]);
+      tally.reads = { count: policy.readCount, last: tool };
+      progress();
+      return verdict;
+    };
+    const answered = ({ tool: wire, texts, failed }: { tool: string; texts: readonly string[]; failed?: boolean }): string | undefined => {
+      const call = open.get(wire)?.shift();
+      const size = texts.reduce((sum, text) => sum + Buffer.byteLength(text, "utf8"), 0);
+      let sample: string | undefined;
+      try {
+        sample = failed ? undefined : sampleAnswer(texts);
+      } catch (error) {
+        this.deps.log?.warn("Couldn't shorten an answer", { server, tool: toolOf(wire), error: cleanError(error) });
+      }
+      this.deps.log?.info(failed ? "A read failed" : "Read", {
+        server,
+        tool: toolOf(wire),
+        ...(failed ? {} : { bytes: size }),
+        ...(sample === undefined ? {} : { sampledTo: Buffer.byteLength(sample, "utf8") }),
+        ...(call ? { ms: this.deps.now() - call.at } : {}),
+      });
+      if (call && tally.reads?.count === call.read) {
+        tally.reads = { ...tally.reads, ...(failed ? { failed: true } : { bytes: size }) };
+        progress();
+      }
+      return sample;
+    };
+    return { decide, answered };
+  }
+
   private async run(
     cardId: string,
     server: string,
@@ -246,9 +311,14 @@ export class TrackerDrafter {
     runSession: NonNullable<AgentRuntime["runTrackerDrafter"]>,
   ): Promise<void> {
     const id = draftId(server, this.deps.takenIds());
+    const startedAt = this.deps.now();
     const tally: Tally = { proposed: 0, invalid: 0, loaded: 0, tried: 0, done: false };
-    const policy = new DrafterPolicy(scope.readWires, () => tally.done);
-    const progress = () => this.update(cardId, { attempts: { proposed: tally.proposed, loaded: tally.loaded, tried: tally.tried }, ...(tally.best ? tally.best : {}) });
+    const timeUp = () => tally.proposed === 0 && this.deps.now() - startedAt >= DRAFTER_READ_MS;
+    const policy = new DrafterPolicy(scope.readWires, () => tally.done, MAX_DRAFTER_READS, timeUp);
+    const attempts = () => ({ proposed: tally.proposed, loaded: tally.loaded, tried: tally.tried });
+    const soFar = () => ({ attempts: attempts(), ...(tally.reads ? { reads: tally.reads } : {}), ...(tally.best ? tally.best : {}) });
+    const progress = () => this.update(cardId, soFar());
+    const calls = this.sessionCalls(server, policy, tally, progress);
 
     const propose: AriaTool<ProposeArgs> = {
       name: PROPOSE_TOOL,
@@ -266,6 +336,7 @@ export class TrackerDrafter {
           tally.invalid++;
           tally.lastErrors = parsed.ok ? [] : parsed.errors;
           tally.done = tally.invalid >= MAX_INVALID;
+          this.deps.log?.info("A proposed config didn't load", { server, errors: tally.lastErrors.length });
           progress();
           return {
             loaded: false,
@@ -278,12 +349,14 @@ export class TrackerDrafter {
         tally.loaded++;
         const tracker = createConfigTracker(parsed.config, { hash: parsed.hash, servers: [server] });
         let report: TrackerTryReport;
+        const tryStarted = this.deps.now();
         try {
           report = await this.deps.tryReads(tracker, server);
         } catch (error) {
           report = { label: tracker.label, server, at: this.deps.now(), state: "failed", steps: [{ part: "myWork", state: "failed", note: `Try it couldn't run: ${cleanError(error)}` }] };
         }
         tally.tried++;
+        this.deps.log?.info("Tried a proposed config", { server, state: report.state, ms: this.deps.now() - tryStarted });
         const draft: TrackerDraft = {
           text: finished.text,
           id,
@@ -325,7 +398,9 @@ export class TrackerDrafter {
       others: scope.others,
     });
     const sessionId = this.deps.helperId();
+    this.deps.log?.info("Drafting a tracker config", { server, model: model.model });
     let sessionError: string | undefined;
+    let timedOut: boolean;
     try {
       const result = await runSession({
         sessionId,
@@ -338,25 +413,25 @@ export class TrackerDrafter {
         disabledMcpServers: scope.disabledMcpServers,
         ...(mcpServers && Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
         ...(pluginDirectories?.length ? { pluginDirectories: [...pluginDirectories] } : {}),
-        policy,
+        policy: { decide: calls.decide },
+        beforeTool: ({ tool, args }) => calls.decide({ kind: "mcp", server, tool, args }),
+        shapeResult: calls.answered,
+        timeoutMs: DRAFTER_TIMEOUT_MS,
         ...(this.deps.onUsage ? { onUsage: (nano: number) => this.deps.onUsage!(nano) } : {}),
         signal,
       });
       if (!result.ok && result.error) sessionError = cleanError(result.error);
+      timedOut = !result.ok && result.timedOut === true;
     } finally {
       this.deps.helperDone(sessionId);
     }
     if (signal.aborted) return;
-    const attempts = { proposed: tally.proposed, loaded: tally.loaded, tried: tally.tried };
+    this.deps.log?.info("Drafting ended", { server, ms: this.deps.now() - startedAt, ...attempts(), reads: policy.readCount, ...(sessionError ? { error: sessionError } : {}) });
     if (tally.best) {
-      this.update(cardId, { status: "ready", attempts, ...tally.best, endedAt: this.deps.now() });
+      this.update(cardId, { status: "ready", ...soFar(), endedAt: this.deps.now() });
       return;
     }
-    const error = sessionError
-      ? `The drafting session stopped before a draft loaded: ${sessionError}`
-      : tally.proposed === 0
-        ? "The drafter proposed no config."
-        : `None of the ${tally.proposed === 1 ? "draft" : `${tally.proposed} drafts`} loaded.`;
-    this.update(cardId, { status: "failed", attempts, error, ...(tally.lastErrors?.length ? { errors: tally.lastErrors } : {}), endedAt: this.deps.now() });
+    const error = failureText(tally, sessionError, timedOut);
+    this.update(cardId, { status: "failed", ...soFar(), error, ...(tally.lastErrors?.length ? { errors: tally.lastErrors } : {}), endedAt: this.deps.now() });
   }
 }
