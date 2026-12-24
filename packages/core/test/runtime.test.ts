@@ -1,8 +1,9 @@
 import type { CopilotClient } from "@github/copilot-sdk";
 import { mergeEntries, type TranscriptEntry } from "@aria/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { COPILOT_CLI_ENTRA_CLIENT_ID, CopilotRuntime } from "../src/runtime/copilot.ts";
-import type { ConductorConfig, PermissionVerdict, RuntimeEvent, WorkerConfig, WorkerPlanDecision, WorkerSandbox } from "../src/runtime/types.ts";
+import type { ConductorConfig, PermissionVerdict, RuntimeEvent, TrackerDrafterSessionRequest, WorkerConfig, WorkerPlanDecision, WorkerSandbox } from "../src/runtime/types.ts";
 
 /** A stand-in for the SDK client whose startup handshake finishes when the test says so. */
 function slowClient() {
@@ -572,5 +573,104 @@ describe("CopilotRuntime: ARIA's own session for the inspector (PLAN.md §5.3)",
     // Its answer whole, as in the chat (6,000+ characters, an open code block included).
     expect(answer).toEqual({ kind: "assistant", id: "m1", at: Date.parse("2026-10-17T09:00:07Z"), text: sdk.answer });
     expect(compaction).toMatchObject({ kind: "info", detail: "Earlier: the user asked about Moonrise." });
+  });
+});
+
+describe("CopilotRuntime read sessions: the Timekeeper's and the tracker drafter's", () => {
+  /** A stand-in client whose session ends its turn as `send` says. */
+  function readClient(send: () => Promise<unknown> = async () => undefined) {
+    let config: Record<string, any> = {};
+    const session = {
+      rpc: { mcp: { list: vi.fn(async () => ({ servers: [] })) } },
+      sendAndWait: vi.fn((_options: unknown, _timeout: number) => send()),
+      abort: vi.fn(async () => {}),
+      disconnect: vi.fn(async () => {}),
+    };
+    const client = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => []),
+      forceStop: vi.fn(async () => {}),
+      createSession: vi.fn(async (c: Record<string, any>) => {
+        config = c;
+        return session;
+      }),
+      deleteSession: vi.fn(async () => {}),
+    };
+    return { client, session, config: () => config };
+  }
+
+  async function started(client: unknown) {
+    const runtime = new CopilotRuntime(() => client as CopilotClient);
+    await runtime.start();
+    return runtime;
+  }
+
+  const request = (extra: Partial<TrackerDrafterSessionRequest> = {}): TrackerDrafterSessionRequest => ({
+    sessionId: "aria-helper-1",
+    model: "claude-haiku-5.5",
+    systemPrompt: "Draft.",
+    prompt: "Go.",
+    tools: [{ name: "propose_tracker_config", description: "Propose.", parameters: z.object({}), readOnly: true, handler: async () => ({}) }],
+    availableTools: ["custom:*", "mcp:Acme-Cloud-list_my_issues"],
+    disabledMcpServers: [],
+    policy: { decide: () => ({ approve: true }) },
+    ...extra,
+  });
+
+  it("gives hooks to the drafter's session alone, and a larger answer limit to the Timekeeper's alone", async () => {
+    const { client, config, session } = readClient();
+    const runtime = await started(client);
+    await runtime.runTimekeeper(request());
+    expect(config().hooks).toBeUndefined();
+    expect(config().largeOutput).toEqual({ maxSizeBytes: 204_800 });
+    await runtime.runTrackerDrafter(request({ beforeTool: () => ({ approve: true }), shapeResult: () => undefined }));
+    expect(Object.keys(config().hooks)).toEqual(["onPreToolUse", "onPostToolUse", "onPostToolUseFailure"]);
+    expect(config().largeOutput).toBeUndefined();
+    expect(session.sendAndWait.mock.calls.map((call) => call[1])).toEqual([180_000, 600_000]);
+  });
+
+  it("asks beforeTool about every MCP call, lets the session's own tool through, and refuses a call it can't check", async () => {
+    const { client, config } = readClient();
+    const runtime = await started(client);
+    const beforeTool = vi.fn(({ tool }: { tool: string; args: Record<string, unknown> }): PermissionVerdict => {
+      if (tool === "Acme-Cloud-get_issues") return { approve: false, reason: "The draft is done: no more reads." };
+      if (tool === "Acme-Cloud-list_worklogs") throw new Error("database is closed");
+      return { approve: true };
+    });
+    await runtime.runTrackerDrafter(request({ beforeTool }));
+    const pre = (toolName: string, toolArgs: unknown = {}) => config().hooks.onPreToolUse({ toolName, toolArgs }, {});
+    expect(await pre("propose_tracker_config")).toBeUndefined();
+    expect(beforeTool).not.toHaveBeenCalled();
+    expect(await pre("Acme-Cloud-list_my_issues", { limit: 5 })).toEqual({ permissionDecision: "allow" });
+    expect(beforeTool).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-list_my_issues", args: { limit: 5 } });
+    expect(await pre("Acme-Cloud-get_issues")).toEqual({ permissionDecision: "deny", permissionDecisionReason: "The draft is done: no more reads." });
+    expect(await pre("Acme-Cloud-list_worklogs")).toEqual({ permissionDecision: "deny", permissionDecisionReason: "ARIA couldn't check this call." });
+  });
+
+  it("gives shapeResult each whole answer, and the model what it returns in its place", async () => {
+    const { client, config } = readClient();
+    const runtime = await started(client);
+    const shapeResult = vi.fn(({ texts }: { tool: string; texts: readonly string[]; failed?: boolean }) => (texts[0] === "a long answer" ? "shortened" : undefined));
+    await runtime.runTrackerDrafter(request({ shapeResult }));
+    const result = (text: string) => ({ textResultForLlm: "Output too large to read at once", resultType: "success", contents: [{ type: "text", text }] });
+    const post = (toolName: string, toolResult: unknown) => config().hooks.onPostToolUse({ toolName, toolArgs: {}, toolResult }, {});
+    expect(await post("Acme-Cloud-list_my_issues", result("a long answer"))).toEqual({ modifiedResult: { ...result("a long answer"), textResultForLlm: "shortened" } });
+    expect(shapeResult).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-list_my_issues", texts: ["a long answer"] });
+    expect(await post("Acme-Cloud-list_my_issues", result("a short one"))).toBeUndefined();
+    expect(await post("propose_tracker_config", result("a long answer"))).toBeUndefined();
+    await config().hooks.onPostToolUseFailure({ toolName: "Acme-Cloud-get_issues", toolArgs: {}, error: "Server error" }, {});
+    expect(shapeResult).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-get_issues", texts: [], failed: true });
+    expect(shapeResult).toHaveBeenCalledTimes(3);
+  });
+
+  it("says when a session ran out of time", async () => {
+    const failWith = async (message: string) => {
+      const { client } = readClient(async () => {
+        throw new Error(message);
+      });
+      return (await started(client)).runTrackerDrafter(request());
+    };
+    expect(await failWith("Timeout after 600000ms waiting for session.idle")).toEqual({ ok: false, error: "Timeout after 600000ms waiting for session.idle", timedOut: true });
+    expect(await failWith("Not signed in")).toEqual({ ok: false, error: "Not signed in" });
   });
 });

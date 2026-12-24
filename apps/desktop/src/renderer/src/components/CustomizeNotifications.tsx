@@ -544,7 +544,7 @@ function OutlookSection({ onSaved }: { onSaved: (msg: string) => void }) {
         Watch unread Outlook emails and ping me when something needs my attention
       </label>
       <p className="text-xs text-muted">
-        Polls <code className="font-mono">Work IQ Mail</code> for unread emails, filters out automated noise, and uses plain-code rules + your optional Utility model to surface emails that need a reply or action from you.
+        Polls <code className="font-mono">Work IQ Mail</code> or <code className="font-mono">workiq</code> for unread emails, filters out automated noise, and uses plain-code rules + your optional Utility model to surface emails that need a reply or action from you.
       </p>
 
       <div className="space-y-2 rounded-lg border border-line bg-canvas/40 p-3 text-xs">

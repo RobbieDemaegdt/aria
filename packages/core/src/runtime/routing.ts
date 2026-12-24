@@ -294,7 +294,8 @@ export class RoutingRuntime implements AgentRuntime {
   }
 
   async runMcpAction(request: McpActionRequest): Promise<McpActionOutcome> {
-    const wrong = modelMismatch(request.model, this.nameFor("action"));
+    // A call can come without a model (main's background polls): the runtime then calls the tool itself, or says it can't.
+    const wrong = request.model ? modelMismatch(request.model, this.nameFor("action")) : undefined;
     return wrong ? { ok: false, error: wrong } : this.runtimeFor("action").runMcpAction(request);
   }
 

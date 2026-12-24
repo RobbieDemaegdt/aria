@@ -289,6 +289,13 @@ describe("moving kinds of session while ARIA runs (ARIA Preview's switch, D96)",
     expect(copilot.conductorOpens).toBe(2);
   });
 
+  it("passes on an approved call that has no model, as a background poll does before one is picked", async () => {
+    const { copilot, routing } = runtimes();
+    const call = { sessionId: "aria-action-1", server: "Acme", tool: "fetch", wireName: "Acme-fetch", disabledMcpServers: [], approvedArgs: {} };
+    expect(await routing.runMcpAction(call)).toMatchObject({ ok: true });
+    expect(copilot.actionCalls).toMatchObject([{ wireName: "Acme-fetch", model: "none" }]);
+  });
+
   it("moves nothing without a native runtime, and leaves an approved write and a server's test where they were", () => {
     const alone = new RoutingRuntime({ copilot: new FakeRuntime() });
     expect(alone.hasNative()).toBe(false);

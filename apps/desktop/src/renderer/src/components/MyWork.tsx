@@ -471,7 +471,7 @@ export function MyWork() {
           </div>
           {(!outlook || (outlook.status === "off" && outlookMessages.length === 0)) && (
             <div className="px-2 text-muted/80" data-testid="my-work-outlook-status-msg">
-              Work IQ Mail isn't connected or Outlook watching is off (Customize › Integrations, or Notifications › Outlook email alerts).
+              Work IQ / Work IQ Mail isn't connected or Outlook watching is off (Customize › Integrations, or Notifications › Outlook email alerts).
             </div>
           )}
           {outlook?.status === "needs_auth" && (
