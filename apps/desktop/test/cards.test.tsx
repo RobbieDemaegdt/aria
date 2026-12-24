@@ -684,6 +684,10 @@ describe("Cards & Reply GUI", () => {
       expect(drafting).toContain('data-testid="tracker-draft-discard"');
       expect(drafting).toContain(">Stop<");
       expect(drafting).not.toContain('data-testid="tracker-draft-import"');
+      const reading = renderToStaticMarkup(<Card card={draftCard({ status: "drafting", reads: { count: 3, last: "get_issues", bytes: 33_600 } })} />);
+      expect(reading).toContain("Reading Acme Cloud with its read tools: 3 reads, the last get_issues (33 KB)…");
+      const proposed = renderToStaticMarkup(<Card card={draftCard({ status: "drafting", attempts: { proposed: 1, loaded: 0, tried: 0 }, reads: { count: 1, last: "list_my_issues" } })} />);
+      expect(proposed).toContain("1 draft proposed, 0 loaded, none tried · 1 read, the last list_my_issues (no answer yet)…");
 
       const draft = {
         text: JSON.stringify({ schema: 1, id: "acme-cloud" }, null, 2),

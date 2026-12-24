@@ -90,8 +90,11 @@ server's card in Customize › Integrations, or `/tracker new <server>` in the c
 1. **What it may call.** A short-lived session, on the Timekeeper's model, gets that server's read tools that ARIA may call on its own
    (read class, named like a read, Auto for ARIA), without generic request tools such as `api_get`, and one tool of its own,
    `propose_tracker_config`. It has no write tool and no other server. It is told the server's write tools by name and input schema
-   only, so a config can name them for the Time view; the tools' descriptions and schemas reach it as untrusted data. It may make 30 reads.
-2. **What it does.** It reads your open tasks, one task by its ID and a recent day's time logs, and proposes a config.
+   only, so a config can name them for the Time view; the tools' descriptions and schemas reach it as untrusted data. It may make 30 reads,
+   and none once its draft is done, whether or not a tool is marked read-only.
+2. **What it does.** It reads your open tasks, one task by its ID and a recent day's time logs, and proposes a config. An answer over
+   16 KB reaches it shortened: every key, the first 3 items of each list, and the values short fields take across all of them. Try it
+   reads the whole answer.
 3. **The loader.** Each proposal goes through the loader, as any config does. When it doesn't load, the session gets the `path: message`
    lines back and tries again, up to 5 times.
 4. **Try it.** A draft that loads is tried on the server ([Checking a config](#checking-a-config)) before it is in the folder, and the
@@ -101,6 +104,10 @@ server's card in Customize › Integrations, or `/tracker new <server>` in the c
    the Time view, the task link the draft makes, and the draft itself, with **Import** and **Discard** (**Stop** while it drafts).
    Nothing goes into the trackers folder before Import, which checks the draft again as Import config… does, and asks before it replaces
    a file of the same name. Then **Use as task tracker** uses it.
+
+**Time.** The session has 10 minutes, Try it included, and with nothing proposed after 5 it gets no more reads. While it drafts, the card
+shows how many reads it has made and the last one, and a draft that fails says both. ARIA's log has each call of the session by name,
+size and time, never an answer.
 
 **What the drafter doesn't write.** Some of a config's words reach other sessions' instructions: the Timekeeper's steps and hints, the
 Conductor's task placeholder, the messages its tools answer with. A model that has read a server's answers mustn't write them, so ARIA

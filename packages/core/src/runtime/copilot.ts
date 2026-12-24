@@ -215,6 +215,42 @@ function toSdkTool(tool: AnyAriaTool) {
   });
 }
 
+/**
+ * The tracker drafter's hooks (D98). `beforeTool` decides every MCP call: the runtime asks no permission for a tool
+ * marked read-only. `shapeResult` sees each answer whole (its `contents`, not the model's copy, which is cut when it is
+ * large) and may replace what the model gets. The session's own tools go as they did.
+ */
+function drafterHooks({ tools, beforeTool, shapeResult }: TrackerDrafterSessionRequest): NonNullable<SessionConfig["hooks"]> {
+  const own = new Set(tools.map((tool) => tool.name));
+  const hooks: NonNullable<SessionConfig["hooks"]> = {};
+  if (beforeTool) {
+    hooks.onPreToolUse = async (input) => {
+      if (own.has(input.toolName)) return undefined;
+      const args = input.toolArgs && typeof input.toolArgs === "object" ? (input.toolArgs as Record<string, unknown>) : {};
+      // A check that fails refuses the call: a hook that throws would leave it to run.
+      const verdict = await Promise.resolve()
+        .then(() => beforeTool({ tool: input.toolName, args }))
+        .catch((): PermissionVerdict => ({ approve: false, reason: "ARIA couldn't check this call." }));
+      return verdict.approve ? { permissionDecision: "allow" } : { permissionDecision: "deny", permissionDecisionReason: verdict.reason };
+    };
+  }
+  if (shapeResult) {
+    hooks.onPostToolUse = (input) => {
+      if (own.has(input.toolName)) return undefined;
+      const texts = toolBlockTexts(input.toolResult);
+      const shaped = shapeResult({ tool: input.toolName, texts: texts.length ? texts : [input.toolResult.textResultForLlm] });
+      return shaped === undefined ? undefined : { modifiedResult: { ...input.toolResult, textResultForLlm: shaped } };
+    };
+    hooks.onPostToolUseFailure = (input) => {
+      if (!own.has(input.toolName)) shapeResult({ tool: input.toolName, texts: [], failed: true });
+    };
+  }
+  return hooks;
+}
+
+/** An answer up to this goes to the Timekeeper's model whole (the runtime's own limit is about 20 KB): it needs every item. */
+const TIMEKEEPER_ANSWER_MAX_BYTES = 200 * 1024;
+
 /** The part of CopilotClient that start/stop use; tests can pass a stand-in. `env` is added to the runtime's
  * environment (its TEMP/TMP); `cliPath` is the program to run (unset: the SDK's own runtime). */
 export type RuntimeClientFactory = (env: Record<string, string>, cliPath?: string) => CopilotClient;
@@ -1660,12 +1696,13 @@ export class CopilotRuntime implements AgentRuntime {
     const { onMcpToolResult } = request;
     return this.runReadSession(request, {
       ...(onMcpToolResult ? { onToolResult: (name: string, result: unknown) => name !== "propose_timesheet" && onMcpToolResult(name, result) } : {}),
+      largeOutput: { maxSizeBytes: TIMEKEEPER_ANSWER_MAX_BYTES },
       timeoutMs: 180_000,
     });
   }
 
   async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
-    return this.runReadSession(request, { ...(request.onUsage ? { onUsage: request.onUsage } : {}), timeoutMs: 360_000 });
+    return this.runReadSession(request, { ...(request.onUsage ? { onUsage: request.onUsage } : {}), hooks: drafterHooks(request), timeoutMs: 600_000 });
   }
 
   /**
@@ -1674,10 +1711,16 @@ export class CopilotRuntime implements AgentRuntime {
    */
   private async runReadSession(
     request: Omit<TimekeeperSessionRequest, "onMcpToolResult">,
-    options: { onToolResult?: (toolName: string, result: unknown) => void; onUsage?: (nanoAiu: number) => void; timeoutMs: number },
+    options: {
+      onToolResult?: (toolName: string, result: unknown) => void;
+      onUsage?: (nanoAiu: number) => void;
+      hooks?: SessionConfig["hooks"];
+      largeOutput?: SessionConfig["largeOutput"];
+      timeoutMs: number;
+    },
   ): Promise<TimekeeperSessionResult> {
     const { sessionId, model, reasoningEffort, systemPrompt, prompt, tools, availableTools, disabledMcpServers, policy, timeoutMs, signal } = request;
-    const { onToolResult, onUsage } = options;
+    const { onToolResult, onUsage, hooks, largeOutput } = options;
     if (signal?.aborted) return { ok: false, error: "Cancelled." };
     let session: CopilotSession | undefined;
     let sessionError: string | undefined;
@@ -1701,6 +1744,8 @@ export class CopilotRuntime implements AgentRuntime {
         ...(request.pluginDirectories?.length ? { pluginDirectories: request.pluginDirectories } : {}),
         mcpOAuthTokenStorage: "persistent",
         ...GITHUB_TOOLS,
+        ...(hooks ? { hooks } : {}),
+        ...(largeOutput ? { largeOutput } : {}),
         onAutoModeSwitchRequest: () => "no",
         onPermissionRequest: async (req: PermissionRequest) => toResult(await policy.decide(toAsk(req))),
         onEvent: (event: SessionEvent) => {
@@ -1735,7 +1780,9 @@ export class CopilotRuntime implements AgentRuntime {
         signal?.removeEventListener("abort", onAbort);
       }
       if (signal?.aborted) return { ok: false, error: "Cancelled." };
-      return sessionError ? { ok: false, error: sessionError } : { ok: true };
+      if (!sessionError) return { ok: true };
+      // The SDK's own words for a turn that didn't end in time.
+      return { ok: false, error: sessionError, ...(/waiting for session\.idle/.test(sessionError) ? { timedOut: true } : {}) };
     } finally {
       await boundedWait(SIGN_IN_CLEANUP_MS, async () => {
         await session?.abort().catch(ignoreCleanupFailure);

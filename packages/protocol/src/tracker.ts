@@ -240,6 +240,21 @@ export interface TrackerDraft {
 
 export type TrackerDraftStatus = "drafting" | "ready" | "failed" | "imported" | "discarded";
 
+/** The reads the drafting session made: how many, and the last one, with its answer's size once it has one. */
+export interface TrackerDraftReads {
+  count: number;
+  /** The tool, without its server's prefix. */
+  last: string;
+  bytes?: number;
+  failed?: boolean;
+}
+
+/** "14 reads, the last list_my_issues (33 KB)". */
+export const draftReadsText = ({ count, last, bytes, failed }: TrackerDraftReads): string => {
+  const size = failed ? "failed" : bytes === undefined ? "no answer yet" : bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`;
+  return `${count} ${count === 1 ? "read" : "reads"}, the last ${last} (${size})`;
+};
+
 /** `/tracker new <server>` or Draft a config… (D83): a config drafted from a server's own answers, and Import or Discard. */
 export interface TrackerDraftCardPayload {
   server: string;
@@ -249,6 +264,7 @@ export interface TrackerDraftCardPayload {
   endedAt?: number;
   /** What the session did: the drafts it proposed, how many of them loaded, and how many of those were tried. */
   attempts: { proposed: number; loaded: number; tried: number };
+  reads?: TrackerDraftReads;
   /** The best draft that loaded, and its Try it report. */
   draft?: TrackerDraft;
   report?: TrackerTryReport;
