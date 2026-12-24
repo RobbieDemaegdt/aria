@@ -653,6 +653,19 @@ describe("AriaEngine: a task whose agent isn't installed anymore", () => {
     expect(notice.kind === "notice" ? notice.message : "").toContain(`/agents @${task(rerun.id)!.slug}`);
   });
 
+  it("says why when ARIA won't run the agent because it declares hooks", async () => {
+    const { runtime, engine, repoId, task, agentNotices } = await setup();
+    runtime.workerHookedAgents.add("release-helper");
+    const started = await engine.startTask({ repoId, brief: "Investigate the chassis failure", agent: "release-helper" });
+
+    await vi.waitFor(() => expect(runtime.workers.get(`aria-task-${started.id}`)?.prompts.length).toBe(1), { timeout: 10_000 });
+    expect(runtime.workers.get(`aria-task-${started.id}`)?.promptAgents).toEqual([undefined]);
+    expect(task(started.id)?.agent).toBeUndefined();
+    expect(agentNotices()).toHaveLength(1);
+    const notice = agentNotices()[0]!;
+    expect(notice.kind === "notice" ? notice.message : "").toContain("release-helper, which declares hooks of its own");
+  });
+
   it("keeps an agent you picked while the session was opening, without a notice", async () => {
     const { runtime, engine, repoId, task, agentNotices } = await setup();
     runtime.workerMissingAgents.add(RENAMED_AGENT);

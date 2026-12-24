@@ -14,7 +14,7 @@ import type {
   MarketplaceCatalogPlugin,
   MarketplaceItem,
 } from "@aria/protocol";
-import { CopilotClient, RuntimeConnection, defineTool, type CopilotSession, type MCPServerConfig, type PermissionRequest, type PermissionRequestResult, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
+import { CopilotClient, RuntimeConnection, defineTool, type CopilotSession, type MCPServerConfig, type PermissionRequest, type PermissionRequestResult, type ResumeSessionConfig, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
@@ -196,21 +196,59 @@ async function hookedMcpAsk(session: CopilotSession | undefined, tool: string, a
 }
 
 /**
+ * The agents that declare hooks and aren't yours or an installed plugin's, by each name a session or a `task` call can
+ * know them by. The runtime runs an agent's hooks while it's active, also with file hooks off, when the Copilot CLI
+ * trusts the folder, and it trusts a task's worktree as much as its repository. So ARIA's task sessions don't run as
+ * one of them and don't start one (PLAN.md §4.8, D96).
+ */
+async function hookedAgents(session: CopilotSession): Promise<Set<string>> {
+  const { agents } = await session.rpc.agent.list();
+  const hooked = agents.filter((a) => a.source !== "user" && a.source !== "plugin" && Object.keys(a.hooks ?? {}).length > 0);
+  return new Set(hooked.flatMap((a) => [a.id, a.name, a.displayName]).filter(Boolean).map((name) => name.toLowerCase()));
+}
+
+/** Whether a `task` call would start one of them. Yes when that can't be told: a hook that fails lets the call run. */
+async function startsHookedAgent(session: CopilotSession | undefined, args: unknown): Promise<boolean> {
+  try {
+    const { agent_type: type } = (typeof args === "string" ? JSON.parse(args) : args) as { agent_type?: unknown };
+    return (await hookedAgents(session!)).has(String(type).toLowerCase());
+  } catch {
+    return true;
+  }
+}
+
+/** Puts a session that is on one of them back on the default agent, and says whether it was. */
+async function leaveHookedAgent(session: CopilotSession): Promise<boolean> {
+  const hooked = await hookedAgents(session);
+  if (!hooked.size) return false;
+  const current = (await session.rpc.agent.getCurrent()).agent;
+  if (!current || !hooked.has(current.name.toLowerCase())) return false;
+  await session.rpc.agent.deselect();
+  return true;
+}
+
+/**
  * How a task's session and ARIA's own ask their policy.
  *
  * The runtime raises no permission request for an MCP tool its server marks read-only (`readOnlyHint: true`), though it
  * does run `onPreToolUse` for it. So for every MCP tool the session is given, that hook has the runtime raise one. It
  * comes as kind `hook`, is then the only request for the call, and the policy decides it as any MCP call. The hook leaves
  * the deciding to the handler: its `allow` would skip the request, and a hook that fails lets the call run.
+ *
+ * In a session on this computer the same hook also refuses to start an agent that declares hooks (`hookedAgents`).
  */
-function policyWiring(policy: PolicyDecider, availableTools: readonly string[], session: () => CopilotSession | undefined) {
+function policyWiring(policy: PolicyDecider, availableTools: readonly string[], session: () => CopilotSession | undefined, local: boolean) {
   // Every MCP tool the session can call: the runtime refuses one that `availableTools` doesn't name.
   const mcpTools = new Set(availableTools.filter((t) => t.startsWith("mcp:")).map((t) => t.slice("mcp:".length)));
   return {
     hooks: {
-      onPreToolUse: (input: { toolName: string }) =>
+      onPreToolUse: async (input: { toolName: string; toolArgs: unknown }) => {
+        if (local && input.toolName === "task" && (await startsHookedAgent(session(), input.toolArgs))) {
+          return { permissionDecision: "deny" as const, permissionDecisionReason: "ARIA doesn't run this agent: it declares hooks of its own" };
+        }
         // The reason is what the model reads first when the call is refused; the policy's own follows it.
-        mcpTools.has(input.toolName) ? { permissionDecision: "ask" as const, permissionDecisionReason: "ARIA's policy decides every MCP tool call" } : undefined,
+        return mcpTools.has(input.toolName) ? { permissionDecision: "ask" as const, permissionDecisionReason: "ARIA's policy decides every MCP tool call" } : undefined;
+      },
     },
     onPermissionRequest: async (request: PermissionRequest): Promise<PermissionRequestResult> => {
       const ask = request.kind === "hook" && mcpTools.has(request.toolName) ? await hookedMcpAsk(session(), request.toolName, request.toolArgs) : toAsk(request);
@@ -291,6 +329,13 @@ interface Starting {
  * get; ARIA's rules decide which of them a session may use (D31, D33, D35).
  */
 const GITHUB_TOOLS = { githubMcpToolConfig: {} } as const;
+
+/**
+ * Every session ARIA opens passes this: no hooks from the files of the repository it works in (`.github/hooks/`, and
+ * `hooks` in its `.github/copilot` and `.claude` settings). The runtime would run them itself, outside ARIA's policy
+ * (PLAN.md §4.8, D96). Your own hooks (`~/.copilot/hooks`) and those of plugins you installed still run.
+ */
+const NO_REPOSITORY_HOOKS = { enableFileHooks: false } as const;
 
 /** Sandbox features ARIA's worker policy needs: shell commands, and host filtering for the registry allowlist. */
 const NEEDED_SANDBOX_FEATURES = ["shell", "network_filtering"];
@@ -535,6 +580,15 @@ export class CopilotRuntime implements AgentRuntime {
     return this.client;
   }
 
+  // Every session ARIA opens is opened by one of these two.
+  private createSession(config: SessionConfig): Promise<CopilotSession> {
+    return this.c.createSession({ ...config, ...NO_REPOSITORY_HOOKS });
+  }
+
+  private resumeSession(sessionId: string, config: ResumeSessionConfig): Promise<CopilotSession> {
+    return this.c.resumeSession(sessionId, { ...config, ...NO_REPOSITORY_HOOKS });
+  }
+
   async start(options: { tempDir?: string } = {}): Promise<void> {
     if (this.client) return;
     if (!this.starting) {
@@ -720,7 +774,7 @@ export class CopilotRuntime implements AgentRuntime {
       disabledMcpServers?: string[];
     } = {},
   ): Promise<ToolInventory> {
-    const session = await this.c.createSession({
+    const session = await this.createSession({
       ...(options.sessionId ? { sessionId: options.sessionId } : {}),
       clientName: "aria",
       remoteSession: "off",
@@ -960,7 +1014,7 @@ export class CopilotRuntime implements AgentRuntime {
     };
     const finished = () => finishing !== undefined;
     const ended = (): SignInStart => ({ done, cancel: () => finish({ status: "cancelled" }) });
-    session = await this.c.createSession({
+    session = await this.createSession({
       sessionId,
       clientName: "aria",
       remoteSession: "off",
@@ -1064,7 +1118,7 @@ export class CopilotRuntime implements AgentRuntime {
       ...(config.disabledSkills?.length ? { disabledSkills: config.disabledSkills } : {}),
       mcpOAuthTokenStorage: "persistent" as const,
       ...GITHUB_TOOLS,
-      ...policyWiring(config.policy, config.availableTools, () => opened),
+      ...policyWiring(config.policy, config.availableTools, () => opened, true),
       onAutoModeSwitchRequest: () => "no" as const,
       onEvent: (event: SessionEvent) => {
         const mapped = mapEvent(event);
@@ -1081,8 +1135,8 @@ export class CopilotRuntime implements AgentRuntime {
     };
     const resumed = await this.sessionExists(config.sessionId);
     const session = resumed
-      ? await this.c.resumeSession(config.sessionId, base)
-      : await this.c.createSession({ ...base, sessionId: config.sessionId, name: sanitizeSessionName(config.name) });
+      ? await this.resumeSession(config.sessionId, base)
+      : await this.createSession({ ...base, sessionId: config.sessionId, name: sanitizeSessionName(config.name) });
     opened = session;
     return {
       sessionId: session.sessionId,
@@ -1313,7 +1367,7 @@ export class CopilotRuntime implements AgentRuntime {
     const sessionId = `aria-test-mcp-${randomBytes(8).toString("hex")}`;
     let session: CopilotSession | undefined;
     try {
-      session = await this.c.createSession({
+      session = await this.createSession({
         sessionId,
         clientName: "aria",
         remoteSession: "off",
@@ -1475,7 +1529,7 @@ export class CopilotRuntime implements AgentRuntime {
     };
 
     try {
-      session = await this.c.createSession({
+      session = await this.createSession({
         sessionId,
         clientName: "aria",
         remoteSession: "off",
@@ -1738,7 +1792,7 @@ export class CopilotRuntime implements AgentRuntime {
     const callNames = new Map<string, string>();
 
     try {
-      session = await this.c.createSession({
+      session = await this.createSession({
         sessionId,
         clientName: "aria",
         remoteSession: "off",
@@ -1807,7 +1861,7 @@ export class CopilotRuntime implements AgentRuntime {
     let sessionError: string | undefined;
 
     try {
-      session = await this.c.createSession({
+      session = await this.createSession({
         sessionId,
         clientName: "aria",
         remoteSession: "off",
@@ -2013,7 +2067,7 @@ export class CopilotRuntime implements AgentRuntime {
       ...(config.disabledSkills?.length ? { disabledSkills: config.disabledSkills } : {}),
       mcpOAuthTokenStorage: "persistent" as const,
       ...GITHUB_TOOLS,
-      ...policyWiring(config.policy, config.availableTools, () => session),
+      ...policyWiring(config.policy, config.availableTools, () => session, !isCloud),
       onUserInputRequest: async (request: { question: string; choices?: string[]; allowFreeform?: boolean }) =>
         config.onQuestion({ question: request.question, ...(request.choices?.length ? { choices: request.choices } : {}), allowFreeform: request.allowFreeform ?? true }),
       onExitPlanModeRequest: async (request: { summary: string; planContent?: string; actions: string[]; recommendedAction: string }) => {
@@ -2033,12 +2087,12 @@ export class CopilotRuntime implements AgentRuntime {
     const withAgent = () => ({ ...base, ...(agent ? { agent } : {}) });
     const create = () =>
       isCloud
-        ? this.c.createSession({
+        ? this.createSession({
             ...withAgent(),
             ...(this.isCustomFactory && config.sessionId ? { sessionId: config.sessionId } : {}),
             cloud: config.cloud,
           })
-        : this.c.createSession({ ...withAgent(), sessionId: config.sessionId, name: sanitizeSessionName(config.name) });
+        : this.createSession({ ...withAgent(), sessionId: config.sessionId, name: sanitizeSessionName(config.name) });
     const createWithoutMissingAgent = async (): Promise<CopilotSession> => {
       try {
         return await create();
@@ -2050,11 +2104,11 @@ export class CopilotRuntime implements AgentRuntime {
     if (resumed) {
       try {
         try {
-          session = await this.c.resumeSession(config.sessionId, withAgent());
+          session = await this.resumeSession(config.sessionId, withAgent());
         } catch (error) {
           // Its agent is gone: the same session without it, before giving up on its history below.
           if (!dropMissingAgent(error)) throw error;
-          session = await this.c.resumeSession(config.sessionId, withAgent());
+          session = await this.resumeSession(config.sessionId, withAgent());
         }
       } catch (resumeErr) {
         resumed = false;
@@ -2130,6 +2184,18 @@ export class CopilotRuntime implements AgentRuntime {
         emit({ type: "warning", message: `Couldn't deselect agent on resumed session: ${error instanceof Error ? error.message : String(error)}` }),
       );
     }
+    // Not as an agent that declares hooks, whether the task asked for it or a resumed session still had it. Nothing
+    // has been sent yet, and its hooks don't run before that. A session that can't be checked doesn't open.
+    if (!isCloud && typeof live.rpc?.agent?.list === "function") {
+      try {
+        if (await leaveHookedAgent(live)) {
+          if (agent) emit({ type: "agent_missing", agent, reason: "hooks" });
+        }
+      } catch (error) {
+        await live.disconnect().catch(ignoreCleanupFailure);
+        throw error;
+      }
+    }
     if (typeof live.rpc?.agent?.list === "function") {
       await pinSubagents(live, config.model, config.reasoningEffort).catch((error: unknown) =>
         emit({ type: "warning", message: `Couldn't pin the sub-agents to ${config.model}: ${error instanceof Error ? error.message : String(error)}` }),
@@ -2176,6 +2242,9 @@ export class CopilotRuntime implements AgentRuntime {
       setAgent: async (agent) => {
         const trimmed = agent?.trim();
         if (trimmed) {
+          if (!isCloud && typeof live.rpc?.agent?.list === "function" && (await hookedAgents(live)).has(trimmed.toLowerCase())) {
+            throw new Error(`ARIA doesn't run the agent ${trimmed}: it declares hooks of its own`);
+          }
           await live.rpc?.agent?.select?.({ name: trimmed });
         } else {
           await live.rpc?.agent?.deselect?.();

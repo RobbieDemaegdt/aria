@@ -309,8 +309,11 @@ export type WorkerEvent =
   | { type: "error"; message: string }
   | { type: "model_change"; model: string; previousModel?: string; reasoningEffort?: string; cause?: string }
   | { type: "warning"; warningType?: string; message: string }
-  /** The agent the session was asked to run as isn't installed (renamed or removed): it runs as the default coding agent. */
-  | { type: "agent_missing"; agent: string }
+  /**
+   * The session doesn't run as the agent it was asked to, but as the default coding agent: the agent isn't installed
+   * (renamed or removed), or ARIA won't run it because it declares hooks of its own (`reason`).
+   */
+  | { type: "agent_missing"; agent: string; reason?: "hooks" }
   /** Cost of one model call, sub-agents included, in nano AI credits. */
   | { type: "usage"; nanoAiu: number }
   | { type: "transcript"; entries: TranscriptEntry[] }

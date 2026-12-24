@@ -296,6 +296,8 @@ export class FakeRuntime implements AgentRuntime {
   workerFailSetAgent: ((agent: string | null) => boolean) | undefined;
   /** Agents a worker is opened with that aren't installed: like the runtime, it says so and runs as the default. */
   workerMissingAgents = new Set<string>();
+  /** Agents a worker is opened with that declare hooks: like the runtime adapter, it runs as the default and says why. */
+  workerHookedAgents = new Set<string>();
   /** A worker's mode switch fails. */
   workerFailSetMode = false;
   /** Deleting a session fails. */
@@ -342,8 +344,8 @@ export class FakeRuntime implements AgentRuntime {
       });
     }
     let opening = config;
-    if (config.agent && this.workerMissingAgents.has(config.agent)) {
-      config.onEvent({ type: "agent_missing", agent: config.agent });
+    if (config.agent && (this.workerMissingAgents.has(config.agent) || this.workerHookedAgents.has(config.agent))) {
+      config.onEvent({ type: "agent_missing", agent: config.agent, ...(this.workerHookedAgents.has(config.agent) ? { reason: "hooks" as const } : {}) });
       const { agent: _missing, ...withoutAgent } = config;
       opening = withoutAgent;
     }

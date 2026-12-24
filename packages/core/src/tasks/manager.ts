@@ -1729,7 +1729,8 @@ export class TaskManager {
         }
         return;
       case "agent_missing":
-        // Its agent is gone (renamed or uninstalled since it was chosen): the session runs as the default coding agent.
+        // Its agent is gone (renamed or uninstalled since it was chosen), or declares hooks: the session runs as the
+        // default coding agent.
         live.droppedAgent = event.agent;
         // You picked another one while it opened: that one follows (applyLatestAgent), nothing to tell.
         if (record.agent !== event.agent) return;
@@ -1738,7 +1739,9 @@ export class TaskManager {
         this.update(id, { agent: undefined });
         this.deps.notice(
           "warning",
-          `The task "${record.title}" was set to run as agent ${event.agent}, which isn't installed anymore (it may have been renamed), so it runs as the default coding agent. Pick another one with /agents @${taskSlug(record)} <agent>.`,
+          `The task "${record.title}" was set to run as agent ${event.agent}, which ${
+            event.reason === "hooks" ? "declares hooks of its own that would run outside ARIA's permissions" : "isn't installed anymore (it may have been renamed)"
+          }, so it runs as the default coding agent. Pick another one with /agents @${taskSlug(record)} <agent>.`,
           "agent_missing",
           id,
         );
