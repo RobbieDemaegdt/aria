@@ -1,7 +1,7 @@
 # Plan: ARIA without Copilot
 
 > Status: proposal · 2026-12-25. Nothing here is decided or built. Written against ARIA Preview v0.6.0-beta.5 (the `preview`
-> branch), from reading the code and the docs; nothing was run. It takes over where
+> branch), from reading the code and the docs; only Work IQ's CLI was tried (Phase 0). It takes over where
 > [standalone-harness-plan.md](standalone-harness-plan.md) stops, and changes three choices of
 > [D92](../PLAN.md#03-decisions-log): see [Open decisions](#open-decisions).
 
@@ -63,10 +63,11 @@ is a way it didn't cover: [`@microsoft/workiq`](https://github.com/microsoft/wor
 (`npx -y @microsoft/workiq mcp`). It signs in by itself (Windows account broker, else the browser), and ARIA's runtime can
 already start command servers. It offers `ask`, `fetch` and write tools.
 
-Checked on 2026-12-25: `workiq ask` signs in with your work account and answers, with no app of your own.
+Checked on 2026-12-25 with your work account, without an app of your own: `workiq ask` answers, and `workiq fetch` returns
+data for `/me/messages`, `/me/events` and `/me/chats`.
 
-Not verified: that its `fetch` gives what the Outlook watcher and timesheet drafts need (mail, calendar events, Teams chats),
-and that it works as ARIA's command server.
+Not verified: that it works as ARIA's command server (`workiq mcp`), and the reads timesheet drafts need beyond those three
+(calendar view, chat messages, your time zone).
 
 Its license (in the npm package, 1.0.1) calls it pre-release and says you may not use it "in a live operating environment
 unless Microsoft permits you to do so under another agreement". For work or school accounts it says your organization's
@@ -115,9 +116,9 @@ container per task changes the toolchain your builds run on.
 
 ### Phase 0: Answers that can change the plan (S)
 
-1. **Work IQ.** Add `npx -y @microsoft/workiq@latest mcp` to ARIA Preview as a command server, with Copilot's Work IQ
-   servers off. Check that it signs in with your account, that `fetch` returns mail, calendar events and Teams messages, and
-   read its license terms. If your tenant refuses it, ask your admin for consent.
+1. **Work IQ.** Sign-in and the basic reads work (see above). Left: add `npx -y @microsoft/workiq@latest mcp` to ARIA
+   Preview as a command server with Copilot's Work IQ servers off, check that the Outlook watcher reads through it, and ask
+   your admin about the license.
 2. **A sandbox spike.** Rerun spike 10's cases on MXC: writes outside the worktree, the `.git` paths, `npm ci`,
    `dotnet restore` with a private feed, git commit, and the network allowlist through a proxy of our own.
 3. **GitHub's MCP server** with a `gh` token of an account without Copilot. If it refuses, run GitHub's server locally.
@@ -239,7 +240,7 @@ Phases 4 and 5 don't depend on each other. Phases 3 and 4 hold most of the work 
 
 ## Risks
 
-- **Work IQ** through the local server: sign-in and `ask` work, the structured reads are untested.
+- **Work IQ**: the local server's license may not allow daily use, and it hasn't run inside ARIA yet.
 - **Security ARIA now owns**: command splitting, path checks in tools, the network proxy and the sandbox rules. A mistake in
   any of them lets a command past the policy or out of the sandbox.
 - **MXC is young** and may not reproduce a rule spike 10 proved. Then sandboxed tasks stay on Copilot until it does.
