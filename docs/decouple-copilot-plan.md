@@ -63,9 +63,12 @@ is a way it didn't cover: [`@microsoft/workiq`](https://github.com/microsoft/wor
 (`npx -y @microsoft/workiq mcp`). It signs in by itself (Windows account broker, else the browser), and ARIA's runtime can
 already start command servers. It offers `ask`, `fetch` and write tools.
 
-Not verified: that your tenant's consent covers it, that its `fetch` gives what the Outlook watcher and timesheet drafts
-need, and that its license terms (the package's are titled "Pre-Release or Evaluation Use") suit your use. Work IQ also needs
-consent and billing set up for the tenant.
+Not verified: that your tenant's consent covers it, and that its `fetch` gives what the Outlook watcher and timesheet drafts
+need. Work IQ also needs consent and billing set up for the tenant.
+
+Its license (in the npm package, 1.0.1) calls it pre-release and says you may not use it "in a live operating environment
+unless Microsoft permits you to do so under another agreement". For work or school accounts it says your organization's
+agreements with Microsoft may apply instead. Check with your admin which holds before relying on it.
 
 The other route is the hosted server, `https://workiq.svc.cloud.microsoft/mcp`. Microsoft's plugin names a client ID for it.
 Using that ID from ARIA would go against D95 (ARIA never signs in as another client), so this plan doesn't.
