@@ -8,7 +8,8 @@
  * - `RoutingRuntime`, sending every session to Copilot's runtime (ARIA today) or every one to a native runtime;
  * - `NativeRuntime`, ARIA's own, on its loop with a scripted model (Phase 1).
  *
- * It covers what Phases 1 to 3 move (the summaries, the Conductor); workers join the contract with Phase 4.
+ * It covers what Phases 1 to 3 move (the summaries, the Conductor) and what a Timekeeper run cost; workers join the
+ * contract with Phase 4.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -49,7 +50,7 @@ interface Harness {
 const namesOf = (attachments: readonly RuntimeAttachment[] | undefined): string[] =>
   (attachments ?? []).map((a) => a.displayName || (a.type === "blob" ? "attachment" : path.basename(a.path)));
 
-/** A FakeRuntime whose summaries answer from the same script as its sessions. */
+/** A FakeRuntime whose summaries and Timekeeper runs answer from the same script as its sessions. */
 function scriptedFake(models?: FakeRuntime["models"]) {
   const runtime = new FakeRuntime();
   if (models) runtime.models = models;
@@ -57,6 +58,11 @@ function scriptedFake(models?: FakeRuntime["models"]) {
     const reply = runtime.replies.shift() as Reply | undefined;
     if (reply?.nanoAiu) request.onUsage?.(reply.nanoAiu);
     return { ok: true, text: String(reply?.text ?? "") };
+  };
+  runtime.timekeeperHandler = (request) => {
+    const reply = runtime.replies.shift() as Reply | undefined;
+    if (reply?.nanoAiu) request.onUsage?.(reply.nanoAiu);
+    return {};
   };
   return {
     runtime,
@@ -112,6 +118,8 @@ function copilotStandIn(model: string) {
     };
     return {
       sessionId: session.id,
+      // A read session (the Timekeeper's) waits for its MCP servers before it sends: here there are none.
+      rpc: { mcp: { list: async () => ({ servers: [] }) } },
       send: async ({ prompt, attachments }: { prompt: string; attachments?: RuntimeAttachment[] }) => {
         sent.push(attachments);
         setTimeout(() => void play(prompt, attachments), 0);
@@ -418,5 +426,25 @@ describe.each(HARNESSES)("the runtime contract: $name", (harness) => {
       onUsage: (nanoAiu) => usage.push(nanoAiu),
     });
     expect(usage.reduce((sum, nano) => sum + nano, 0)).toBe(2_000);
+  });
+
+  it("says what a Timekeeper run cost, for the daily budget", async () => {
+    const { runtime, script } = harness.make();
+    await runtime.start();
+    script({ text: "Drafted.", nanoAiu: 3_000 });
+    const usage: number[] = [];
+    const result = await runtime.runTimekeeper({
+      sessionId: "aria-integrations-timekeeper",
+      model: harness.model,
+      systemPrompt: "Draft the day.",
+      prompt: "2026-10-23",
+      tools: [],
+      availableTools: [],
+      disabledMcpServers: [],
+      policy: { decide: () => ({ approve: true }) },
+      onUsage: (nanoAiu) => usage.push(nanoAiu),
+    });
+    expect(result).toEqual({ ok: true });
+    expect(usage.reduce((sum, nano) => sum + nano, 0)).toBe(3_000);
   });
 });

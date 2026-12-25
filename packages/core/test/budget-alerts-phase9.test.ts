@@ -56,6 +56,22 @@ function setupTestEnv(clock = new ManualClock(Date.parse("2026-10-27T09:00:00Z")
 }
 
 describe("Phase 9: Per-task 80% budget warnings, daily budget caps, session_limits_exhausted, and /budget (D75)", () => {
+  it("counts what a timesheet draft cost in the daily budget", async () => {
+    const { runtime, engine } = setupTestEnv();
+    runtime.timekeeperHandler = (request) => {
+      // 2 AI credits, in nano AI credits.
+      request.onUsage?.(2_000_000_000);
+      return {};
+    };
+    await engine.start();
+    expect(engine.dailyBudgetState().usedCredits).toBe(0);
+
+    await engine.prepareTimesheet("2026-10-26");
+
+    expect(runtime.timekeeperCalls).toHaveLength(1);
+    expect(engine.dailyBudgetState().usedCredits).toBe(2);
+  });
+
   it("emits a one-time 80% budget_warning notice before pausing at 100%, and re-arms the warning after continueBudget", async () => {
     const { runtime, engine } = setupTestEnv();
     await engine.start();
