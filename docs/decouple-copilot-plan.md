@@ -129,8 +129,8 @@ Done when each of the four has an answer written down.
 
 ### Phase 1: The harness into main, and safe on current models (M)
 
-- **Fix how the conversation is replayed, before anything else.** *Built 2026-12-25, not yet checked against the real API*
-  (`packages/core/scripts/check-thinking-replay.ts` does that, with a key). Anthropic's newer models check that nothing before
+- **Fix how the conversation is replayed, before anything else.** *Built 2026-12-25, and checked against
+  the real API the same day* (`packages/core/scripts/check-thinking-replay.ts`, all six checks passed). Anthropic's newer models check that nothing before
   a thinking block changed, and ARIA rebuilt the system prompt, with the date in it, at every turn. A conversation now keeps
   the prompt it started with and says what's new in system messages (`runtime/native/prefix.ts`). A removed line (a
   forgotten memory) restarts the prompt, so it's no longer sent. That, and changed tools, drop the earlier thinking instead
