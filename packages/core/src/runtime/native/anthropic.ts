@@ -8,8 +8,10 @@
  *
  * A request that asks for it (`ModelRequest.cache`) is cached: one cache point after the system prompt, so the tools and
  * the system prompt are read back even when the conversation changes, and the top-level `cache_control`, which puts the
- * other after the conversation's last block and moves it on as the conversation grows. The environment (the date) goes
- * after the first, so a new day rewrites only the conversation's cache.
+ * other after the conversation's last block and moves it on as the conversation grows.
+ *
+ * Earlier thinking is bound to everything sent before it (preserved thinking), so a conversation keeps its system prompt
+ * and environment and says what's new in system messages (prefix.ts). What still changes drops thinking (`drop_block`).
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type {
@@ -67,6 +69,12 @@ export const ANTHROPIC_MODELS: readonly AnthropicModel[] = [
 /** What writing a token to the cache costs, as a share of its input price: more for the longer time. */
 const CACHE_WRITE: Record<CacheTime, number> = { "5m": 1.25, "1h": 2 };
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+/**
+ * Lets a request say what happens to earlier thinking when something before it changed (preserved thinking): dropped,
+ * and the model answers without it, instead of a 400. A conversation keeps its system prompt (prefix.ts), so this is for
+ * what can change all the same: its tools (a server that didn't connect, a new profile) and what left the prompt.
+ */
+const BINDING_BETA = "thinking-binding-controls-2026-08-01";
 /** Room for an answer and the thinking before it (an answer that needs more stops with `max_tokens`). */
 const MAX_TOKENS = 64_000;
 
@@ -114,6 +122,12 @@ export function conversationTokens(usage: BetaUsage): number {
   return (tokens.input_tokens ?? 0) + (tokens.cache_creation_input_tokens ?? 0) + (tokens.cache_read_input_tokens ?? 0) + tokens.output_tokens;
 }
 
+/** Thinking dropped for something that changed before it (a switch of models drops some too, which is expected). */
+function droppedThinking(message: BetaMessage): { droppedThinking?: number } {
+  const dropped = message.input_transformations?.filter((entry) => entry.type === "thinking_dropped" && entry.reason === "prefix_binding_mismatch").length;
+  return dropped ? { droppedThinking: dropped } : {};
+}
+
 function stopOf(reason: BetaMessage["stop_reason"]): ModelStop {
   switch (reason) {
     case "end_turn":
@@ -152,7 +166,15 @@ const imageBlock = (image: ModelImage): BetaImageBlockParam => ({
   source: { type: "base64", media_type: image.mimeType as "image/png" | "image/jpeg" | "image/gif" | "image/webp", data: image.data },
 });
 
-/** A message for the API: an answer Anthropic gave goes back exactly as it came (its thinking included). */
+/**
+ * A message for the API, with what it says is new after it, as a system message: an answer Anthropic gave goes back
+ * exactly as it came (its thinking included).
+ */
+function toParams(message: ModelMessage): BetaMessageParam[] {
+  const param = toParam(message);
+  return message.update ? [param, { role: "system", content: message.update }] : [param];
+}
+
 function toParam(message: ModelMessage): BetaMessageParam {
   if (message.role === "assistant" && message.raw?.provider === "anthropic") {
     return { role: "assistant", content: message.raw.content as BetaContentBlockParam[] };
@@ -254,11 +276,13 @@ export class AnthropicProvider implements ModelProvider {
       model: request.model,
       max_tokens: MAX_TOKENS,
       ...(system !== undefined ? { system } : {}),
-      messages: request.messages.map(toParam),
+      messages: request.messages.flatMap(toParams),
       ...(request.cache ? { cache_control: cacheControl(request.cache) } : {}),
       ...(tools.length > 0 ? { tools } : {}),
       ...(request.effort ? { output_config: { effort: request.effort as "low" | "medium" | "high" | "xhigh" | "max" } } : {}),
-      ...(known?.fallbacks ? { fallbacks: "default" as const, betas: [FALLBACK_BETA] } : {}),
+      ...(known?.fallbacks ? { fallbacks: "default" as const } : {}),
+      thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+      betas: [...(known?.fallbacks ? [FALLBACK_BETA] : []), BINDING_BETA],
     };
     // Read outside the `try`: a keychain that can't be read says so in its own words.
     const key = this.savedKey?.() || undefined;
@@ -281,6 +305,7 @@ export class AnthropicProvider implements ModelProvider {
       model: message.model,
       costUsd: answerCost(request.model, message.model, message.usage),
       tokens: conversationTokens(message.usage),
+      ...droppedThinking(message),
     };
   }
 

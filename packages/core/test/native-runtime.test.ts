@@ -126,8 +126,9 @@ describe("the Anthropic client", () => {
     expect(deltas.join("")).toBe("Two reviews wait.");
     const body = bodies[0]!;
     expect(body).toMatchObject({ model: "claude-haiku-5-5", max_tokens: 64_000, system: "Summarize.", output_config: { effort: "low" } });
-    // Thinking is left to the model (adaptive by default); Haiku has no server-side fallback, so none is asked for.
-    expect(body).not.toHaveProperty("thinking");
+    // Thinking stays adaptive (the model's default); earlier thinking that no longer checks out is dropped, not refused.
+    expect(body).toMatchObject({ thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } }, betas: ["thinking-binding-controls-2026-08-01"] });
+    // Haiku has no server-side fallback, so none is asked for.
     expect(body).not.toHaveProperty("fallbacks");
     expect(body.tools).toEqual([
       { name: "add_note", description: "Adds a note.", input_schema: expect.objectContaining({ type: "object", properties: { text: expect.objectContaining({ type: "string" }) }, required: ["text"] }), eager_input_streaming: true },
@@ -137,7 +138,7 @@ describe("the Anthropic client", () => {
   it("asks for the server-side fallback on a model that has one", async () => {
     const { client, bodies } = standIn([apiMessage({ model: "claude-sonnet-5-5", content: [{ type: "text", text: "Done." }] })]);
     await new AnthropicProvider(() => client).answer({ model: "claude-sonnet-5-5", system: "", messages: [{ role: "user", parts: [{ type: "text", text: "Hi" }] }], tools: [] });
-    expect(bodies[0]).toMatchObject({ fallbacks: "default", betas: ["server-side-fallback-2026-07-01"] });
+    expect(bodies[0]).toMatchObject({ fallbacks: "default", betas: ["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"] });
   });
 
   it("returns tool calls, and sends its answer back exactly as it came, thinking included", async () => {

@@ -19,7 +19,7 @@ const MAX_TOOL_TEXT = 4_000;
 const MAX_MODEL_CALLS = 25;
 
 /** How a turn changes the conversation: a message added, or parts joined to the last one (both user messages). */
-export type HistoryChange = { type: "message"; message: ModelMessage } | { type: "parts"; parts: ModelPart[] };
+export type HistoryChange = { type: "message"; message: ModelMessage } | { type: "parts"; parts: ModelPart[] } | { type: "update"; text: string };
 
 export interface TurnOptions {
   provider: ModelProvider;
@@ -29,6 +29,8 @@ export interface TurnOptions {
   system: string;
   /** What changes from day to day (`ModelRequest.environment`). */
   environment?: string;
+  /** What's new since the conversation started, said after this turn's message (`ModelMessage.update`). */
+  update?: string;
   /** How long the provider keeps the prompt to read back between this turn's calls and the next turn's (`ModelRequest.cache`). */
   cache?: CacheTime;
   /** What you attached, as the model gets it (attachments.ts): it goes in your message, before its text. */
@@ -68,6 +70,8 @@ export interface TurnOptions {
   newId: (prefix: string) => string;
   emit: (event: RuntimeEvent) => void;
   record: (entry: TranscriptEntry) => void;
+  /** How much earlier thinking a model call went without (`ModelAnswer.droppedThinking`). */
+  onDroppedThinking?: (blocks: number) => void;
   /** What each model call cost, in US dollars. */
   onCost: (usd: number) => void;
 }
@@ -93,6 +97,11 @@ function addUser(options: Pick<TurnOptions, "history" | "onHistory">, parts: Mod
     history.push(message);
     options.onHistory?.({ type: "message", message });
   }
+}
+
+/** Says what's new after the message just added (a user message): joined to what it already says. */
+export function addUpdate(message: ModelMessage, text: string): void {
+  message.update = message.update ? `${message.update}\n\n${text}` : text;
 }
 
 /** Runs one turn for this message. Emits `turn_start` first and `idle` last, whatever happens in between. */
@@ -121,6 +130,10 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
   };
 
   addUser(options, [...(options.attachmentParts ?? []), { type: "text", text: prompt }]);
+  if (options.update) {
+    addUpdate(history.at(-1)!, options.update);
+    options.onHistory?.({ type: "update", text: options.update });
+  }
   record({ kind: "user", id: newId("user"), at: Date.now(), text: prompt, ...(options.attachments?.length ? { attachments: options.attachments } : {}) });
   emit({ type: "turn_start" });
   try {
@@ -151,6 +164,7 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
       options.onHistory?.({ type: "message", message: answer.message });
       options.onCost(answer.costUsd);
       if (answer.tokens !== undefined) options.onTokens?.(answer.tokens);
+      if (answer.droppedThinking) options.onDroppedThinking?.(answer.droppedThinking);
       const served = `${provider.name}/${answer.model}`;
       if (answer.model !== options.model) {
         emit({ type: "warning", warningType: "fallback", message: `${fullModel} declined this request; ${served} answered it.` });

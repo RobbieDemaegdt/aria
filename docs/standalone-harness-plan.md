@@ -450,7 +450,9 @@ What's left is a week of daily use on the native Conductor.
   call paid full price for the whole conversation.
   - **Two cache points**: one after the system prompt, so the tools and the system prompt are read back even when the
     conversation changes; and Anthropic's automatic one after the conversation's last block, which moves on as it grows.
-    The environment goes between them, so a new day rewrites only the conversation's cache.
+    The environment goes between them.
+  - **A conversation keeps the prompt it started with** (D104, `prefix.ts`): a new day or a saved memory is said in a system
+    message after yours. Anthropic refuses a conversation whose earlier parts changed once it holds thinking.
   - **How long**: the Conductor's for an hour, since your next message often comes minutes after the last, and a turn then
     reads the conversation back instead of paying to write it again. An hour's write costs twice the input price, but only
     what the last turn added is written. The drafter's and the Timekeeper's for five minutes, since their calls come

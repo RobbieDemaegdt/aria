@@ -1,6 +1,6 @@
 # Plan: ARIA without Copilot
 
-> Status: proposal · 2026-12-25. Nothing here is decided or built. Written against ARIA Preview v0.6.0-beta.5 (the `preview`
+> Status: proposal · 2026-12-25. Nothing here is decided. Built so far: the conversation replay fix (Phase 1). Written against ARIA Preview v0.6.0-beta.5 (the `preview`
 > branch), from reading the code and the docs; only Work IQ's CLI was tried (Phase 0). It takes over where
 > [standalone-harness-plan.md](standalone-harness-plan.md) stops, and changes three choices of
 > [D92](../PLAN.md#03-decisions-log): see [Open decisions](#open-decisions).
@@ -129,11 +129,12 @@ Done when each of the four has an answer written down.
 
 ### Phase 1: The harness into main, and safe on current models (M)
 
-- **Fix how the conversation is replayed, before anything else.** The native runtime sends earlier thinking back unchanged,
-  but builds the system prompt and tools anew each turn, and the date is part of the system prompt. Anthropic's newer models
-  check that nothing before a thinking block changed, so a conversation can be refused with a 400 the next day, or after a
-  prompt, skill or tool change. Store the system prompt and tools with the session, and append changes (the date included) as
-  later messages. Not reproduced yet: a test against the real API comes first.
+- **Fix how the conversation is replayed, before anything else.** *Built 2026-12-25, not yet checked against the real API*
+  (`packages/core/scripts/check-thinking-replay.ts` does that, with a key). Anthropic's newer models check that nothing before
+  a thinking block changed, and ARIA rebuilt the system prompt, with the date in it, at every turn. A conversation now keeps
+  the prompt it started with and says what's new in system messages (`runtime/native/prefix.ts`). A removed line (a
+  forgotten memory) restarts the prompt, so it's no longer sent. That, and changed tools, drop the earlier thinking instead
+  of failing the request.
 - Add `claude-sonnet-5-6` and `claude-opus-5-6` to the model list and price table (`runtime/native/anthropic.ts`, dated
   2026-11-03).
 - A real-model test run, billed to the key, next to the offline tests.
