@@ -30,6 +30,7 @@ import type {
   SignInStart,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
+  TaskPlannerSessionRequest,
   TrackerDrafterSessionRequest,
   ToolInventory,
   UtilitySummaryRequest,
@@ -80,6 +81,15 @@ export interface FakeSession {
   transcript: Map<string, TranscriptEntry>;
   /** A message the runtime adds to the conversation itself (e.g. `source: "system"`), shown live and in the history. */
   inject: (entry: TranscriptEntry) => void;
+}
+
+/** What a scripted planner does: reads, then a plan (or an error). */
+export interface FakePlan {
+  reads?: Array<{ tool: string; args: Record<string, unknown> }>;
+  plan?: unknown;
+  usageNano?: number;
+  error?: string;
+  timedOut?: boolean;
 }
 
 export class FakeRuntime implements AgentRuntime {
@@ -209,6 +219,11 @@ export class FakeRuntime implements AgentRuntime {
   drafterAnswers: string[] = [];
   /** Recorded Utility summary session runs (Phase 6B). */
   utilityCalls: Array<{ sessionId: string; model: string; reasoningEffort?: string; prompt: string }> = [];
+  /** What the planner's sessions were given, and the reads they tried. */
+  readonly plannerCalls: Array<{ sessionId: string; model: string; prompt: string; systemPrompt: string; availableTools: string[]; disabledMcpServers: string[]; workingDirectory?: string }> = [];
+  readonly plannerReads: Array<{ tool: string; args: Record<string, unknown>; approved: boolean }> = [];
+  /** Optional scripted handler for `runTaskPlanner`. */
+  plannerHandler: ((request: TaskPlannerSessionRequest) => FakePlan | Promise<FakePlan>) | undefined;
   /** Optional scripted handler for `runUtilitySummary` in tests and E2E specs. */
   utilityHandler:
     | ((request: UtilitySummaryRequest) => Promise<UtilitySummaryResult> | UtilitySummaryResult)
@@ -883,6 +898,38 @@ export class FakeRuntime implements AgentRuntime {
           }
         }
       }
+      return { ok: true };
+    } finally {
+      this.deletedSessions.push(request.sessionId);
+    }
+  }
+
+  /**
+   * The planner: each read of the script goes past the pre-tool hook, as in the real runtime (`plannerReads` has what it
+   * decided), then the plan is handed in.
+   */
+  async runTaskPlanner(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult> {
+    try {
+      if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      this.plannerCalls.push({
+        sessionId: request.sessionId,
+        model: request.model,
+        prompt: request.prompt,
+        systemPrompt: request.systemPrompt,
+        availableTools: [...request.availableTools],
+        disabledMcpServers: [...request.disabledMcpServers],
+        ...(request.workingDirectory ? { workingDirectory: request.workingDirectory } : {}),
+      });
+      const scripted = (await this.plannerHandler?.(request)) ?? {};
+      if (scripted.usageNano) request.onUsage?.(scripted.usageNano);
+      if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      if (scripted.error) return { ok: false, error: scripted.error, ...(scripted.timedOut ? { timedOut: true } : {}) };
+      for (const read of scripted.reads ?? []) {
+        const verdict = await request.beforeTool!(read);
+        this.plannerReads.push({ ...read, approved: verdict.approve });
+      }
+      const propose = request.tools.find((t) => t.name === "propose_task_plan");
+      if (scripted.plan !== undefined && propose && (await request.policy.decide({ kind: "custom-tool", tool: propose.name })).approve) await propose.handler(propose.parameters.parse(scripted.plan));
       return { ok: true };
     } finally {
       this.deletedSessions.push(request.sessionId);

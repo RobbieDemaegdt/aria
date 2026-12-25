@@ -359,9 +359,20 @@ export {
   type StoredTrackerWatcherState,
 } from "./watchers/tracker.ts";
 export type { TrackerTask } from "./trackers/types.ts";
+export { bareSubject, decideMail, evaluateOutlookMessageRules, mailRuleOffers, recipientRole, type AiVerdict, type MailDecision, type OutlookRuleEvaluation } from "./filters/mail.ts";
+export { firstMatch, type FieldReader } from "./filters/rules.ts";
+export { aiRulesKey, aiRulesPrompt, untrustedJson } from "./filters/ai.ts";
+export { patchProactiveSettings, readProactiveSettings, rulesFromSenderLists } from "./proactive/settings.ts";
+export { decideInbox, inboxRuleOffers, needsYou, parseInboxVerdicts, type InboxFacts } from "./filters/github.ts";
+export { previewNewRules, starterInboxRules } from "./proactive/settings.ts";
+export { globLeaves, PlannerPolicy, planBrief, projectFor, readsInside, taskDetails, taskInAnswer } from "./proactive/planner.ts";
+export { answeredAfter, cleanDraft, draftReply, gapsIn, recipients, type ThreadMail } from "./proactive/drafter.ts";
+export { mailWrite, type MailWriteInput } from "./proactive/mail-writes.ts";
+export { Suggestions, withinHours, type SuggestionsDeps } from "./proactive/suggestions.ts";
+export { assertRuleGrounded, proposalProblem, ruleFromFeedback } from "./proactive/learning.ts";
+export { isYou, Proactive } from "./proactive/proactive.ts";
 export {
   DEFAULT_OUTLOOK_POLL_MINUTES,
-  evaluateOutlookMessageRules,
   formatOutlookDigestLine,
   formatOutlookToastTitle,
   isWorkIqMailServer,
@@ -372,12 +383,14 @@ export {
   OUTLOOK_COOLDOWN_MS,
   OUTLOOK_MAX_BACKOFF_MS,
   OutlookWatcher,
+  ownAddresses,
   parseOutlookMessagesPayload,
+  parseThread,
   parseUtilityTriageResponse,
   readStoredOutlookWatcherState,
   SETTING_OUTLOOK_WATCHER,
   validateOutlookWebLink,
-  type OutlookRuleEvaluation,
+  type KnownOutlookMail,
   type OutlookWatcherDeps,
   type ParsedOutlookMessage,
   type StoredOutlookWatcherState,

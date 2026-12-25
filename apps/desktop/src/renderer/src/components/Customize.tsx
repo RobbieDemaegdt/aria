@@ -12,6 +12,7 @@ import { CustomizeModels } from "./CustomizeModels";
 import { CustomizeNotifications } from "./CustomizeNotifications";
 import { CustomizePermissions } from "./CustomizePermissions";
 import { CustomizePlugins } from "./CustomizePlugins";
+import { CustomizeProactive } from "./CustomizeProactive";
 import { CustomizePrompts } from "./CustomizePrompts";
 import { HighlightedSection } from "./Settings";
 
@@ -20,6 +21,7 @@ const PAGE_VIEWS: Record<CustomizePage, ComponentType> = {
   models: CustomizeModels,
   permissions: CustomizePermissions,
   notifications: CustomizeNotifications,
+  proactive: CustomizeProactive,
   integrations: CustomizeIntegrations,
   plugins: CustomizePlugins,
   prompts: CustomizePrompts,

@@ -149,6 +149,29 @@ export class TaskStarts {
     return task;
   }
 
+  /**
+   * Start with this plan (D101): your click, on a brief a model wrote from a tracker task's text, which you may have
+   * edited. So the paths it names give no access (they aren't all your words), and its PR gets the wider check (D52).
+   */
+  async startPlan(input: { repoId: number; title: string; brief: string; trackerTaskId: string; profileId?: string | undefined }): Promise<Task> {
+    const project = this.resolveProjectById(input.repoId);
+    if (!project) throw new Error("That project doesn't exist anymore.");
+    const { profile } = this.deps.profiles().forTask({ ...(input.profileId ? { requested: input.profileId } : {}), startedBy: "you" });
+    const task = await this.deps.tasks().start({
+      project,
+      brief: input.brief,
+      title: input.title,
+      profile,
+      ...(profile.agent?.trim() ? { agent: profile.agent.trim() } : {}),
+      ...(project.id === 0 ? { mode: "interactive" as const } : {}),
+      trackerTaskId: input.trackerTaskId,
+      fromText: "tracker",
+      startedBy: "you",
+    });
+    this.deps.digest(`You started "${task.title}" (${task.repoName}) from ARIA's plan for ${this.deps.tracker().label} #${input.trackerTaskId}, with the ${task.profileName} profile.`);
+    return task;
+  }
+
   /** A task ARIA proposes under the "ask" profile policy: a card with Start, Change profile and Dismiss. */
   propose(
     project: Project,

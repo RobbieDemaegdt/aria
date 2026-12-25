@@ -74,6 +74,11 @@ function requestEvent(ctx: PollContext, item: InboxItem): WatchEvent {
   };
 }
 
+export function inboxStatus(items: ReadonlyArray<Pick<InboxItem, "reason">>): string {
+  const reviews = items.filter((i) => i.reason === "review_requested").length;
+  return `${items.length} unread${reviews ? ` · ${reviews} review request${reviews === 1 ? "" : "s"}` : ""}`;
+}
+
 export async function pollInbox(stateIn: InboxState, api: PollApi, ctx: PollContext): Promise<PollOutcome> {
   const answer = await api.get("notifications", "GET /notifications", { per_page: 50 });
   let state: InboxState = { ...stateIn };
@@ -100,7 +105,5 @@ export async function pollInbox(stateIn: InboxState, api: PollApi, ctx: PollCont
     state = { seen: Object.fromEntries(kept), requested: [...requested].slice(-REQUESTED_KEPT), items };
   }
   const items = state.items ?? [];
-  const reviews = items.filter((i) => i.reason === "review_requested").length;
-  const status = `${items.length} unread${reviews ? ` · ${reviews} review request${reviews === 1 ? "" : "s"}` : ""}`;
-  return { state, title: "GitHub inbox", status, tone: "ok", events, nextInMs: INBOX_MIN_MS, url: links.notifications() };
+  return { state, title: "GitHub inbox", status: inboxStatus(items), tone: "ok", events, nextInMs: INBOX_MIN_MS, url: links.notifications() };
 }
