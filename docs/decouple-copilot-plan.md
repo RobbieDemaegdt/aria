@@ -63,8 +63,10 @@ is a way it didn't cover: [`@microsoft/workiq`](https://github.com/microsoft/wor
 (`npx -y @microsoft/workiq mcp`). It signs in by itself (Windows account broker, else the browser), and ARIA's runtime can
 already start command servers. It offers `ask`, `fetch` and write tools.
 
-Not verified: that your tenant's consent covers it, and that its `fetch` gives what the Outlook watcher and timesheet drafts
-need. Work IQ also needs consent and billing set up for the tenant.
+Checked on 2026-12-25: `workiq ask` signs in with your work account and answers, with no app of your own.
+
+Not verified: that its `fetch` gives what the Outlook watcher and timesheet drafts need (mail, calendar events, Teams chats),
+and that it works as ARIA's command server.
 
 Its license (in the npm package, 1.0.1) calls it pre-release and says you may not use it "in a live operating environment
 unless Microsoft permits you to do so under another agreement". For work or school accounts it says your organization's
@@ -237,7 +239,7 @@ Phases 4 and 5 don't depend on each other. Phases 3 and 4 hold most of the work 
 
 ## Risks
 
-- **Work IQ** through the local server is untested with your tenant.
+- **Work IQ** through the local server: sign-in and `ask` work, the structured reads are untested.
 - **Security ARIA now owns**: command splitting, path checks in tools, the network proxy and the sandbox rules. A mistake in
   any of them lets a command past the policy or out of the sandbox.
 - **MXC is young** and may not reproduce a rule spike 10 proved. Then sandboxed tasks stay on Copilot until it does.
