@@ -363,6 +363,8 @@ export { bareSubject, decideMail, evaluateOutlookMessageRules, mailRuleOffers, r
 export { firstMatch, type FieldReader } from "./filters/rules.ts";
 export { aiRulesKey, aiRulesPrompt, untrustedJson } from "./filters/ai.ts";
 export { patchProactiveSettings, readProactiveSettings, rulesFromSenderLists } from "./proactive/settings.ts";
+export { decideInbox, inboxRuleOffers, needsYou, parseInboxVerdicts, type InboxFacts } from "./filters/github.ts";
+export { previewNewRules, starterInboxRules } from "./proactive/settings.ts";
 export { Proactive } from "./proactive/proactive.ts";
 export {
   DEFAULT_OUTLOOK_POLL_MINUTES,

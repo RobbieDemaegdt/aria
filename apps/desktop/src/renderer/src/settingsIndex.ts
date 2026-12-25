@@ -76,6 +76,10 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
       { id: "mail-rules", title: "Email: hard rules" },
       { id: "mail-ai-rules", title: "Email: AI rules" },
       { id: "mail-hidden", title: "Email: hidden" },
+      { id: "github-inbox", title: "GitHub inbox" },
+      { id: "github-rules", title: "GitHub: hard rules" },
+      { id: "github-ai-rules", title: "GitHub: AI rules" },
+      { id: "github-read", title: "GitHub: marked as read" },
     ],
   },
   {
@@ -183,6 +187,10 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "My email addresses", keywords: ["address", "alias", "email", "me"], target: at("proactive", "mail-addresses") },
   { title: "Email rules", keywords: ["filter", "hide", "vip", "ignore", "sender", "distribution list", "cc", "hard rules"], target: at("proactive", "mail-rules") },
   { title: "Email AI rules", keywords: ["filter", "ai", "own words", "utility model", "triage"], target: at("proactive", "mail-ai-rules") },
+  { title: "Sort my GitHub inbox", keywords: ["github", "notifications", "mark as read", "unimportant"], target: at("proactive", "github-inbox") },
+  { title: "Notification rules (GitHub)", keywords: ["filter", "mark as read", "bots", "dependabot", "merged", "hard rules"], target: at("proactive", "github-rules") },
+  { title: "Notification AI rules (GitHub)", keywords: ["filter", "ai", "own words", "notifications"], target: at("proactive", "github-ai-rules") },
+  { title: "Notifications marked as read", keywords: ["log", "history", "cleared", "why"], target: at("proactive", "github-read") },
   { title: "Hidden emails", keywords: ["filtered", "missing email", "ignored", "why"], target: at("proactive", "mail-hidden") },
   // Integrations
   { title: "GitHub access", keywords: ["github", "gh", "github cli", "sign in", "login", "token", "account", "auth"], target: at("integrations", "github") },

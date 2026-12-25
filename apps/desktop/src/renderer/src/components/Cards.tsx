@@ -1,6 +1,7 @@
 import type { CardItem } from "@aria/protocol";
 import { PermissionCard, PlanCard } from "./CardsApproval";
 import { PrConfirmCard } from "./CardsPr";
+import { InboxBatchCard } from "./CardsProactive";
 import { CiCard, FixProposalCard, GitHubAccountCard, OutlookMailCard, PrCard, TrackerUpdateCard, WatchEndedCard } from "./CardsWatch";
 import { AwayCard, MorningBriefCardView, ReminderCardView } from "./CardsDaily";
 import { ActionRequestCard, WorkflowDispatchCard } from "./CardsAction";
@@ -66,6 +67,8 @@ function renderCardBody(card: CardItem) {
       return <TrackerUpdateCard card={card} />;
     case "tracker_draft":
       return <TrackerDraftCard card={card} />;
+    case "inbox_batch":
+      return <InboxBatchCard card={card} />;
     case "outlook_mail":
       return <OutlookMailCard card={card} />;
     case "whats_new":

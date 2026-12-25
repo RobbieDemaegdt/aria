@@ -317,6 +317,8 @@ export interface FilterLogMeta {
   fromAddress?: string;
   /** Who it went to, when you aren't in To or CC. */
   list?: string;
+  /** Why GitHub notified you (its `reason`). */
+  why?: string;
   url?: string;
 }
 

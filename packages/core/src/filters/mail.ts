@@ -62,7 +62,7 @@ export function evaluateOutlookMessageRules(tracker: TaskTracker, msg: ParsedOut
   if (role === "to" && (text.includes("?") || REQUEST_CUE_RE.test(text))) return yes("action_needed", "Asks a question or requests action from you.");
   // In CC a question mark alone is anyone's question.
   if (role === "cc" && REQUEST_CUE_RE.test(text)) return yes("action_needed", "Copied on a thread with an action request.");
-  if (role === "to" && msg.importance !== "low") return yes("action_needed", known ? `Sent directly to you by ${msg.fromName}.` : `Sent by ${msg.fromName}. ARIA doesn't know your address yet, so it can't tell whether it's to you.`);
+  if (role === "to" && msg.importance !== "low") return yes("action_needed", known ? `Sent directly to you by ${msg.fromName}.` : `Sent by ${msg.fromName}. ARIA doesn't know your address yet.`);
   return no("FYI / CC only.");
 }
 

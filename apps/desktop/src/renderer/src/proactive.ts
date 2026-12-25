@@ -1,20 +1,7 @@
 /** Customize › Proactive's texts and small steps (docs/proactive-plan.md): pure, so a unit test reads them. */
-import { FILTER_FIELDS, FILTER_OUTCOMES, conditionProblem, type FilterAiStatus, type FilterCondition, type FilterRule, type FilterRuleOffer, type FilterSource, type SetProactiveInput } from "@aria/protocol";
+import { FILTER_OUTCOMES, conditionProblem, type FilterAiStatus, type FilterRule, type FilterRuleOffer, type FilterSource, type SetProactiveInput } from "@aria/protocol";
 
 export const newId = (): string => `rule-${crypto.randomUUID().slice(0, 8)}`;
-
-/** A condition as you'd say it: “From contains "alice"”, “I'm in CC”. */
-export function conditionText(source: FilterSource, condition: FilterCondition): string {
-  const info = FILTER_FIELDS[source].find((f) => f.field === condition.field);
-  if (!info) return `${condition.field} ${condition.value}`;
-  if (info.kind === "choice") {
-    const choice = info.choices?.find((c) => c.value === condition.value)?.label ?? condition.value;
-    if (condition.value === "yes") return info.label;
-    if (condition.value === "no") return `Not: ${info.label.charAt(0).toLowerCase()}${info.label.slice(1)}`;
-    return `${info.label} ${choice}`;
-  }
-  return info.kind === "number" ? `${info.label} ${condition.value}` : `${info.label} “${condition.value}”`;
-}
 
 export const outcomeText = (source: FilterSource, rule: Pick<FilterRule, "outcome">): string => FILTER_OUTCOMES[source].find((o) => o.value === rule.outcome)?.label ?? rule.outcome;
 
@@ -38,10 +25,10 @@ export function moved<T>(list: readonly T[], from: number, by: number): T[] {
   return next;
 }
 
-export function aiStatusText(status: FilterAiStatus): string | undefined {
+export function aiStatusText(status: FilterAiStatus, source: FilterSource): string | undefined {
   switch (status) {
     case "utility_off":
-      return "Your AI rules aren't used: the Utility model is off. Until you turn it on, ARIA's built-in rules decide what no hard rule does.";
+      return `Your AI rules aren't used: the Utility model is off. Until you turn it on, ${source === "mail" ? "ARIA's built-in rules decide what no hard rule does" : "what no hard rule matches stays unread"}.`;
     case "rules_only":
       return "Your AI rules aren't used: the triage mode is “Hard rules only”.";
     case "budget":

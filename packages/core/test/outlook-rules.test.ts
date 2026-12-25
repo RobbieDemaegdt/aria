@@ -180,14 +180,14 @@ describe("the AI", () => {
 describe("Not for me, and Try rules", () => {
   it("hides this email whatever the rules say, and brings a hidden one back", async () => {
     const r = await rig({ addresses: [ME], mailbox: [{ id: "a" }, { id: "list", to: ["all@example.com"] }] });
-    const offers = r.engine.proactive.feedback("mail", "a", false);
+    const offers = await r.engine.proactive.feedback("mail", "a", false);
     expect(offers.map((o) => o.label)).toContain("Always hide email from alice@example.com");
     expect(await r.shown()).toEqual([]);
-    expect(r.engine.proactive.feedback("mail", "list", true).map((o) => o.label)).toContain("Always show email to all@example.com");
+    expect((await r.engine.proactive.feedback("mail", "list", true)).map((o) => o.label)).toContain("Always show email to all@example.com");
     expect(await r.shown()).toEqual(["list"]);
     await r.poll();
     expect(await r.shown()).toEqual(["list"]);
-    expect(() => r.engine.proactive.feedback("mail", "never seen", false)).toThrow(/doesn't have that email/);
+    await expect(r.engine.proactive.feedback("mail", "never seen", false)).rejects.toThrow(/doesn't have that email/);
   });
 
   it("tries unsaved rules without saving anything or asking the model", async () => {

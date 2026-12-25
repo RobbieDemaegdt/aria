@@ -531,7 +531,19 @@ export class AriaEngine {
       emit: (event) => this.emit(event),
       attentionSettings: () => this.attentionSettings(),
       utilitySettings: () => this.utilitySettings(),
-      canAskUtility: options.runtime.runUtilitySummary !== undefined,
+      runUtility: options.runtime.runUtilitySummary
+        ? (req) => options.runtime.runUtilitySummary!({ onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu), ...req })
+        : undefined,
+      inbox: {
+        github: (account) => this.github.inboxAccess(account),
+        inbox: () => this.watchers?.inbox(),
+        markedRead: (threadIds) => this.watchers?.inboxMarkedRead(threadIds),
+      },
+      saveCard: (card) => this.addToTimeline(card),
+      removeCard: (cardId) => {
+        if (this.db.deleteTimelineItem(cardId)) this.emit({ type: "timeline_removed", id: cardId });
+      },
+      log: (line) => this.log(line),
       budgetReached: () => this.dailyBudgetState().limitReached,
       outlook: () => this.outlookWatcher,
     });
@@ -1165,6 +1177,7 @@ export class AriaEngine {
     this.myWorkList?.stop();
     this.trackerWatcher?.stop();
     this.outlookWatcher?.stop();
+    this.proactive.stop();
     this.prs?.stop();
     this.fixes?.stop();
     await this.dispatches?.stop().catch(this.logFailure("Stopping workflow dispatches"));
@@ -3384,6 +3397,7 @@ export class AriaEngine {
     if (item.kind === "card" && item.cardType === "outlook_mail") {
       this.outlookWatcher?.dismissMessage(item.payload.messageId);
     }
+    if (item.kind === "card" && item.cardType === "inbox_batch") this.proactive.batchDismissed(item);
     if (this.db.deleteTimelineItem(cardId)) {
       this.emit({ type: "timeline_removed", id: cardId });
     }

@@ -46,6 +46,7 @@ import type {
   SaveRoutineInput,
   FilterLogEntry,
   FilterRuleOffer,
+  FilterSource,
   ProactiveState,
   SaveTimeRuleInput,
   SetProactiveInput,
@@ -555,8 +556,9 @@ interface AriaStore {
   listActivities(input?: z.infer<typeof ListActivitiesInput>): Promise<Activity[]>;
   setProactive(input: SetProactiveInput): Promise<boolean>;
   tryFilterRules(input: TryFilterRulesInput): Promise<{ result?: TryFilterResult; error?: string }>;
-  filterFeedback(source: "mail", itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
-  filterLog(source: "mail", decision: "shown" | "hidden"): Promise<FilterLogEntry[]>;
+  filterFeedback(source: FilterSource, itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
+  filterLog(source: FilterSource, decision: FilterLogEntry["decision"]): Promise<FilterLogEntry[]>;
+  markInboxBatch(cardId: string, threadIds: string[]): Promise<string | null>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<{ rule?: TimeRule; error?: string }>;
   deleteTimeRule(id: string): Promise<string | null>;
 
@@ -2036,6 +2038,9 @@ export const useAria = create<AriaStore>((set, get) => {
       } catch {
         return [];
       }
+    },
+    async markInboxBatch(cardId, threadIds) {
+      return failure(() => window.aria.markInboxBatch({ cardId, threadIds }));
     },
     async saveTimeRule(input) {
       try {

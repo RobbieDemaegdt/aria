@@ -1,5 +1,5 @@
 /** Customize › Proactive (docs/proactive-plan.md): its words, its small steps, and what the page shows. */
-import { FILTER_FIELDS, SetProactiveInput, type AriaApi, type FilterRule, type ProactiveState } from "@aria/protocol";
+import { conditionsText, conditionText, FILTER_FIELDS, SetProactiveInput, type AriaApi, type CardItem, type FilterRule, type ProactiveState } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,16 +17,18 @@ vi.mock("zustand", async (importOriginal) => {
 });
 
 import { CustomizeProactive } from "../src/renderer/src/components/CustomizeProactive";
+import { InboxBatchCard } from "../src/renderer/src/components/CardsProactive";
 import { RuleOffers } from "../src/renderer/src/components/FilterRules";
-import { acceptOffer, aiStatusText, conditionText, moved, ruleProblem } from "../src/renderer/src/proactive";
+import { acceptOffer, aiStatusText, moved, ruleProblem } from "../src/renderer/src/proactive";
 import { useAria } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
 
 const rule = (field: string, value: string, outcome: FilterRule["outcome"] = "hide"): FilterRule => ({ id: `${field}-${value}`, enabled: true, conditions: [{ field, value }], outcome });
 const state = (over: Partial<ProactiveState["mail"]> = {}, mail: Partial<ProactiveState["settings"]["mail"]> = {}): ProactiveState => ({
-  settings: { mail: { addresses: [], rules: [], aiRules: [], ...mail } },
+  settings: { mail: { addresses: [], rules: [], aiRules: [], ...mail }, github: { sort: true, rules: [], aiRules: [] } },
   mail: { detectedAddresses: [], ai: "on", ...over },
+  github: { ai: "on" },
 });
 beforeEach(() => useAria.setState({ proactive: state() }));
 
@@ -36,7 +38,10 @@ describe("a rule in words", () => {
     expect(conditionText("mail", { field: "role", value: "cc" })).toBe("I'm in CC");
     expect(conditionText("mail", { field: "recipient_count", value: "8" })).toBe("More recipients than 8");
     expect(conditionText("mail", { field: "flagged", value: "no" })).toBe("Not: flagged by me");
-    for (const info of FILTER_FIELDS.mail) expect(conditionText("mail", { field: info.field, value: info.choices?.[0]?.value ?? "x" })).not.toContain("undefined");
+    expect(conditionsText("github", { conditions: [{ field: "reason", value: "subscribed" }, { field: "state", value: "done" }] })).toBe("You got it because you're subscribed and the PR or issue is merged or closed");
+    expect(conditionsText("mail", { conditions: [{ field: "from", value: "a" }, { field: "role", value: "cc" }] })).toBe("From contains “a” and I'm in CC");
+    expect(conditionText("github", { field: "state", value: "done" })).toBe("The PR or issue is merged or closed");
+    for (const source of ["mail", "github"] as const) for (const info of FILTER_FIELDS[source]) expect(conditionText(source, { field: info.field, value: info.choices?.[0]?.value ?? "x" })).not.toContain("undefined");
   });
 
   it("says what is missing before it can be saved", () => {
@@ -64,6 +69,28 @@ describe("a rule you accept", () => {
   });
 });
 
+describe("the inbox card", () => {
+  const card = (payload: Extract<CardItem, { cardType: "inbox_batch" }>["payload"]): Extract<CardItem, { cardType: "inbox_batch" }> => ({ kind: "card", id: "c", cardType: "inbox_batch", createdAt: 1, payload });
+  const item = { threadId: "1", title: "Bump <b>left-pad</b>", repo: "me/moonrise", number: 4, url: "https://github.com/me/moonrise/pull/4", reason: "Your rule 1: Opened by a bot.", by: "rule" as const };
+  const html = (payload: Parameters<typeof card>[0]) => renderToStaticMarkup(<InboxBatchCard card={card(payload)} />);
+
+  it("says what a click does, with why each one is there", () => {
+    const open = html({ items: [item], status: "open" });
+    expect(open).toContain("1 GitHub notification looks unimportant");
+    expect(open).toContain("Bump &lt;b&gt;left-pad&lt;/b&gt;");
+    expect(open).toContain("Your rule 1: Opened by a bot.");
+    expect(open).toMatch(/Mark (<!-- -->)?1(<!-- -->)? as read/);
+  });
+
+  it("tells afterwards what stayed unread and why, with nothing left to click", () => {
+    const done = html({ items: [item], status: "done", result: { marked: 1, changed: 2, failed: 1, error: "GitHub refused it." } });
+    expect(done).toContain("1 notification marked as read");
+    expect(done).toContain("2 notifications stayed unread");
+    expect(done).toContain("GitHub refused it.");
+    expect(done).not.toContain('data-testid="inbox-batch-mark"');
+  });
+});
+
 describe("the page", () => {
   const html = () => renderToStaticMarkup(<CustomizeProactive />);
 
@@ -74,7 +101,7 @@ describe("the page", () => {
     useAria.setState({ proactive: state({ ai: "budget" }) });
     expect(html()).toContain("budget is used up");
     expect(html()).not.toContain('data-testid="mail-ai-turn-on"');
-    expect(aiStatusText("on")).toBeUndefined();
+    expect(aiStatusText("on", "mail")).toBeUndefined();
   });
 
   it("asks whether an address is yours until it knows one", () => {
@@ -89,6 +116,19 @@ describe("the page", () => {
     useAria.setState({ proactive: state({}, { rules: [rule("from", "cto", "urgent"), rule("subject", "digest")] }) });
     const text = html().replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     expect(text).toMatch(/1 From contains “cto” → Urgent 2 Subject contains “digest” → Hide/);
+  });
+
+  it("shows which GitHub rules mark by themselves, and which only propose", () => {
+    const read = (id: string, live: boolean): FilterRule => ({ id, enabled: true, outcome: "read", live, conditions: [{ field: "bot", value: "yes" }] });
+    const now = state();
+    now.settings.github.rules = [read("a", true), read("b", false)];
+    now.github.problem = "GitHub CLI's token can't mark notifications as read.";
+    useAria.setState({ proactive: now });
+    const page = html();
+    expect([...page.matchAll(/data-live="(true|false)"/g)].map((m) => m[1])).toEqual(["true", "false"]);
+    expect(page).toContain("Turn off");
+    expect(page).toContain("Turn on");
+    expect(page).toContain('data-testid="github-inbox-problem"');
   });
 
   it("shows other people's words as text", () => {

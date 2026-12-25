@@ -98,6 +98,7 @@ import {
   ListActivitiesInput,
   FilterFeedbackInput,
   FilterLogInput,
+  MarkInboxBatchInput,
   SaveTimeRuleInput,
   SetProactiveInput,
   TryFilterRulesInput,
@@ -1157,6 +1158,10 @@ function registerIpc(): void {
   handle(CHANNELS.filterLog, (_e, arg) => {
     const { source, decision } = FilterLogInput.parse(arg);
     return engine.proactive.log(source, decision);
+  });
+  handle(CHANNELS.markInboxBatch, (_e, arg) => {
+    const { cardId, threadIds } = MarkInboxBatchInput.parse(arg);
+    return engine.proactive.markInboxBatch(cardId, threadIds);
   });
   handle(CHANNELS.saveTimeRule, (_e, arg) => engine.saveTimeRule(SaveTimeRuleInput.parse(arg)));
   handle(CHANNELS.deleteTimeRule, (_e, arg) => engine.deleteTimeRule(DeleteTimeRuleInput.parse(arg).id));

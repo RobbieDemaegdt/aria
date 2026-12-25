@@ -10,6 +10,8 @@ import type {
   FilterLogInput,
   FilterFeedbackInput,
   FilterRuleOffer,
+  InboxBatchCardPayload,
+  MarkInboxBatchInput,
   ProactiveState,
   SetProactiveInput,
   TryFilterResult,
@@ -157,6 +159,8 @@ export type CardItem =
   | (CardBase & { cardType: "tracker_draft"; payload: TrackerDraftCardPayload })
   /** An unread Outlook email that requires your attention or reply. */
   | (CardBase & { cardType: "outlook_mail"; payload: OutlookMailCardPayload })
+  /** GitHub notifications that look unimportant, to mark as read with one click (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "inbox_batch"; payload: InboxBatchCardPayload })
   /** Release notes shown when an update is installed. */
   | (CardBase & { cardType: "whats_new"; payload: WhatsNewCardPayload });
 
@@ -3617,6 +3621,8 @@ export interface AriaApi {
   filterFeedback(input: z.infer<typeof FilterFeedbackInput>): Promise<FilterRuleOffer[]>;
   /** What the rules hid or showed in the last 7 days, newest first. */
   filterLog(input: z.infer<typeof FilterLogInput>): Promise<FilterLogEntry[]>;
+  /** Your click on the inbox card: marks these as read, but not one that something new happened on. */
+  markInboxBatch(input: z.infer<typeof MarkInboxBatchInput>): Promise<void>;
   deleteTimeRule(input: z.infer<typeof DeleteTimeRuleInput>): Promise<void>;
 
   // Timekeeper and Timesheet draft card (Phase 5C, PLAN.md §4.12, §4.14, §5.4)

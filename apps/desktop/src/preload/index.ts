@@ -141,6 +141,7 @@ const api: AriaApi = {
   tryFilterRules: (input) => ipcRenderer.invoke(CHANNELS.tryFilterRules, input),
   filterFeedback: (input) => ipcRenderer.invoke(CHANNELS.filterFeedback, input),
   filterLog: (input) => ipcRenderer.invoke(CHANNELS.filterLog, input),
+  markInboxBatch: (input) => ipcRenderer.invoke(CHANNELS.markInboxBatch, input),
   saveTimeRule: (input) => ipcRenderer.invoke(CHANNELS.saveTimeRule, input),
   deleteTimeRule: (input) => ipcRenderer.invoke(CHANNELS.deleteTimeRule, input),
   setTimekeeperSettings: (input) => ipcRenderer.invoke(CHANNELS.setTimekeeperSettings, input),

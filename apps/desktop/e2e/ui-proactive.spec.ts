@@ -3,27 +3,38 @@
  * its own) with the test hooks: no network, no model, no credits.
  * 1. Email rules: the address ARIA doesn't know, a hard rule tried and then saved, the AI turned on and an AI rule, what
  *    was hidden and why, "This was for me", and "Not for me" in My work with the rule it offers. Kept over a restart.
+ * 2. The GitHub inbox, against the local mock GitHub: the card from the starter rules, a tick taken off, a rule turned on
+ *    that then marks by itself (never a mention), what was marked and why, and "Mark as read" in My work.
  * Run after `npm run build`:  npx playwright test ui-proactive   (from apps/desktop)
  */
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AppState, AriaApi } from "@aria/protocol";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { GIT_TEST_ENV } from "./git-env.ts";
+import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
+import { MockGitHub } from "../../../packages/core/test/mock-github.ts";
+import { TEST_GITHUB_TOKEN } from "../src/main/github-options.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const shots = path.join(appDir, "e2e", ".artifacts");
 let base = "";
 let env: Record<string, string> = {};
 let app: ElectronApplication | undefined;
+const mock = new MockGitHub();
+
+type Hooks = { clock: { advance(ms: number): void } };
+const advance = (ms: number) => app!.evaluate((_electron, by) => (globalThis as unknown as { __ariaE2E: Hooks }).__ariaE2E.clock.advance(by), ms);
 
 test.describe.configure({ mode: "serial" });
 
 const state = (page: Page) => page.evaluate(() => (window as unknown as { aria: AriaApi }).aria.getState()) as Promise<AppState>;
 
-async function launch(): Promise<Page> {
-  app = await electron.launch({ args: [appDir], env, timeout: 60_000 });
+/** `folder`: each test's own data. */
+async function launch(folder: string, more: Record<string, string> = {}): Promise<Page> {
+  await app?.close();
+  app = await electron.launch({ args: [appDir], env: { ...env, ARIA_DATA_DIR: path.join(base, folder), ...more }, timeout: 60_000 });
   const page = await app.firstWindow();
   await page.getByTestId("nav-aria").click();
   await expect(page.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
@@ -48,7 +59,6 @@ test.beforeAll(() => {
     ...GIT_TEST_ENV,
     ARIA_FAKE_RUNTIME: "ui-proactive",
     ARIA_E2E_HOOKS: "1",
-    ARIA_DATA_DIR: path.join(base, "data"),
     ARIA_PROJECT_ROOTS: path.join(base, "GitHub"),
     ARIA_WORKTREE_ROOT: path.join(base, "wt"),
   };
@@ -58,12 +68,13 @@ test.afterAll(async () => {
   await app?.close().catch(() => {
     // Teardown: the app may be gone already, and the test has its result.
   });
+  await mock.stop();
   if (base) rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
 });
 
 test("Email rules: my address, hard rules, AI rules, Hidden and Not for me", async () => {
   test.setTimeout(3 * 60_000);
-  let page = await launch();
+  let page = await launch("mail");
 
   // ARIA doesn't know who you are: the survey to all staff looks like it's yours.
   await page.getByTestId("nav-my-work").click();
@@ -120,8 +131,7 @@ test("Email rules: my address, hard rules, AI rules, Hidden and Not for me", asy
   expect((await state(page)).proactive?.settings.mail.rules.map((r) => r.conditions[0]?.value)).toEqual(["all-staff@example.com", "build.server"]);
 
   // After a restart the rules, the address and what you said are still there.
-  await app!.close();
-  page = await launch();
+  page = await launch("mail");
   await openProactive(page);
   await expect(page.getByTestId("mail-rule")).toHaveCount(2);
   await expect(page.getByTestId("mail-ai-rule")).toHaveCount(1);
@@ -129,4 +139,71 @@ test("Email rules: my address, hard rules, AI rules, Hidden and Not for me", asy
   await page.getByTestId("nav-my-work").click();
   await expect(mail(page, "mail-review")).toBeVisible();
   await expect(mail(page, "mail-survey")).toHaveCount(0);
+});
+
+test("GitHub inbox: the card, a rule turned on, the log, and Mark as read", async () => {
+  test.setTimeout(3 * 60_000);
+  const repo = path.join(base, "GitHub", "Demo App");
+  mkdirSync(repo, { recursive: true });
+  const git = (...args: string[]) => execFileSync("git", [...GIT_NO_FSMONITOR, "-c", "user.name=ARIA E2E", "-c", "user.email=e2e@example.invalid", ...args], { cwd: repo });
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "Initial commit");
+  git("remote", "add", "origin", "https://github.com/demo/demo-app.git");
+  await mock.start();
+  mock.token = TEST_GITHUB_TOKEN;
+  mock.addRepo("demo", "demo-app");
+  Object.assign(mock.addPull("demo", "demo-app", 5, { title: "Old work", author: "alice" }), { state: "closed", merged_at: "2026-10-20T10:00:00Z" });
+  mock.addPull("demo", "demo-app", 6, { title: "Open work", author: "alice" });
+  const note = (title: string, reason: string, number?: number) => mock.addNotification({ repo: "demo/demo-app", title, reason, ...(number ? { number } : { type: "CheckSuite" }) });
+  const old = note("Old work", "subscribed", 5);
+  const green = note("CI workflow run succeeded for main branch", "ci_activity");
+  note("Open work", "mention", 6);
+
+  const page = await launch("github", { ARIA_FAKE_GITHUB: mock.baseUrl });
+  // The starter rules only propose: one card, and nothing is marked yet.
+  const card = page.getByTestId("card-inbox-batch");
+  await expect(page.getByTestId("inbox-batch-title")).toHaveText("2 GitHub notifications look unimportant");
+  await expect(card.locator(`[data-thread-id="${old}"]`)).toContainText("You got it because you're subscribed and the PR or issue is merged or closed");
+  expect(mock.markedRead).toEqual([]);
+  await card.locator(`[data-thread-id="${green}"]`).getByRole("checkbox").uncheck();
+  await page.screenshot({ path: path.join(shots, "proactive-inbox-card.png") });
+  await page.getByTestId("inbox-batch-mark").click();
+  await expect(page.getByTestId("inbox-batch-title")).toHaveText("1 notification marked as read");
+  expect(mock.markedRead).toEqual([old]);
+
+  // My work: what needs you first. The one left out is still there; Mark as read is your click, with a rule offered.
+  await page.getByTestId("nav-my-work").click();
+  await expect(page.locator('[data-testid="my-work-inbox-group"][data-group="Needs you"]')).toContainText("Open work");
+  const other = page.locator('[data-testid="my-work-inbox-group"][data-group="Other"]');
+  await expect(other).toContainText("CI workflow run succeeded");
+  await other.getByTestId("my-work-inbox-item").hover();
+  await other.getByTestId("my-work-inbox-read").click();
+  await expect(other).toHaveCount(0);
+  expect(mock.markedRead).toEqual([old, green]);
+  await page.getByTestId("rule-offers-none").click();
+
+  // A rule turned on marks by itself, but never a mention, even one it matches.
+  await openProactive(page);
+  const rules = page.getByTestId("github-rules-section");
+  await expect(rules.getByTestId("github-rule")).toHaveCount(3);
+  await page.getByTestId("github-rule-add").click();
+  await rules.getByTestId("rule-value").fill("demo/");
+  await rules.getByTestId("rule-done").click();
+  await expect(rules.getByTestId("rule-live-toggle").last()).toBeDisabled();
+  await page.getByTestId("github-rules-save").click();
+  await expect(rules.getByTestId("rule-live").last()).toHaveText("Preview");
+  await rules.getByTestId("rule-live-toggle").last().click();
+  await expect(rules.getByTestId("rule-live").last()).toHaveText("On");
+  const chatter = note("Chatter", "comment", 6);
+  await advance(130_000);
+  await expect.poll(() => mock.markedRead).toEqual([old, green, chatter]);
+  const read = page.getByTestId("github-read-item");
+  await expect(read).toHaveCount(3);
+  await expect(read.filter({ hasText: "Chatter" })).toContainText("Your rule 4: Repository contains “demo/”.");
+  await expect(read.filter({ hasText: "Old work" })).toContainText("Your click.");
+  await page.getByTestId("github-read-section").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(shots, "proactive-github-rules.png") });
+  await page.getByTestId("nav-aria").click();
+  await expect(card.filter({ hasText: "Open work" })).toContainText("1 GitHub notification looks unimportant");
+  expect(mock.requests.filter((r) => r.method !== "GET").map((r) => r.method)).toEqual(["PATCH", "PATCH", "PATCH"]);
 });

@@ -129,6 +129,7 @@ export const CHANNELS = {
   tryFilterRules: "aria:try-filter-rules",
   filterFeedback: "aria:filter-feedback",
   filterLog: "aria:filter-log",
+  markInboxBatch: "aria:mark-inbox-batch",
   deleteTimeRule: "aria:delete-time-rule",
   setTimekeeperSettings: "aria:set-timekeeper-settings",
   prepareTimesheet: "aria:prepare-timesheet",

@@ -462,6 +462,18 @@ export class MockGitHub {
     return id;
   }
 
+  /** Something new on a thread: GitHub moves its time on. */
+  bumpNotification(id: string, updatedAt = new Date(Date.now() + 1000).toISOString()): void {
+    const thread = this.notifications.find((n) => n.id === id);
+    if (thread) thread.updated_at = updatedAt;
+    this.touchNotifications();
+  }
+
+  /** The threads marked as read (`PATCH /notifications/threads/{id}`), in order. */
+  readonly markedRead: string[] = [];
+  /** GitHub answers "nothing changed" about the list after a thread is marked, as it may for a while. */
+  staleAfterMark = false;
+
   touchNotifications(): void {
     this.notificationsModified = Math.max(this.notificationsModified + 1000, Date.now());
   }
@@ -659,7 +671,8 @@ export class MockGitHub {
     // Writes GitHub answers here: opening a pull request (item 3) and dispatching a workflow. Anything else that isn't a GET is 405.
     const opening = req.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/pulls$/.test(url.pathname);
     const dispatching = req.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/actions\/workflows\/[^/]+\/dispatches$/.test(url.pathname);
-    if (req.method !== "GET" && !opening && !dispatching) return send(405, { message: "Not allowed by the mock" });
+    const marking = req.method === "PATCH" && /^\/notifications\/threads\/\d+$/.test(url.pathname);
+    if (req.method !== "GET" && !opening && !dispatching && !marking) return send(405, { message: "Not allowed by the mock" });
     const bodyText = opening || dispatching ? await readBody(req) : "";
     const failure = this.failures.find((f) => f.path.test(url.pathname) && (!f.method || f.method === req.method));
     if (failure) {
@@ -682,6 +695,20 @@ export class MockGitHub {
       const [, owner, repo, wf] = /^\/repos\/([^/]+)\/([^/]+)\/actions\/workflows\/([^/]+)\/dispatches$/.exec(url.pathname)!;
       const answer = this.dispatchWorkflow(owner!, repo!, decodeURIComponent(wf!), bodyText, actingLogin, visibleRepos);
       return send(answer.status, answer.body);
+    }
+    if (marking) {
+      const threadId = url.pathname.split("/").at(-1)!;
+      const at = this.notifications.findIndex((n) => n.id === threadId);
+      if (at < 0 && !this.markedRead.includes(threadId)) return send(404, { message: "Not Found" });
+      if (at >= 0) {
+        this.notifications.splice(at, 1);
+        this.markedRead.push(threadId);
+        if (!this.staleAfterMark) this.touchNotifications();
+      }
+      record(at >= 0 ? 205 : 304);
+      res.writeHead(at >= 0 ? 205 : 304, rate());
+      res.end();
+      return;
     }
     if (url.pathname === "/search/issues") {
       // Search has its own limit, named in x-ratelimit-resource.
@@ -785,6 +812,11 @@ export class MockGitHub {
 
   private route(pathname: string, repoKey: string | undefined, rest: string, query: Record<string, string>, actingLogin = this.login): { body: unknown; lastModified?: number; poll?: boolean } | undefined {
     if (pathname === "/user") return { body: { login: actingLogin, id: 42 } };
+    const thread = /^\/notifications\/threads\/(\d+)$/.exec(pathname);
+    if (thread) {
+      const found = this.notifications.find((n) => n.id === thread[1]);
+      return found ? { body: found } : this.markedRead.includes(thread[1]!) ? { body: { id: thread[1], unread: false, updated_at: new Date().toISOString() } } : undefined;
+    }
     if (pathname === "/notifications") return { body: this.notifications.slice(0, Number(query.per_page ?? 50)), lastModified: this.notificationsModified, poll: true };
     if (!repoKey) return undefined;
     const repo = this.repos.get(repoKey);
@@ -796,6 +828,13 @@ export class MockGitHub {
       return plain;
     };
     if (rest === "") return { body: repo };
+    const issue = /^\/issues\/(\d+)$/.exec(rest);
+    if (issue) {
+      const pull = this.pulls.get(`${repoKey}#${issue[1]}`) as { state?: string; merged_at?: string | null; merged?: boolean; user?: unknown; number?: number } | undefined;
+      if (pull) return { body: { number: pull.number, state: pull.state, user: pull.user, pull_request: { merged_at: pull.merged_at ?? (pull.merged ? "2026-10-20T10:00:00Z" : null) } } };
+      const plain = this.issues.get(`${repoKey}#${issue[1]}`);
+      return plain ? { body: plain } : undefined;
+    }
     if (rest === "/actions/runs") {
       const runs = runsOf().sort((a, b) => b.id - a.id);
       return { body: { total_count: runs.length, workflow_runs: page(runs).map(strip) } };

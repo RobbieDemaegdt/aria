@@ -4,7 +4,7 @@
  * every 10 minutes while it's open and the window is visible, and on Refresh (the engine waits a minute between
  * searches). Everything from GitHub is plain text; every link is ARIA's own (github.com).
  */
-import type { InboxItem, MyWorkItem, MyWorkOutlookMessage, MyWorkReason, MyWorkTrackerTask, Watch } from "@aria/protocol";
+import { NEEDS_YOU_REASONS, type InboxItem, type MyWorkItem, type MyWorkOutlookMessage, type MyWorkReason, type MyWorkTrackerTask, type Watch } from "@aria/protocol";
 import { RuleOffers, useFeedback, type PickedOffers } from "./FilterRules";
 import { Briefcase, CircleCheck, CircleDot, CircleX, ExternalLink, Eye, GitPullRequest, Hourglass, Mail, Pause, RefreshCw, Square, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -133,6 +133,8 @@ export function MyWork() {
   const [now, setNow] = useState(Date.now());
   const [picked, setPicked] = useState<PickedOffers | null>(null);
   const feedback = useFeedback("mail", setPicked);
+  const [pickedInbox, setPickedInbox] = useState<PickedOffers | null>(null);
+  const inboxFeedback = useFeedback("github", setPickedInbox);
   const root = useRef<HTMLDivElement>(null);
 
   // Searches when it opens, every 10 minutes while it's open and visible (D40), and when it's shown again after that.
@@ -196,6 +198,15 @@ export function MyWork() {
     inboxItemsRef.current = next;
     return next;
   }, [inboxItemsRaw]);
+
+  // What needs you first (what ARIA never marks as read by itself).
+  const inboxGroups = useMemo(
+    () => [
+      { label: "Needs you", items: inboxItems.filter((i) => NEEDS_YOU_REASONS.has(i.reason)) },
+      { label: "Other", items: inboxItems.filter((i) => !NEEDS_YOU_REASONS.has(i.reason)) },
+    ],
+    [inboxItems],
+  );
 
   const active = useMemo(() => {
     const next = reconcileByKey(activeWatchesRef.current, activeRaw, (w) => w.id, sameWatch);
@@ -322,18 +333,35 @@ export function MyWork() {
           <h3 className="mb-1 font-semibold text-muted">Inbox</h3>
           {!inbox && <div className="px-2 text-muted/80">Your GitHub inbox isn't watched (Customize › Integrations › GitHub).</div>}
           {inbox && inboxItems.length === 0 && <div className="px-2 text-muted/80">Nothing unread on your projects.</div>}
-          <ul>
-            {inboxItems.map((item) => (
-              <li key={item.id} className="flex items-center gap-1.5 rounded px-2 py-1 hover:bg-raised" data-testid="my-work-inbox-item">
-                <span className="shrink-0 text-muted">{item.reason.replace(/_/g, " ")}</span>
-                <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                <span className="shrink-0 text-muted">{item.repo}</span>
-                <button aria-label="Open on GitHub" title="Open on GitHub" onClick={() => openPage(item.url)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          {pickedInbox && <RuleOffers source="github" picked={pickedInbox} onDone={() => setPickedInbox(null)} />}
+          {inboxGroups.map(({ label, items }) =>
+            items.length === 0 ? null : (
+              <div key={label} data-testid="my-work-inbox-group" data-group={label}>
+                <div className="px-2 text-[11px] font-medium text-muted">{label}</div>
+                <ul>
+                  {items.map((item) => (
+                    <li key={item.id} className="group flex items-center gap-1.5 rounded px-2 py-1 hover:bg-raised" data-testid="my-work-inbox-item">
+                      <span className="shrink-0 text-muted">{item.reason.replace(/_/g, " ")}</span>
+                      <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                      <span className="shrink-0 text-muted">{item.repo}</span>
+                      <button
+                        type="button"
+                        data-testid="my-work-inbox-read"
+                        title="Mark as read on GitHub (it can't be undone), and make a rule if you like"
+                        onClick={() => void inboxFeedback(item.id, item.title, false)}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted opacity-0 hover:bg-raised hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
+                      >
+                        Mark as read
+                      </button>
+                      <button aria-label="Open on GitHub" title="Open on GitHub" onClick={() => openPage(item.url)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ),
+          )}
           {inboxOthers > 0 && (
             <button onClick={() => openPage("https://github.com/notifications")} className="px-2 text-accent hover:underline">
               {inboxOthers} more in your GitHub inbox

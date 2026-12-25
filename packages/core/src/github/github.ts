@@ -26,6 +26,8 @@ import { TrackerWatcher } from "../watchers/tracker.ts";
 import { Watchers } from "../watchers/watchers.ts";
 import { findGh, GitHubAccess, GitHubAccountPool } from "./access.ts";
 import { resolveAccountForRepo, type ResolvedAccount } from "./accounts.ts";
+import { markThreadRead } from "./write.ts";
+import type { InboxGitHub } from "../proactive/inbox-sorter.ts";
 import { digestText, login as asLogin, repoKey, validName } from "./text.ts";
 
 export interface GitHubDeps {
@@ -133,6 +135,19 @@ export class GitHub {
     return map;
   }
 
+  /** What sorting the inbox may do on GitHub: read, and mark one notification as read. */
+  inboxAccess(account: string | undefined): InboxGitHub | undefined {
+    const access = this.githubPool?.forAccount(account) ?? this.githubAccess;
+    if (!access) return undefined;
+    return {
+      get: async (route, params) => {
+        const answer = await access.get(route, params, {});
+        return answer.status === 304 ? undefined : answer.data;
+      },
+      markRead: (threadId) => access.write((ctx) => markThreadRead({ ...ctx, threadId })),
+    };
+  }
+
   startWatchers(): void {
     const clock = this.deps.options.watchClock ?? this.deps.options.attentionClock ?? realClock;
     let watchers: Watchers | undefined;
@@ -184,6 +199,7 @@ export class GitHub {
         return project ? { repoName: project.name, repoId: project.id } : { repoName: `${owner}/${repo}` };
       },
       log: (line) => this.deps.log(line),
+      inboxRead: () => this.deps.proactive().inboxRead(),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),
       ...(this.deps.options.watchTickMs !== undefined ? { tickMs: this.deps.options.watchTickMs } : {}),
     });

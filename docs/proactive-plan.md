@@ -1,6 +1,6 @@
 # Plan: ARIA prepares work, and you decide
 
-> Status: being built · 2026-12-25. Phase 1 is built (D99 in [the decisions log](../PLAN.md#03-decisions-log)). "Why the wrong
+> Status: being built · 2026-12-25. Phases 1 and 2 are built (D99 and D100 in [the decisions log](../PLAN.md#03-decisions-log)). "Why the wrong
 > emails show up today" describes ARIA before it.
 
 ## What you asked for
@@ -50,8 +50,8 @@ A hard rule has conditions (all must match) and one outcome. Rules run from top 
 
 | | Email | GitHub |
 | --- | --- | --- |
-| **Conditions** | From (address, domain, name) · I'm in To / CC / neither · To or CC contains (a list, say) · number of recipients · subject or preview contains · importance · flagged · mentions a tracker task | Repository or owner · reason (review requested, mention, assigned, subscribed, CI…) · type (PR, issue, release…) · title contains · PR or issue is open / merged / closed · last activity by a bot |
-| **Outcomes** | Urgent · Show · Hide · Let AI decide | Keep · Mark as read · Let AI decide |
+| **Conditions** | From (address, domain, name) · I'm in To / CC / neither · To or CC contains (a list, say) · number of recipients · subject or preview contains · importance · flagged · mentions a tracker task | Repository or owner · reason (review requested, mention, assigned, subscribed, CI…) · type (PR, issue, release…) · title contains · PR or issue is open / merged / closed · opened by a bot |
+| **Outcomes** | Urgent · Show · Hide · Let AI decide | Keep unread · Mark as read · Let AI decide |
 | **Extra** (Phase 4) | Also draft a reply: always / never / when AI says one is needed | |
 
 "Hide" only hides an email in ARIA. ARIA never marks an email as read, moves it or deletes it.
@@ -135,7 +135,7 @@ GitHub has no way to mark a notification unread again, so:
 - **Never automatic**, whatever a rule says: an open review request, a mention, an assignment, a security alert. These can only go on the
   card.
 - **A new rule starts in preview.** ARIA shows what it would have marked, and you turn it on. Starter rules come this way too: subscribed
-  threads whose PR is merged or closed, successful CI runs, and bot-only activity.
+  threads whose PR is merged or closed, successful CI runs, and what a bot opened.
 - **ARIA checks again just before.** If the thread has new activity since ARIA judged it, ARIA leaves it unread.
 - **A log** lists everything marked read for 30 days: when, by which rule, with a link.
 

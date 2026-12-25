@@ -1,0 +1,92 @@
+// The cards of what ARIA prepares by itself (docs/proactive-plan.md): notifications to mark as read.
+import type { CardItem } from "@aria/protocol";
+import { ExternalLink, Inbox } from "lucide-react";
+import { useState } from "react";
+import { openPage } from "../openPage";
+import { useAria } from "../store";
+import { Button, Shell } from "./CardParts";
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** GitHub notifications that look unimportant: a tick each, and one click. GitHub can't mark them unread again. */
+export function InboxBatchCard({ card }: { card: Extract<CardItem, { cardType: "inbox_batch" }> }) {
+  const mark = useAria((s) => s.markInboxBatch);
+  const openSetting = useAria((s) => s.openSetting);
+  /** What you unticked: the card can get new items while you look at it, and those start ticked. */
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+  const { items, status, result } = card.payload;
+  const picked = items.filter((i) => !left.has(i.threadId));
+  const open = status === "open";
+  const title = status === "done" ? `${count(result?.marked ?? 0, "notification")} marked as read` : status === "working" ? "Marking notifications as read…" : `${count(items.length, "GitHub notification")} ${items.length === 1 ? "looks" : "look"} unimportant`;
+  return (
+    <Shell testId="card-inbox-batch" cardId={card.id} icon={<Inbox className="h-4 w-4 text-accent" />} title={<span data-testid="inbox-batch-title">{title}</span>}>
+      <ul className="mt-1.5 max-h-72 space-y-0.5 overflow-y-auto text-xs">
+        {items.map((item) => (
+          <li key={item.threadId} data-testid="inbox-batch-item" data-thread-id={item.threadId} className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-raised">
+            {open && (
+              <input
+                type="checkbox"
+                aria-label={`Mark “${item.title}” as read`}
+                checked={!left.has(item.threadId)}
+                onChange={(e) => {
+                  const next = new Set(left);
+                  if (e.target.checked) next.delete(item.threadId);
+                  else next.add(item.threadId);
+                  setLeft(next);
+                }}
+              />
+            )}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate" title={item.title}>
+                {item.title}
+                <span className="text-muted">
+                  {" "}
+                  · {item.repo}
+                  {item.number !== undefined ? ` #${item.number}` : ""}
+                </span>
+              </span>
+              <span className="block truncate text-muted" title={item.reason}>
+                {item.reason}
+              </span>
+            </span>
+            <button type="button" aria-label="Open on GitHub" title="Open on GitHub" onClick={() => openPage(item.url)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
+              <ExternalLink className="h-3.5 w-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {result && (result.changed > 0 || result.failed > 0) && (
+        <div className="mt-1 text-xs text-warn" data-testid="inbox-batch-result">
+          {result.changed > 0 && <div>{count(result.changed, "notification")} stayed unread: something new happened there.</div>}
+          {result.failed > 0 && (
+            <div>
+              {count(result.failed, "notification")} couldn't be marked. {result.error}
+            </div>
+          )}
+        </div>
+      )}
+      {open && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <Button
+            testId="inbox-batch-mark"
+            primary
+            disabled={picked.length === 0}
+            title="GitHub can't mark them unread again"
+            onClick={() => {
+              setError(null);
+              void mark(card.id, picked.map((i) => i.threadId)).then(setError);
+            }}
+          >
+            Mark {picked.length} as read
+          </Button>
+          <Button testId="inbox-batch-rules" onClick={() => openSetting({ view: "customize", page: "proactive", section: "github-rules" })}>
+            Change the rules
+          </Button>
+          {left.size > 0 && <span className="text-xs text-muted">What you leave out stays unread, and isn't proposed again.</span>}
+        </div>
+      )}
+      {error && <div className="mt-1 text-xs text-bad">{error}</div>}
+    </Shell>
+  );
+}

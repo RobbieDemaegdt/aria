@@ -8,7 +8,8 @@ import { z } from "zod";
 export type FilterSource = "mail" | "github";
 
 export type MailRuleOutcome = "urgent" | "show" | "hide" | "ai";
-export type FilterOutcome = MailRuleOutcome;
+export type GitHubRuleOutcome = "keep" | "read" | "ai";
+export type FilterOutcome = MailRuleOutcome | GitHubRuleOutcome;
 
 export interface FilterCondition {
   field: string;
@@ -22,6 +23,11 @@ export interface FilterRule {
   enabled: boolean;
   conditions: FilterCondition[];
   outcome: FilterOutcome;
+  /**
+   * GitHub's “Mark as read” only: it does so by itself. Without it the rule is in preview, and what it matches goes on
+   * the card for your click: GitHub can't mark a notification unread again.
+   */
+  live?: boolean;
 }
 
 /** An AI rule: a sentence in your own words. */
@@ -58,7 +64,41 @@ export const FILTER_FIELDS: Readonly<Record<FilterSource, readonly FilterFieldIn
     { field: "flagged", label: "Flagged by me", kind: "choice", choices: YES_NO },
     { field: "tracker_task", label: "Mentions a tracker task", kind: "choice", choices: YES_NO },
   ],
-  github: [],
+  github: [
+    { field: "repo", label: "Repository contains", kind: "text", placeholder: "owner/name" },
+    {
+      field: "reason",
+      label: "You got it because",
+      kind: "choice",
+      choices: [
+        { value: "subscribed", label: "you're subscribed" },
+        { value: "review_requested", label: "your review was requested" },
+        { value: "mention", label: "you were mentioned" },
+        { value: "team_mention", label: "your team was mentioned" },
+        { value: "assign", label: "you were assigned" },
+        { value: "author", label: "you opened it" },
+        { value: "comment", label: "you commented" },
+        { value: "state_change", label: "you changed its state" },
+        { value: "ci_activity", label: "a workflow run finished" },
+      ],
+    },
+    {
+      field: "type",
+      label: "It's about",
+      kind: "choice",
+      choices: [
+        { value: "PullRequest", label: "a pull request" },
+        { value: "Issue", label: "an issue" },
+        { value: "CheckSuite", label: "a workflow run" },
+        { value: "Release", label: "a release" },
+        { value: "Discussion", label: "a discussion" },
+        { value: "Commit", label: "a commit" },
+      ],
+    },
+    { field: "title", label: "Title contains", kind: "text", placeholder: "succeeded" },
+    { field: "state", label: "The PR or issue is", kind: "choice", choices: [{ value: "done", label: "merged or closed" }, { value: "merged", label: "merged" }, { value: "closed", label: "closed without a merge" }, { value: "open", label: "open" }] },
+    { field: "bot", label: "Opened by a bot", kind: "choice", choices: YES_NO },
+  ],
 };
 
 /** What a hard rule can do, per source. */
@@ -69,8 +109,38 @@ export const FILTER_OUTCOMES: Readonly<Record<FilterSource, ReadonlyArray<{ valu
     { value: "hide", label: "Hide" },
     { value: "ai", label: "Let AI decide" },
   ],
-  github: [],
+  github: [
+    { value: "read", label: "Mark as read" },
+    { value: "keep", label: "Keep unread" },
+    { value: "ai", label: "Let AI decide" },
+  ],
 };
+
+/** A condition as you'd say it: “From contains "alice"”, “I'm in CC”. */
+export function conditionText(source: FilterSource, condition: FilterCondition): string {
+  const info = FILTER_FIELDS[source].find((f) => f.field === condition.field);
+  if (!info) return `${condition.field} ${condition.value}`;
+  if (info.kind === "choice") {
+    if (condition.value === "yes") return info.label;
+    if (condition.value === "no") return `Not: ${info.label.charAt(0).toLowerCase()}${info.label.slice(1)}`;
+    return `${info.label} ${info.choices?.find((c) => c.value === condition.value)?.label ?? condition.value}`;
+  }
+  return info.kind === "number" ? `${info.label} ${condition.value}` : `${info.label} “${condition.value}”`;
+}
+
+export const conditionsText = (source: FilterSource, rule: Pick<FilterRule, "conditions">): string => rule.conditions
+    .map((c, i) => {
+      const text = conditionText(source, c);
+      // In the middle of the sentence, but "I'm" and "To or CC" keep their capitals.
+      return i === 0 || /^(?:I'm|To )/.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1);
+    })
+    .join(" and ");
+
+/**
+ * Notifications that need you, whatever a rule says: they're never marked as read without your click. (A review request
+ * whose PR is merged or closed is one of them no longer; only the engine knows that.)
+ */
+export const NEEDS_YOU_REASONS: ReadonlySet<string> = new Set(["review_requested", "mention", "team_mention", "assign", "security_alert", "security_advisory_credit", "approval_requested"]);
 
 export const MAX_FILTER_RULES = 200;
 export const MAX_AI_RULES = 50;
@@ -99,6 +169,7 @@ const hardRules = (source: FilterSource) =>
           enabled: z.boolean(),
           conditions: z.array(conditionSchema).min(1, "A rule needs at least one condition.").max(8),
           outcome: z.enum(FILTER_OUTCOMES[source].map((o) => o.value) as [FilterOutcome, ...FilterOutcome[]]),
+          live: z.boolean().optional(),
         })
         .strict(),
     )
@@ -114,6 +185,7 @@ const hardRules = (source: FilterSource) =>
     });
 
 export const MailRulesSchema = hardRules("mail");
+export const GitHubRulesSchema = hardRules("github");
 export const AiRulesSchema = z.array(z.object({ id: ruleId, enabled: z.boolean(), text: z.string().trim().min(3).max(MAX_AI_RULE_TEXT) }).strict()).max(MAX_AI_RULES);
 
 const address = z.string().trim().toLowerCase().regex(/^[^\s@<>"',;]+@[^\s@<>"',;]+$/, "That isn't an email address.").max(200);
@@ -125,13 +197,22 @@ export interface ProactiveMailSettings {
   aiRules: AiFilterRule[];
 }
 
+export interface ProactiveGitHubSettings {
+  /** Sort the notifications ARIA watches. Off: they're only listed. */
+  sort: boolean;
+  rules: FilterRule[];
+  aiRules: AiFilterRule[];
+}
+
 export interface ProactiveSettings {
   mail: ProactiveMailSettings;
+  github: ProactiveGitHubSettings;
 }
 
 export const SetProactiveInput = z
   .object({
     mail: z.object({ addresses: z.array(address).max(20), rules: MailRulesSchema, aiRules: AiRulesSchema }).partial().strict().optional(),
+    github: z.object({ sort: z.boolean(), rules: GitHubRulesSchema, aiRules: AiRulesSchema }).partial().strict().optional(),
   })
   .strict();
 export type SetProactiveInput = z.input<typeof SetProactiveInput>;
@@ -151,14 +232,42 @@ export interface ProactiveState {
     suggestedAddress?: string;
     ai: FilterAiStatus;
   };
+  github: {
+    ai: FilterAiStatus;
+    /** Why ARIA can't mark notifications as read now (GitHub refused it). */
+    problem?: string;
+  };
 }
+
+/** A notification on the card that proposes to mark some as read. Titles are other people's words, shown to you only. */
+export interface InboxBatchItem {
+  threadId: string;
+  title: string;
+  repo: string;
+  number?: number;
+  url: string;
+  /** Why it looks unimportant. */
+  reason: string;
+  by: FilterDecider;
+}
+
+/** The one card that proposes to mark notifications as read; it's updated in place. */
+export interface InboxBatchCardPayload {
+  items: InboxBatchItem[];
+  status: "open" | "working" | "done" | "dismissed";
+  /** After your click: how many were marked, left because something new happened, or refused. */
+  result?: { marked: number; changed: number; failed: number; error?: string };
+}
+
+export const MarkInboxBatchInput = z.object({ cardId: z.string().min(1).max(200), threadIds: z.array(z.string().regex(/^\d{1,30}$/)).min(1).max(50) }).strict();
 
 /** What was filtered, for the Hidden list. Titles and names are other people's words. */
 export interface FilterLogEntry {
   source: FilterSource;
   itemId: string;
   at: number;
-  decision: "shown" | "hidden";
+  /** "read": a notification ARIA marked as read. */
+  decision: "shown" | "hidden" | "read";
   by: FilterDecider;
   reason: string;
   title: string;
@@ -173,11 +282,11 @@ export interface FilterRuleOffer {
   aiText?: string;
 }
 
-export const FilterFeedbackInput = z.object({ source: z.enum(["mail"]), itemId: z.string().min(1).max(1_000), forMe: z.boolean() }).strict();
+export const FilterFeedbackInput = z.object({ source: z.enum(["mail", "github"]), itemId: z.string().min(1).max(1_000), forMe: z.boolean() }).strict();
 
 export const TryFilterRulesInput = z
   .object({
-    source: z.enum(["mail"]),
+    source: z.enum(["mail", "github"]),
     rules: z.array(z.unknown()).max(MAX_FILTER_RULES),
     aiRules: AiRulesSchema,
     /** Ask the model too: it spends credits. */
@@ -203,4 +312,4 @@ export interface TryFilterResult {
   undecided: number;
 }
 
-export const FilterLogInput = z.object({ source: z.enum(["mail"]), decision: z.enum(["shown", "hidden"]) }).strict();
+export const FilterLogInput = z.object({ source: z.enum(["mail", "github"]), decision: z.enum(["shown", "hidden", "read"]) }).strict();

@@ -1,13 +1,39 @@
 /** Customize › Proactive's settings (docs/proactive-plan.md), kept as one JSON value in `settings`. */
 import { randomUUID } from "node:crypto";
-import { AiRulesSchema, MailRulesSchema, SetProactiveInput, type FilterRule, type ProactiveSettings } from "@aria/protocol";
+import { AiRulesSchema, GitHubRulesSchema, MailRulesSchema, SetProactiveInput, type FilterRule, type ProactiveSettings } from "@aria/protocol";
 import type { Store } from "../store/store.ts";
 
 const KEY = "proactive.settings";
 
 export const newRuleId = (): string => `rule-${randomUUID().slice(0, 8)}`;
 
-export const defaultProactiveSettings = (): ProactiveSettings => ({ mail: { addresses: [], rules: [], aiRules: [] } });
+/** GitHub's starter rules, in preview until you turn each one on (D100). */
+export const starterInboxRules = (): FilterRule[] => [
+  { id: "starter-merged", enabled: true, live: false, outcome: "read", conditions: [{ field: "reason", value: "subscribed" }, { field: "state", value: "done" }] },
+  { id: "starter-green-ci", enabled: true, live: false, outcome: "read", conditions: [{ field: "reason", value: "ci_activity" }, { field: "title", value: "succeeded" }] },
+  { id: "starter-bots", enabled: true, live: false, outcome: "read", conditions: [{ field: "reason", value: "subscribed" }, { field: "bot", value: "yes" }] },
+];
+
+export const defaultProactiveSettings = (): ProactiveSettings => ({
+  mail: { addresses: [], rules: [], aiRules: [] },
+  github: { sort: true, rules: starterInboxRules(), aiRules: [] },
+});
+
+/**
+ * A rule marks notifications as read by itself only once you turned on exactly that rule: a new one, or one whose
+ * conditions changed, starts in preview again.
+ */
+export function previewNewRules(next: readonly FilterRule[], current: readonly FilterRule[]): FilterRule[] {
+  const before = new Map(current.map((r) => [r.id, r]));
+  const same = (a: FilterRule, b: FilterRule | undefined) => b !== undefined && a.outcome === b.outcome && JSON.stringify(a.conditions) === JSON.stringify(b.conditions);
+  return next.map((rule) => {
+    if (rule.outcome !== "read") {
+      const { live: _live, ...rest } = rule;
+      return rest;
+    }
+    return { ...rule, live: rule.live === true && same(rule, before.get(rule.id)) };
+  });
+}
 
 /**
  * The VIP and ignored senders of before the rules (0.5.3 and older), as hard rules. Ignored came before VIP there, so it
@@ -27,7 +53,7 @@ const parsed = <T>(schema: { safeParse(value: unknown): { success: true; data: T
 
 export function readProactiveSettings(db: Store): ProactiveSettings {
   const defaults = defaultProactiveSettings();
-  const stored = db.getSetting<{ mail?: Partial<ProactiveSettings["mail"]> }>(KEY);
+  const stored = db.getSetting<{ mail?: Partial<ProactiveSettings["mail"]>; github?: Partial<ProactiveSettings["github"]> }>(KEY);
   if (!stored) {
     const before = db.getSetting<{ outlookVipSenders?: unknown; outlookIgnoreSenders?: unknown }>("attention.settings");
     defaults.mail.rules = rulesFromSenderLists(before?.outlookVipSenders, before?.outlookIgnoreSenders);
@@ -41,6 +67,9 @@ export function readProactiveSettings(db: Store): ProactiveSettings {
       rules: parsed(MailRulesSchema, stored.mail?.rules, []),
       aiRules: parsed(AiRulesSchema, stored.mail?.aiRules, []),
     },
+    github: stored.github
+      ? { sort: stored.github.sort !== false, rules: parsed(GitHubRulesSchema, stored.github.rules, []), aiRules: parsed(AiRulesSchema, stored.github.aiRules, []) }
+      : defaults.github,
   };
 }
 
@@ -52,6 +81,11 @@ export function patchProactiveSettings(db: Store, input: SetProactiveInput): Pro
       addresses: patch.mail?.addresses ? [...new Set(patch.mail.addresses)] : current.mail.addresses,
       rules: patch.mail?.rules ?? current.mail.rules,
       aiRules: patch.mail?.aiRules ?? current.mail.aiRules,
+    },
+    github: {
+      sort: patch.github?.sort ?? current.github.sort,
+      rules: patch.github?.rules ? previewNewRules(patch.github.rules as FilterRule[], current.github.rules) : current.github.rules,
+      aiRules: patch.github?.aiRules ?? current.github.aiRules,
     },
   };
   db.setSetting(KEY, next);

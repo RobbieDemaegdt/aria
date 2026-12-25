@@ -5,7 +5,7 @@ import type { OutlookMailTriageMode } from "@aria/protocol";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
-import { FilterRulesSections, HiddenSection } from "./FilterRules";
+import { FilterRulesSections, HiddenSection, MarkedReadSection } from "./FilterRules";
 import { SettingsSection, SettingsStatus } from "./Settings";
 
 type OnSaved = (text: string | null) => void;
@@ -142,6 +142,40 @@ function AddressesSection({ onSaved }: { onSaved: OnSaved }) {
   );
 }
 
+/** Whether ARIA sorts the GitHub notifications it watches. */
+function InboxSection({ onSaved }: { onSaved: OnSaved }) {
+  const proactive = useAria((s) => s.proactive);
+  const watching = useAria((s) => s.github.inbox);
+  const setProactive = useAria((s) => s.setProactive);
+  const problem = proactive?.github.problem;
+  return (
+    <SettingsSection id="github-inbox" testId="github-inbox-section" className="space-y-2">
+      <label className="flex items-center gap-2 font-medium">
+        <input
+          type="checkbox"
+          data-testid="github-sort"
+          checked={proactive?.settings.github.sort !== false}
+          onChange={(e) => {
+            const sort = e.target.checked;
+            onSaved(null);
+            void setProactive({ github: { sort } }).then((saved) => saved && onSaved(sort ? "ARIA sorts your GitHub inbox." : "Your GitHub inbox is only listed."));
+          }}
+        />
+        Sort my GitHub inbox
+      </label>
+      <p className="text-xs text-muted">
+        What looks unimportant goes on one card in the chat, to mark as read with a click.
+        {!watching && " ARIA doesn't watch your GitHub notifications now (Customize › Integrations › GitHub)."}
+      </p>
+      {problem && (
+        <div className="text-xs text-warn" data-testid="github-inbox-problem">
+          {problem}
+        </div>
+      )}
+    </SettingsSection>
+  );
+}
+
 export function CustomizeProactive() {
   const actionError = useAria((s) => s.actionError);
   const [saved, setSaved] = useState<string | null>(null);
@@ -153,6 +187,9 @@ export function CustomizeProactive() {
           <AddressesSection onSaved={setSaved} />
           <FilterRulesSections source="mail" onSaved={setSaved} />
           <HiddenSection source="mail" onSaved={setSaved} />
+          <InboxSection onSaved={setSaved} />
+          <FilterRulesSections source="github" onSaved={setSaved} />
+          <MarkedReadSection onSaved={setSaved} />
         </SettingsStatus>
       </div>
     </div>
