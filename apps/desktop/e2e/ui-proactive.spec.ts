@@ -346,6 +346,19 @@ test("Email drafts: fill in the gap, write it again, send it; and one by itself 
   await expect(card.getByTestId("draft-text")).toHaveValue(/which day/);
   await expect(page.getByTestId("card-suggestions")).toHaveCount(0);
   await card.getByTestId("draft-text").fill("Sure!");
+  // The server gives up: the box stays, with the text and what to check first.
+  await app!.evaluate(() => {
+    const { runtime } = (globalThis as unknown as { __ariaE2E: { runtime: { actionHandler: (req: { tool: string }) => unknown; usual?: (req: { tool: string }) => unknown } } }).__ariaE2E;
+    runtime.usual = runtime.actionHandler;
+    runtime.actionHandler = (req) => (req.tool === "ReplyToMessage" ? { serverError: "Timed out." } : runtime.usual!(req));
+  });
+  await card.getByTestId("draft-send").click();
+  await expect(card.getByTestId("draft-error")).toContainText("look in Sent Items");
+  await expect(card.getByTestId("draft-text")).toHaveValue("Sure!");
+  await app!.evaluate(() => {
+    const { runtime } = (globalThis as unknown as { __ariaE2E: { runtime: { actionHandler: unknown; usual?: unknown } } }).__ariaE2E;
+    runtime.actionHandler = runtime.usual;
+  });
   await card.getByTestId("draft-send").click();
   await expect(card.getByTestId("outlook-mail-replied")).toHaveText("Reply sent.");
   await page.screenshot({ path: path.join(shots, "proactive-draft-card.png") });

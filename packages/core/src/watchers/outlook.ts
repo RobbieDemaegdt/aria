@@ -940,6 +940,7 @@ export class OutlookWatcher {
       return this.view();
     }
     if (target.kind === "needs_auth") {
+      this.askedWhoYouAre = false;
       const changed = this.status !== "needs_auth" || this.activeServer !== target.server;
       this.status = "needs_auth";
       this.activeServer = target.server;
@@ -993,11 +994,11 @@ export class OutlookWatcher {
   }
 
   /**
-   * Your addresses from Microsoft 365 (`/me`), once per start until they're known. Only the unified server can say; with
+   * Your addresses from Microsoft 365 (`/me`), once per start and after a sign-in, which may be another account's. Only the unified server can say; with
    * Work IQ Mail alone you give them in Customize › Proactive.
    */
   private async detectAddresses(signal: AbortSignal): Promise<void> {
-    if (this.askedWhoYouAre || this.detectedAddresses().length > 0) return;
+    if (this.askedWhoYouAre) return;
     const client = this.deps.mcpClient();
     const target = this.mailServers()
       .unified.map((name) => this.resolveServerTarget(name, "unified"))
@@ -1089,6 +1090,7 @@ export class OutlookWatcher {
         if (!outcome.ok) {
           if (isMcpAuthError(outcome.error)) {
             this.runtimeNeedsAuth.add(target.server);
+            this.askedWhoYouAre = false;
             failedInThisPoll.add(target.server);
             const fallbackTarget = this.resolveTarget(triedServers);
             if (fallbackTarget.kind === "ready") {
@@ -1139,6 +1141,7 @@ export class OutlookWatcher {
         const errText = error instanceof Error ? error.message : String(error);
         if (isMcpAuthError(errText)) {
           this.runtimeNeedsAuth.add(target.server);
+          this.askedWhoYouAre = false;
           failedInThisPoll.add(target.server);
           const fallbackTarget = this.resolveTarget(triedServers);
           if (fallbackTarget.kind === "ready") {
@@ -1249,17 +1252,20 @@ export class OutlookWatcher {
    * Judges these unread emails and keeps them as the ones there are now. What you did meanwhile (Dismiss, Not for me) is
    * read again after the AI answered, so it isn't lost. Returns the emails with their decisions.
    */
-  private async judge(messages: readonly ParsedOutlookMessage[], signal: AbortSignal | undefined, more: Partial<StoredOutlookWatcherState>): Promise<KnownOutlookMail[] | undefined> {
+  private async judge(given: readonly ParsedOutlookMessage[] | "kept", signal: AbortSignal | undefined, more: Partial<StoredOutlookWatcherState>): Promise<KnownOutlookMail[] | undefined> {
     const { aiRules } = this.deps.filters();
     const key = aiRulesKey(aiRules, this.addresses());
     const knownNow = () => new Map((this.storedState()?.mails ?? []).map((m) => [m.msg.messageId, m]));
     const before = knownNow();
+    let messages = given === "kept" ? [...before.values()].map((m) => m.msg) : given;
     const asked = this.needsAi(messages.map((msg) => ({ ...before.get(msg.messageId), msg })), key);
     const answers = asked.length > 0 ? await this.askAi(asked, aiRules, signal) : new Map<string, AiVerdict>();
     if (this.stopped || signal?.aborted) return undefined;
 
     const stored = this.storedState();
     const known = knownNow();
+    // A check may have come in between: the emails there are now are kept, not the ones from before the question.
+    if (given === "kept") messages = [...known.values()].map((m) => m.msg);
     const askedIds = new Set(asked.map((m) => m.messageId));
     // From before emails were kept with their decisions: what wasn't in My work was hidden or dismissed, and stays so.
     const legacyShown = stored && !stored.mails && stored.baselined ? new Set((stored.actionableMessages ?? []).map((m) => m.messageId)) : undefined;
@@ -1347,9 +1353,8 @@ export class OutlookWatcher {
       do {
         this.rejudgeAgain = false;
         await this.inFlight;
-        const mails = this.storedState()?.mails;
-        if (this.stopped || !mails) return;
-        await this.judge(mails.map((m) => m.msg), undefined, {});
+        if (this.stopped || !this.storedState()?.mails) return;
+        await this.judge("kept", undefined, {});
         if (!this.stopped) this.deps.onStateChanged?.();
       } while (this.rejudgeAgain && !this.stopped);
     })().finally(() => {

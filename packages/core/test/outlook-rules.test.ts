@@ -91,6 +91,21 @@ describe("your address", () => {
     expect(r.runtime.actionCalls.filter((c) => JSON.stringify(c.args).includes("/me?")).length).toBe(1);
   });
 
+  it("is asked again after a sign-in, which may be another account's, and at the next start", async () => {
+    const me = { mail: ME };
+    const r = await rig({ unified: { me }, mailbox: [{ id: "new", to: ["sam@new.example"] }] });
+    expect(await r.shown()).toEqual([]);
+    const answer = r.runtime.actionHandler!;
+    r.runtime.actionHandler = () => ({ serverError: "401 Unauthorized" });
+    r.clock.advance(5 * 60_000);
+    await eventually(async () => (await r.engine.myWork(false)).outlook?.status === "needs_auth");
+    me.mail = "sam@new.example";
+    r.runtime.actionHandler = answer;
+    await r.engine.myWork(true);
+    await eventually(async () => (await r.shown()).join() === "new");
+    expect(r.engine.getState().proactive?.mail.detectedAddresses).toEqual(["sam@new.example"]);
+  });
+
   it("is suggested from the emails when ARIA can't read it", async () => {
     const r = await rig({ mailbox: [{ id: "1", to: [ME, "x@example.com"] }, { id: "2" }, { id: "3" }, { id: "4", to: ["all@example.com"] }] });
     expect(r.engine.getState().proactive?.mail).toMatchObject({ detectedAddresses: [], suggestedAddress: ME });
@@ -160,6 +175,22 @@ describe("the AI", () => {
     await r.poll();
     expect(r.engine.getState().budget?.usedCredits).toBe(2);
     expect(r.engine.getState().proactive?.mail.ai).toBe("budget");
+  });
+
+  it("doesn't lose an email that came in while it was thinking about new rules", async () => {
+    const r = await rig({ addresses: [ME], ai: { late: { verdict: "urgent" } }, mailbox: [{ id: "slow" }] });
+    const usual = r.runtime.utilityHandler!;
+    let answer: (() => void) | undefined;
+    r.runtime.utilityHandler = (req) => (req.prompt.includes('"slow"') ? new Promise((resolve) => (answer = () => resolve({ ok: true, text: '[{"id":"slow","verdict":"urgent"}]' }))) : usual(req));
+    r.engine.proactive.set({ mail: { aiRules: [{ id: "x", enabled: true, text: "Everything is urgent." }] } });
+    await eventually(() => answer !== undefined);
+    // Read meanwhile, and another one came.
+    r.mailbox.splice(0, 1, { id: "late" });
+    await r.poll();
+    expect(await r.shown()).toEqual(["late"]);
+    answer!();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(await r.shown()).toEqual(["late"]);
   });
 
   it("doesn't lose a Dismiss made while it was thinking", async () => {

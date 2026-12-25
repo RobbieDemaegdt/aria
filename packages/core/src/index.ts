@@ -370,7 +370,7 @@ export { answeredAfter, cleanDraft, draftReply, gapsIn, recipients, type ThreadM
 export { mailWrite, type MailWriteInput } from "./proactive/mail-writes.ts";
 export { Suggestions, withinHours, type SuggestionsDeps } from "./proactive/suggestions.ts";
 export { assertRuleGrounded, proposalProblem, ruleFromFeedback } from "./proactive/learning.ts";
-export { Proactive } from "./proactive/proactive.ts";
+export { isYou, Proactive } from "./proactive/proactive.ts";
 export {
   DEFAULT_OUTLOOK_POLL_MINUTES,
   formatOutlookDigestLine,

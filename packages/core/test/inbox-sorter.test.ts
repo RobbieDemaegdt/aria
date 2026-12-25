@@ -97,6 +97,23 @@ describe("a rule that's on", () => {
     await until(() => batch(engine).length === 0);
   });
 
+  it("goes on past the ones GitHub doesn't show, asks about each once, and keeps them", async () => {
+    const { mock, note, start, look } = await rig();
+    // More than one look's worth that answer 404 (no such pull request there), and one it can judge.
+    for (let i = 0; i < 21; i++) note(`Hidden ${i}`, "subscribed", { number: 900 + i, type: "PullRequest" });
+    note("Chatter", "subscribed", { type: "Release" });
+    const engine = await start([read("r", true, ["state", "done"]), read("c", true, ["title", "chatter"])]);
+    await look();
+    await look();
+    const asked = () => mock.count(/\/issues\/9\d\d$/);
+    await until(() => asked() === 21);
+    await look();
+    expect(asked()).toBe(21);
+    expect(mock.markedRead).toHaveLength(1);
+    expect(unread(engine)).toHaveLength(21);
+    expect(batch(engine)).toEqual([]);
+  });
+
   it("stops and says so when the token may not, and leaves it on the card", async () => {
     const { mock, note, start } = await rig();
     note("One");

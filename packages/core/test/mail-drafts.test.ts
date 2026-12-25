@@ -5,6 +5,7 @@ import { answeredAfter, cleanDraft, gapsIn, mailWrite, parseThread, recipients, 
 import type { ToolView } from "../src/integrations/rules.ts";
 import { acmeTracker } from "./helpers/acme.ts";
 import { eventually, MAIL_NOW, MAIL_WRITES, mailRig, ME, REPLY_SCHEMA, type MailRig, type MailRigOptions } from "./helpers/mailbox.ts";
+import type { Store } from "../src/store/store.ts";
 import "./no-network.ts";
 
 describe("which tool answers, and with what", () => {
@@ -225,6 +226,30 @@ describe("your click", () => {
     await expect(r.engine.proactive.finishDraft({ id, text: "My text.", how: "reply" })).rejects.toThrow(/Mailbox is busy\. .*Sent Items/);
     expect(r.drafts()[0]).toMatchObject({ state: "ready", draft: { text: "My text." } });
     expect(r.cards()[0]!.payload.reply).toBeUndefined();
+  });
+
+  it("stays in place while it goes out, and one that a quit cut off isn't simply ready again", async () => {
+    const { r, id } = await drafted();
+    const states: string[] = [];
+    r.engine.onEvent((e) => e.type === "proactive" && states.push(e.proactive.suggestions.map((s) => s.state).join()));
+    const answer = r.runtime.actionHandler!;
+    r.runtime.actionHandler = (req) => (req.tool === "ReplyToMessage" ? { serverError: "Timed out." } : answer(req));
+    await expect(r.engine.proactive.finishDraft({ id, text: "My text.", how: "reply" })).rejects.toThrow(/may have gone out/);
+    // It never left the list, so the window keeps the box and the message next to it.
+    expect(states.every((s) => s === "ready")).toBe(true);
+    // As if ARIA was closed in the middle of it.
+    const { db } = r.engine as unknown as { db: Store };
+    const row = db.getSuggestion(id)!;
+    db.saveSuggestion({ ...row, data: { ...row.data, sending: true } });
+    r.engine.proactive.start();
+    expect(r.drafts()[0]).toMatchObject({ state: "failed", error: expect.stringContaining("Sent Items"), draft: { text: "My text." } });
+  });
+
+  it("shows what it cost, and what you ask for isn't ARIA's own spending", async () => {
+    const { r } = await drafted();
+    expect(r.drafts()[0]).toMatchObject({ credits: 0.2 });
+    expect(r.engine.getState().proactive!.today.credits).toBe(0);
+    expect(r.engine.getState().budget!.usedCredits).toBe(0.2);
   });
 
   it("doesn't send what your rules don't allow, and the window knows beforehand", async () => {

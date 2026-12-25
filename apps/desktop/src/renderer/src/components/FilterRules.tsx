@@ -6,7 +6,7 @@ import { conditionsText, FILTER_FIELDS, FILTER_OUTCOMES, MAX_AI_RULE_TEXT, type 
 import { ArrowDown, ArrowUp, ExternalLink, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { openPage } from "../openPage";
-import { acceptOffer, aiStatusText, moved, newId, outcomeText, ruleProblem } from "../proactive";
+import { acceptOffer, aiStatusText, moved, newId, outcomeText, ruleProblem, withSavedElsewhere } from "../proactive";
 import { useAria } from "../store";
 import { SettingsSection } from "./Settings";
 
@@ -195,10 +195,14 @@ export function FilterRulesSections({ source, onSaved }: { source: FilterSource;
   };
   const save = async () => {
     setBusy("save");
-    const saved = await setProactive({ [source]: { rules, aiRules } });
+    const [baseRules, baseAi] = JSON.parse(base) as [FilterRule[], AiFilterRule[]];
+    const all = { rules: withSavedElsewhere(rules, baseRules, settings?.rules ?? [], true), aiRules: withSavedElsewhere(aiRules, baseAi, settings?.aiRules ?? [], false) };
+    const saved = await setProactive({ [source]: all });
     setBusy(null);
     if (!saved) return;
-    setBase(JSON.stringify([rules, aiRules]));
+    setRules(all.rules);
+    setAiRules(all.aiRules);
+    setBase(JSON.stringify([all.rules, all.aiRules]));
     setResult(null);
     onSaved(`Rules saved. The ${NOUN[source]} here now follow them.`);
   };

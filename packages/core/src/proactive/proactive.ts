@@ -153,6 +153,10 @@ export class Proactive {
 
   /** The runtime is up: what waits can be prepared. */
   start(): void {
+    // The tracker may be another one than when ARIA was closed.
+    this.trackerChanged();
+    // ARIA was closed while a reply went out: nobody knows whether it did, so it isn't simply ready again.
+    for (const row of this.deps.db().listSuggestions(["ready"])) if (row.data.sending === true) this.suggestions.fail(row.id, "ARIA was closed while sending it. Look in Sent Items before you answer again.", { sending: undefined });
     this.suggestions.start();
     this.suggestions.pump();
   }
@@ -248,7 +252,21 @@ export class Proactive {
 
   private shownSuggestions(): Suggestion[] {
     const rows = this.deps.db().listSuggestions(["queued", "working", "needs_project", "ready", "failed"], SHOWN);
-    return rows.reverse().map((row) => this.toSuggestion(row));
+    return rows.filter((row) => this.inUse(row)).reverse().map((row) => this.toSuggestion(row));
+  }
+
+  /** Not a plan for another tracker's task: that one is kept, out of sight, until its tracker is back. */
+  private inUse(row: SuggestionRow): boolean {
+    return row.kind !== PLAN || row.data.trackerId === this.deps.tracker().id;
+  }
+
+  /** Another tracker is in use: what wasn't ready yet for the old one's tasks ends, and its plans leave the window. */
+  trackerChanged(): void {
+    for (const row of this.deps.db().listSuggestions(["queued", "working", "needs_project", "failed"])) if (!this.inUse(row)) this.suggestions.outdate(PLAN, row.sourceKey, false);
+    this.suggestions.dropGone();
+    const card = this.deps.db().listCards("suggestions").at(-1);
+    if (card) this.trimCard(card, this.onCard().map((r) => r.id));
+    this.changed();
   }
 
   private toSuggestion(row: SuggestionRow): Suggestion {
@@ -304,14 +322,24 @@ export class Proactive {
     return this.deps.db().listCards("outlook_mail").findLast((c) => c.payload.messageId === messageId);
   }
 
+  /** What belongs on the card. One that's being written again stays where it is. */
+  private onCard(): SuggestionRow[] {
+    return this.deps
+      .db()
+      .listSuggestions(["needs_project", "ready", "queued", "working"], SHOWN)
+      .filter((r) => this.inUse(r) && (r.state === "needs_project" || r.state === "ready" || r.data.told === true) && (r.kind !== DRAFT || !this.mailCard(r.data.messageId)));
+  }
+
+  private trimCard(card: SuggestionsCard, waiting: readonly string[]): void {
+    const ids = card.payload.ids.filter((id) => waiting.includes(id));
+    if (ids.length === 0) this.deps.removeCard(card.id);
+    else if (ids.length !== card.payload.ids.length) this.deps.saveCard({ ...card, payload: { ids }, updatedAt: this.deps.clock.now() });
+  }
+
   /** The card follows the queue, and something that's ready is news: a milestone, once. */
   private suggestionChanged(row: SuggestionRow): void {
     const db = this.deps.db();
-    // One that's being written again stays where it is.
-    const onCard = db
-      .listSuggestions(["needs_project", "ready", "queued", "working"], SHOWN)
-      .filter((r) => (r.state === "needs_project" || r.state === "ready" || r.data.told === true) && (r.kind !== DRAFT || !this.mailCard(r.data.messageId)));
-    const waiting = onCard.map((r) => r.id);
+    const waiting = this.onCard().map((r) => r.id);
     const card = db.listCards("suggestions").at(-1);
     const now = this.deps.clock.now();
     // Told once: not when only its mark changed, nor for a draft you had written again.
@@ -338,11 +366,7 @@ export class Proactive {
         body: String(row.data.title ?? ""),
         ...(cardId ? { cardId } : {}),
       });
-    } else if (card) {
-      const ids = card.payload.ids.filter((id) => waiting.includes(id));
-      if (ids.length === 0) this.deps.removeCard(card.id);
-      else if (ids.length !== card.payload.ids.length) this.deps.saveCard({ ...card, payload: { ids }, updatedAt: now });
-    }
+    } else if (card) this.trimCard(card, waiting);
     this.changed();
   }
 
@@ -376,7 +400,7 @@ export class Proactive {
       if (row.state === "ready") this.suggestions.stale(PLAN, row.sourceKey);
       else this.suggestions.outdate(PLAN, row.sourceKey);
     }
-    const yours = new Set(this.deps.yourNames().map((n) => n.trim().toLowerCase()));
+    const yours = isYou([...this.deps.yourNames(), ...(this.deps.outlook()?.addresses() ?? []).map((a) => a.split("@")[0]!)]);
     for (const update of updates) {
       const task = this.plannable(update.taskId);
       if (!task) continue;
@@ -385,7 +409,7 @@ export class Proactive {
         continue;
       }
       if (update.event !== "assigned" && update.event !== "comment_added") continue;
-      if (update.event === "comment_added" && update.commentBy && yours.has(update.commentBy.trim().toLowerCase())) continue;
+      if (update.event === "comment_added" && update.commentBy && yours(update.commentBy)) continue;
       const fits = (allowed: readonly string[], value: string | undefined) => allowed.length === 0 || (value !== undefined && allowed.some((a) => a.toLowerCase() === value.toLowerCase()));
       // Work on it has started: a plan would come too late.
       const started = this.deps.planner.tasks().some((t) => t.trackerTaskId === update.taskId && (t.trackerId ?? task.data.trackerId) === task.data.trackerId);
@@ -415,11 +439,15 @@ export class Proactive {
     this.suggestions.requeue(id, { repoId });
   }
 
+  /** Being started or sent right now: a second click is refused. */
+  private readonly using = new Set<string>();
+
   async startSuggestion(input: { id: string; brief: string; profileId?: string | undefined }): Promise<Task> {
     const row = this.suggestions.get(input.id);
-    if (row.state !== "ready" || row.kind !== PLAN) throw new Error(row.state === "used" ? "You started that one already." : "That plan isn't ready any more.");
-    // Taken before the task is made: a second click finds it used.
-    this.suggestions.used(input.id, {});
+    if (row.state !== "ready" || row.kind !== PLAN || this.using.has(row.id)) throw new Error(row.state === "used" || this.using.has(row.id) ? "You started that one already." : "That plan isn't ready any more.");
+    if (!this.inUse(row)) throw new Error("That plan is for a task of another task tracker. Switch back to it first.");
+    // It stays where it is until the task is there, so what goes wrong is said next to it.
+    this.using.add(row.id);
     try {
       const task = await this.deps.startPlan({
         repoId: Number(row.data.repoId ?? 0),
@@ -430,9 +458,8 @@ export class Proactive {
       });
       this.suggestions.used(input.id, { taskId: task.id });
       return task;
-    } catch (error) {
-      this.suggestions.restore(row);
-      throw error;
+    } finally {
+      this.using.delete(row.id);
     }
   }
 
@@ -485,6 +512,7 @@ export class Proactive {
 
   rewriteDraft(input: { id: string; text: string; instruction: string }): void {
     if (this.suggestions.get(input.id).kind !== DRAFT) throw new Error("That isn't a draft.");
+    if (this.using.has(input.id)) throw new Error("That reply is on its way already.");
     this.suggestions.redo(input.id, { text: input.text, instruction: input.instruction, draftError: undefined });
   }
 
@@ -507,7 +535,7 @@ export class Proactive {
   /** Your click: exactly the text on the card goes out, once, or into Outlook's drafts. */
   async finishDraft(input: { id: string; text: string; how: MailWriteKind; anyway?: boolean | undefined }): Promise<void> {
     const row = this.suggestions.get(input.id);
-    if (row.kind !== DRAFT || row.state !== "ready") throw new Error(row.state === "used" ? "That reply is on its way already." : "That draft isn't ready any more.");
+    if (row.kind !== DRAFT || row.state !== "ready" || this.using.has(row.id)) throw new Error(row.state === "used" || this.using.has(row.id) ? "That reply is on its way already." : "That draft isn't ready any more.");
     const gaps = gapsIn(input.text);
     if (input.how !== "draft" && gaps.length > 0) throw new Error(`Fill in ${gaps[0]} first.`);
     const { messageId, conversationId } = row.data;
@@ -520,16 +548,23 @@ export class Proactive {
       text: input.text,
     });
     if (!write.ok) throw new Error(write.reason);
-    // Taken before anything else: a second click finds it used. Whatever goes wrong gives it back, with your text.
-    this.suggestions.used(input.id, { text: input.text });
+    // It stays where it is, with your text, until it's gone out: what goes wrong is said right there.
+    this.using.add(row.id);
+    this.suggestions.keep(row.id, { text: input.text, sending: true });
+    let sent = false;
     try {
       if (input.how !== "draft" && !input.anyway) await this.refuseIfAnswered(String(messageId), typeof conversationId === "string" ? conversationId : undefined);
       const outcome = await this.deps.write({ server: write.server, tool: write.tool, args: write.args });
       if (!outcome.ok) throw new Error(`${outcome.error} ${input.how === "draft" ? "Look in your drafts" : "It may have gone out all the same: look in Sent Items"} before you try again.`);
-    } catch (error) {
-      if (this.deps.isOpen()) this.suggestions.restore({ ...row, data: { ...row.data, text: input.text } });
-      throw error;
+      sent = true;
+    } finally {
+      this.using.delete(row.id);
+      if (this.deps.isOpen()) {
+        if (sent) this.suggestions.used(row.id, { sending: undefined });
+        else this.suggestions.keep(row.id, { sending: undefined });
+      }
     }
+    if (!this.deps.isOpen()) return;
     const at = this.deps.clock.now();
     const card = this.mailCard(messageId);
     if (card) this.deps.saveCard({ ...card, payload: { ...card.payload, reply: { how: input.how, at } satisfies OutlookMailCardPayload["reply"] }, updatedAt: at });
@@ -671,7 +706,7 @@ export class Proactive {
 
   /** For the morning brief: what waits for you. */
   preparedCounts(): PreparedCounts {
-    const rows = this.deps.db().listSuggestions(["ready", "needs_project"]);
+    const rows = this.deps.db().listSuggestions(["ready", "needs_project"]).filter((row) => this.inUse(row));
     const batch = this.deps.db().listCards("inbox_batch").filter((c) => c.payload.status === "open").at(-1);
     return {
       plans: rows.filter((r) => r.kind === PLAN && r.state === "ready").length,
@@ -687,6 +722,16 @@ export class Proactive {
     const outlook = this.deps.outlook();
     return outlook ? outlook.tryRules(rules, input.aiRules, input.withAi) : { rows: [], undecided: 0 };
   }
+}
+
+/** A name's words, without accents and in any order: “Rivera, Sam”, “sam.rivera” and “Sam Rivera” are the same. */
+const nameWords = (name: string): string[] => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** Whether a tracker's name for someone is you: it writes display names, where you have a login or an address. */
+export function isYou(names: readonly string[]): (name: string) => boolean {
+  const forms = (name: string) => [nameWords(name).join(""), nameWords(name).sort().join(" ")].filter(Boolean);
+  const yours = new Set(names.flatMap(forms));
+  return (name) => forms(name).some((form) => yours.has(form));
 }
 
 const entryOf = (r: FilterLogRecord): FilterLogEntry => ({

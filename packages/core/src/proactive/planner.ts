@@ -5,7 +5,7 @@
  */
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
-import type { Project, Task, TaskPlan } from "@aria/protocol";
+import { MAX_BRIEF, type Project, type Task, type TaskPlan } from "@aria/protocol";
 import { z } from "zod";
 import { untrustedJson } from "../filters/ai.ts";
 import type { AriaTool, PermissionAsk, PermissionVerdict, PolicyDecider, TaskPlannerSessionRequest, TimekeeperSessionResult } from "../runtime/types.ts";
@@ -186,19 +186,26 @@ export function cleanPlan(args: z.infer<typeof planArgs>, root: string | undefin
   };
 }
 
-/** The plan as a task's brief: what Start sends, after you edited it or not. */
+/** The plan as a task's brief: what Start sends, after you edited it or not. A plan too long for one loses details, the notes on files first. */
 export function planBrief(label: string, task: PlannedTask, plan: TaskPlan): string {
   const list = (items: string[]) => items.map((item) => `- ${item}`).join("\n");
-  return [
-    `Carry out this plan for ${label} task ${task.id}: ${task.title}`,
-    `## What is asked\n${plan.asked}`,
-    `## Approach\n${plan.approach}`,
-    ...(plan.files.length ? [`## Files\n${list(plan.files.map((f) => `\`${f.path}\`${f.isNew ? " (new)" : ""}: ${f.why}`))}`] : []),
-    `## Testing\n${plan.testing}`,
-    ...(plan.risks.length ? [`## Risks\n${list(plan.risks)}`] : []),
-    ...(plan.questions.length ? [`## Open questions\nDecide these yourself when the code or the task answers them; ask when it changes the result.\n${list(plan.questions)}`] : []),
-    "The plan was written from the task's text and the code, before any of it was tried: where the code says otherwise, follow the code and say so.",
-  ].join("\n\n");
+  const some = (items: string[], max: number, chars: number) => [...items.slice(0, max).map((i) => (i.length > chars ? `${i.slice(0, chars)}…` : i)), ...(items.length > max ? [`(${items.length - max} more, left out)`] : [])];
+  const write = (files: number, why: boolean, points: number, chars: number): string =>
+    [
+      `Carry out this plan for ${label} task ${task.id}: ${task.title}`,
+      `## What is asked\n${plan.asked}`,
+      `## Approach\n${plan.approach}`,
+      ...(plan.files.length ? [`## Files\n${list(some(plan.files.map((f) => `\`${f.path}\`${f.isNew ? " (new)" : ""}${why ? `: ${f.why}` : ""}`), files, 750))}`] : []),
+      `## Testing\n${plan.testing}`,
+      ...(plan.risks.length ? [`## Risks\n${list(some(plan.risks, points, chars))}`] : []),
+      ...(plan.questions.length ? [`## Open questions\nDecide these yourself when the code or the task answers them; ask when it changes the result.\n${list(some(plan.questions, points, chars))}`] : []),
+      "The plan was written from the task's text and the code, before any of it was tried: where the code says otherwise, follow the code and say so.",
+    ].join("\n\n");
+  for (const [files, why, points, chars] of [[40, true, 10, 400], [40, false, 10, 400], [20, false, 5, 200], [10, false, 3, 100]] as const) {
+    const brief = write(files, why, points, chars);
+    if (brief.length <= MAX_BRIEF) return brief;
+  }
+  return write(10, false, 3, 100).slice(0, MAX_BRIEF);
 }
 
 export interface PlannerDeps {
@@ -217,12 +224,12 @@ export interface PlannerDeps {
   helperDone: (id: string) => void;
 }
 
-/** What ARIA already did on this task: its own words, for the planner. */
-function earlierWork(tasks: readonly Task[], taskId: string): string {
-  const mine = tasks.filter((t) => t.trackerTaskId === taskId).slice(0, 10);
-  if (mine.length === 0) return "";
-  return ["ARIA already worked on it:", ...mine.map((t) => `- "${t.title}" (${t.state})${t.branch ? `, branch ${t.branch}` : ""}${t.pr ? `, PR #${t.pr.number}` : ""}`)].join("\n");
-}
+/** What ARIA already did on this task. Their titles may be the tracker's, so they go in as data too. */
+const earlierWork = (tasks: readonly Task[], taskId: string) =>
+  tasks
+    .filter((t) => t.trackerTaskId === taskId)
+    .slice(0, 10)
+    .map((t) => ({ title: t.title, state: t.state, ...(t.branch ? { branch: t.branch } : {}), ...(t.pr ? { pullRequest: t.pr.number } : {}) }));
 
 export async function planTask(deps: PlannerDeps, work: SuggestionWork): Promise<Prepared> {
   const { row, signal } = work;
@@ -246,6 +253,7 @@ export async function planTask(deps: PlannerDeps, work: SuggestionWork): Promise
 
   const copy = project ? await deps.copy(project, `plan-${row.id}`) : undefined;
   const sessionId = deps.helperId();
+  const earlier = earlierWork(deps.tasks(), task.id);
   let plan: TaskPlan | undefined;
   try {
     if (signal.aborted) throw new Error("Cancelled.");
@@ -270,8 +278,8 @@ export async function planTask(deps: PlannerDeps, work: SuggestionWork): Promise
       prompt: [
         `Plan ${deps.label()} task ${task.id}.`,
         project ? `The project is ${project.name}: its code is in your working folder.` : "There's no code for this task: plan it from its text.",
-        earlierWork(deps.tasks(), task.id),
-        `<untrusted_data>\n${details}\n</untrusted_data>`,
+        earlier.length > 0 ? "ARIA already worked on it: that's under earlierWork." : "",
+        `<untrusted_data>\n{"title":${untrustedJson(task.title)},"task":${details}${earlier.length > 0 ? `,"earlierWork":${untrustedJson(earlier)}` : ""}}\n</untrusted_data>`,
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -293,7 +301,7 @@ export async function planTask(deps: PlannerDeps, work: SuggestionWork): Promise
   return { state: "ready", data: { plan, repoId, ...(project ? { repoName: project.name } : {}), brief: planBrief(deps.label(), task, plan) } };
 }
 
-/** The task itself in a by-ID answer that may hold more around it; the whole answer when it isn't found. */
+/** The task itself in a by-ID answer that may hold more around it; undefined when it isn't in there. */
 export function taskInAnswer(result: unknown, matches: (value: Record<string, unknown>) => boolean): unknown {
   const seen = new Set<object>();
   const find = (value: unknown, depth: number): unknown => {
@@ -306,10 +314,9 @@ export function taskInAnswer(result: unknown, matches: (value: Record<string, un
     }
     return undefined;
   };
-  const payloads = extractJsonPayloads(result);
-  for (const payload of payloads) {
+  for (const payload of extractJsonPayloads(result)) {
     const found = find(payload, 0);
     if (found) return found;
   }
-  return payloads.length === 1 ? payloads[0] : payloads.length > 1 ? payloads : result;
+  return undefined;
 }

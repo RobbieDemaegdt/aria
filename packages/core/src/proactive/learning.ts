@@ -2,7 +2,7 @@
  * Rules ARIA proposes (docs/proactive-plan.md, Phase 5; D103): after you said the same about several emails or notifications alike,
  * or when you ask for one in the chat. Only proposed: a rule is saved by your click on its card.
  */
-import { conditionProblem, FILTER_OUTCOMES, type FilterCondition, type FilterOutcome, type FilterRule, type FilterSource, type ProactiveSettings } from "@aria/protocol";
+import { conditionProblem, FILTER_FIELDS, FILTER_OUTCOMES, type FilterCondition, type FilterOutcome, type FilterRule, type FilterSource, type ProactiveSettings } from "@aria/protocol";
 import type { FilterLogRecord } from "../store/store.ts";
 
 /** This often the same, within these days, and a rule is worth proposing. */
@@ -53,24 +53,36 @@ export function ruleFromFeedback(options: { source: FilterSource; latest: Filter
   return undefined;
 }
 
-const words = (text: string): string[] => [...text.toLowerCase().matchAll(/[\p{L}\p{N}]{3,}/gu)].map((m) => m[0]);
+const words = (text: string, min = 3): string[] => [...text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)].map((m) => m[0]).filter((w) => w.length >= min);
+
+/** Words of the menus that say nothing about what a rule is for. */
+const EMPTY_WORDS = new Set(["the", "is", "in", "to", "an", "it", "or", "you", "your", "me", "by", "than", "more", "was", "were", "got", "because", "about", "yes", "no", "its", "without", "normal", "run", "about"]);
+
+/** Whether you named a choice (“only in CC”, “bots”, “merged”): in the menu's words, or the value's. */
+function namesChoice(yours: readonly string[], source: FilterSource, condition: FilterCondition): boolean {
+  const info = FILTER_FIELDS[source].find((f) => f.field === condition.field);
+  const label = info?.choices?.find((c) => c.value === condition.value)?.label ?? "";
+  const value = condition.value.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ");
+  const own = words(`${info?.label ?? ""} ${label} ${value}`, 2).filter((w) => !EMPTY_WORDS.has(w));
+  return own.some((w) => yours.some((y) => y === w || (w.length >= 3 && y.startsWith(w) && y.length <= w.length + 3)));
+}
 
 /**
  * D65's guard for rules: what the rule is about has to come from your own message, not from an email or a page ARIA read.
- * Every text in its conditions shares a word with what you wrote; a sentence shares half of its words.
+ * Every text in its conditions shares a word with what you wrote; a sentence shares half of its words; and a rule of
+ * choices only (“importance is high”) has one you named.
  */
 export function assertRuleGrounded(message: string, proposal: { source: FilterSource; conditions?: readonly FilterCondition[] | undefined; aiText?: string | undefined }): void {
-  const yours = words(message);
+  const yours = words(message, 2);
   const said = (word: string) => yours.some((w) => w === word || (w.length > 3 && word.length > 3 && (w.startsWith(word) || word.startsWith(w))));
   const refuse = () => {
     throw new Error("Not proposed: ARIA only proposes a rule about what the user named in their own message.");
   };
   if (yours.length === 0) refuse();
-  for (const condition of proposal.conditions ?? []) {
-    // A choice (“I'm in CC”) is one of a few harmless words.
-    if (/^(?:role|importance|flagged|tracker_task|recipient_count|reason|type|state|bot)$/.test(condition.field)) continue;
-    if (!words(condition.value).some(said)) refuse();
-  }
+  const conditions = proposal.conditions ?? [];
+  const texts = conditions.filter((c) => FILTER_FIELDS[proposal.source].find((f) => f.field === c.field)?.kind === "text");
+  if (texts.some((c) => !words(c.value).some(said))) refuse();
+  if (texts.length === 0 && conditions.length > 0 && !conditions.some((c) => namesChoice(yours, proposal.source, c))) refuse();
   if (proposal.aiText !== undefined) {
     const own = words(proposal.aiText);
     if (own.filter(said).length * 2 < own.length) refuse();

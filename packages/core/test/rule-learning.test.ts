@@ -48,6 +48,18 @@ describe("a rule from the chat", () => {
     expect(grounded("what's in my inbox?", { aiText: "Emails about invoices from the bank aren't important." })).toThrow();
   });
 
+  it("needs a choice you named when it has nothing but choices", () => {
+    const choice = (field: string, value: string) => ({ conditions: [{ field, value }] });
+    expect(grounded("summarize my mail", choice("importance", "high"))).toThrow(/Not proposed/);
+    expect(grounded("what's new?", choice("role", "to"))).toThrow(/Not proposed/);
+    expect(grounded("hide mail where I'm only in CC", choice("role", "cc"))).not.toThrow();
+    expect(grounded("mail to lists isn't for me", choice("role", "list"))).not.toThrow();
+    const github = (message: string, field: string, value: string) => () => assertRuleGrounded(message, { source: "github", ...choice(field, value) });
+    expect(github("mark what bots open as read", "bot", "yes")).not.toThrow();
+    expect(github("anything merged can go", "state", "merged")).not.toThrow();
+    expect(github("what happened today?", "type", "PullRequest")).toThrow(/Not proposed/);
+  });
+
   it("has to be one the rules know", () => {
     expect(proposalProblem("mail", { conditions: [], outcome: "hide" })).toMatch(/at least one/);
     expect(proposalProblem("mail", { ...from("bob"), outcome: "read" })).toMatch(/urgent, show, hide, ai/);

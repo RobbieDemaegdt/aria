@@ -24,6 +24,8 @@ interface KnownThread {
   /** What it was judged on: newer activity and it's judged anew. */
   updatedAt: number;
   facts?: InboxFacts;
+  /** GitHub doesn't show this account the PR or issue: it isn't asked again until something new happens. */
+  noFacts?: boolean;
   verdict?: InboxVerdict;
   verdictKey?: string;
   aiTries?: number;
@@ -98,6 +100,12 @@ export class InboxSorter {
     return thread?.updatedAt === item.updatedAt ? thread : undefined;
   }
 
+  /** Whether GitHub was asked about its PR or issue, whatever it said. */
+  private static answered(known: ReadonlyMap<string, KnownThread>, item: InboxItem): boolean {
+    const thread = InboxSorter.of(known, item);
+    return thread?.facts !== undefined || thread?.noFacts === true;
+  }
+
   /** The inbox was read, or a rule changed. One run at a time; a change meanwhile makes one more. */
   sort(): Promise<void> {
     if (this.stopped) return Promise.resolve();
@@ -120,7 +128,7 @@ export class InboxSorter {
   }
 
   private decide(item: InboxItem, known: KnownThread | undefined, rules: readonly FilterRule[], key: string, ai: boolean): InboxDecision {
-    return decideInbox(item, rules, { facts: known?.facts, verdict: known?.verdictKey === key ? known.verdict : undefined, kept: known?.kept, ai });
+    return decideInbox(item, rules, { facts: known?.facts, noFacts: known?.noFacts, verdict: known?.verdictKey === key ? known.verdict : undefined, kept: known?.kept, ai });
   }
 
   private async run(): Promise<void> {
@@ -135,7 +143,7 @@ export class InboxSorter {
     let known = this.update(new Map(), new Set(items.map((i) => i.id)));
     // A review request needs its PR's state before a rule may mark it, whatever the rule looks at.
     const marks = settings.rules.some((r) => r.enabled && r.outcome === "read" && r.live);
-    const wanted = items.filter((i) => hasFacts(i) && !InboxSorter.of(known, i)?.facts && (rulesNeedFacts(settings.rules) || (marks && i.reason === "review_requested")));
+    const wanted = items.filter((i) => hasFacts(i) && !InboxSorter.answered(known, i) && (rulesNeedFacts(settings.rules) || (marks && i.reason === "review_requested")));
     if (github) {
       const facts = await this.readFacts(github, wanted.slice(0, MAX_FACTS));
       if (this.stopped) return;
@@ -226,8 +234,8 @@ export class InboxSorter {
     this.deps.saveCard(card ? { ...card, payload: { items, status: "open" }, updatedAt: this.deps.now() } : { kind: "card", id: `inbox-${randomUUID()}`, cardType: "inbox_batch", createdAt: this.deps.now(), payload: { items, status: "open" } });
   }
 
-  private async readFacts(github: InboxGitHub, items: readonly InboxItem[]): Promise<Map<string, { updatedAt: number; facts: InboxFacts }>> {
-    const found = new Map<string, { updatedAt: number; facts: InboxFacts }>();
+  private async readFacts(github: InboxGitHub, items: readonly InboxItem[]): Promise<Map<string, { updatedAt: number; facts?: InboxFacts; noFacts?: boolean }>> {
+    const found = new Map<string, { updatedAt: number; facts?: InboxFacts; noFacts?: boolean }>();
     for (const item of items) {
       const where = fullName(item.repo);
       if (this.stopped || !where || item.number === undefined) continue;
@@ -238,7 +246,10 @@ export class InboxSorter {
         found.set(item.id, { updatedAt: item.updatedAt, facts: { state: issue.state === "open" ? "open" : issue.pull_request?.merged_at ? "merged" : "closed", bot: issue.user?.type === "Bot" } });
       } catch (error) {
         // Not for this account any more: nothing can be said about it, so it stays. Anything else ends this look.
-        if (error instanceof GitHubFailure && (error.type === "not_found" || error.type === "forbidden" || error.type === "sso")) continue;
+        if (error instanceof GitHubFailure && (error.type === "not_found" || error.type === "forbidden" || error.type === "sso")) {
+          found.set(item.id, { updatedAt: item.updatedAt, noFacts: true });
+          continue;
+        }
         break;
       }
     }
@@ -394,7 +405,7 @@ export class InboxSorter {
     const ai = this.deps.ai() === "on";
     const github = this.deps.github(inbox?.account);
     let known = this.known();
-    if (github && rulesNeedFacts(rules)) known = this.update(await this.readFacts(github, items.filter((i) => hasFacts(i) && !InboxSorter.of(known, i)?.facts).slice(0, MAX_FACTS)));
+    if (github && rulesNeedFacts(rules)) known = this.update(await this.readFacts(github, items.filter((i) => hasFacts(i) && !InboxSorter.answered(known, i)).slice(0, MAX_FACTS)));
     const key = aiRulesKey(aiRules, []);
     const oldKey = aiRulesKey(settings.aiRules, []);
     const label = (d: InboxDecision) => (d.action === "mark" ? "Marked as read" : d.action === "propose" ? "On the card" : "Kept");
@@ -409,7 +420,7 @@ export class InboxSorter {
         undecided++;
         return { ...row, changed: false };
       }
-      const after = verdict ? decideInbox(item, rules, { facts: thread?.facts, verdict, kept: thread?.kept, ai }) : decision;
+      const after = verdict ? decideInbox(item, rules, { facts: thread?.facts, noFacts: thread?.noFacts, verdict, kept: thread?.kept, ai }) : decision;
       return { ...row, after: label(after), reason: needsYou(item, thread?.facts) && after.action === "propose" ? `${after.reason} It needs you, so only on the card.` : after.reason, changed: label(after) !== row.before };
     });
     return { rows, undecided };

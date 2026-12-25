@@ -46,6 +46,13 @@ export function acceptOffer(source: FilterSource, offer: FilterRuleOffer, settin
   return { [source]: change } as SetProactiveInput;
 }
 
+/** Your list, with what was saved elsewhere since you began (a rule from a card, or from "This was for me"): that isn't undone by your Save. */
+export function withSavedElsewhere<T extends { id: string }>(mine: readonly T[], base: readonly T[], saved: readonly T[], onTop: boolean): T[] {
+  const known = new Set([...mine, ...base].map((r) => r.id));
+  const added = saved.filter((r) => !known.has(r.id));
+  return onTop ? [...added, ...mine] : [...mine, ...added];
+}
+
 /** A suggestion's second line. */
 export function suggestionStatus(s: Suggestion): string {
   if (s.kind === "mail_draft") return draftStatus(s);

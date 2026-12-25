@@ -62,9 +62,10 @@ function inboxField(item: InboxItem, facts: InboxFacts | undefined): (field: str
   };
 }
 
-export function decideInbox(item: InboxItem, rules: readonly FilterRule[], known: { facts?: InboxFacts | undefined; verdict?: InboxVerdict | undefined; kept?: boolean | undefined; ai: boolean }): InboxDecision {
+export function decideInbox(item: InboxItem, rules: readonly FilterRule[], known: { facts?: InboxFacts | undefined; noFacts?: boolean | undefined; verdict?: InboxVerdict | undefined; kept?: boolean | undefined; ai: boolean }): InboxDecision {
   if (known.kept) return { action: "keep", reason: "You kept it.", by: "you" };
   // A rule above could match once the PR's state is known: nothing is decided on half of what a rule asks for.
+  if (known.noFacts && rulesNeedFacts(rules)) return { action: "keep", reason: "GitHub doesn't show your account whether it's still open, so it stays.", by: "builtin" };
   if (!known.facts && hasFacts(item) && rulesNeedFacts(rules)) return { action: "wait", reason: "GitHub hasn't said yet whether it's still open.", by: "builtin" };
   const hard = firstMatch(rules, inboxField(item, known.facts));
   if (hard && hard.rule.outcome === "keep") return { action: "keep", reason: `Your rule ${hard.number}.`, by: "rule" };

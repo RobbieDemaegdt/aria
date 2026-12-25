@@ -198,14 +198,25 @@ export class Suggestions {
     this.close(this.get(id), "used", data);
   }
 
-  /** Using it failed: it's ready as it was. */
-  restore(row: SuggestionRow): void {
-    this.save({ ...row, updatedAt: this.deps.clock.now() });
+  /** Notes something on one that's still ready. */
+  keep(id: string, data: Record<string, unknown>): void {
+    const row = this.deps.db().getSuggestion(id);
+    if (row?.state === "ready") this.save({ ...row, data: { ...row.data, ...data }, updatedAt: this.deps.clock.now() });
+  }
+
+  fail(id: string, error: string, data: Record<string, unknown> = {}): void {
+    const row = this.get(id);
+    this.save({ ...row, state: "failed", data: { ...row.data, ...data, error }, updatedAt: this.deps.clock.now() });
+  }
+
+  /** What is being prepared was cleared from the database: it stops. */
+  dropGone(): void {
+    if (this.working && !this.deps.db().getSuggestion(this.working.id)) this.working.abort.abort();
   }
 
   /** The source changed or went away: what was made from it no longer holds. */
-  outdate(kind: string, sourceKey: string): void {
-    for (const row of this.deps.db().suggestionsFor(kind, sourceKey)) if (["queued", "working", "needs_project", "ready"].includes(row.state)) this.close(row, "outdated");
+  outdate(kind: string, sourceKey: string, ready = true): void {
+    for (const row of this.deps.db().suggestionsFor(kind, sourceKey)) if (["queued", "working", "needs_project", "failed", ...(ready ? ["ready"] : [])].includes(row.state)) this.close(row, "outdated");
   }
 
   /** Back in the queue on your click (Try again, or you said which project it's about). */

@@ -109,10 +109,16 @@ describe("clearing another tracker's data", () => {
     store.replaceTimesheetEntriesForDate("2026-10-24", [entry({ id: "own", date: "2026-10-24", trackerTaskId: "ACME-9", trackerId: "acme" })]);
     store.upsertActivity({ source: "git", kind: "commit", startedAt: 3, endedAt: 3, externalId: "commit:3", title: "Own", linkedTrackerTaskId: "ACME-9", linkedTrackerId: "acme" });
     store.setSetting(SETTING_TRACKER_WATCHER, { trackerId: "orbit", baselined: true });
+    const plan = (id: string, sourceKey: string, kind = "task_plan") => store.saveSuggestion({ id, kind, sourceKey, fingerprint: "f", state: "ready", by: "aria", data: { title: "Someone's words" }, createdAt: 1, updatedAt: 1 });
+    plan("own", "acme:ACME-9");
+    plan("theirs", "orbit:9");
+    plan("alike", "acme2:9");
+    plan("mail", "message", "mail_draft");
     const before = store.trackerPurgeCounts("acme");
     expect(before).toEqual({ cachedTasks: 2, rules: 1, draftRowsWithTasks: 1, registeredRows: 1, linkedActivities: 1 });
 
     expect(store.purgeTrackerData("acme")).toEqual(before);
+    expect(store.listSuggestions(["ready"]).map((s) => s.id).sort()).toEqual(["mail", "own"]);
 
     expect(store.listTrackerTaskCache("orbit")).toEqual([]);
     expect(store.listTrackerTaskCache("acme").map((e) => e.taskId)).toEqual(["ACME-9"]);

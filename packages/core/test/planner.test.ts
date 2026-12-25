@@ -2,9 +2,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CardItem, EngineEvent, PlanSuggestion, Project } from "@aria/protocol";
+import { MAX_BRIEF, type CardItem, type EngineEvent, type PlanSuggestion, type Project } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { AriaEngine, FakeRuntime, globLeaves, ManualClock, planBrief, PlannerPolicy, projectFor, readsInside, taskDetails, taskInAnswer, type EngineOptions } from "../src/index.ts";
+import { AriaEngine, FakeRuntime, globLeaves, isYou, ManualClock, planBrief, PlannerPolicy, projectFor, readsInside, taskDetails, taskInAnswer, type EngineOptions } from "../src/index.ts";
 import { MAX_PLANNER_READS } from "../src/proactive/planner.ts";
 import { acmeIssue, acmeIssues, ACME_SERVER, ACME_WIRE, acmeTracker } from "./helpers/acme.ts";
 import { commitFile, git, makeRepo } from "./helpers.ts";
@@ -94,7 +94,8 @@ describe("the task as the planner gets it", () => {
   it("finds the one asked for in an answer with more around it", () => {
     const is = (v: Record<string, unknown>) => v.key === "ACME-2";
     expect(taskInAnswer(JSON.stringify({ total: 2, issues: [{ key: "ACME-1" }, { key: "ACME-2", a: 1 }] }), is)).toEqual({ key: "ACME-2", a: 1 });
-    expect(taskInAnswer(JSON.stringify({ text: "nothing like it" }), is)).toEqual({ text: "nothing like it" });
+    expect(taskInAnswer(JSON.stringify({ text: "nothing like it" }), is)).toBeUndefined();
+    expect(taskInAnswer("[]", is)).toBeUndefined();
   });
 });
 
@@ -116,9 +117,27 @@ describe("which project it's about", () => {
   });
 });
 
+describe("a comment's author", () => {
+  it("is you by your login, your address or your name, however the tracker writes it", () => {
+    const you = isYou(["SamRivera", "zoe.muller"]);
+    for (const name of ["Sam Rivera", "sam-rivera", "SAMRIVERA", "Müller, Zoé"]) expect(you(name), name).toBe(true);
+    for (const name of ["Sam", "Alice", "Samuel Rivera", "", "—"]) expect(you(name), name).toBe(false);
+  });
+});
+
 describe("the brief", () => {
   it("has the whole plan, and says it's a plan", () => {
     const brief = planBrief("Acme Tracker", { id: "ACME-1", title: "CSV export", url: "u" }, { ...PLAN, files: [{ path: "src/csv.ts", why: "The writer", isNew: true }] });
+    // The longest plan there can be still fits in what a task can be told.
+    const long = planBrief("Acme Tracker", { id: "ACME-1", title: "t".repeat(300), url: "u" }, {
+      asked: "a".repeat(2_000), approach: "b".repeat(8_000), testing: "c".repeat(2_000), size: "L",
+      files: Array.from({ length: 40 }, () => ({ path: "p".repeat(400), why: "w".repeat(300) })),
+      risks: Array.from({ length: 10 }, () => "r".repeat(400)), questions: Array.from({ length: 10 }, () => "q".repeat(400)),
+    });
+    expect(long.length).toBeLessThanOrEqual(MAX_BRIEF);
+    expect(long).toContain("b".repeat(8_000));
+    expect(long).toContain("more, left out");
+    expect(long).toContain("follow the code");
     for (const part of ["Acme Tracker task ACME-1: CSV export", "Export invoices", "`src/csv.ts` (new): The writer", "- Commas in names", "- Which separator?", "follow the code"]) expect(brief).toContain(part);
   });
 });
@@ -324,7 +343,43 @@ describe("a task that changes", () => {
   });
 });
 
+describe("another task tracker", () => {
+  it("leaves its plans behind: out of sight, not to start, and back with their tracker", async () => {
+    const r = await rig();
+    await r.news([...r.issues(), acmeIssue("ACME-2", "CSV export", { project: "Ledger" }), acmeIssue("ACME-3", "PDF", { project: "Billing" })]);
+    await until(() => r.suggestions().map((s) => s.state).sort().join() === "needs_project,ready", "both");
+    const { id } = r.suggestions().find((s) => s.state === "ready")!;
+    expect(r.engine.setActiveTracker({ config: null })).toMatchObject({ ok: true });
+    expect(r.suggestions()).toEqual([]);
+    expect(r.cards()).toEqual([]);
+    expect(r.engine.proactive.preparedCounts()).toMatchObject({ plans: 0, questions: 0 });
+    await expect(r.engine.proactive.startSuggestion({ id, brief: "Do it." })).rejects.toThrow(/another task tracker/);
+    expect(r.engine.getState().tasks).toEqual([]);
+    // Back again (this test's tracker has no config file to choose).
+    (r.engine as unknown as { tracker: typeof acmeTracker }).tracker = acmeTracker;
+    r.engine.proactive.trackerChanged();
+    expect(r.suggestions()).toMatchObject([{ id, state: "ready" }]);
+  });
+});
+
 describe("when it goes wrong", () => {
+  it("plans from what it last saw when the answer isn't about the task, with the title, and keeps other people's words apart", async () => {
+    const r = await rig();
+    r.details.set("ACME-2", { error: "No access." });
+    await r.news([...r.issues(), acmeIssue("ACME-2", "CSV export", { project: "Ledger" })]);
+    await until(() => r.suggestions()[0]?.state === "ready", "the plan");
+    const data = (n: number) => JSON.parse(/<untrusted_data>\n([\s\S]*)\n<\/untrusted_data>/.exec(r.runtime.plannerCalls[n]!.prompt)![1]!);
+    expect(data(0)).toMatchObject({ title: "CSV export", task: { trackerAnswer: expect.stringContaining("No access.") } });
+    expect(Object.keys(data(0).task).length).toBeGreaterThan(1);
+    // Work of before is named after the task: that title is data too.
+    await r.engine.proactive.startSuggestion({ id: r.suggestions()[0]!.id, brief: "Do it." });
+    r.engine.proactive.planTask("ACME-2");
+    await until(() => r.runtime.plannerCalls.length === 2, "the second plan");
+    expect(data(1).earlierWork).toMatchObject([{ title: "CSV export" }]);
+    expect(r.runtime.plannerCalls[1]!.prompt.split("<untrusted_data>")[0]).not.toContain("CSV export");
+  });
+
+
   it("says why, leaves no copy behind, and tries again on your click", async () => {
     const r = await rig();
     r.runtime.plannerHandler = () => ({ error: "The model is overloaded." });

@@ -1617,6 +1617,8 @@ export class Store {
     }
     this.inTransaction(() => {
       this.db.prepare("DELETE FROM tracker_tasks_cache WHERE tracker_id <> ?").run(keepTrackerId);
+      // Their plans hold the tasks' texts (source_key is "<tracker>:<task>").
+      this.db.prepare("DELETE FROM suggestions WHERE kind = 'task_plan' AND substr(source_key, 1, length(?) + 1) <> ? || ':'").run(keepTrackerId, keepTrackerId);
       this.db.prepare("DELETE FROM time_rules WHERE tracker_task_id <> '' AND tracker_id IS NOT ?").run(keepTrackerId);
       this.db
         .prepare(

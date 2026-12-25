@@ -2,7 +2,7 @@
  * What ARIA prepared by itself (docs/proactive-plan.md, Part 2): a line per suggestion that opens to the whole thing, in My work and
  * on the card in the chat. Nothing happens to a tracker task or your code until you press a button here.
  */
-import type { PlanSuggestion, Suggestion } from "@aria/protocol";
+import { MAX_BRIEF, type PlanSuggestion, type Suggestion } from "@aria/protocol";
 import { ChevronDown, ChevronRight, CircleHelp, ClipboardList, ExternalLink, Hourglass, LoaderCircle, Mail, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { openPage } from "../openPage";
@@ -107,7 +107,7 @@ function PlanView({ suggestion, onError }: { suggestion: PlanSuggestion; onError
       ) : (
         <label className="block space-y-1">
           <span className="font-medium">What the task is told</span>
-          <textarea data-testid="suggestion-brief" value={brief} rows={14} maxLength={20_000} onChange={(e) => setBrief(e.target.value)} className="block w-full rounded border border-line bg-canvas p-2 font-mono text-fg outline-none focus:border-accent" />
+          <textarea data-testid="suggestion-brief" value={brief} rows={14} maxLength={MAX_BRIEF} onChange={(e) => setBrief(e.target.value)} className="block w-full rounded border border-line bg-canvas p-2 font-mono text-fg outline-none focus:border-accent" />
         </label>
       )}
       <div className="flex flex-wrap items-center gap-1.5">

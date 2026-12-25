@@ -22,7 +22,7 @@ import { OutlookMailCard } from "../src/renderer/src/components/CardsWatch";
 import { DraftReplyView } from "../src/renderer/src/components/DraftReply";
 import { SuggestionItem } from "../src/renderer/src/components/Suggestions";
 import { RuleOffers } from "../src/renderer/src/components/FilterRules";
-import { acceptOffer, addressLine, aiStatusText, firstGap, listOf, moved, preparedText, ruleProblem, suggestionStatus } from "../src/renderer/src/proactive";
+import { acceptOffer, addressLine, aiStatusText, firstGap, listOf, moved, preparedText, ruleProblem, withSavedElsewhere, suggestionStatus } from "../src/renderer/src/proactive";
 import { useAria } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
@@ -156,6 +156,17 @@ describe("a drafted reply", () => {
     const { draft: _none, ...fresh } = draft({ state: "working" });
     expect(suggestionStatus(fresh)).toBe("Reading the thread and writing a reply…");
     expect(addressLine(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2 more");
+  });
+});
+
+describe("saving rules", () => {
+  it("keeps what was saved elsewhere meanwhile, and what you deleted stays deleted", () => {
+    const ids = (list: Array<{ id: string }>) => list.map((r) => r.id).join("");
+    const r = (text: string) => [...text].map((id) => ({ id }));
+    // Began with abc; moved b up and deleted c; meanwhile n came on top.
+    expect(ids(withSavedElsewhere(r("ba"), r("abc"), r("nabc"), true))).toBe("nba");
+    expect(ids(withSavedElsewhere(r("ab"), r("a"), r("an"), false))).toBe("abn");
+    expect(ids(withSavedElsewhere(r("ba"), r("ab"), r("ab"), true))).toBe("ba");
   });
 });
 

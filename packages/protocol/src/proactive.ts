@@ -387,7 +387,9 @@ export interface SuggestionsCardPayload {
 export const PlanTrackerTaskInput = z.object({ trackerTaskId: z.string().trim().min(1).max(300) }).strict();
 /** Which project a plan is for: 0 is none (a plan without code). */
 export const SuggestionProjectInput = z.object({ id: z.string().min(1).max(100), repoId: z.number().int().min(0), remember: z.boolean() }).strict();
-export const StartSuggestionInput = z.object({ id: z.string().min(1).max(100), brief: z.string().trim().min(1).max(20_000), profileId: z.string().min(1).max(100).optional() }).strict();
+/** What a task can be told, at most: a plan is written to fit. */
+export const MAX_BRIEF = 20_000;
+export const StartSuggestionInput = z.object({ id: z.string().min(1).max(100), brief: z.string().trim().min(1).max(MAX_BRIEF), profileId: z.string().min(1).max(100).optional() }).strict();
 export const SuggestionIdInput = z.object({ id: z.string().min(1).max(100) }).strict();
 
 /** A notification on the card that proposes to mark some as read. Titles are other people's words, shown to you only. */

@@ -1,6 +1,8 @@
 import path from "node:path";
 import { FILTER_FIELDS, FILTER_OUTCOMES } from "@aria/protocol";
-import type { FilterCondition, FilterSource,
+import type {
+  FilterCondition,
+  FilterSource,
   Activity,
   ActivitySource,
   DiscoveredAgentItem,

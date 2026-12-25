@@ -563,8 +563,9 @@ export class AriaEngine {
       digest: (line) => this.digest.add(line),
       attentionSettings: () => this.attentionSettings(),
       utilitySettings: () => this.utilitySettings(),
+      // The queue counts what it prepares itself: what you asked for isn't ARIA's own.
       runUtility: options.runtime.runUtilitySummary
-        ? (req) => options.runtime.runUtilitySummary!({ ...req, onUsage: (nanoAiu) => this.proactiveUsage(nanoAiu) })
+        ? (req) => options.runtime.runUtilitySummary!({ onUsage: (nanoAiu) => this.proactiveUsage(nanoAiu), ...req })
         : undefined,
       inbox: {
         github: (account) => this.github.inboxAccess(account),
@@ -2950,6 +2951,7 @@ export class AriaEngine {
     // What the Timekeeper keeps in memory is the old tracker's (its registered entries, its lookups): none has none.
     if (dataChangesHands || none) this.timekeeperRunner.forgetTrackerState();
     this.trackerWatcher?.trackerChanged();
+    this.proactive.trackerChanged();
     void this.refreshConductorTools();
     this.integrations.emitIntegrations();
     this.emit({ type: "tracker", tracker: windowTrackerInfo(this.tracker) });
@@ -3094,15 +3096,21 @@ export class AriaEngine {
     const ctx = this.integrations.trackerContext();
     const server = rankTrackerServers(tracker, ctx.catalog, ctx.mcpConfig, { remembered: false })[0];
     const { byId } = tracker.tasks;
+    let other: unknown;
     if (server && byId) {
       for (const candidate of readToolCandidates(tracker, server, byId.tools, ctx).candidates) {
         const outcome = await this.callTrackerRead({ server, ...candidate, args: byId.args([taskId]), signal: AbortSignal.any([signal, AbortSignal.timeout(TRY_CALL_TIMEOUT_MS)]) });
-        if (outcome?.ok) return taskInAnswer(outcome.result, (value) => Object.values(value).some((v) => (typeof v === "string" || typeof v === "number") && String(v) === taskId));
+        if (!outcome?.ok) continue;
+        const task = taskInAnswer(outcome.result, (value) => Object.values(value).some((v) => (typeof v === "string" || typeof v === "number") && String(v) === taskId));
+        if (task !== undefined) return task;
+        other ??= outcome.result;
       }
     }
     const cached = this.db.getTrackerTaskCache(tracker.id, taskId);
     if (!cached) throw new Error(`${tracker.label} doesn't give ARIA task ${taskId} now.`);
-    return cached.lastSeen && Object.keys(cached.lastSeen).length > 0 ? cached.lastSeen : { title: cached.title };
+    const last = cached.lastSeen && Object.keys(cached.lastSeen).length > 0 ? cached.lastSeen : { title: cached.title };
+    // An answer that doesn't name the task may still say something about it, but never stands in for it.
+    return other === undefined ? last : { ...last, trackerAnswer: other };
   }
 
   /** What ARIA prepares and sorts by itself costs: toward the daily budget, and toward its own limit. */
