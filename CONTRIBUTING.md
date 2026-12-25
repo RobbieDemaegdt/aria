@@ -42,6 +42,9 @@ them only when you mean to.
   Preview offers; it refuses a tag that isn't semver ([ARIA Preview](docs/in-app-update-plan.md#aria-preview)). A name or
   id of either app is written in `identity.ts` and both builder files, and `identity.test.ts` holds them together. A
   preview needs no `RELEASES` entry; one with its own version gives it a What's New.
+- **Releases come from main, previews from `preview`** (D97). Pull requests to try first stay open and are merged into
+  the `preview` branch, which a preview is tagged on. A release is tagged on main only, and the release workflow refuses
+  one whose commit isn't on main.
 - **Task tracker configs** follow [`docs/trackers.md`](docs/trackers.md). A new example config goes in its format, and a change to
   the format changes that page: `packages/core/test/trackers-doc.test.ts` fails when the page and the schema disagree.
 - **Links are tested.** `packages/core/test/docs-links.test.ts` fails when a Markdown link, an anchor, or a `docs/` or `PLAN.md`

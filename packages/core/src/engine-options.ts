@@ -3,10 +3,12 @@ import type { Clock } from "./attention/clock.ts";
 import type { PhoneSecretStore } from "./attention/phone.ts";
 import type { GitHubOptions } from "./github/access.ts";
 import type { FetchLike } from "./github/fetch.ts";
+import type { AriaSignIns } from "./integrations/aria-sign-in.ts";
 import type { McpSecretStore } from "./integrations/config.ts";
 import type { McpDirectClient, TransportFactory } from "./integrations/mcp-client.ts";
 import type { TelegramSecretStore } from "./relay/telegram.ts";
 import type { UpdateInstaller } from "./releases/updates.ts";
+import type { AnthropicKeyStore } from "./runtime/native/anthropic.ts";
 import type { AgentRuntime } from "./runtime/types.ts";
 import type { BackupHooks } from "./store/store.ts";
 import type { TaskTracker } from "./trackers/types.ts";
@@ -82,6 +84,22 @@ export interface EngineOptions {
   voiceFetch?: typeof globalThis.fetch;
   /** Phase 7A: OS keychain / safeStorage adapter for MCP server tokens, headers, env vars, and query URLs. */
   mcpSecretStore?: McpSecretStore;
+  /**
+   * ARIA's own sign-ins to remote MCP servers, as apps your organization registered (docs/standalone-harness-plan.md,
+   * Phase 2): the desktop app keeps them in the OS keychain, and gives the same ones to the native runtime. In memory
+   * when unset.
+   */
+  ariaSignIns?: AriaSignIns;
+  /**
+   * A development build's `ARIA_NATIVE_RUNTIME` set which kinds of session start on ARIA's own runtime (D92): it wins
+   * over ARIA Preview's setting for them (D96), which then changes nothing.
+   */
+  nativeRuntimeFromEnvironment?: boolean;
+  /**
+   * Where ARIA Preview keeps the Anthropic API key ARIA's own runtime signs in with (the desktop app: the OS keychain,
+   * read by its Anthropic provider before each request). Without it there's no key to save.
+   */
+  anthropicKeyStore?: AnthropicKeyStore;
   /** Phase 7A: Optional built-in MCP client override for tests. */
   mcpClient?: McpDirectClient;
   /** Phase 7A: Optional transport factory for NativeMcpClient in tests (e.g. InMemoryTransport). */

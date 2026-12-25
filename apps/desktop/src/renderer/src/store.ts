@@ -27,6 +27,8 @@ import type {
   MemoryState,
   ModelOption,
   MyWorkState,
+  NativeRuntimeKind,
+  NativeRuntimeState,
   OnboardingState,
   PermissionDecision,
   PlanDecision,
@@ -44,7 +46,14 @@ import type {
   SaveMemoryInput,
   SaveProfileInput,
   SaveRoutineInput,
+  FilterLogEntry,
+  FilterRuleOffer,
+  FilterSource,
+  ProactiveState,
   SaveTimeRuleInput,
+  SetProactiveInput,
+  TryFilterResult,
+  TryFilterRulesInput,
   SearchResults,
   SearchScope,
   SetActiveTrackerInput,
@@ -155,6 +164,9 @@ export interface LoadedTranscript {
 
 const EMPTY_TRANSCRIPT: LoadedTranscript = { entries: [], omitted: 0, plan: false };
 
+/** Stable ARIA, or before the state arrives: no switch to show (D96). */
+const NO_NATIVE_RUNTIME: NativeRuntimeState = { available: false, fromEnvironment: false, anthropicKey: false, kinds: [] };
+
 const sameEntry = (a: TranscriptEntry, b: TranscriptEntry) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /**
@@ -263,6 +275,7 @@ interface AriaStore {
   timeView: TimeViewState | null;
   /** Optional Utility model slot for AI-written summaries (Phase 6B). */
   utility: UtilitySettings;
+  proactive: ProactiveState | undefined;
   /** Scheduled routines and built-in automations (Phase 6B). */
   routines: Routine[];
   /** Active and recent reminders (Phase 6B). */
@@ -285,6 +298,8 @@ interface AriaStore {
   canInstallUpdates: boolean;
   /** ARIA or ARIA Preview (D94). */
   appEdition: AppEdition;
+  /** ARIA Preview's switch for the kinds of session ARIA's own runtime runs (D96). */
+  nativeRuntime: NativeRuntimeState;
   /** The update bar asks whether to restart (tasks are in progress, or the tray's Update to v… asked for it). */
   updateConfirming: boolean;
   /** Latest Copilot CLI & system doctor report. */
@@ -444,6 +459,10 @@ interface AriaStore {
   /** docs/sandbox-access-plan.md's rollout switches (Phase D). */
   setSandboxRollout(input: z.infer<typeof SetSandboxRolloutInput>): Promise<boolean>;
   setAttention(patch: Partial<AttentionSettings>): Promise<boolean>;
+  /** Moves a kind of session to ARIA's own runtime, or back to Copilot's, in ARIA Preview (D96). New sessions only. */
+  setNativeRuntimeKind(kind: NativeRuntimeKind, native: boolean): Promise<boolean>;
+  /** Saves the Anthropic API key ARIA Preview's own runtime signs in with, in the OS keychain; null removes it (D96). */
+  setAnthropicApiKey(apiKey: string | null): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<boolean>;
   testPhonePush(): Promise<{ ok: boolean; error?: string }>;
@@ -468,8 +487,11 @@ interface AriaStore {
   // Customize › Integrations: these return the error text, or null (the page shows its own).
   refreshIntegrations(): Promise<string | null>;
   setIntegrationRule(server: string, wireName: string, scope: IntegrationScope, effect: ToolRuleEffect | null): Promise<string | null>;
-  signIn(server: string): Promise<string | null>;
+  /** Copilot's sign-in to a server, or (`as: "aria"`) ARIA's own, as the app set for it. */
+  signIn(server: string, as?: "aria"): Promise<string | null>;
   cancelSignIn(): Promise<string | null>;
+  /** Sets the app ARIA signs in to a server as (its own sign-in), or with null forgets it and its tokens. */
+  setAriaSignInApp(server: string, app: { clientId: string; tenant?: string; useCode?: boolean } | null): Promise<string | null>;
   moveIntegrationRules(from: string, to: string): Promise<string | null>;
   forgetIntegrationServer(server: string): Promise<string | null>;
   importCliMcp(overwriteAriaEdits?: boolean): Promise<{ imported?: number; updated?: number; skipped?: number; error?: string }>;
@@ -546,6 +568,21 @@ interface AriaStore {
   // Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14)
   setTaskTracker(taskId: string, trackerTaskId: string | null): Promise<string | null>;
   listActivities(input?: z.infer<typeof ListActivitiesInput>): Promise<Activity[]>;
+  setProactive(input: SetProactiveInput): Promise<boolean>;
+  tryFilterRules(input: TryFilterRulesInput): Promise<{ result?: TryFilterResult; error?: string }>;
+  filterFeedback(source: FilterSource, itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
+  filterLog(source: FilterSource, decision: FilterLogEntry["decision"]): Promise<FilterLogEntry[]>;
+  markInboxBatch(cardId: string, threadIds: string[]): Promise<string | null>;
+  decideFilterRule(cardId: string, save: boolean): Promise<string | null>;
+  draftReply(messageId: string): Promise<string | null>;
+  rewriteDraft(id: string, text: string, instruction: string): Promise<string | null>;
+  finishDraft(id: string, text: string, how: "reply" | "reply_all" | "draft", anyway?: boolean): Promise<string | null>;
+  planTrackerTask(trackerTaskId: string): Promise<string | null>;
+  setSuggestionProject(id: string, repoId: number, remember: boolean): Promise<string | null>;
+  /** Starts the task and opens it. */
+  startSuggestion(id: string, brief: string, profileId?: string): Promise<string | null>;
+  dismissSuggestion(id: string): Promise<string | null>;
+  retrySuggestion(id: string): Promise<string | null>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<{ rule?: TimeRule; error?: string }>;
   deleteTimeRule(id: string): Promise<string | null>;
 
@@ -827,6 +864,7 @@ export const useAria = create<AriaStore>((set, get) => {
     todayTime: undefined,
     timeView: null,
     utility: { enabled: false },
+    proactive: undefined,
     routines: [],
     reminders: [],
     telegram: { state: "off" },
@@ -838,6 +876,7 @@ export const useAria = create<AriaStore>((set, get) => {
     updateStatus: { phase: "idle" },
     canInstallUpdates: false,
     appEdition: "stable",
+    nativeRuntime: NO_NATIVE_RUNTIME,
     updateConfirming: false,
     doctor: null,
     doctorLoading: false,
@@ -895,6 +934,7 @@ export const useAria = create<AriaStore>((set, get) => {
         updateStatus: state.updateStatus ?? { phase: "idle" },
         canInstallUpdates: state.canInstallUpdates ?? false,
         appEdition: state.appEdition ?? "stable",
+        nativeRuntime: state.nativeRuntime ?? NO_NATIVE_RUNTIME,
         loaded: true,
         ...(autoOpenUpdatePopup ? { whatsNewModalOpen: true } : {}),
       });
@@ -1050,6 +1090,9 @@ export const useAria = create<AriaStore>((set, get) => {
         case "today_time":
           set({ todayTime: event.todayTime });
           break;
+        case "proactive":
+          set({ proactive: event.proactive });
+          break;
         case "utility":
           set({ utility: event.utility });
           break;
@@ -1064,6 +1107,9 @@ export const useAria = create<AriaStore>((set, get) => {
           break;
         case "budget":
           set({ budget: event.budget });
+          break;
+        case "native_runtime":
+          set({ nativeRuntime: event.nativeRuntime });
           break;
         case "onboarding":
           set({ onboarding: event.onboarding });
@@ -1637,6 +1683,15 @@ export const useAria = create<AriaStore>((set, get) => {
     async setAttention(patch) {
       return ok(() => window.aria.setAttention(patch));
     },
+    async setNativeRuntimeKind(kind, native) {
+      const chosen = new Set(get().attention.nativeRuntimeKinds ?? []);
+      if (native) chosen.add(kind);
+      else chosen.delete(kind);
+      return ok(() => window.aria.setAttention({ nativeRuntimeKinds: [...chosen] }));
+    },
+    async setAnthropicApiKey(apiKey) {
+      return ok(async () => set({ nativeRuntime: await window.aria.setAnthropicApiKey({ apiKey }) }));
+    },
     async setVoiceCloudApiKey(apiKey) {
       return ok(() => window.aria.setVoiceCloudApiKey({ apiKey }));
     },
@@ -1739,8 +1794,13 @@ export const useAria = create<AriaStore>((set, get) => {
     async setIntegrationRule(server, wireName, scope, effect) {
       return failure(() => window.aria.setIntegrationRule({ server, wireName, scope, effect }));
     },
-    async signIn(server) {
-      return failure(() => window.aria.signIn({ server }));
+    async signIn(server, as) {
+      return failure(() => window.aria.signIn({ server, ...(as ? { as } : {}) }));
+    },
+    async setAriaSignInApp(server, app) {
+      return failure(() =>
+        window.aria.setAriaSignInApp(app ? { server, clientId: app.clientId, ...(app.tenant ? { tenant: app.tenant } : {}), ...(app.useCode ? { useCode: true } : {}) } : { server, clientId: null }),
+      );
     },
     async cancelSignIn() {
       return failure(() => window.aria.cancelSignIn());
@@ -1997,6 +2057,63 @@ export const useAria = create<AriaStore>((set, get) => {
       } catch {
         return [];
       }
+    },
+    async setProactive(input) {
+      return ok(async () => set({ proactive: await window.aria.setProactive(input) }));
+    },
+    async tryFilterRules(input) {
+      try {
+        return { result: await window.aria.tryFilterRules(input) };
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async filterFeedback(source, itemId, forMe) {
+      try {
+        return { offers: await window.aria.filterFeedback({ source, itemId, forMe }) };
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async filterLog(source, decision) {
+      try {
+        return await window.aria.filterLog({ source, decision });
+      } catch {
+        return [];
+      }
+    },
+    async decideFilterRule(cardId, save) {
+      return failure(() => window.aria.decideFilterRule({ cardId, save }));
+    },
+    async draftReply(messageId) {
+      return failure(() => window.aria.draftReply({ messageId }));
+    },
+    async rewriteDraft(id, text, instruction) {
+      return failure(() => window.aria.rewriteDraft({ id, text, instruction }));
+    },
+    async finishDraft(id, text, how, anyway) {
+      return failure(() => window.aria.finishDraft({ id, text, how, ...(anyway ? { anyway } : {}) }));
+    },
+    async planTrackerTask(trackerTaskId) {
+      return failure(() => window.aria.planTrackerTask({ trackerTaskId }));
+    },
+    async setSuggestionProject(id, repoId, remember) {
+      return failure(() => window.aria.setSuggestionProject({ id, repoId, remember }));
+    },
+    async startSuggestion(id, brief, profileId) {
+      return failure(async () => {
+        const task = await window.aria.startSuggestion({ id, brief, ...(profileId ? { profileId } : {}) });
+        get().openTask(task.id);
+      });
+    },
+    async dismissSuggestion(id) {
+      return failure(() => window.aria.dismissSuggestion({ id }));
+    },
+    async retrySuggestion(id) {
+      return failure(() => window.aria.retrySuggestion({ id }));
+    },
+    async markInboxBatch(cardId, threadIds) {
+      return failure(() => window.aria.markInboxBatch({ cardId, threadIds }));
     },
     async saveTimeRule(input) {
       try {

@@ -41,6 +41,7 @@ import type {
   TaskGrant,
   TaskLocation,
   TaskMode,
+  TextSource,
   TaskPr,
   TaskState,
   TranscriptEntry,
@@ -318,7 +319,7 @@ export interface StartTaskOptions {
    * rendered brief. Kept apart from `brief`: never in ARIA's views, never "your words".
    */
   untrusted?: string;
-  fromText?: "ci_log" | "review";
+  fromText?: TextSource;
   fixing?: { kind: "ci" | "review"; cardId: string; label: string };
   /** D46: take over this task's branch (a new worktree on it, its PR), instead of a new branch. */
   adopt?: string;
@@ -2391,7 +2392,7 @@ export class TaskManager {
    * Item 4: what a fix (Fix it, Address comments) records on the task it goes to. `fromText` stays once set (D52):
    * the commits it makes from here may come from that text.
    */
-  markFixing(id: string, fixing: { kind: "ci" | "review"; cardId: string; label: string }, fromText: "ci_log" | "review"): void {
+  markFixing(id: string, fixing: { kind: "ci" | "review"; cardId: string; label: string }, fromText: TextSource): void {
     this.update(id, { fixing: { ...fixing, at: Date.now() }, fromText: this.record(id).fromText ?? fromText });
   }
 

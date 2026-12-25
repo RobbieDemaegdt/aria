@@ -17,6 +17,8 @@ import type { RuntimeAttachment } from "../attachments.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
 import type { ServerEntry, ToolEntry } from "../integrations/scope.ts";
+import type { NativeSessionStore } from "./native/sessions.ts";
+import type { RuntimeName, SessionKind } from "./routing.ts";
 
 export interface RuntimeModel {
   id: string;
@@ -74,6 +76,13 @@ export interface PolicyDecider {
   decide(ask: PermissionAsk): PermissionVerdict | Promise<PermissionVerdict>;
 }
 
+/** A skill as a runtime of ARIA's own offers it: its name, what it's for, and its SKILL.md (or the folder that has it). */
+export interface SkillRef {
+  name: string;
+  description: string;
+  path: string;
+}
+
 export interface ConductorConfig {
   sessionId: string;
   name: string;
@@ -89,7 +98,18 @@ export interface ConductorConfig {
   skillDirectories?: string[];
   agentDirectories?: string[];
   disabledSkills?: string[];
+  /**
+   * The skills a runtime of ARIA's own offers through its `skill` tool (docs/standalone-harness-plan.md, Phase 3), read
+   * at each turn: the ones in Customize › Plugins & skills that you haven't turned off. Copilot's runtime finds its own.
+   */
+  skills?: () => SkillRef[];
   policy: PolicyDecider;
+  /**
+   * Summarizes the conversation (`conversation`, as text) when a runtime of ARIA's own makes room in it
+   * (docs/standalone-harness-plan.md, Phase 3): the engine's Utility model, its cost counted in the daily budget.
+   * Nothing (or a failure): that runtime summarizes with the session's own model. Copilot's runtime compacts by itself.
+   */
+  summarize?: (conversation: string, signal: AbortSignal) => Promise<string | undefined>;
   /** Registered before the session is created or resumed, so early events (resume warnings) aren't missed. */
   onEvent: (event: RuntimeEvent) => void;
 }
@@ -173,7 +193,15 @@ export interface TimekeeperSessionRequest {
   mcpServers?: Record<string, RuntimeMcpServerConfig>;
   pluginDirectories?: string[];
   policy: PolicyDecider;
+  /** Each MCP tool's whole result (not the copy the model gets, which may be cut), with the tool's wire name. */
   onMcpToolResult?: (toolName: string, result: unknown) => void;
+  /** What the session cost, in nano AI credits, for the daily budget (D75); called once per model call. */
+  onUsage?: (nanoAiu: number) => void;
+  /**
+   * The routing runtime's pick for this one session (docs/standalone-harness-plan.md, Phase 2): `copilot` keeps it on
+   * Copilot's runtime when its kind's is ARIA's own but ARIA can't reach one of its servers itself. A runtime ignores it.
+   */
+  runtime?: "copilot" | "native";
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -190,7 +218,6 @@ export interface TimekeeperSessionResult {
  * tool of its own (`propose_tracker_config`); `onUsage` counts what it costs toward the daily budget (D75).
  */
 export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequest, "onMcpToolResult"> {
-  onUsage?: (nanoAiu: number) => void;
   /**
    * Asked before every MCP call (D98): the runtime asks no permission for a tool marked read-only, so `policy` alone
    * can't refuse one. A call it refuses doesn't run; one it approves runs without a permission request.
@@ -203,6 +230,16 @@ export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequ
   shapeResult?: (answer: { tool: string; texts: readonly string[]; failed?: boolean }) => string | undefined;
 }
 
+/**
+ * The task planner's session (docs/proactive-plan.md, Part 3): short-lived, in a copy of a project's code it can only read, with the
+ * runtime's file readers and one tool of ARIA's. `beforeTool` decides every call, as the runtime asks no permission for
+ * a read. The project's own MCP and plugin configuration isn't loaded.
+ */
+export interface TaskPlannerSessionRequest extends Omit<TrackerDrafterSessionRequest, "shapeResult" | "mcpServers" | "pluginDirectories"> {
+  /** Unset: a plan without code. */
+  workingDirectory?: string;
+}
+
 export interface UtilitySummaryRequest {
   sessionId: string;
   model: string;
@@ -212,6 +249,8 @@ export interface UtilitySummaryRequest {
   disabledMcpServers: string[];
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** What the summary cost, in nano AI credits, for the daily budget (D75); called once per model call. */
+  onUsage?: (nanoAiu: number) => void;
 }
 
 export type UtilitySummaryResult =
@@ -461,6 +500,20 @@ export interface AgentRuntime {
    * those tools find nothing in a sandbox.
    */
   sandboxToolPaths(): string[];
+  /**
+   * The runtime a new session of this kind starts on, when this one routes sessions between runtimes (D92): its model
+   * has to be one of that runtime's (`modelRuntime`). A runtime that doesn't route has none.
+   */
+  nameFor?(kind: SessionKind): RuntimeName;
+  /** Moves kinds of session to the native runtime while ARIA runs (D96), when this one routes sessions; see `nameFor`. */
+  setNativeKinds?(kinds: Iterable<SessionKind>): void;
+  /** Whether this routing has a native runtime to move kinds of session to. */
+  hasNative?(): boolean;
+  /**
+   * Where a runtime of ARIA's own keeps its sessions: ARIA's store, given as it opens, before the runtime starts
+   * (docs/standalone-harness-plan.md, Phase 3). Copilot's runtime keeps its own.
+   */
+  useSessionStore?(store: NativeSessionStore): void;
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;
@@ -478,6 +531,8 @@ export interface AgentRuntime {
   runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult>;
   /** Runs the short-lived, read-only tracker drafter session (D83) until it ends its turn, the time is up or it's cancelled. */
   runTrackerDrafter?(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult>;
+  /** Writes a plan for a tracker task (docs/proactive-plan.md): reads code, and can't change or run anything. */
+  runTaskPlanner?(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult>;
   /**
    * Runs a short-lived, tool-free Utility model session (Phase 6B, PLAN.md §4.12, §10 Phase 6B) to write a brief prose
    * summary from plain-code facts.

@@ -37,6 +37,7 @@ import type {
   SignInStart,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
+  TaskPlannerSessionRequest,
   TrackerDrafterSessionRequest,
   ToolInventory,
   UtilitySummaryRequest,
@@ -220,7 +221,7 @@ function toSdkTool(tool: AnyAriaTool) {
  * marked read-only. `shapeResult` sees each answer whole (its `contents`, not the model's copy, which is cut when it is
  * large) and may replace what the model gets. The session's own tools go as they did.
  */
-function drafterHooks({ tools, beforeTool, shapeResult }: TrackerDrafterSessionRequest): NonNullable<SessionConfig["hooks"]> {
+function drafterHooks({ tools, beforeTool, shapeResult }: Pick<TrackerDrafterSessionRequest, "tools" | "beforeTool" | "shapeResult">): NonNullable<SessionConfig["hooks"]> {
   const own = new Set(tools.map((tool) => tool.name));
   const hooks: NonNullable<SessionConfig["hooks"]> = {};
   if (beforeTool) {
@@ -1693,9 +1694,10 @@ export class CopilotRuntime implements AgentRuntime {
   }
 
   async runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult> {
-    const { onMcpToolResult } = request;
+    const { onMcpToolResult, onUsage } = request;
     return this.runReadSession(request, {
       ...(onMcpToolResult ? { onToolResult: (name: string, result: unknown) => name !== "propose_timesheet" && onMcpToolResult(name, result) } : {}),
+      ...(onUsage ? { onUsage } : {}),
       largeOutput: { maxSizeBytes: TIMEKEEPER_ANSWER_MAX_BYTES },
       timeoutMs: 180_000,
     });
@@ -1703,6 +1705,17 @@ export class CopilotRuntime implements AgentRuntime {
 
   async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
     return this.runReadSession(request, { ...(request.onUsage ? { onUsage: request.onUsage } : {}), hooks: drafterHooks(request), timeoutMs: 600_000 });
+  }
+
+  async runTaskPlanner(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult> {
+    return this.runReadSession(request, {
+      ...(request.onUsage ? { onUsage: request.onUsage } : {}),
+      hooks: drafterHooks(request),
+      ...(request.workingDirectory ? { workingDirectory: request.workingDirectory } : {}),
+      // A repository's own configuration could bring servers, hooks and tools along.
+      configDiscovery: false,
+      timeoutMs: 600_000,
+    });
   }
 
   /**
@@ -1716,11 +1729,13 @@ export class CopilotRuntime implements AgentRuntime {
       onUsage?: (nanoAiu: number) => void;
       hooks?: SessionConfig["hooks"];
       largeOutput?: SessionConfig["largeOutput"];
+      workingDirectory?: string;
+      configDiscovery?: boolean;
       timeoutMs: number;
     },
   ): Promise<TimekeeperSessionResult> {
     const { sessionId, model, reasoningEffort, systemPrompt, prompt, tools, availableTools, disabledMcpServers, policy, timeoutMs, signal } = request;
-    const { onToolResult, onUsage, hooks, largeOutput } = options;
+    const { onToolResult, onUsage, hooks, largeOutput, workingDirectory, configDiscovery = true } = options;
     if (signal?.aborted) return { ok: false, error: "Cancelled." };
     let session: CopilotSession | undefined;
     let sessionError: string | undefined;
@@ -1731,7 +1746,8 @@ export class CopilotRuntime implements AgentRuntime {
         sessionId,
         clientName: "aria",
         remoteSession: "off",
-        enableConfigDiscovery: true,
+        enableConfigDiscovery: configDiscovery,
+        ...(workingDirectory ? { workingDirectory } : {}),
         model,
         ...(reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
         systemMessage: { mode: "append", content: systemPrompt },
@@ -1793,7 +1809,7 @@ export class CopilotRuntime implements AgentRuntime {
   }
 
   async runUtilitySummary(request: UtilitySummaryRequest): Promise<UtilitySummaryResult> {
-    const { sessionId, model, reasoningEffort, systemPrompt, prompt, disabledMcpServers, timeoutMs, signal } = request;
+    const { sessionId, model, reasoningEffort, systemPrompt, prompt, disabledMcpServers, timeoutMs, signal, onUsage } = request;
     if (signal?.aborted) return { ok: false, error: "Cancelled." };
     let session: CopilotSession | undefined;
     let assistantText = "";
@@ -1819,6 +1835,9 @@ export class CopilotRuntime implements AgentRuntime {
           if (event.agentId) return;
           if (event.type === "assistant.message" && event.data.content.trim()) {
             assistantText = event.data.content.trim();
+          } else if (event.type === "assistant.usage") {
+            const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
+            if (onUsage && typeof nano === "number" && nano > 0) onUsage(nano);
           } else if (event.type === "session.error") {
             sessionError ??= event.data.message;
           }

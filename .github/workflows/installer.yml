@@ -92,6 +92,27 @@ jobs:
           "installer=$installer" >> $env:GITHUB_OUTPUT
           Write-Host "Release tag: $tag (publish: $publish, pre-release: $prerelease, installer: $installer-*.exe)"
 
+      # A release is ARIA, which everyone is offered, so it's built from main only. A pre-release builds ARIA Preview
+      # and may come from the `preview` branch, which holds pull requests that aren't merged yet, to try them first (D97).
+      - name: Check that a release is on main
+        if: steps.release.outputs.publish == 'true' && steps.release.outputs.prerelease == 'false'
+        shell: pwsh
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          # The checkout has only the commit being built: fetch main, and this commit's history, to compare them.
+          $shallow = (git rev-parse --is-shallow-repository) -eq "true"
+          $fetch = @("fetch", "--no-tags") + $(if ($shallow) { @("--unshallow") } else { @() }) + @("origin", "+refs/heads/main:refs/remotes/origin/main")
+          git @fetch
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't fetch main to check where $env:TAG is built from." }
+
+          $commit = git rev-parse HEAD
+          git merge-base --is-ancestor $commit origin/main
+          if ($LASTEXITCODE -ne 0) {
+            throw "$env:TAG is a release, but $commit isn't on main. Tag a release on main. To try a change first, tag a pre-release (such as v0.6.0-beta.1) on the preview branch: it builds ARIA Preview."
+          }
+          Write-Host "$env:TAG builds $commit, which is on main."
+
       - name: Stamp release version
         if: steps.release.outputs.publish == 'true'
         env:

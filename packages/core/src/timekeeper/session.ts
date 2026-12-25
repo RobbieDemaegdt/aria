@@ -196,8 +196,17 @@ export interface TimekeeperRunnerDeps {
   catalog: () => Catalog;
   toolRules: () => readonly StoredRule[];
   mcpConfig?: () => McpConfigState;
-  mcpServersForScope?: (options: { disabledMcpServers: readonly string[]; allowedWireTools: readonly string[] }) => Record<string, RuntimeMcpServerConfig>;
+  mcpServersForScope?: (options: { disabledMcpServers: readonly string[]; allowedWireTools: readonly string[]; runtime?: "copilot" | "native" }) => Record<string, RuntimeMcpServerConfig>;
   settings: () => TimekeeperSettings;
+  /**
+   * The runtime a run with these servers goes to: the Timekeeper's, or Copilot's when the Timekeeper's is ARIA's own and
+   * ARIA can't reach one of them itself (docs/standalone-harness-plan.md, Phase 2). Undefined: the routing decides.
+   */
+  runtimeFor?: (servers: readonly string[]) => "copilot" | "native" | undefined;
+  /** The Timekeeper's model on that runtime (the same model there, or its default); else `settings()`'s. */
+  model?: (runtime?: "copilot" | "native") => { model: string; reasoningEffort?: string } | { error: string } | undefined;
+  /** What a run costs, toward the daily budget (D75). */
+  onUsage?: (nanoAiu: number) => void;
   runtimeReady: () => boolean;
   helperId: () => string;
   helperDone: (id: string) => void;
@@ -1101,9 +1110,14 @@ export class TimekeeperRunner {
     const mcpConfig = this.deps.mcpConfig?.();
     const scope = timekeeperScope(tracker, this.deps.catalog(), this.deps.toolRules(), mcpConfig);
     const policy = new TimekeeperPolicy(scope.readTools);
+    const runtime = this.deps.runtimeFor?.(scope.servers);
+    const picked = this.deps.model ? this.deps.model(runtime) : { model: prefs.model, ...(prefs.reasoningEffort ? { reasoningEffort: prefs.reasoningEffort } : {}) };
+    if (!picked) throw new Error("No model is configured for the Timekeeper.");
+    if ("error" in picked) throw new Error(picked.error);
     const mcpServers = this.deps.mcpServersForScope?.({
       disabledMcpServers: scope.disabledMcpServers,
       allowedWireTools: scope.availableTools,
+      ...(runtime ? { runtime } : {}),
     });
     const pluginDirectories = mcpConfig?.pluginDirectories.length ? [...mcpConfig.pluginDirectories] : undefined;
     const nextDay = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)) + 1))
@@ -1145,8 +1159,8 @@ export class TimekeeperRunner {
     try {
       const tkRes = await this.deps.runtime.runTimekeeper({
         sessionId,
-        model: prefs.model,
-        ...(prefs.reasoningEffort ? { reasoningEffort: prefs.reasoningEffort } : {}),
+        model: picked.model,
+        ...(picked.reasoningEffort ? { reasoningEffort: picked.reasoningEffort } : {}),
         systemPrompt: timekeeperSystemPrompt(tracker, wirePrefix),
         prompt,
         tools: [proposeTool],
@@ -1156,6 +1170,8 @@ export class TimekeeperRunner {
         ...(pluginDirectories ? { pluginDirectories } : {}),
         policy,
         onMcpToolResult: (toolName, result) => this.ingestMcpToolResult(date, toolName, result),
+        ...(this.deps.onUsage ? { onUsage: (nano: number) => this.deps.onUsage!(nano) } : {}),
+        ...(runtime ? { runtime } : {}),
         signal,
       });
       if (!tkRes.ok && tkRes.error) {

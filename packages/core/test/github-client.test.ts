@@ -116,6 +116,9 @@ describe("guardFetch: GitHub's token can write, so only reads go out", () => {
       "{job_id}": "7001",
       "{check_run_id}": "7002",
       "{review_id}": "7003",
+      // Sorting the inbox (D100): a notification thread, an issue.
+      "{thread_id}": "7004",
+      "{issue_number}": "3",
     };
     for (const route of ROUTES) {
       const path = route.slice(4).replace(/\{\w+\}/g, (m) => sample[m]!);

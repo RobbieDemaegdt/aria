@@ -31,7 +31,8 @@ export type AttentionKind =
   | "github_account"
   | "tracker_update"
   | "outlook_urgent"
-  | "outlook_important";
+  | "outlook_important"
+  | "suggestion";
 export type Priority = "blocking" | "milestone" | "info" | "noise";
 
 /**
@@ -61,6 +62,7 @@ export const PRIORITY: Record<AttentionKind, Priority> = {
   tracker_update: "milestone",
   outlook_urgent: "blocking",
   outlook_important: "milestone",
+  suggestion: "milestone",
 };
 
 /** GitHub's kinds: the away card puts them in a group of their own. */
@@ -113,8 +115,6 @@ export const DEFAULT_ATTENTION: AttentionSettings = {
   outlookWatchEnabled: true,
   outlookPollMinutes: 5,
   outlookTriageMode: "rules_and_utility",
-  outlookVipSenders: [],
-  outlookIgnoreSenders: [],
   autoUpdateCheck: true,
 };
 
@@ -182,7 +182,8 @@ export function formatSpokenText(event: AttentionEvent): string {
     }
     case "tracker_update":
     case "outlook_urgent":
-    case "outlook_important": {
+    case "outlook_important":
+    case "suggestion": {
       const title = cleanSpeechFragment(event.title, 90);
       text = shortBody ? `${title}: ${shortBody}.` : `${title}.`;
       break;

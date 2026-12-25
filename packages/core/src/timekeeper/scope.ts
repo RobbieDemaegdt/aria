@@ -45,6 +45,8 @@ export interface TimekeeperScope {
   availableTools: string[];
   disabledMcpServers: string[];
   readTools: ReadonlySet<string>;
+  /** The servers whose tools it has: where it runs depends on them (docs/standalone-harness-plan.md, Phase 2). */
+  servers: string[];
 }
 
 /**
@@ -93,6 +95,7 @@ export function timekeeperScope(
     availableTools: ["custom:*", ...allowedRefs.map((v) => `mcp:${v.entry.wireName}`)],
     disabledMcpServers: seenServers.filter((name) => !usedServers.has(name) || disabledInConfig.has(name)),
     readTools,
+    servers: [...usedServers],
   };
 }
 

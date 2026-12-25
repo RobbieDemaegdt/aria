@@ -14,6 +14,9 @@ import { githubText } from "./text.ts";
 export const ROUTES = [
   "GET /user",
   "GET /notifications",
+  // Sorting the inbox (docs/proactive-plan.md): a thread just before it's marked as read, and whether its PR or issue is still open.
+  "GET /notifications/threads/{thread_id}",
+  "GET /repos/{owner}/{repo}/issues/{issue_number}",
   "GET /repos/{owner}/{repo}",
   "GET /repos/{owner}/{repo}/actions/runs",
   "GET /repos/{owner}/{repo}/actions/runs/{run_id}",

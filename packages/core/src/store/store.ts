@@ -9,6 +9,9 @@ import type {
   CardItem,
   ChatItem,
   DatabaseCompact,
+  FilterDecider,
+  FilterSource,
+  SuggestionState,
   Memory,
   MemoryScope,
   MemorySource,
@@ -45,6 +48,21 @@ import { BASELINE, BASELINE_VERSION, LATEST_VERSION, MIGRATIONS, type Migration 
  * ARIA's own state (PLAN.md §4.10, §8). Uses the built-in `node:sqlite` (Node 24 and Electron 44's Node 24.22),
  * so there is no native module to rebuild for Electron. Migrations are append-only; `PRAGMA user_version` tracks them.
  */
+
+/**
+ * ARIA's own runtime's sessions (docs/standalone-harness-plan.md, Phase 3): each one's events, in order. Made as the store
+ * opens, not in a numbered step, while ARIA's own runtime is only in ARIA Preview (D94): its databases have the table
+ * then, and a step numbered now could clash with one main adds before this reaches it.
+ */
+const NATIVE_SESSIONS_SQL = `
+  CREATE TABLE IF NOT EXISTS native_session_events (
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    event_json TEXT NOT NULL,
+    PRIMARY KEY (session_id, seq)
+  );
+`;
 
 /** How many cards of a kind ARIA looks through. */
 const CARDS_LISTED = 1000;
@@ -296,6 +314,103 @@ const toTimeRule = (r: TimeRuleDbRow): TimeRule[] => {
   }
 };
 
+/** What ARIA keeps of an item it filtered: enough for the Hidden list, and to offer a rule. */
+export interface FilterLogRecord {
+  source: FilterSource;
+  itemId: string;
+  at: number;
+  decision: string;
+  by: FilterDecider;
+  reason: string;
+  title: string;
+  meta: FilterLogMeta;
+  feedback?: "for_me" | "not_for_me";
+  feedbackAt?: number;
+}
+
+export interface FilterLogMeta {
+  from?: string;
+  fromAddress?: string;
+  /** Who it went to, when you aren't in To or CC. */
+  list?: string;
+  /** Why GitHub notified you (its `reason`). */
+  why?: string;
+  url?: string;
+}
+
+interface FilterLogDbRow {
+  source: string;
+  item_id: string;
+  at: number;
+  decision: string;
+  decided_by: string;
+  reason: string;
+  title: string;
+  meta_json: string;
+  feedback: string | null;
+  feedback_at: number | null;
+}
+
+const toFilterLog = (r: FilterLogDbRow): FilterLogRecord => {
+  let meta: FilterLogMeta = {};
+  try {
+    const parsed = JSON.parse(r.meta_json) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) meta = parsed as FilterLogMeta;
+  } catch {
+    // A row that can't be read keeps its decision, without the details.
+  }
+  return {
+    source: r.source as FilterSource,
+    itemId: r.item_id,
+    at: r.at,
+    decision: r.decision,
+    by: r.decided_by as FilterDecider,
+    reason: r.reason,
+    title: r.title,
+    meta,
+    ...(r.feedback === "for_me" || r.feedback === "not_for_me" ? { feedback: r.feedback } : {}),
+    ...(r.feedback_at !== null ? { feedbackAt: r.feedback_at } : {}),
+  };
+};
+
+/** Something ARIA prepares, as stored; `data` is its kind's own. */
+export interface SuggestionRow {
+  id: string;
+  kind: string;
+  /** What it's for: one suggestion at a time per source. */
+  sourceKey: string;
+  /** The version of the source it was made from: the same one isn't prepared twice. */
+  fingerprint: string;
+  state: SuggestionState;
+  by: "aria" | "you";
+  data: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface SuggestionDbRow {
+  id: string;
+  kind: string;
+  source_key: string;
+  fingerprint: string;
+  state: string;
+  made_by: string;
+  data_json: string;
+  created_at: number;
+  updated_at: number;
+}
+
+const toSuggestion = (r: SuggestionDbRow): SuggestionRow => {
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(r.data_json) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
+  } catch {
+    // A row that can't be read is one without details: its state still counts.
+  }
+  return { id: r.id, kind: r.kind, sourceKey: r.source_key, fingerprint: r.fingerprint, state: r.state as SuggestionState, by: r.made_by === "you" ? "you" : "aria", data, createdAt: r.created_at, updatedAt: r.updated_at };
+};
+
 interface TrackerTaskCacheDbRow {
   task_id: string;
   title: string;
@@ -531,6 +646,7 @@ export class Store {
       // Windows hadn't written to disk yet: a task's state, a card, a setting, a session's last steps.
       this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
       this.migrate();
+      this.db.exec(NATIVE_SESSIONS_SQL);
       this.forgetUnwrittenOwners();
       // Before the checkpoint worker opens its connection, and before the window can ask for anything.
       this.compactedAtOpen = this.compactIfPending();
@@ -1319,6 +1435,87 @@ export class Store {
     return Number(this.db.prepare("DELETE FROM time_rules WHERE id = ?").run(id).changes) > 0;
   }
 
+  // ── filter_log (docs/proactive-plan.md) ─────────────────────────────────────────────────────────────────────────
+
+  /** The latest decision about an item; what you said about it (`feedback`) stays. */
+  saveFilterLog(entry: FilterLogRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO filter_log (source, item_id, at, decision, decided_by, reason, title, meta_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (source, item_id) DO UPDATE SET
+           at = excluded.at, decision = excluded.decision, decided_by = excluded.decided_by, reason = excluded.reason,
+           title = excluded.title, meta_json = excluded.meta_json`,
+      )
+      .run(entry.source, entry.itemId, entry.at, entry.decision, entry.by, entry.reason, entry.title, JSON.stringify(entry.meta));
+  }
+
+  getFilterLog(source: FilterSource, itemId: string): FilterLogRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM filter_log WHERE source = ? AND item_id = ?").get(source, itemId) as unknown as FilterLogDbRow | undefined;
+    return row ? toFilterLog(row) : undefined;
+  }
+
+  /** The newest decisions of one kind since `since`. */
+  listFilterLog(source: FilterSource, decision: string, since: number, limit = 200): FilterLogRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM filter_log WHERE source = ? AND decision = ? AND at >= ? ORDER BY at DESC, rowid DESC LIMIT ?")
+      .all(source, decision, since, limit) as unknown as FilterLogDbRow[];
+    return rows.map(toFilterLog);
+  }
+
+  setFilterFeedback(source: FilterSource, itemId: string, feedback: "for_me" | "not_for_me", at: number): boolean {
+    return Number(this.db.prepare("UPDATE filter_log SET feedback = ?, feedback_at = ? WHERE source = ? AND item_id = ?").run(feedback, at, source, itemId).changes) > 0;
+  }
+
+  /** Items you gave feedback on since `since`, newest first. */
+  listFilterFeedback(source: FilterSource, since: number): FilterLogRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM filter_log WHERE source = ? AND feedback IS NOT NULL AND feedback_at >= ? ORDER BY feedback_at DESC")
+      .all(source, since) as unknown as FilterLogDbRow[];
+    return rows.map(toFilterLog);
+  }
+
+  pruneFilterLog(before: number): number {
+    return Number(this.db.prepare("DELETE FROM filter_log WHERE at < ? AND (feedback_at IS NULL OR feedback_at < ?)").run(before, before).changes);
+  }
+
+  // ── suggestions (docs/proactive-plan.md, Part 2) ────────────────────────────────────────────────────────────────
+
+  saveSuggestion(row: SuggestionRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO suggestions (id, kind, source_key, fingerprint, state, made_by, data_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET state = excluded.state, made_by = excluded.made_by, fingerprint = excluded.fingerprint,
+           data_json = excluded.data_json, updated_at = excluded.updated_at`,
+      )
+      .run(row.id, row.kind, row.sourceKey, row.fingerprint, row.state, row.by, JSON.stringify(row.data), row.createdAt, row.updatedAt);
+  }
+
+  getSuggestion(id: string): SuggestionRow | undefined {
+    const row = this.db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as unknown as SuggestionDbRow | undefined;
+    return row ? toSuggestion(row) : undefined;
+  }
+
+  /** In these states, oldest first. */
+  listSuggestions(states: readonly string[], limit = 100): SuggestionRow[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM suggestions WHERE state IN (${states.map(() => "?").join(", ")}) ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(...states, limit) as unknown as SuggestionDbRow[];
+    return rows.reverse().map(toSuggestion);
+  }
+
+  /** Everything ever prepared for one source, newest first. */
+  suggestionsFor(kind: string, sourceKey: string): SuggestionRow[] {
+    const rows = this.db.prepare("SELECT * FROM suggestions WHERE kind = ? AND source_key = ? ORDER BY created_at DESC, rowid DESC").all(kind, sourceKey) as unknown as SuggestionDbRow[];
+    return rows.map(toSuggestion);
+  }
+
+  /** The ones that are over since before `before`: their details aren't needed, and no version is that old. */
+  pruneSuggestions(before: number): number {
+    return Number(this.db.prepare("DELETE FROM suggestions WHERE updated_at < ? AND state IN ('used', 'dismissed', 'outdated', 'failed')").run(before).changes);
+  }
+
   /**
    * The tasks cache is one tracker's at a time: every call names the tracker whose tasks it holds, so two
    * trackers' tasks with the same ID are two rows, and one tracker's never answer for the other's.
@@ -1436,6 +1633,8 @@ export class Store {
     }
     this.inTransaction(() => {
       this.db.prepare("DELETE FROM tracker_tasks_cache WHERE tracker_id <> ?").run(keepTrackerId);
+      // Their plans hold the tasks' texts (source_key is "<tracker>:<task>").
+      this.db.prepare("DELETE FROM suggestions WHERE kind = 'task_plan' AND substr(source_key, 1, length(?) + 1) <> ? || ':'").run(keepTrackerId, keepTrackerId);
       this.db.prepare("DELETE FROM time_rules WHERE tracker_task_id <> '' AND tracker_id IS NOT ?").run(keepTrackerId);
       this.db
         .prepare(
@@ -1733,6 +1932,50 @@ export class Store {
          )`,
       ).run(ownerId, before, limit).changes,
     );
+  }
+
+  // ── ARIA's own runtime's sessions (docs/standalone-harness-plan.md, Phase 3) ─────────────────────────────────
+
+  nativeSessionExists(sessionId: string): boolean {
+    return this.stmt("SELECT 1 AS found FROM native_session_events WHERE session_id = ? LIMIT 1").get(sessionId) !== undefined;
+  }
+
+  /** A native session's events in the order they came; one that can't be read is left out. */
+  nativeSessionEvents(sessionId: string): unknown[] {
+    const rows = this.stmt("SELECT event_json FROM native_session_events WHERE session_id = ? ORDER BY seq ASC").all(sessionId) as Array<{ event_json: string }>;
+    return rows.flatMap((r) => {
+      try {
+        return [JSON.parse(r.event_json) as unknown];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /** Adds events after a native session's others, in one transaction. */
+  appendNativeSessionEvents(sessionId: string, events: readonly unknown[]): void {
+    if (events.length === 0) return;
+    this.inTransaction(() => {
+      const last = this.stmt("SELECT MAX(seq) AS seq FROM native_session_events WHERE session_id = ?").get(sessionId) as { seq: number | null };
+      let seq = last.seq ?? 0;
+      const at = Date.now();
+      const insert = this.stmt("INSERT INTO native_session_events (session_id, seq, at, event_json) VALUES (?, ?, ?, ?)");
+      for (const event of events) insert.run(sessionId, ++seq, at, JSON.stringify(event));
+    });
+  }
+
+  /** Writes a native session's events again, these instead of the ones it had, in one transaction. */
+  replaceNativeSessionEvents(sessionId: string, events: readonly unknown[]): void {
+    this.inTransaction(() => {
+      this.stmt("DELETE FROM native_session_events WHERE session_id = ?").run(sessionId);
+      const at = Date.now();
+      const insert = this.stmt("INSERT INTO native_session_events (session_id, seq, at, event_json) VALUES (?, ?, ?, ?)");
+      events.forEach((event, index) => insert.run(sessionId, index + 1, at, JSON.stringify(event)));
+    });
+  }
+
+  deleteNativeSession(sessionId: string): void {
+    this.stmt("DELETE FROM native_session_events WHERE session_id = ?").run(sessionId);
   }
 
   listTranscriptEntries(ownerId: string): TranscriptEntry[] {

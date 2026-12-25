@@ -42,8 +42,11 @@ export function checkReviewComments(url: URL): string | undefined {
 export const ALLOWED_PATHS: readonly RegExp[] = [
   /^\/user$/,
   /^\/notifications$/,
+  // Sorting the inbox: one thread, and one issue (a pull request is one too).
+  /^\/notifications\/threads\/\d{1,30}$/,
   SEARCH_PATH,
   new RegExp(`^${REPO}$`),
+  new RegExp(`^${REPO}/issues/\\d+$`),
   new RegExp(`^${REPO}/releases/latest$`),
   new RegExp(`^${REPO}/actions/runs$`),
   new RegExp(`^${REPO}/actions/runs/\\d+$`),

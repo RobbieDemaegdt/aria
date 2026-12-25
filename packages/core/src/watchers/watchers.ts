@@ -11,7 +11,7 @@
  * another one it's paused, not polled (so a `gh auth switch` doesn't end your watches with 404s).
  */
 import { randomUUID } from "node:crypto";
-import type { CardItem, EngineEvent, GitHubAccountSource, GitHubState, Watch, WatchEndReason, WatchKind, WatchUntil } from "@aria/protocol";
+import type { CardItem, EngineEvent, GitHubAccountSource, GitHubState, InboxItem, Watch, WatchEndReason, WatchKind, WatchUntil } from "@aria/protocol";
 import type { AttentionEvent } from "../attention/attention.ts";
 import type { Clock } from "../attention/clock.ts";
 import type { GitHubAccess, GitHubAccountPool } from "../github/access.ts";
@@ -19,7 +19,7 @@ import { GitHubFailure, type Params, type Route } from "../github/client.ts";
 import { digestText, githubText, id as asId, links, repoKey, validName } from "../github/text.ts";
 import type { Store, WatchRow } from "../store/store.ts";
 import { BranchStateSchema, BranchTargetSchema, branchKey, pollBranch } from "./branch.ts";
-import { InboxStateSchema, InboxTargetSchema, pollInbox } from "./inbox.ts";
+import { InboxStateSchema, inboxStatus, InboxTargetSchema, pollInbox } from "./inbox.ts";
 import { PrStateSchema, PrTargetSchema, pollPr, prKey } from "./pr.ts";
 import { nextRunKey, ownRun, pollRun, RunStateSchema, RunTargetSchema, runKey, runsFrom } from "./run.ts";
 import { ago, KINDS, WatchDataSchema, type Kind, type PollApi, type PollContext, type PollOutcome, type StoredConditional, type WatchData, type WatchEvent } from "./types.ts";
@@ -74,6 +74,8 @@ export interface WatchersDeps {
   /** A repository's name as you know it (its project), and the project's id. */
   nameFor: (owner: string, repo: string) => { repoName: string; repoId?: number };
   log: (line: string) => void;
+  /** The inbox was read: its unread notifications, and the account they're of. */
+  inboxRead?: (items: readonly InboxItem[], account: string | undefined) => void;
   /** Tests: how much each interval varies (default ±10 %), and the tick. */
   jitter?: number;
   tickMs?: number;
@@ -488,6 +490,7 @@ export class Watchers {
     if (end) this.rows.delete(row.id);
     else this.rows.set(row.id, next);
     this.emitWatch(next);
+    if (row.kind === "inbox" && !end) this.deps.inboxRead?.(this.view(next).inbox ?? [], data.account);
     for (const event of outcome.events) this.deliver(next, event);
     if (expired) this.timedOutEvent(next);
   }
@@ -1065,6 +1068,25 @@ export class Watchers {
     }
     for (const loaded of this.rows.values()) this.emitWatch(loaded);
     if (access.ready()) this.wake();
+  }
+
+  /** The notifications as last read, and the account they're of (sorting them again after a rule changed). */
+  inbox(): { items: InboxItem[]; account: string | undefined } | undefined {
+    const loaded = [...this.rows.values()].find((l) => l.row.kind === "inbox");
+    return loaded ? { items: this.view(loaded).inbox ?? [], account: loaded.data.account } : undefined;
+  }
+
+  /** These were marked as read: they leave the list now, as GitHub may answer "nothing changed" for a while. A look on its way from before is dropped. */
+  inboxMarkedRead(threadIds: ReadonlySet<string>): void {
+    const loaded = [...this.rows.values()].find((l) => l.row.kind === "inbox");
+    const state = loaded ? InboxStateSchema.safeParse(loaded.data.state) : undefined;
+    if (!loaded || !state?.success) return;
+    const items = (state.data.items ?? []).filter((i) => !threadIds.has(i.id));
+    const row: WatchRow = { ...loaded.row, data: { ...loaded.data, state: { ...state.data, items }, status: inboxStatus(items) } };
+    this.db.saveWatch(row);
+    const next: Loaded = { row, data: row.data as WatchData, version: loaded.version + 1 };
+    this.rows.set(row.id, next);
+    this.emitWatch(next);
   }
 
   githubState(): GitHubState {

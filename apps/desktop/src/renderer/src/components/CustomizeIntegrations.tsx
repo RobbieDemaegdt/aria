@@ -94,7 +94,8 @@ function SignIn({ server }: { server: IntegrationServer }) {
   const [busy, setBusy] = useState(false);
   // Its own flag: Cancel works while the Sign in click is still on its way (the runtime is starting the sign-in).
   const [cancelling, setCancelling] = useState(false);
-  const mine = state?.server === server.name ? state : undefined;
+  // Copilot's sign-in; ARIA's own shows under the server (AriaSignIn).
+  const mine = state?.server === server.name && !state.by ? state : undefined;
   const open = (s: typeof state) => s?.state === "starting" || s?.state === "waiting";
   const busyElsewhere = open(state) && !mine;
   const act = async (action: () => Promise<string | null>) => {
@@ -145,6 +146,158 @@ function SignIn({ server }: { server: IntegrationServer }) {
         onClick={() => void act(() => signIn(server.name))}
       >
         <LogIn className="h-3 w-3" /> {ended ? "Try again" : "Sign in"}
+      </button>
+      {error && <span className="text-bad">{error}</span>}
+    </div>
+  );
+}
+
+/**
+ * ARIA's own sign-in to a remote server (docs/standalone-harness-plan.md, Phase 2): as an app your organization registered
+ * for ARIA, by its client ID. It's in addition to Copilot's: ARIA's own MCP client (Test, approved writes, the tracker's
+ * direct reads) and sessions on ARIA's own runtime use it, and sessions on Copilot's runtime keep Copilot's sign-in.
+ */
+function AriaSignIn({ server }: { server: IntegrationServer }) {
+  const own = server.ariaSignIn;
+  const state = useAria((s) => s.integrations.signIn);
+  const signIn = useAria((s) => s.signIn);
+  const cancelSignIn = useAria((s) => s.cancelSignIn);
+  const setApp = useAria((s) => s.setAriaSignInApp);
+  const [editing, setEditing] = useState(false);
+  const [clientId, setClientId] = useState(own?.clientId ?? "");
+  const [tenant, setTenant] = useState(own?.tenant ?? "");
+  const [useCode, setUseCode] = useState(own?.useCode ?? false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!own) return null;
+  const mine = state?.server === server.name && state.by === "aria" ? state : undefined;
+  const isOpen = (s: typeof state) => s?.state === "starting" || s?.state === "waiting";
+  const busyElsewhere = isOpen(state) && !mine;
+  const act = async (action: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(await action());
+    setBusy(false);
+  };
+  const edit = () => {
+    setClientId(own.clientId ?? "");
+    setTenant(own.tenant ?? "");
+    setUseCode(own.useCode ?? false);
+    setError(null);
+    setEditing(true);
+  };
+  const saveAndSignIn = () =>
+    act(async () => {
+      const failed = await setApp(server.name, { clientId: clientId.trim(), ...(tenant.trim() ? { tenant: tenant.trim() } : {}), ...(useCode ? { useCode: true } : {}) });
+      if (failed) return failed;
+      setEditing(false);
+      return signIn(server.name, "aria");
+    });
+
+  if (isOpen(mine)) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 pl-3 text-xs" data-testid="aria-sign-in-state" data-state={mine!.state}>
+        <span className="text-muted">
+          {mine!.state === "starting" ? (
+            "Starting ARIA's own sign-in…"
+          ) : mine!.userCode ? (
+            <>
+              Enter the code <code className="rounded bg-canvas px-1 font-mono text-fg" data-testid="aria-sign-in-code">{mine!.userCode}</code> on the page that opened in your browser
+              {mine!.host ? ` (${mine!.host})` : ""}.
+            </>
+          ) : (
+            `Finish ARIA's own sign-in in your browser${mine!.host ? ` (${mine!.host})` : ""}.`
+          )}
+        </span>
+        <button data-testid="aria-sign-in-cancel" className={button} disabled={busy} onClick={() => void act(cancelSignIn)}>
+          Cancel
+        </button>
+        {error && <span className="text-bad">{error}</span>}
+      </div>
+    );
+  }
+
+  if (!own.clientId && !editing) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 pl-3 text-xs">
+        <button
+          data-testid="aria-sign-in-setup"
+          className={button}
+          title="Sign in as an app your organization registered for ARIA, so ARIA reaches this server itself"
+          onClick={edit}
+        >
+          <KeyRound className="h-3 w-3" /> ARIA's own sign-in…
+        </button>
+      </div>
+    );
+  }
+
+  if (editing) {
+    return (
+      <div className="space-y-1.5 rounded-md border border-line p-2 text-xs" data-testid="aria-sign-in-form">
+        <p className="text-muted">
+          ARIA signs in to {server.displayName ?? server.name} as an app your organization registered for it: a public client with the redirect address <code className="font-mono">http://localhost</code>,
+          allowed to use this server. ARIA's own runtime and ARIA's direct calls use this sign-in; sessions on Copilot's runtime keep Copilot's. Without such an app, leave this off and use Copilot's sign-in.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1">
+            <span className="text-muted">Client ID</span>
+            <input data-testid="aria-sign-in-client-id" className={`${field} w-72 font-mono`} value={clientId} placeholder="00000000-0000-0000-0000-000000000000" onChange={(e) => setClientId(e.target.value)} />
+          </label>
+          <label className="flex items-center gap-1" title="Microsoft Entra ID: the directory of an app registered for one organization only">
+            <span className="text-muted">Directory (optional)</span>
+            <input data-testid="aria-sign-in-tenant" className={`${field} w-72 font-mono`} value={tenant} placeholder="Tenant ID or contoso.onmicrosoft.com" onChange={(e) => setTenant(e.target.value)} />
+          </label>
+          <label className="flex items-center gap-1" title="For an app that allows the device code flow: a code you enter on the provider's page instead of a redirect back to ARIA">
+            <input type="checkbox" data-testid="aria-sign-in-use-code" checked={useCode} onChange={(e) => setUseCode(e.target.checked)} />
+            Sign in with a code
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button data-testid="aria-sign-in-save" className={button} disabled={busy || busyElsewhere || !clientId.trim()} onClick={() => void saveAndSignIn()}>
+            <LogIn className="h-3 w-3" /> Save and sign in
+          </button>
+          <button data-testid="aria-sign-in-close" className={button} disabled={busy} onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+          {error && <span className="text-bad">{error}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  const ended = mine ? { failed: "ARIA's sign-in failed", timed_out: "ARIA's sign-in timed out", cancelled: "ARIA's sign-in was cancelled", connected: undefined }[mine.state as "failed" | "timed_out" | "cancelled" | "connected"] : undefined;
+  return (
+    <div className="flex flex-wrap items-center gap-2 pl-3 text-xs">
+      <span className={own.signedIn ? "text-ok" : "text-muted"} data-testid="aria-sign-in-status" data-signed-in={own.signedIn}>
+        {own.signedIn ? "ARIA signed in itself" : "ARIA isn't signed in itself"} (app <span className="font-mono">{own.clientId}</span>
+        {own.tenant ? <>, directory <span className="font-mono">{own.tenant}</span></> : null})
+      </span>
+      {ended && (
+        <span className="text-warn" data-testid="aria-sign-in-ended" data-state={mine!.state}>
+          {ended}
+          {mine!.message ? `: ${mine!.message}` : ""}
+        </span>
+      )}
+      <button
+        data-testid="aria-sign-in"
+        className={button}
+        disabled={busy || busyElsewhere}
+        title={busyElsewhere ? "Another sign-in is waiting" : own.useCode ? "Shows a code to enter on the provider's page" : "Opens the sign-in page in your browser"}
+        onClick={() => void act(() => signIn(server.name, "aria"))}
+      >
+        <LogIn className="h-3 w-3" /> {own.signedIn ? "Sign in again" : "Sign in as ARIA"}
+      </button>
+      <button data-testid="aria-sign-in-edit" className={button} disabled={busy} onClick={edit}>
+        Change app
+      </button>
+      <button
+        data-testid="aria-sign-in-remove"
+        className={`${button} text-bad hover:border-bad`}
+        disabled={busy}
+        title="Forget the app and ARIA's tokens for this server: ARIA's own runtime can't reach it then, and Copilot's sign-in stays as it is"
+        onClick={() => void act(() => setApp(server.name, null))}
+      >
+        Remove
       </button>
       {error && <span className="text-bad">{error}</span>}
     </div>
@@ -800,6 +953,7 @@ export function CustomizeIntegrations() {
                 ) : (
                   <GoneServer server={server} others={seen} />
                 )}
+                {server.seen && <AriaSignIn server={server} />}
               </div>
             );
           })}

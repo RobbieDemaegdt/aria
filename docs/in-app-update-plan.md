@@ -286,12 +286,24 @@ show in the release, not in its previews; a preview that wants notes of its own 
 
 ### Publishing a preview
 
-Push a tag with a pre-release part, or run the workflow by hand with one as its tag:
+A preview is for trying changes before they're merged ([D97](../PLAN.md#03-decisions-log)). They come together on the
+`preview` branch: main, plus the pull requests to try (a stack of them is merged in through its top branch). Those pull
+requests stay open, and main gets them only once they're merged after the preview. To publish one, bring `preview` up
+to date, check it, and tag it there with a pre-release part, or run the workflow by hand on `preview` with such a tag:
 
 ```powershell
-git tag v0.5.0-beta.1
+git switch preview
+git merge origin/main
+git merge origin/<the top branch of the pull requests to try>
+git push origin preview
+git tag -a v0.5.0-beta.1 -m "ARIA Preview 0.5.0-beta.1"
 git push origin v0.5.0-beta.1
 ```
+
+A release is tagged on main only. The workflow refuses a release whose commit isn't on main before it builds anything,
+so a stable tag on `preview` can't give everyone changes that are still being tried. A pre-release may come from
+anywhere. The check is in the workflow, so it applies to a tag on a commit that has this workflow: `preview` gets it
+when main is merged in.
 
 The [release workflow](../.github/workflows/installer.yml) stamps the version, and `npm run dist`
 ([`scripts/dist.mjs`](../apps/desktop/scripts/dist.mjs)) builds ARIA Preview from
@@ -313,12 +325,14 @@ pre-release the latest release, so ARIA doesn't see it. The workflow refuses a t
 | `apps/desktop/src/renderer/src/components/UpdateBar.tsx`, `Onboarding.tsx` | The bar, What's New and the sidebar footer name the app |
 | `apps/desktop/src/renderer/src/components/CustomizeGeneral.tsx`, `settingsIndex.ts` | Updates: Get ARIA Preview in ARIA, which app this is in ARIA Preview; the search finds it (beta, preview, pre-release, channel) |
 | `apps/desktop/src/main/fake-update.ts` | `ARIA_FAKE_UPDATE` takes several versions, a pre-release among them (`99.0.0,99.1.0-beta.1`) |
-| `.github/workflows/installer.yml` | A tag with a pre-release part is published as a pre-release of ARIA Preview's installer; a tag ARIA can't read is refused |
+| `.github/workflows/installer.yml` | A tag with a pre-release part is published as a pre-release of ARIA Preview's installer; a tag ARIA can't read is refused; a release whose commit isn't on main is refused (D97) |
 
 Tests: [preview-edition.test.ts](../packages/core/test/preview-edition.test.ts) (the order, which app a version is,
 each app's update and install, the engine's edition, What's New across previews),
 [identity.test.ts](../apps/desktop/test/identity.test.ts) (both apps' names in `identity.ts`, both builder files, the
-dist script and the workflow), the renderer's (the bar, What's New and the Updates section in each app) and
+dist script and the workflow), [release-workflow.test.ts](../apps/desktop/test/release-workflow.test.ts) (the
+workflow's check, run in a checkout of a tag on main and of one off it), the renderer's (the bar, What's New and the
+Updates section in each app) and
 [ui-update.spec.ts](../apps/desktop/e2e/ui-update.spec.ts) (ARIA offers the release only; a pre-release build is ARIA
 Preview, offers the pre-release only, and hands over its installer).
 

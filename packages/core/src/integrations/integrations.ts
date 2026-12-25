@@ -1,4 +1,4 @@
-import type { ConductorSettings, EngineEvent, IntegrationScope, IntegrationsState, IntegrationTestResult, NoticeItem, SaveMcpServerInput, SignInState, ToolRuleEffect } from "@aria/protocol";
+import type { ConductorSettings, EngineEvent, IntegrationAriaSignIn, IntegrationScope, IntegrationsState, IntegrationTestResult, NoticeItem, SaveMcpServerInput, SignInState, ToolRuleEffect } from "@aria/protocol";
 import type { z } from "zod";
 import type { EngineOptions } from "../engine-options.ts";
 import type { HelperSessions } from "../runtime/helper-sessions.ts";
@@ -7,8 +7,9 @@ import type { Store } from "../store/store.ts";
 import { buildTrackerSetup, type SetupContext, type SetupInput } from "../trackers/setup.ts";
 import type { TaskTracker } from "../trackers/types.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
-import { EMPTY_MCP_CONFIG, McpConfigStore, redactedServerMetadata, type McpConfigState, type McpSecretStore, type McpServerSecrets } from "./config.ts";
-import { NativeMcpClient, type McpDirectClient } from "./mcp-client.ts";
+import { AriaSignIns, memoryAriaSignInStore, type AriaSignInApp } from "./aria-sign-in.ts";
+import { EMPTY_MCP_CONFIG, isLoopbackHost, McpConfigStore, redactedServerMetadata, type McpConfigState, type McpSecretStore, type McpServerSecrets } from "./config.ts";
+import { buildMcpRequestHeaders, NativeMcpClient, type McpDirectClient } from "./mcp-client.ts";
 import {
   computeScopes,
   duplicates,
@@ -33,6 +34,8 @@ import {
 /** Customize › Integrations: how often Refresh may check your setup, and how long a sign-in may take. */
 const REFRESH_COOLDOWN_MS = 30_000;
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
+/** How long the check of your setup waits for a server ARIA lists with its own sign-in. */
+const OWN_SIGN_IN_LIST_MS = 15_000;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -55,7 +58,8 @@ export interface IntegrationsDeps {
   /** Wakes the tracker and Outlook watchers: their tools come from your servers. */
   wakeTracker: () => void;
   refreshConductorTools: () => Promise<void>;
-  conductorSettings: () => ConductorSettings;
+  /** The model a session of its own for an approved call runs on: the Conductor's, on that session's runtime (`AriaEngine.actionModel`). */
+  actionModel: () => ConductorSettings;
   timekeeperSettings?: () => { model?: string; reasoningEffort?: string };
   helperSessions: HelperSessions;
 }
@@ -84,10 +88,60 @@ export class Integrations {
   signInRun: { server: string; cancel: () => Promise<void> } | undefined;
   mcpConfigStore: McpConfigStore | undefined;
   mcpClient: McpDirectClient | undefined;
+  /** ARIA's own sign-ins (aria-sign-in.ts): the engine option's, else in memory. */
+  readonly ariaSignIns: AriaSignIns;
   private readonly mcpTestResults = new Map<string, IntegrationTestResult>();
   private readonly fallbackMcpSecrets = new Map<string, McpServerSecrets>();
 
-  constructor(private readonly deps: IntegrationsDeps) {}
+  constructor(private readonly deps: IntegrationsDeps) {
+    this.ariaSignIns = deps.options.ariaSignIns ?? new AriaSignIns({ store: memoryAriaSignInStore(), log: deps.log });
+  }
+
+  /** A remote server's address (its full one, with any query kept in the keychain), for ARIA's own sign-in. */
+  remoteUrl(server: string): string | undefined {
+    const config = this.mcpConfigStore?.getServer(server);
+    if (!config || (config.transport !== "http" && config.transport !== "sse")) return undefined;
+    const url = this.mcpConfigStore?.getServerSecrets(server)?.fullUrl ?? config.url;
+    if (!url) return undefined;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" && !isLoopbackHost(parsed.hostname) ? url : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** ARIA reaches the server itself (its config, a token, or a sign-in of its own), with no runtime in between. */
+  reachesItself(server: string): boolean {
+    return this.mcpClient?.canCallDirectly ? this.mcpClient.canCallDirectly(server) : false;
+  }
+
+  /** What Customize › Integrations shows of ARIA's own sign-in to a server, when it can have one (not GitHub's). */
+  private ariaSignInView(server: string, github: boolean): IntegrationAriaSignIn | undefined {
+    if (github) return undefined;
+    const url = this.remoteUrl(server);
+    if (!url) return undefined;
+    const status = this.ariaSignIns.status(server, url);
+    if (!status) return { signedIn: false };
+    return {
+      clientId: status.app.clientId,
+      ...(status.app.tenant ? { tenant: status.app.tenant } : {}),
+      ...(status.app.useCode ? { useCode: true } : {}),
+      signedIn: status.signedIn,
+    };
+  }
+
+  /** Sets the app ARIA signs in to `server` as (its own sign-in), or with `clientId: null` forgets it and its tokens. */
+  setAriaSignInApp(input: { server: string; clientId: string | null; tenant?: string; useCode?: boolean }): IntegrationsState {
+    const url = this.remoteUrl(input.server);
+    if (!url) throw new Error("ARIA signs in itself only to a remote https:// server in your setup.");
+    if (this.catalog.servers.find((s) => s.name === input.server)?.github) throw new Error("ARIA reads GitHub with GitHub CLI's own sign-in.");
+    if (this.signInRun?.server === input.server) throw new Error("Finish or cancel the sign-in that's waiting first.");
+    const app: AriaSignInApp | null = input.clientId === null ? null : { clientId: input.clientId, ...(input.tenant ? { tenant: input.tenant } : {}), ...(input.useCode ? { useCode: true } : {}) };
+    this.ariaSignIns.setApp(input.server, url, app);
+    this.deps.wakeTracker();
+    return this.emitIntegrations();
+  }
 
   /** ARIA's own MCP configuration and client, and what was known last time: once the database is open. */
   open(): void {
@@ -111,7 +165,7 @@ export class Integrations {
           if (this.deps.options.runtime.callMcpToolDirect) {
             return this.deps.options.runtime.callMcpToolDirect(req);
           }
-          const conductor = this.deps.conductorSettings();
+          const conductor = this.deps.actionModel();
           const tk = this.deps.timekeeperSettings?.();
           const model = conductor.model ?? tk?.model;
           const reasoningEffort = conductor.model ? conductor.reasoningEffort : tk?.reasoningEffort;
@@ -162,6 +216,8 @@ export class Integrations {
           });
         },
         onServerNeedsAuth: (serverName) => this.markServerNeedsAuth(serverName),
+        holdsSignIn: (serverName) => this.ariaSignIns.holds(serverName, this.remoteUrl(serverName)),
+        accessToken: (serverName, url) => this.ariaSignIns.tokenFor(serverName, url),
       });
     // What Customize › Integrations showed last time, until the runtime has checked your setup again.
     this.loadIntegrations();
@@ -181,6 +237,7 @@ export class Integrations {
         const secrets = cfg ? this.mcpConfigStore?.getServerSecrets(s.name) : undefined;
         const meta = cfg ? redactedServerMetadata(cfg, secrets) : {};
         const testResult = this.mcpTestResults.get(s.name);
+        const ariaSignIn = cfg ? this.ariaSignInView(s.name, s.github === true || /github/i.test(s.name)) : undefined;
         return {
           name: s.name,
           ...(s.displayName ? { displayName: s.displayName } : {}),
@@ -196,6 +253,7 @@ export class Integrations {
           ...(this.deps.tracker().matchesServer(s.name) ? { tracker: true } : {}),
           ...meta,
           ...(testResult ? { testResult } : {}),
+          ...(ariaSignIn ? { ariaSignIn } : {}),
         };
       }),
       tools: views.map((v) => ({
@@ -297,6 +355,8 @@ export class Integrations {
 
   private markServerNeedsAuth(serverName: string): void {
     if (!this.deps.isOpen()) return;
+    // The server refused ARIA's own sign-in, which says nothing of Copilot's (the status).
+    if (this.usesOwnSignIn(serverName)) return;
     const existing = this.catalog.servers.find((s) => s.name === serverName);
     if (!existing || existing.status === "needs-auth") return;
     this.catalog = {
@@ -393,6 +453,8 @@ export class Integrations {
         }
         this.catalog = merged;
         this.refreshError = undefined;
+        await this.listWithOwnSignIns(now);
+        if (this.deps.stopped()) return;
         if (before.checkedAt !== undefined) {
           const known = new Set(before.servers.map((s) => s.name));
           for (const server of this.catalog.servers.filter((s) => isSeen(this.catalog, s) && !known.has(s.name))) {
@@ -419,6 +481,44 @@ export class Integrations {
       this.refreshing = undefined;
       if (!this.deps.stopped()) this.emitIntegrations();
     }
+  }
+
+  /**
+   * ARIA's own MCP client calls `server` with ARIA's own sign-in (D95): ARIA holds one, and nothing in the server's
+   * config authorizes the calls instead. What that client finds of the server is then about ARIA's sign-in, not
+   * Copilot's: the status, which is Copilot's, stays as it is.
+   */
+  private usesOwnSignIn(server: string): boolean {
+    if (!this.ariaSignIns.holds(server, this.remoteUrl(server))) return false;
+    const config = this.mcpConfigStore?.getServer(server);
+    if (!config) return false;
+    try {
+      return !Object.keys(buildMcpRequestHeaders(config, this.mcpConfigStore?.getServerSecrets(server))).some((key) => key.toLowerCase() === "authorization");
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The check of your setup for the servers ARIA reaches with a sign-in of its own that Copilot's runtime didn't connect
+   * to (it isn't signed in there): ARIA lists their tools itself, with that sign-in, so its own sessions and calls find
+   * them as the server has them now (D95). The status stays Copilot's: it's what Copilot's sign-in is.
+   */
+  private async listWithOwnSignIns(now: number): Promise<void> {
+    const client = this.mcpClient;
+    if (!client) return;
+    const servers = this.catalog.servers.filter((s) => isSeen(this.catalog, s) && s.status !== "connected" && s.status !== "disabled" && this.usesOwnSignIn(s.name));
+    if (!servers.length) return;
+    const probes = await Promise.all(
+      servers.map(async (s) => ({ name: s.name, probe: await client.testServer(s.name, { timeoutMs: OWN_SIGN_IN_LIST_MS }).catch(() => undefined) })),
+    );
+    // Read again after the waits: the catalog may have changed meanwhile (a server forgotten, another one tested).
+    let next = this.catalog;
+    for (const { name, probe } of probes) {
+      if (probe?.ok) next = mergeServerProbeIntoCatalog(next, name, probe, now, this.mcpConfigStore?.getServer(name), { keepStatus: true });
+      else this.deps.log(`ARIA couldn't list ${name}'s tools with its own sign-in: ${probe?.error ?? "no answer"}`);
+    }
+    this.catalog = next;
   }
 
   /** Customize › Integrations' Refresh: one check at a time, not more often than every 30 seconds (each starts every server). */
@@ -464,6 +564,7 @@ export class Integrations {
     this.catalog = next.catalog;
     this.toolRules = next.rules;
     this.mcpConfigStore?.removeServer(input.server);
+    this.ariaSignIns.forget(input.server);
     this.mcpTestResults.delete(input.server);
     this.saveIntegrations();
     this.deps.wakeTracker();
@@ -540,6 +641,7 @@ export class Integrations {
     const serverName = (typeof input === "string" ? input : input.server).trim();
     const existingCfg = this.mcpConfigStore.getServer(serverName);
     this.mcpConfigStore.removeServer(serverName);
+    this.ariaSignIns.forget(serverName);
     this.mcpTestResults.delete(serverName);
     if (existingCfg?.source === "aria") {
       this.catalog = {
@@ -605,13 +707,8 @@ export class Integrations {
         };
 
     this.mcpTestResults.set(serverName, finalResult);
-    this.catalog = mergeServerProbeIntoCatalog(
-      this.catalog,
-      serverName,
-      probe,
-      now,
-      configuredServer,
-    );
+    // A test with ARIA's own sign-in lists what that sign-in reaches; the status stays Copilot's (D95).
+    this.catalog = mergeServerProbeIntoCatalog(this.catalog, serverName, probe, now, configuredServer, { keepStatus: this.usesOwnSignIn(serverName) });
     this.saveIntegrations();
     this.deps.wakeTracker();
     this.emitIntegrations();
@@ -623,7 +720,8 @@ export class Integrations {
    * sign-in page for main to open (`https:` only, no user name in it); the window only ever gets its host. When it
    * connects, your setup is checked again so its tools show up.
    */
-  async signIn(server: string): Promise<{ url?: string; host?: string; connected?: boolean }> {
+  async signIn(server: string, as?: "aria"): Promise<{ url?: string; host?: string; connected?: boolean; userCode?: string }> {
+    if (as === "aria") return this.signInAsAria(server);
     if (!this.deps.runtimeStarted()) throw new Error("ARIA's runtime isn't running, so it can't sign in.");
     if (this.signInRun) throw new Error("Finish or cancel the sign-in that's waiting first.");
     const entry = this.catalog.servers.find((s) => s.name === server);
@@ -717,6 +815,74 @@ export class Integrations {
       if (!this.deps.stopped() && !this.scopes.aria.disabledMcpServers.includes(server)) this.signInsConnected++;
     });
     return { ...(page ? { url: page.url, host: page.host } : { connected: true }) };
+  }
+
+  /**
+   * ARIA's own sign-in to `server`, as the app set for it (aria-sign-in.ts): no runtime session. Returns the page for
+   * main to open (`https:` only, no user name in it) and, signing in with a code, the code to enter there. When it
+   * connects, ARIA tests the server with its own token, so its tools are listed from that.
+   */
+  private async signInAsAria(server: string): Promise<{ url?: string; host?: string; userCode?: string }> {
+    if (this.signInRun) throw new Error("Finish or cancel the sign-in that's waiting first.");
+    const url = this.remoteUrl(server);
+    if (!url) throw new Error("ARIA signs in itself only to a remote https:// server in your setup.");
+    if (!this.ariaSignIns.app(server)) throw new Error("Enter the client ID of the app ARIA signs in as first.");
+    const abort = new AbortController();
+    let startingOver!: () => void;
+    const startingDone = new Promise<void>((resolve) => (startingOver = resolve));
+    const starting = {
+      server,
+      cancel: async () => {
+        abort.abort();
+        await startingDone;
+      },
+    };
+    this.signInRun = starting;
+    this.signInState = { server, state: "starting", by: "aria", at: Date.now() };
+    this.emitIntegrations();
+    let start: Awaited<ReturnType<AriaSignIns["begin"]>>;
+    try {
+      start = await this.ariaSignIns.begin(server, url, { signal: abort.signal, timeoutMs: SIGN_IN_TIMEOUT_MS });
+    } catch (error) {
+      if (this.signInRun === starting) this.signInRun = undefined;
+      startingOver();
+      if (!this.deps.stopped()) {
+        this.signInState = abort.signal.aborted ? { server, state: "cancelled", by: "aria", at: Date.now() } : { server, state: "failed", by: "aria", message: untrusted(message(error)), at: Date.now() };
+        this.emitIntegrations();
+      }
+      if (abort.signal.aborted) return {};
+      throw error;
+    }
+    startingOver();
+    const page = signInPage(start.url);
+    if (!page) {
+      await start.cancel().catch(ignoreCleanupFailure);
+      if (this.signInRun === starting) this.signInRun = undefined;
+      this.signInState = { server, state: "failed", by: "aria", message: "The sign-in page's address isn't one ARIA opens: it has to start with https:// and have no user name in it.", at: Date.now() };
+      this.emitIntegrations();
+      throw new Error(this.signInState.message);
+    }
+    this.signInRun = { server, cancel: () => start.cancel() };
+    this.signInState = { server, state: "waiting", by: "aria", host: page.host, ...(start.userCode ? { userCode: start.userCode } : {}), at: Date.now() };
+    this.emitIntegrations();
+    void start.done.then(async (outcome) => {
+      if (this.signInRun?.server === server) this.signInRun = undefined;
+      if (this.deps.stopped()) return;
+      this.signInState = {
+        server,
+        state: outcome.status,
+        by: "aria",
+        host: page.host,
+        ...(outcome.status === "failed" ? { message: untrusted(outcome.error) } : outcome.status === "timed_out" ? { message: "The sign-in took longer than 5 minutes." } : {}),
+        at: Date.now(),
+      };
+      this.emitIntegrations();
+      if (outcome.status !== "connected") return;
+      // Its tools, as ARIA's own token lists them; the tracker and Outlook watchers may now read it directly.
+      this.deps.wakeTracker();
+      await this.testMcpServer(server).catch(this.deps.logFailure("Testing the server after ARIA signed in"));
+    });
+    return { url: page.url, host: page.host, ...(start.userCode ? { userCode: start.userCode } : {}) };
   }
 
   async cancelSignIn(): Promise<void> {

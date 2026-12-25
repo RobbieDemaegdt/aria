@@ -27,12 +27,16 @@ export function sourceLabel(server: Pick<IntegrationServer, "source" | "sourcePl
   }
 }
 
-export function statusLabel(server: Pick<IntegrationServer, "status" | "error" | "configuredInAria">): string {
+/**
+ * The status is Copilot's runtime's. With a sign-in of ARIA's own (D95), ARIA itself reaches the server anyway, so a
+ * missing sign-in is only Copilot's.
+ */
+export function statusLabel(server: Pick<IntegrationServer, "status" | "error" | "configuredInAria" | "ariaSignIn">): string {
   switch (server.status) {
     case "connected":
       return "Connected";
     case "needs-auth":
-      return "Needs sign-in";
+      return server.ariaSignIn?.signedIn ? "Needs Copilot's sign-in" : "Needs sign-in";
     case "failed":
       return server.error ? `Failed: ${server.error}` : "Failed";
     case "pending":

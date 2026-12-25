@@ -4,6 +4,29 @@
  */
 import { z } from "zod";
 import type { EncodingDamage } from "./encoding.ts";
+import type {
+  FilterDecider,
+  FilterLogEntry,
+  FilterLogInput,
+  FilterFeedbackInput,
+  FilterRuleCardPayload,
+  FilterRuleOffer,
+  DecideFilterRuleInput,
+  DraftReplyInput,
+  FinishDraftInput,
+  InboxBatchCardPayload,
+  MarkInboxBatchInput,
+  PlanTrackerTaskInput,
+  RewriteDraftInput,
+  StartSuggestionInput,
+  SuggestionIdInput,
+  SuggestionProjectInput,
+  SuggestionsCardPayload,
+  ProactiveState,
+  SetProactiveInput,
+  TryFilterResult,
+  TryFilterRulesInput,
+} from "./proactive.ts";
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS } from "./transcript.ts";
 
 // ── Attachments ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -146,6 +169,12 @@ export type CardItem =
   | (CardBase & { cardType: "tracker_draft"; payload: TrackerDraftCardPayload })
   /** An unread Outlook email that requires your attention or reply. */
   | (CardBase & { cardType: "outlook_mail"; payload: OutlookMailCardPayload })
+  /** A rule for your emails or notifications that ARIA proposes (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "filter_rule"; payload: FilterRuleCardPayload })
+  /** What ARIA prepared by itself: plans that are ready (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "suggestions"; payload: SuggestionsCardPayload })
+  /** GitHub notifications that look unimportant, to mark as read with one click (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "inbox_batch"; payload: InboxBatchCardPayload })
   /** Release notes shown when an update is installed. */
   | (CardBase & { cardType: "whats_new"; payload: WhatsNewCardPayload });
 
@@ -362,7 +391,8 @@ export interface OutlookMailCardPayload {
   fromName: string;
   fromAddress?: string;
   receivedAt: number;
-  recipientRole?: "to" | "cc";
+  /** "list": you're in neither To nor CC. */
+  recipientRole?: "to" | "cc" | "list";
   importance?: "high" | "normal" | "low";
   flagged?: boolean;
   urgency: OutlookMailUrgency;
@@ -374,6 +404,8 @@ export interface OutlookMailCardPayload {
   trackerTaskId?: string;
   /** Validated Outlook web link when provided by Graph. */
   webLink?: string;
+  /** What you did with ARIA's draft of a reply. */
+  reply?: { how: "reply" | "reply_all" | "draft"; at: number };
 }
 
 /**
@@ -612,7 +644,7 @@ export interface PrConfirmPayload {
    * D52: the task was started from someone else's text (a CI log, a review): these files need the same tick as
    * workflows (anything under .github, manifests and lockfiles, build scripts, deleted or weakened tests).
    */
-  extended?: { from: "ci_log" | "review"; paths: string[] };
+  extended?: { from: TextSource; paths: string[] };
   result?: { number: number; url: string; draft: boolean; watchId?: number; updated?: boolean };
   error?: string;
 }
@@ -890,13 +922,47 @@ export interface AttentionSettings {
   outlookPollMinutes?: number;
   /** How candidate emails are triaged: "rules_and_utility" (default, uses Utility model when enabled) or "rules_only" (deterministic plain-code signals only). */
   outlookTriageMode?: OutlookMailTriageMode;
-  /** Sender email addresses, domains, or names always treated as high-priority VIPs (max 50). */
-  outlookVipSenders?: string[];
-  /** Sender email addresses, domains, or subject patterns to ignore (max 50). */
-  outlookIgnoreSenders?: string[];
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
+
+  /**
+   * ARIA Preview only (D96): the kinds of session that start on ARIA's own runtime instead of Copilot's. Stable ARIA
+   * ignores it.
+   */
+  nativeRuntimeKinds?: NativeRuntimeKind[];
+}
+
+/**
+ * The kinds of session ARIA Preview's switch can move to ARIA's own runtime (D96): the ones that runtime runs so far
+ * (core's `NATIVE_KINDS`, held to this list by a test). `utility`: the Utility summaries. `drafter`: Draft a config.
+ * `timekeeper`: the Timekeeper's timesheet drafts. `conductor`: ARIA's conversation, which moves in a fresh one.
+ */
+export const NATIVE_RUNTIME_KINDS = ["utility", "drafter", "timekeeper", "conductor"] as const;
+export type NativeRuntimeKind = (typeof NATIVE_RUNTIME_KINDS)[number];
+
+/** Where each kind of session ARIA Preview's switch moves starts now, for Customize › Models & budget (D96). */
+export interface NativeRuntimeState {
+  /** Whether ARIA's own runtime is there to move them to. */
+  available: boolean;
+  /** A development build's `ARIA_NATIVE_RUNTIME` decides where they run: it wins over the setting. */
+  fromEnvironment: boolean;
+  /**
+   * Whether an Anthropic API key is saved for it in the OS keychain. It signs in with that key; with none, with
+   * `ANTHROPIC_API_KEY` or the profile `ant auth login` saved.
+   */
+  anthropicKey: boolean;
+  kinds: NativeRuntimeKindState[];
+}
+
+export interface NativeRuntimeKindState {
+  kind: NativeRuntimeKind;
+  runtime: "copilot" | "native";
+  /**
+   * Its model's story on that runtime, when there is one: the model it was set to isn't there, so it uses the runtime's
+   * default (or, for drafts, can't run until you pick one).
+   */
+  note?: string;
 }
 
 export interface QuestionCardPayload {
@@ -1006,6 +1072,11 @@ export interface ModelOption {
   /** Supported reasoning-effort levels, e.g. ["low", "medium", "high"]. Empty when the model has no effort setting. */
   efforts: string[];
   enabled: boolean;
+  /**
+   * The kinds of session that can run on it (conductor, worker, timekeeper, utility, …) when they run on different
+   * runtimes (D92): a picker offers it only to these. Unset: every kind.
+   */
+  kinds?: string[];
 }
 
 export interface Project {
@@ -1045,7 +1116,7 @@ export interface UiState {
 }
 
 /** Customize's pages (D81): the side menu's order is `CUSTOMIZE_PAGES` in the renderer's settings index. */
-export type CustomizePage = "general" | "models" | "permissions" | "notifications" | "integrations" | "plugins" | "prompts" | "memory" | "data";
+export type CustomizePage = "general" | "models" | "permissions" | "notifications" | "proactive" | "integrations" | "plugins" | "prompts" | "memory" | "data";
 
 export interface TodayTimeSummary {
   date: string;
@@ -1093,6 +1164,8 @@ export interface AppState {
   todayTime?: TodayTimeSummary;
   /** Optional Utility model slot for AI-written morning brief summaries (Phase 6B, PLAN.md §4.12). */
   utility?: UtilitySettings;
+  /** Your rules for what matters, and what ARIA prepares by itself (docs/proactive-plan.md). */
+  proactive?: ProactiveState;
   /** Scheduled routines and built-in automations (Phase 6B, PLAN.md §5.2, §10 Phase 6B). */
   routines?: Routine[];
   /** Active and recent reminders (Phase 6B, PLAN.md §4.3, §5.4, §10 Phase 6B). */
@@ -1115,6 +1188,8 @@ export interface AppState {
   canInstallUpdates?: boolean;
   /** ARIA or ARIA Preview (D94). */
   appEdition?: AppEdition;
+  /** Where the kinds of session ARIA Preview's switch moves start (D96). */
+  nativeRuntime?: NativeRuntimeState;
   /** Latest Copilot CLI & system doctor report, if run. */
   doctor?: DoctorReport;
 }
@@ -1253,6 +1328,8 @@ export interface MyWorkOutlookMessage {
   receivedAt: number;
   urgency: OutlookMailUrgency;
   reason: string;
+  /** Who decided it is for you. */
+  decidedBy?: FilterDecider;
   preview?: string;
   trackerTaskId?: string;
   webLink?: string;
@@ -1342,6 +1419,8 @@ export type TaskState =
   | "interrupted";
 
 /** plan: the worker plans first and waits for your approval (a plan card), then works in the mode you pick. */
+/** Someone else's text a task worked from (D52): a CI log, a review, or a tracker task (through a plan, D101). */
+export type TextSource = "ci_log" | "review" | "tracker";
 export type TaskMode = "interactive" | "autopilot" | "plan";
 
 export type TaskLocation = "local" | "cloud";
@@ -1488,7 +1567,7 @@ export interface Task {
    * D52: someone else's text went into it (a CI log, a review), so its PR card's tick covers more. Kept once set: the
    * commits it made since may come from that text.
    */
-  fromText?: "ci_log" | "review";
+  fromText?: TextSource;
   /** What it's fixing now (item 4): the card it came from, in ARIA's words with cleaned names; shown in the window only. */
   fixing?: { kind: "ci" | "review"; cardId: string; label: string; at: number };
   /** It took over this task's branch (D46). */
@@ -1674,6 +1753,21 @@ export interface IntegrationServer {
   timeout?: number;
   /** Latest result of clicking the "Test" button in Customize › Integrations. */
   testResult?: IntegrationTestResult;
+  /**
+   * ARIA's own sign-in (docs/standalone-harness-plan.md, Phase 2): set for a remote server ARIA could sign in to as an
+   * app your organization registered for it, in addition to Copilot's sign-in. `clientId` once you set that app.
+   */
+  ariaSignIn?: IntegrationAriaSignIn;
+}
+
+/** ARIA's own sign-in to one server: the app it signs in as, and whether it holds tokens for the server now. */
+export interface IntegrationAriaSignIn {
+  clientId?: string;
+  /** Microsoft Entra ID: the directory of an app registered for one organization. */
+  tenant?: string;
+  /** A code entered on the provider's page instead of a browser redirect. */
+  useCode?: boolean;
+  signedIn: boolean;
 }
 
 export interface IntegrationToolRule {
@@ -1705,8 +1799,12 @@ export interface SignInState {
   server: string;
   /** starting: before there's a page (the runtime loads the session's servers first); waiting: the page is open. */
   state: "starting" | "waiting" | "connected" | "failed" | "timed_out" | "cancelled";
+  /** ARIA's own sign-in (as your organization's app) rather than Copilot's. */
+  by?: "aria";
   /** The sign-in page's host (punycode), not its address. */
   host?: string;
+  /** The code to enter on that page, when ARIA signs in with a code. */
+  userCode?: string;
   message?: string;
   at: number;
 }
@@ -2036,6 +2134,7 @@ export interface TranscriptPage {
   plan: boolean;
 }
 
+export * from "./proactive.ts";
 export { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, pageStart, startsTurn, TRANSCRIPT_PAGE, transcriptPage, widenTo, writesPlan } from "./transcript.ts";
 export { ENCODING_DAMAGE_MAX_PATHS, encodingDamageText, type EncodingDamage } from "./encoding.ts";
 export {
@@ -2144,6 +2243,8 @@ export type EngineEvent =
   | { type: "today_time"; todayTime: TodayTimeSummary }
   /** Utility model settings changed (Phase 6B). */
   | { type: "utility"; utility: UtilitySettings }
+  /** Customize › Proactive changed: your rules, your addresses, or whether the AI is used. */
+  | { type: "proactive"; proactive: ProactiveState }
   /** Scheduled routines changed (Phase 6B). */
   | { type: "routines"; routines: Routine[] }
   /** Reminders changed (Phase 6B). */
@@ -2167,6 +2268,8 @@ export type EngineEvent =
   | { type: "telegram"; telegram: TelegramRelayStatus }
   /** Daily AI-credit budget settings or today's usage changed (Phase 9). */
   | { type: "budget"; budget: DailyBudgetState }
+  /** Where the kinds of session ARIA Preview's switch moves start now, or their models' notes, changed (D96). */
+  | { type: "native_runtime"; nativeRuntime: NativeRuntimeState }
   /** First-run onboarding or last-seen version state changed. */
   | { type: "onboarding"; onboarding: OnboardingState }
   /** A newer release of ARIA is available to download. */
@@ -2545,7 +2648,7 @@ export const CloneProjectInput = z.object({
 export const UiPatchInput = z.object({
   sidebarCollapsed: z.boolean().optional(),
   view: z.enum(["chat", "customize", "time", "search", "automations"]).optional(),
-  customizePage: z.enum(["general", "models", "permissions", "notifications", "integrations", "plugins", "prompts", "memory", "data"]).optional(),
+  customizePage: z.enum(["general", "models", "permissions", "notifications", "proactive", "integrations", "plugins", "prompts", "memory", "data"]).optional(),
   editingProfileId: z.string().min(1).max(100).nullable().optional(),
   selectedTimeDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
@@ -2704,9 +2807,8 @@ export const SetAttentionInput = z.object({
   outlookWatchEnabled: z.boolean().optional(),
   outlookPollMinutes: z.number().int().min(1).max(60).optional(),
   outlookTriageMode: z.enum(["rules_and_utility", "rules_only"]).optional(),
-  outlookVipSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
-  outlookIgnoreSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   autoUpdateCheck: z.boolean().optional(),
+  nativeRuntimeKinds: z.array(z.enum(NATIVE_RUNTIME_KINDS)).max(NATIVE_RUNTIME_KINDS.length).optional(),
 });
 /** Update now (D80); `whenIdle`: Update when they're done, the install waits until no task is in progress. */
 export const InstallUpdateInput = z.object({ whenIdle: z.boolean().optional() });
@@ -2726,6 +2828,10 @@ export const SynthesizeSpeechInput = z.object({
   text: z.string().trim().min(1).max(500),
 });
 export const SetVoiceCloudApiKeyInput = z.object({
+  apiKey: z.string().max(500).nullable(),
+});
+/** The Anthropic API key ARIA Preview's own runtime signs in with (D96); null removes it. */
+export const SetAnthropicApiKeyInput = z.object({
   apiKey: z.string().max(500).nullable(),
 });
 /** `turns`: how many of your messages; `reload`: read the session again (when the inspector opens). */
@@ -2789,6 +2895,15 @@ export const SetIntegrationRuleInput = z.object({
   effect: z.enum(["auto", "ask", "never"]).nullable(),
 });
 export const IntegrationServerInput = z.object({ server: serverName });
+/** Sign in to a server: through Copilot's runtime, or (`as: "aria"`) as the app set for ARIA's own sign-in. */
+export const SignInInput = z.object({ server: serverName, as: z.literal("aria").optional() });
+/** The app ARIA signs in to a server as (its client ID, and for Entra the directory), or `clientId: null` to forget it. */
+export const SetAriaSignInAppInput = z.object({
+  server: serverName,
+  clientId: z.string().trim().min(1).max(200).nullable(),
+  tenant: z.string().trim().max(100).optional(),
+  useCode: z.boolean().optional(),
+});
 /** Your rules for a server that's gone (renamed in the CLI) moved to another one. */
 export const MoveIntegrationRulesInput = z.object({ from: serverName, to: serverName });
 
@@ -3316,6 +3431,15 @@ export interface MorningBriefGitHubLine {
   detail: string;
 }
 
+export interface PreparedCounts {
+  plans: number;
+  drafts: number;
+  /** Plans that wait for you to say which project they're about. */
+  questions: number;
+  /** Notifications on the card that look unimportant. */
+  notifications: number;
+}
+
 export interface MorningBriefCardPayload {
   variant: "morning_brief" | "weekly_time_overview";
   date: string;
@@ -3330,6 +3454,8 @@ export interface MorningBriefCardPayload {
   tasks: MorningBriefTaskLine[];
   github: MorningBriefGitHubLine[];
   reminders: Array<{ reminderId: string; shortId: string; text: string; dueAt: number }>;
+  /** What ARIA prepared and what waits for a click: how many of each (docs/proactive-plan.md). */
+  prepared?: PreparedCounts;
   generatedAt: number;
 }
 
@@ -3494,8 +3620,13 @@ export interface AriaApi {
   /** Checks your Copilot CLI setup again (one at a time, not more often than every 30 s). */
   refreshIntegrations(): Promise<IntegrationsState>;
   setIntegrationRule(input: z.infer<typeof SetIntegrationRuleInput>): Promise<IntegrationsState>;
-  /** Starts signing in to a server that needs it: main opens the sign-in page; the window only gets its host. */
-  signIn(input: z.infer<typeof IntegrationServerInput>): Promise<{ host?: string; connected?: boolean }>;
+  /**
+   * Starts signing in to a server: main opens the sign-in page; the window only gets its host (and, signing in with a
+   * code as ARIA, the code to enter there).
+   */
+  signIn(input: z.infer<typeof SignInInput>): Promise<{ host?: string; connected?: boolean; userCode?: string }>;
+  /** Sets (or forgets) the app ARIA signs in to a server as. */
+  setAriaSignInApp(input: z.infer<typeof SetAriaSignInAppInput>): Promise<IntegrationsState>;
   cancelSignIn(): Promise<void>;
   moveIntegrationRules(input: z.infer<typeof MoveIntegrationRulesInput>): Promise<IntegrationsState>;
   /** Forgets a server that's gone, its tools and your rules for them. */
@@ -3596,6 +3727,33 @@ export interface AriaApi {
   setTaskTracker(input: z.infer<typeof SetTaskTrackerInput>): Promise<Task>;
   listActivities(input: z.infer<typeof ListActivitiesInput>): Promise<Activity[]>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<TimeRule>;
+  /** Saves a part of Customize › Proactive; the emails that are here are judged again. */
+  setProactive(input: SetProactiveInput): Promise<ProactiveState>;
+  /** What unsaved rules would do to what's here now. */
+  tryFilterRules(input: TryFilterRulesInput): Promise<TryFilterResult>;
+  /** "Not for me" / "This was for me": decides this item, and offers rules for the next ones like it. */
+  filterFeedback(input: z.infer<typeof FilterFeedbackInput>): Promise<FilterRuleOffer[]>;
+  /** What the rules hid or showed in the last 7 days, newest first. */
+  filterLog(input: z.infer<typeof FilterLogInput>): Promise<FilterLogEntry[]>;
+  /** Your click on the inbox card: marks these as read, but not one that something new happened on. */
+  markInboxBatch(input: z.infer<typeof MarkInboxBatchInput>): Promise<void>;
+  /** The Plan button on a tracker task: queued at once, whatever the daily limits. */
+  planTrackerTask(input: z.infer<typeof PlanTrackerTaskInput>): Promise<void>;
+  /** Save or No thanks, on the card of a rule ARIA proposes. */
+  decideFilterRule(input: z.infer<typeof DecideFilterRuleInput>): Promise<void>;
+  /** Draft a reply to an email: queued at once, whatever the daily limits. */
+  draftReply(input: z.infer<typeof DraftReplyInput>): Promise<void>;
+  /** Writes the draft again, from your text and what you ask for. */
+  rewriteDraft(input: z.infer<typeof RewriteDraftInput>): Promise<void>;
+  /** Your click on Send, Reply all or Save to Outlook drafts: exactly this text, once. */
+  finishDraft(input: z.infer<typeof FinishDraftInput>): Promise<void>;
+  /** Which project a plan is for, when ARIA couldn't tell. */
+  setSuggestionProject(input: z.infer<typeof SuggestionProjectInput>): Promise<void>;
+  /** Start with this plan: an ordinary task with it as its brief. */
+  startSuggestion(input: z.infer<typeof StartSuggestionInput>): Promise<Task>;
+  dismissSuggestion(input: z.infer<typeof SuggestionIdInput>): Promise<void>;
+  /** Tries one that failed again. */
+  retrySuggestion(input: z.infer<typeof SuggestionIdInput>): Promise<void>;
   deleteTimeRule(input: z.infer<typeof DeleteTimeRuleInput>): Promise<void>;
 
   // Timekeeper and Timesheet draft card (Phase 5C, PLAN.md §4.12, §4.14, §5.4)
@@ -3632,6 +3790,9 @@ export interface AriaApi {
   transcribeAudio(input: z.infer<typeof TranscribeAudioInput>): Promise<{ text: string }>;
   synthesizeSpeech(input: z.infer<typeof SynthesizeSpeechInput>): Promise<{ audioBase64: string; mimeType: string }>;
   setVoiceCloudApiKey(input: z.infer<typeof SetVoiceCloudApiKeyInput>): Promise<AttentionSettings>;
+
+  // ARIA's own runtime in ARIA Preview (D96): the Anthropic API key it signs in with, kept in the OS keychain
+  setAnthropicApiKey(input: z.infer<typeof SetAnthropicApiKeyInput>): Promise<NativeRuntimeState>;
 
   // Phase 8B: Phone push notifications & two-way Telegram relay
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<AttentionSettings>;
