@@ -68,7 +68,7 @@ need, and that its license terms (the package's are titled "Pre-Release or Evalu
 consent and billing set up for the tenant.
 
 The other route is the hosted server, `https://workiq.svc.cloud.microsoft/mcp`. Microsoft's plugin names a client ID for it.
-Using that ID from ARIA would go against D92's rule on borrowed clients, so this plan doesn't.
+Using that ID from ARIA would go against D95 (ARIA never signs in as another client), so this plan doesn't.
 
 ## The harness for workers: ARIA's own loop, or the Claude Agent SDK
 
