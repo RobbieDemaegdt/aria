@@ -41,6 +41,8 @@ export interface MockAccount {
   token: string;
   /** Optional allowlist of lowercased "owner/repo" visible to this account (when set, other repos return 404). */
   repos?: Set<string>;
+  /** Its own notifications (else the shared ones). */
+  notifications?: Array<Record<string, unknown>>;
 }
 
 export interface MockRun {
@@ -447,10 +449,11 @@ export class MockGitHub {
   }
 
   /** A notification thread (unread); returns its id. */
-  addNotification(n: { repo: string; reason: string; type?: string; title: string; number?: number; updatedAt?: string }): string {
+  addNotification(n: { repo: string; reason: string; type?: string; title: string; number?: number; updatedAt?: string; account?: string }): string {
     const id = String(++this.nextId);
     const kind = n.type ?? "PullRequest";
-    this.notifications.unshift({
+    const account = n.account ? this.accounts.get(n.account.toLowerCase()) : undefined;
+    (account ? (account.notifications ??= []) : this.notifications).unshift({
       id,
       unread: true,
       reason: n.reason,
@@ -473,6 +476,11 @@ export class MockGitHub {
   readonly markedRead: string[] = [];
   /** GitHub answers "nothing changed" about the list after a thread is marked, as it may for a while. */
   staleAfterMark = false;
+
+  /** An account's own notifications, else the shared ones. */
+  private notificationsOf(login: string): Array<Record<string, unknown>> {
+    return this.accounts.get(login.toLowerCase())?.notifications ?? this.notifications;
+  }
 
   touchNotifications(): void {
     this.notificationsModified = Math.max(this.notificationsModified + 1000, Date.now());
@@ -698,10 +706,11 @@ export class MockGitHub {
     }
     if (marking) {
       const threadId = url.pathname.split("/").at(-1)!;
-      const at = this.notifications.findIndex((n) => n.id === threadId);
+      const list = this.notificationsOf(actingLogin);
+      const at = list.findIndex((n) => n.id === threadId);
       if (at < 0 && !this.markedRead.includes(threadId)) return send(404, { message: "Not Found" });
       if (at >= 0) {
-        this.notifications.splice(at, 1);
+        list.splice(at, 1);
         this.markedRead.push(threadId);
         if (!this.staleAfterMark) this.touchNotifications();
       }
@@ -814,10 +823,10 @@ export class MockGitHub {
     if (pathname === "/user") return { body: { login: actingLogin, id: 42 } };
     const thread = /^\/notifications\/threads\/(\d+)$/.exec(pathname);
     if (thread) {
-      const found = this.notifications.find((n) => n.id === thread[1]);
+      const found = this.notificationsOf(actingLogin).find((n) => n.id === thread[1]);
       return found ? { body: found } : this.markedRead.includes(thread[1]!) ? { body: { id: thread[1], unread: false, updated_at: new Date().toISOString() } } : undefined;
     }
-    if (pathname === "/notifications") return { body: this.notifications.slice(0, Number(query.per_page ?? 50)), lastModified: this.notificationsModified, poll: true };
+    if (pathname === "/notifications") return { body: this.notificationsOf(actingLogin).slice(0, Number(query.per_page ?? 50)), lastModified: this.notificationsModified, poll: true };
     if (!repoKey) return undefined;
     const repo = this.repos.get(repoKey);
     if (!repo) return undefined;

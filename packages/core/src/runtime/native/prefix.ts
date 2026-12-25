@@ -1,7 +1,7 @@
 /**
  * The system prompt and environment of a conversation on ARIA's own runtime. A provider's thinking is bound to
  * everything sent before it, the system prompt included: Anthropic refuses a conversation whose earlier parts changed
- * (preserved thinking). So a conversation keeps sending the ones it started with, and what's new since (another day, a
+ * (preserved thinking). So a conversation (D105) keeps sending the ones it started with, and what's new since (another day, a
  * memory you saved) is said after your message (`ModelMessage.update`).
  *
  * What's gone from the prompt (a memory you forgot, a changed line of the template) can't be taken back by saying

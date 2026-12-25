@@ -76,7 +76,7 @@ export const allowedPath = (pathname: string): boolean => ALLOWED_PATHS.some((pa
 const SEARCH_PARAMS = ["order", "per_page", "q", "sort"];
 const PULLS_PARAMS = ["head", "per_page", "state"];
 /** `<owner>:aria/<name>`: a task's branch, in its repository or a fork. */
-const ARIA_HEAD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}):aria\/(?!.*\.\.)[\w./-]{1,200}$/;
+const ARIA_HEAD = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38}):aria\/(?!.*\.\.)[\w./-]{1,200}$/;
 
 /**
  * The open PRs for one of ARIA's branches (before a PR is opened, item 3), pinned like the search: exactly `head`

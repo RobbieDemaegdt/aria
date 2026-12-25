@@ -1,7 +1,8 @@
 /**
  * Sorts your GitHub inbox (docs/proactive-plan.md, Part 3; D100) after each look at it: marks as read what a hard rule you
  * turned on says, and keeps one card with what else looks unimportant, for your click. Just before a notification is
- * marked, GitHub is asked about it again: one with something new since it was judged stays unread.
+ * marked, GitHub is asked about it again: one with something new since it was judged stays unread. With several accounts
+ * signed in (D104), a notification is read and marked as the account whose it is: another one gets a 404 for it.
  */
 import { randomUUID } from "node:crypto";
 import type { AiFilterRule, CardItem, FilterAiStatus, FilterRule, InboxBatchItem, InboxItem, ProactiveGitHubSettings, TryFilterResult, UtilitySettings } from "@aria/protocol";
@@ -11,6 +12,7 @@ import { GitHubFailure, type Params, type Route } from "../github/client.ts";
 import { fullName, time } from "../github/text.ts";
 import type { UtilitySummaryRequest, UtilitySummaryResult } from "../runtime/types.ts";
 import type { Store } from "../store/store.ts";
+import type { InboxEntry } from "../watchers/watchers.ts";
 
 export type InboxBatchCard = Extract<CardItem, { cardType: "inbox_batch" }>;
 
@@ -48,7 +50,8 @@ export interface InboxSorterDeps {
   utilitySettings: () => UtilitySettings;
   runUtility?: ((request: UtilitySummaryRequest) => Promise<UtilitySummaryResult>) | undefined;
   github: (account: string | undefined) => InboxGitHub | undefined;
-  inbox: () => { items: InboxItem[]; account: string | undefined } | undefined;
+  /** Every watched inbox's unread notifications; undefined: none is watched. */
+  inbox: () => InboxEntry[] | undefined;
   /** These are read: the list lets go of them. */
   markedRead: (threadIds: ReadonlySet<string>) => void;
   saveCard: (card: InboxBatchCard) => void;
@@ -66,11 +69,21 @@ export class InboxSorter {
   private readonly abort = new AbortController();
   /** Threads being marked now: a click and a rule don't both do it. */
   private readonly marking = new Set<string>();
-  problem: string | undefined;
+  /** What GitHub refused, by account: the others' notifications are still marked. */
+  private readonly problems = new Map<string | undefined, string>();
   /** The card whose click is being carried out. */
   private workingOn: string | undefined;
 
   constructor(private readonly deps: InboxSorterDeps) {}
+
+  get problem(): string | undefined {
+    return this.problems.values().next().value;
+  }
+
+  /** You turned something on or clicked: GitHub is asked again. */
+  clearProblems(): void {
+    this.problems.clear();
+  }
 
   stop(): void {
     this.stopped = true;
@@ -132,23 +145,19 @@ export class InboxSorter {
   }
 
   private async run(): Promise<void> {
-    const inbox = this.deps.inbox();
+    const items = this.deps.inbox();
     const settings = this.deps.settings();
-    if (!inbox || !settings.sort) {
+    if (!items || !settings.sort) {
       this.saveCard([]);
       return;
     }
-    const { items } = inbox;
-    const github = this.deps.github(inbox.account);
     let known = this.update(new Map(), new Set(items.map((i) => i.id)));
     // A review request needs its PR's state before a rule may mark it, whatever the rule looks at.
     const marks = settings.rules.some((r) => r.enabled && r.outcome === "read" && r.live);
     const wanted = items.filter((i) => hasFacts(i) && !InboxSorter.answered(known, i) && (rulesNeedFacts(settings.rules) || (marks && i.reason === "review_requested")));
-    if (github) {
-      const facts = await this.readFacts(github, wanted.slice(0, MAX_FACTS));
-      if (this.stopped) return;
-      known = this.update(facts);
-    }
+    const facts = await this.readFacts(wanted.slice(0, MAX_FACTS));
+    if (this.stopped) return;
+    known = this.update(facts);
 
     const key = aiRulesKey(settings.aiRules, []);
     const ai = this.deps.ai() === "on";
@@ -177,19 +186,17 @@ export class InboxSorter {
     if (!now.sort || this.stopped) return;
     const nowKey = aiRulesKey(now.aiRules, []);
     const decided = items.map((item) => ({ item, decision: this.decide(item, InboxSorter.of(known, item), now.rules, nowKey, ai) }));
-    if (github && !this.problem) {
-      const gone = new Set<string>();
-      for (const { item, decision } of decided) {
-        if (decision.action !== "mark" || this.stopped) continue;
-        // Read again for each: a rule turned off, or an item you kept, while the ones before it were marked.
-        const live = this.decide(item, InboxSorter.of(this.known(), item), this.deps.settings().rules, nowKey, ai);
-        if (live.action !== "mark" || !this.deps.settings().sort) continue;
-        const outcome = await this.mark(github, item, live);
-        if (outcome === "marked") gone.add(item.id);
-        if (this.problem) break;
-      }
-      if (gone.size > 0 && !this.stopped) this.deps.markedRead(gone);
+    const gone = new Set<string>();
+    for (const { item, decision } of decided) {
+      if (decision.action !== "mark" || this.stopped || this.problems.has(item.account)) continue;
+      const github = this.deps.github(item.account);
+      if (!github) continue;
+      // Read again for each: a rule turned off, or an item you kept, while the ones before it were marked.
+      const live = this.decide(item, InboxSorter.of(this.known(), item), this.deps.settings().rules, nowKey, ai);
+      if (live.action !== "mark" || !this.deps.settings().sort) continue;
+      if ((await this.mark(github, item, live)) === "marked") gone.add(item.id);
     }
+    if (gone.size > 0 && !this.stopped) this.deps.markedRead(gone);
     if (!this.stopped) this.refreshCard();
   }
 
@@ -205,10 +212,10 @@ export class InboxSorter {
     const key = aiRulesKey(settings.aiRules, []);
     const ai = this.deps.ai() === "on";
     this.saveCard(
-      inbox.items.flatMap((item): InboxBatchItem[] => {
+      inbox.flatMap((item): InboxBatchItem[] => {
         const decision = this.decide(item, InboxSorter.of(known, item), settings.rules, key, ai);
         // What a rule should have marked and couldn't (GitHub refuses it) waits here too.
-        if (decision.action !== "propose" && !(decision.action === "mark" && this.problem)) return [];
+        if (decision.action !== "propose" && !(decision.action === "mark" && this.problems.has(item.account))) return [];
         return [{ threadId: item.id, title: item.title, repo: item.repo, ...(item.number !== undefined ? { number: item.number } : {}), url: item.url, reason: decision.reason, by: decision.by }];
       }),
     );
@@ -234,23 +241,26 @@ export class InboxSorter {
     this.deps.saveCard(card ? { ...card, payload: { items, status: "open" }, updatedAt: this.deps.now() } : { kind: "card", id: `inbox-${randomUUID()}`, cardType: "inbox_batch", createdAt: this.deps.now(), payload: { items, status: "open" } });
   }
 
-  private async readFacts(github: InboxGitHub, items: readonly InboxItem[]): Promise<Map<string, { updatedAt: number; facts?: InboxFacts; noFacts?: boolean }>> {
+  private async readFacts(items: readonly InboxEntry[]): Promise<Map<string, { updatedAt: number; facts?: InboxFacts; noFacts?: boolean }>> {
     const found = new Map<string, { updatedAt: number; facts?: InboxFacts; noFacts?: boolean }>();
+    // An account GitHub can't be read as now: its others wait for the next look, another account's don't.
+    const out = new Set<string | undefined>();
     for (const item of items) {
       const where = fullName(item.repo);
-      if (this.stopped || !where || item.number === undefined) continue;
+      const github = this.deps.github(item.account);
+      if (this.stopped || !github || out.has(item.account) || !where || item.number === undefined) continue;
       try {
         const data = await github.get("GET /repos/{owner}/{repo}/issues/{issue_number}", { owner: where.owner, repo: where.repo, issue_number: item.number });
         const issue = data as { state?: unknown; user?: { type?: unknown } | null; pull_request?: { merged_at?: unknown } | null } | undefined;
         if (issue?.state !== "open" && issue?.state !== "closed") continue;
         found.set(item.id, { updatedAt: item.updatedAt, facts: { state: issue.state === "open" ? "open" : issue.pull_request?.merged_at ? "merged" : "closed", bot: issue.user?.type === "Bot" } });
       } catch (error) {
-        // Not for this account any more: nothing can be said about it, so it stays. Anything else ends this look.
+        // Not for this account any more: nothing can be said about it, so it stays. Anything else ends this look for its account.
         if (error instanceof GitHubFailure && (error.type === "not_found" || error.type === "forbidden" || error.type === "sso")) {
           found.set(item.id, { updatedAt: item.updatedAt, noFacts: true });
           continue;
         }
-        break;
+        out.add(item.account);
       }
     }
     return found;
@@ -285,7 +295,7 @@ export class InboxSorter {
   }
 
   /** Marks one, after asking GitHub whether something new happened on it since it was judged. */
-  private async mark(github: InboxGitHub, item: InboxItem, why: Pick<InboxDecision, "reason" | "by">): Promise<MarkOutcome> {
+  private async mark(github: InboxGitHub, item: InboxEntry, why: Pick<InboxDecision, "reason" | "by">): Promise<MarkOutcome> {
     if (this.marking.has(item.id)) return "changed";
     this.marking.add(item.id);
     try {
@@ -294,7 +304,7 @@ export class InboxSorter {
       if (thread?.unread === false) return "marked";
       if (thread?.unread !== true || time(thread.updated_at) !== item.updatedAt) return "changed";
       await github.markRead(item.id);
-      this.problem = undefined;
+      this.problems.delete(item.account);
       this.deps.db().saveFilterLog({
         source: "github",
         itemId: item.id,
@@ -308,7 +318,7 @@ export class InboxSorter {
       return "marked";
     } catch (error) {
       if (error instanceof GitHubFailure && error.type === "not_found") return "marked";
-      if (error instanceof GitHubFailure && error.type === "forbidden") this.problem = error.message;
+      if (error instanceof GitHubFailure && error.type === "forbidden") this.problems.set(item.account, error.message);
       this.deps.log(`Marking a notification as read failed: ${error instanceof Error ? error.message : String(error)}`);
       return "failed";
     } finally {
@@ -330,28 +340,25 @@ export class InboxSorter {
   async markBatch(cardId: string, threadIds: readonly string[]): Promise<void> {
     const card = this.card(cardId);
     if (card.payload.status !== "open") return;
-    const github = this.deps.github(this.deps.inbox()?.account);
-    if (!github) throw new Error("ARIA can't reach GitHub right now.");
+    const inbox = this.deps.inbox() ?? [];
+    if (inbox.length > 0 && !inbox.some((i) => this.deps.github(i.account))) throw new Error("ARIA can't reach GitHub right now.");
     const picked = new Set(threadIds);
-    const unread = new Map((this.deps.inbox()?.items ?? []).map((i) => [i.id, i]));
+    const unread = new Map(inbox.map((i) => [i.id, i]));
     this.keep(card.payload.items.filter((i) => !picked.has(i.threadId)).map((i) => i.threadId));
     this.deps.saveCard({ ...card, payload: { ...card.payload, status: "working" }, updatedAt: this.deps.now() });
     this.workingOn = cardId;
     const result = { marked: 0, changed: 0, failed: 0 };
     const gone = new Set<string>();
-    this.problem = undefined;
+    this.clearProblems();
     try {
       for (const proposed of card.payload.items) {
         if (!picked.has(proposed.threadId) || this.stopped) continue;
         const item = unread.get(proposed.threadId);
         // Read somewhere else meanwhile: that's what you wanted.
-        const outcome = item ? await this.mark(github, item, { reason: `Your click. ${proposed.reason}`, by: proposed.by }) : "marked";
+        const github = item && !this.problems.has(item.account) ? this.deps.github(item.account) : undefined;
+        const outcome = !item ? "marked" : github ? await this.mark(github, item, { reason: `Your click. ${proposed.reason}`, by: proposed.by }) : "failed";
         result[outcome]++;
         if (outcome === "marked") gone.add(proposed.threadId);
-        if (this.problem) {
-          result.failed = picked.size - result.marked - result.changed;
-          break;
-        }
       }
     } finally {
       // Stopping in the middle leaves the card as it is: the next start proposes what is still unread again.
@@ -368,7 +375,7 @@ export class InboxSorter {
 
   /** These stay unread, and off the card, until something new happens on them. */
   private keep(threadIds: readonly string[]): void {
-    const items = new Map((this.deps.inbox()?.items ?? []).map((i) => [i.id, i]));
+    const items = new Map((this.deps.inbox() ?? []).map((i) => [i.id, i]));
     const changes = threadIds.flatMap((id) => {
       const item = items.get(id);
       return item ? [[id, { updatedAt: item.updatedAt, kept: true }] as const] : [];
@@ -383,15 +390,14 @@ export class InboxSorter {
 
   /** "Mark as read" on one notification in My work: your click, so it's done whatever kind it is. */
   async markOne(threadId: string): Promise<InboxItem> {
-    const inbox = this.deps.inbox();
-    const item = inbox?.items.find((i) => i.id === threadId);
-    const github = this.deps.github(inbox?.account);
+    const item = this.deps.inbox()?.find((i) => i.id === threadId);
+    const github = this.deps.github(item?.account);
     if (!item) throw new Error("That notification isn't unread any more.");
     if (!github) throw new Error("ARIA can't reach GitHub right now.");
-    this.problem = undefined;
+    this.clearProblems();
     const outcome = await this.mark(github, item, { reason: "Your click.", by: "you" });
     if (outcome === "changed") throw new Error("Something new happened on it, so it's still unread. ARIA shows it at the next check.");
-    if (outcome === "failed") throw new Error(this.problem ?? "GitHub couldn't be reached. It's still unread.");
+    if (outcome === "failed") throw new Error(this.problems.get(item.account) ?? "GitHub couldn't be reached. It's still unread.");
     this.deps.markedRead(new Set([threadId]));
     this.refreshCard();
     return item;
@@ -399,13 +405,11 @@ export class InboxSorter {
 
   /** What unsaved rules would do. A rule counts here as if it were turned on. */
   async tryRules(rules: readonly FilterRule[], aiRules: readonly AiFilterRule[], withAi: boolean): Promise<TryFilterResult> {
-    const inbox = this.deps.inbox();
-    const items = inbox?.items ?? [];
+    const items = this.deps.inbox() ?? [];
     const settings = this.deps.settings();
     const ai = this.deps.ai() === "on";
-    const github = this.deps.github(inbox?.account);
     let known = this.known();
-    if (github && rulesNeedFacts(rules)) known = this.update(await this.readFacts(github, items.filter((i) => hasFacts(i) && !InboxSorter.answered(known, i)).slice(0, MAX_FACTS)));
+    if (rulesNeedFacts(rules)) known = this.update(await this.readFacts(items.filter((i) => hasFacts(i) && !InboxSorter.answered(known, i)).slice(0, MAX_FACTS)));
     const key = aiRulesKey(aiRules, []);
     const oldKey = aiRulesKey(settings.aiRules, []);
     const label = (d: InboxDecision) => (d.action === "mark" ? "Marked as read" : d.action === "propose" ? "On the card" : "Kept");

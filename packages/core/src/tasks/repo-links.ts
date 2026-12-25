@@ -20,7 +20,7 @@ const NOT_OWNERS = new Set([
   "new", "notifications", "orgs", "pricing", "pulls", "search", "settings", "sponsors", "topics", "trending", "users",
 ]);
 
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 /** A ref as git allows one, roughly; anything else isn't offered as a base. */
 const REF = /^[A-Za-z0-9._/-]{1,200}$/;

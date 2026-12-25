@@ -6,7 +6,8 @@
  * and nothing in the repository runs while it fetches (no hooks, no fsmonitor, no local or `ext::` transports).
  */
 import { execa } from "execa";
-import { ghEnvironment } from "../github/access.ts";
+import { ghCredentialArgs, ghEnvironment } from "../github/access.ts";
+import { asFirstAllowed } from "../github/accounts.ts";
 import { parseRemote } from "../memory/repos.ts";
 import { oneAtATime } from "./worktrees.ts";
 
@@ -34,6 +35,8 @@ export interface RefFetchOptions {
   allowLocalRemotes?: boolean;
   /** Resolved GitHub account + `gh` path when fetching from an `https://github.com/...` remote. */
   githubAccount?: string;
+  /** Signed-in accounts to try next when that one can't see the repository: only while no account is set for the project. */
+  otherAccounts?: readonly string[];
   ghPath?: string;
   timeoutMs?: number;
 }
@@ -44,7 +47,7 @@ export interface Remote {
 }
 
 const REMOTE_NAME = /^[A-Za-z0-9._-]{1,100}$/;
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 /** A branch name ARIA passes to git: no option, no `..`, `@{`, `\`, spaces or glob characters (git checks the rest). */
 const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock(?:\/|$))[\w./@+-]{1,200}(?<![./])$/;
@@ -67,13 +70,7 @@ export function refFetchConfigArgs(options: RefFetchOptions, remoteUrl?: string)
     "-c", "gc.auto=0",
     "-c", "maintenance.auto=false",
     "-c", "fetch.recurseSubmodules=false",
-    ...(useGhAccount
-      ? [
-          "-c", "credential.helper=",
-          "-c", `credential.https://github.com.username=${options.githubAccount}`,
-          "-c", `credential.https://github.com.helper=!"${options.ghPath!.replace(/\\/g, "/")}" auth git-credential`,
-        ]
-      : []),
+    ...(useGhAccount ? ghCredentialArgs(options.ghPath!, options.githubAccount) : []),
   ];
 }
 
@@ -202,7 +199,10 @@ export async function fetchRef(repoPath: string, wanted: string | RefTarget, opt
   const missing = target.kind === "branch" ? `branch ${target.branch}` : `pull request #${target.number}`;
   return oneAtATime(repoPath, async () => {
     try {
-      await git(repoPath, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", remote.name, `+${source}:${ref}`], options, remote.url);
+      const others = isGitHubHttps(remote.url) && options.ghPath ? (options.otherAccounts ?? []) : [];
+      await asFirstAllowed([options.githubAccount, ...others], (githubAccount) =>
+        git(repoPath, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", remote.name, `+${source}:${ref}`], { ...options, ...(githubAccount ? { githubAccount } : {}) }, remote.url),
+      );
     } catch (error) {
       const why = gitError(error);
       if (/couldn't find remote ref|no such ref|not our ref/i.test(why)) throw new Error(`${remote.name} (${describeRemote(remote)}) has no ${missing}.`, { cause: error });

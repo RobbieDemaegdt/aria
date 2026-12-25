@@ -454,7 +454,8 @@ export function HiddenSection({ source, onSaved }: { source: FilterSource; onSav
 export function MarkedReadSection({ onSaved }: { onSaved: (text: string | null) => void }) {
   const filterLog = useAria((s) => s.filterLog);
   // Read again when the inbox changes: that is when something was marked.
-  const inbox = useAria((s) => s.watches.find((w) => w.kind === "inbox")?.inbox);
+  // (One per account signed in; a string, so the store only tells it when what's unread changed.)
+  const inbox = useAria((s) => s.watches.flatMap((w) => (w.kind === "inbox" ? (w.inbox ?? []).map((i) => i.id) : [])).join(","));
   const [entries, setEntries] = useState<FilterLogEntry[] | null>(null);
   const [picked, setPicked] = useState<PickedOffers | null>(null);
   const feedback = useFeedback("github", setPicked);

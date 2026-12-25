@@ -562,7 +562,7 @@ export class AriaEngine {
       today: () => this.dailyBudgetState().date,
       emit: (event) => this.emit(event),
       tracker: () => this.tracker,
-      yourNames: () => [...(this.timekeeperSettings().ownAuthors ?? []), ...(this.githubAccess?.login ? [this.githubAccess.login] : [])],
+      yourNames: () => [...(this.timekeeperSettings().ownAuthors ?? []), ...(this.github.githubPool?.availableLogins() ?? [])],
       planner: {
         label: () => this.tracker.label,
         readTask: (taskId, signal) => this.readTrackerTask(taskId, signal),
@@ -866,7 +866,7 @@ export class AriaEngine {
         return {
           hooksPath: this.noHooksDir(),
           ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}),
-          ...(resolved?.login && ghPath ? { githubAccount: resolved.login, ghPath } : {}),
+          ...(resolved?.login && ghPath ? { githubAccount: resolved.login, otherAccounts: this.github.otherAccountsFor(resolved), ghPath } : {}),
         };
       },
       fetchForTasks: () => this.policyStore.rollout().fetchForTasks,
@@ -1800,7 +1800,7 @@ ${digest.text}` : note, note } : digest;
         const found = this.watch.find(ref);
         if (!found) throw new Error(`There's no watch matching "${ref}".`);
         const ended = this.watch.end(found.id, "you");
-        this.digest.addGitHub(`${found.id}:watch`, `[watch] You stopped watching ${ended.kind === "inbox" ? "the GitHub inbox" : digestText(ended.title, 80)}${ended.repoName ? ` on ${ended.repoName}` : ""} (${ended.shortId}).`);
+        this.digest.addGitHub(`${found.id}:watch`, `[watch] You stopped watching ${ended.kind === "inbox" ? `the GitHub inbox${ended.account ? ` of @${ended.account}` : ""}` : digestText(ended.title, 80)}${ended.repoName ? ` on ${ended.repoName}` : ""} (${ended.shortId}).`);
         return ended;
       },
       reminders: () => (this.scheduler ? this.scheduler.listReminders() : []),
@@ -2754,12 +2754,12 @@ ${digest.text}` : note, note } : digest;
   async cloneProject(url: string): Promise<Project> {
     const root = this.projectRoots[0];
     if (!root) throw new Error("No project folder is configured to clone into.");
-    let cloneOpts: { ghPath?: string; githubAccount?: string } | undefined;
+    let cloneOpts: Parameters<typeof cloneRepo>[2];
     if (this.options.github?.kind === "github.com") {
       const parsed = parseRemote(url.includes("://") || url.startsWith("git@") ? url : `https://github.com/${url.trim()}`);
       const resolved = parsed.host === "github.com" ? this.github.resolveAccountForOwner(parsed.owner) : undefined;
       const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
-      if (resolved?.login && ghPath) cloneOpts = { ghPath, githubAccount: resolved.login };
+      if (resolved?.login && ghPath) cloneOpts = { ghPath, githubAccount: resolved.login, otherAccounts: this.github.otherAccountsFor(resolved) };
     }
     const project = this.saveRepo(await cloneRepo(url, root, cloneOpts), "url");
     this.emitProjects();
