@@ -10,10 +10,10 @@
 ARIA does everything it offers with an Anthropic API key, on a PC with no Copilot subscription, no Copilot CLI, no
 `~/.copilot` folder and no `@github/copilot*` package. GitHub itself stays: git, `gh` and GitHub's API aren't Copilot.
 
-Two features can't meet that goal by building alone:
+One feature can't come along: **cloud tasks and remote sessions** run on Copilot's Mission Control. This plan drops them.
 
-- **Work IQ** (Outlook mail, calendar, Teams) needs a sign-in ARIA can't get by itself (Phase 0).
-- **Cloud tasks and remote sessions** run on Copilot's Mission Control. This plan drops them.
+**Work IQ** (Outlook mail, calendar, Teams) can come along. ARIA reaches it today through the sign-in of Copilot's runtime,
+but Microsoft also ships it for other clients: see [Work IQ without Copilot](#work-iq-without-copilot).
 
 ## Where it stands
 
@@ -48,8 +48,27 @@ Two features can't meet that goal by building alone:
 | Plugin, skill and agent installs | `integrations/plugins.ts` | ARIA installs from git, or the feature goes | 5 |
 | GitHub's MCP server at `api.githubcopilot.com` | `runtime/native/mcp.ts` | Kept if it works without Copilot (Phase 0) | 0 |
 | Old transcripts, kept by Copilot's runtime | `getTranscript` in `tasks/manager.ts` | Exported into ARIA's store | 6 |
+| Work IQ, signed in by Copilot's runtime | plugin, `integrations/` | Microsoft's own server, started by ARIA | 5 |
+| Timesheet reads of the Work IQ Calendar and Teams servers | `timekeeper/scope.ts` | The same reads through Work IQ's `fetch` | 5 |
 | Cloud tasks, remote sessions | `tasks/manager.ts`, D71, D72 | Removed | 7 |
 | The SDK, its packaging rule, its tests, `spike/` | `package.json`, `electron-builder.yml` | Removed | 7 |
+
+## Work IQ without Copilot
+
+The plugin is only a pointer to a Microsoft server. The client that loads it does the sign-in and keeps the token, and today
+that client is Copilot's runtime.
+
+ARIA's own sign-in (D95) needs a client ID, and spike 18 concluded that your organization would have to register one. There
+is a way it didn't cover: [`@microsoft/workiq`](https://github.com/microsoft/work-iq) is Microsoft's own local MCP server
+(`npx -y @microsoft/workiq mcp`). It signs in by itself (Windows account broker, else the browser), and ARIA's runtime can
+already start command servers. It offers `ask`, `fetch` and write tools.
+
+Not verified: that your tenant's consent covers it, that its `fetch` gives what the Outlook watcher and timesheet drafts
+need, and that its license terms (the package's are titled "Pre-Release or Evaluation Use") suit your use. Work IQ also needs
+consent and billing set up for the tenant.
+
+The other route is the hosted server, `https://workiq.svc.cloud.microsoft/mcp`. Microsoft's plugin names a client ID for it.
+Using that ID from ARIA would go against D92's rule on borrowed clients, so this plan doesn't.
 
 ## The harness for workers: ARIA's own loop, or the Claude Agent SDK
 
@@ -91,11 +110,9 @@ container per task changes the toolchain your builds run on.
 
 ### Phase 0: Answers that can change the plan (S)
 
-1. **Work IQ.** It signs in through Entra ID without self-registration (spike 18), and D95 records that you can't register
-   an app yourself. Ask your organization's admin for the app described in
-   [standalone-harness-plan.md](standalone-harness-plan.md) (public client, redirect `http://localhost`, delegated
-   permissions, admin consent). Without it, choose: ARIA loses the Outlook watcher, and the calendar and Teams input of
-   timesheet drafts and the Work IQ tools; or Copilot stays for those, and ARIA isn't fully decoupled.
+1. **Work IQ.** Add `npx -y @microsoft/workiq@latest mcp` to ARIA Preview as a command server, with Copilot's Work IQ
+   servers off. Check that it signs in with your account, that `fetch` returns mail, calendar events and Teams messages, and
+   read its license terms. If your tenant refuses it, ask your admin for consent.
 2. **A sandbox spike.** Rerun spike 10's cases on MXC: writes outside the worktree, the `.git` paths, `npm ci`,
    `dotnet restore` with a private feed, git commit, and the network allowlist through a proxy of our own.
 3. **GitHub's MCP server** with a `gh` token of an account without Copilot. If it refuses, run GitHub's server locally.
@@ -171,6 +188,9 @@ Done when the probe passes, the escape attempts fail, and sandboxed tasks run na
 - **Sign-in with self-registration** (dynamic client registration) in ARIA's sign-in. Today it needs a client ID you enter,
   so servers that Copilot signs in to on its own would be lost. Each needs one new sign-in.
 - Import `~/.copilot/mcp-config.json` once, then stop reading it.
+- **Work IQ** through Microsoft's local server. The Outlook watcher already reads a unified `workiq` server with `fetch`.
+  Timesheet drafts read the separate Calendar and Teams servers (D59): move those reads, and the Timekeeper's policy, to
+  `fetch`.
 - Retire `runMcpAction`: every approved write goes direct.
 - Skills, custom agents and plugins are read from ARIA's own folder, with the installed ones copied over once. Marketplaces:
   see the open decisions.
@@ -201,7 +221,7 @@ Done when no installed package is named `@github/copilot*` and the goal above ho
 
 | Phase | Size | What you get |
 |---|---|---|
-| 0. Answers | S | Whether "fully" is possible, and whether MXC works |
+| 0. Answers | S | Whether Work IQ and MXC work without Copilot |
 | 1. Harness into main | M | Claude for chat and drafts, without the replay risk |
 | 2. Starts without Copilot | M | ARIA usable with only a key, except tasks |
 | 3. Workers, unsandboxed | L | Tasks on Claude in trusted projects |
@@ -214,7 +234,7 @@ Phases 4 and 5 don't depend on each other. Phases 3 and 4 hold most of the work 
 
 ## Risks
 
-- **Work IQ** may make "fully" impossible without your admin.
+- **Work IQ** through the local server is untested with your tenant.
 - **Security ARIA now owns**: command splitting, path checks in tools, the network proxy and the sandbox rules. A mistake in
   any of them lets a command past the policy or out of the sandbox.
 - **MXC is young** and may not reproduce a rule spike 10 proved. Then sandboxed tasks stay on Copilot until it does.
@@ -226,7 +246,7 @@ Phases 4 and 5 don't depend on each other. Phases 3 and 4 hold most of the work 
 
 | # | Question | Recommended | Changes |
 |---|---|---|---|
-| 1 | Work IQ without an app registration: drop it, or keep Copilot for it? | Ask your admin first | — |
+| 1 | Work IQ through Microsoft's local server, or ARIA's own sign-in with an app of your organization (D95)? | Local server | — |
 | 2 | Sandboxed workers on a sandbox of ARIA's own, built on MXC? | Yes, if the spike passes | D92: they stay on Copilot |
 | 3 | Cloud tasks and remote sessions? | Drop; look at Claude Managed Agents later if missed | D92: they stay on Copilot |
 | 4 | Budgets in dollars or AI credits? | Dollars | D92: AI credits |
