@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
-import { findGh, ghEnvironment } from "../github/access.ts";
+import { findGh, ghCredentialArgs, ghEnvironment } from "../github/access.ts";
+import { asFirstAllowed } from "../github/accounts.ts";
 import { APP_GIT_EMAIL, APP_GIT_NAME } from "../util/app-identity.ts";
 import { samePath } from "../util/paths.ts";
 
@@ -127,7 +128,8 @@ export async function scanRoots(roots: string[], { exclude = [] as string[], con
 export async function cloneRepo(
   url: string,
   root: string,
-  options?: { ghPath?: string; githubAccount?: string },
+  /** `otherAccounts`: signed-in accounts to try next when `githubAccount` can't see the repository. */
+  options?: { ghPath?: string; githubAccount?: string; otherAccounts?: readonly string[] },
 ): Promise<RepoInfo> {
   let targetUrl = url.trim();
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(targetUrl)) {
@@ -141,25 +143,16 @@ export async function cloneRepo(
     host === "github.com" &&
     /^https:\/\//i.test(targetUrl) &&
     Boolean(options?.ghPath) &&
-    Boolean(options?.githubAccount && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(options.githubAccount));
+    Boolean(options?.githubAccount && /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/.test(options.githubAccount));
   if (useGhAccount) {
     const ghEnv = ghEnvironment(process.env).env;
-    await execa(
-      "git",
-      [
-        "-c", "credential.helper=",
-        "-c", `credential.https://github.com.username=${options!.githubAccount}`,
-        "-c", `credential.https://github.com.helper=!"${options!.ghPath!.replace(/\\/g, "/")}" auth git-credential`,
-        "clone",
-        "--",
-        targetUrl,
-        dest,
-      ],
-      {
+    // git removes the folder it made when a clone fails, so the next account starts clean.
+    await asFirstAllowed([options!.githubAccount, ...(options!.otherAccounts ?? [])], (account) =>
+      execa("git", [...ghCredentialArgs(options!.ghPath!, account), "clone", "--", targetUrl, dest], {
         timeout: 15 * 60_000,
         windowsHide: true,
         env: { ...ghEnv, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
-      },
+      }),
     );
   } else {
     await execa("git", ["clone", "--", targetUrl, dest], { timeout: 15 * 60_000, windowsHide: true });

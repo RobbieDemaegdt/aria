@@ -76,11 +76,16 @@ const Item = memo(function Item({ item, watch, focused }: { item: MyWorkItem; wa
   );
 });
 
-const sameInboxItem = (a: InboxItem, b: InboxItem) =>
-  a.id === b.id && a.reason === b.reason && a.type === b.type && a.title === b.title && a.repo === b.repo && a.number === b.number && a.url === b.url && a.updatedAt === b.updatedAt;
+/** A notification, and whose it is when several accounts' inboxes are watched. */
+type InboxLine = InboxItem & { account?: string };
+
+const sameInboxItem = (a: InboxLine, b: InboxLine) =>
+  a.id === b.id && a.account === b.account && a.reason === b.reason && a.type === b.type && a.title === b.title && a.repo === b.repo && a.number === b.number && a.url === b.url && a.updatedAt === b.updatedAt;
+
+const inboxItemKey = (i: InboxLine) => `${i.account ?? ""}:${i.id}`;
 
 const sameWatch = (a: Watch, b: Watch) =>
-  a.id === b.id && a.state === b.state && a.tone === b.tone && a.status === b.status && a.paused === b.paused && a.title === b.title && a.repoName === b.repoName && a.url === b.url;
+  a.id === b.id && a.state === b.state && a.tone === b.tone && a.status === b.status && a.paused === b.paused && a.title === b.title && a.repoName === b.repoName && a.url === b.url && a.account === b.account;
 
 const sameTrackerTask = (a: MyWorkTrackerTask, b: MyWorkTrackerTask) =>
   a.taskId === b.taskId &&
@@ -173,9 +178,13 @@ export function MyWork() {
   const activeRaw = watches.filter((w) => w.state === "active");
   const githubProjects = projects.filter((p) => !p.hidden && p.host === "github.com" && p.owner && p.repo);
   const yours = useMemo(() => new Set(githubProjects.flatMap((p) => [`${p.owner}/${p.repo}`.toLowerCase(), ...(p.upstream ? [p.upstream.toLowerCase()] : [])])), [githubProjects]);
-  const inbox = activeRaw.find((w) => w.kind === "inbox");
-  const inboxItemsRaw = (inbox?.inbox ?? []).filter((i) => yours.has(i.repo.toLowerCase()));
-  const inboxOthers = (inbox?.inbox?.length ?? 0) - inboxItemsRaw.length;
+  // One per account signed in to GitHub CLI: shown as one list, newest first.
+  const inboxes = activeRaw.filter((w) => w.kind === "inbox");
+  const severalInboxes = inboxes.length > 1;
+  const inboxAll = inboxes.flatMap((w) => (w.inbox ?? []).map((i): InboxLine => (severalInboxes && w.account ? { ...i, account: w.account } : i)));
+  const inboxItemsRaw = inboxAll.filter((i) => yours.has(i.repo.toLowerCase()));
+  if (severalInboxes) inboxItemsRaw.sort((a, b) => b.updatedAt - a.updatedAt);
+  const inboxOthers = inboxAll.length - inboxItemsRaw.length;
   const tracker = myWork.tracker;
   const outlook = myWork.outlook;
 
@@ -184,7 +193,7 @@ export function MyWork() {
     authored: [],
     assigned: [],
   });
-  const inboxItemsRef = useRef<InboxItem[]>([]);
+  const inboxItemsRef = useRef<InboxLine[]>([]);
   const activeWatchesRef = useRef<Watch[]>([]);
   const trackerTasksRef = useRef<MyWorkTrackerTask[]>([]);
   const outlookMessagesRef = useRef<MyWorkOutlookMessage[]>([]);
@@ -199,7 +208,7 @@ export function MyWork() {
   }, [myWork.items]);
 
   const inboxItems = useMemo(() => {
-    const next = reconcileByKey(inboxItemsRef.current, inboxItemsRaw, (i) => i.id, sameInboxItem);
+    const next = reconcileByKey(inboxItemsRef.current, inboxItemsRaw, inboxItemKey, sameInboxItem);
     inboxItemsRef.current = next;
     return next;
   }, [inboxItemsRaw]);
@@ -354,8 +363,8 @@ export function MyWork() {
 
         <section data-testid="my-work-inbox">
           <h3 className="mb-1 font-semibold text-muted">Inbox</h3>
-          {!inbox && <div className="px-2 text-muted/80">Your GitHub inbox isn't watched (Customize › Integrations › GitHub).</div>}
-          {inbox && inboxItems.length === 0 && <div className="px-2 text-muted/80">Nothing unread on your projects.</div>}
+          {inboxes.length === 0 && <div className="px-2 text-muted/80">Your GitHub inbox isn't watched (Customize › Integrations › GitHub).</div>}
+          {inboxes.length > 0 && inboxItems.length === 0 && <div className="px-2 text-muted/80">Nothing unread on your projects.</div>}
           {pickedInbox && <RuleOffers source="github" picked={pickedInbox} onDone={() => setPickedInbox(null)} />}
           {inboxGroups.map(({ label, items }) =>
             items.length === 0 ? null : (
@@ -363,10 +372,13 @@ export function MyWork() {
                 <div className="px-2 text-[11px] font-medium text-muted">{label}</div>
                 <ul>
                   {items.map((item) => (
-                    <li key={item.id} className="group flex items-center gap-1.5 rounded px-2 py-1 hover:bg-raised" data-testid="my-work-inbox-item">
+                    <li key={inboxItemKey(item)} className="group flex items-center gap-1.5 rounded px-2 py-1 hover:bg-raised" data-testid="my-work-inbox-item">
                       <span className="shrink-0 text-muted">{item.reason.replace(/_/g, " ")}</span>
                       <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                      <span className="shrink-0 text-muted">{item.repo}</span>
+                      <span className="shrink-0 text-muted">
+                        {item.repo}
+                        {item.account ? ` · @${item.account}` : ""}
+                      </span>
                       <button
                         type="button"
                         data-testid="my-work-inbox-read"
@@ -405,7 +417,7 @@ export function MyWork() {
               >
                 <WatchIcon watch={watch} />
                 <span className="min-w-0 flex-1 truncate">
-                  {watch.kind === "inbox" ? "GitHub inbox" : watch.title}
+                  {watch.kind === "inbox" ? `GitHub inbox${severalInboxes && watch.account ? ` of @${watch.account}` : ""}` : watch.title}
                   {watch.repoName ? <span className="text-muted"> · {watch.repoName}</span> : null}
                   <span className="text-muted"> · {watchStatus(watch)}</span>
                 </span>

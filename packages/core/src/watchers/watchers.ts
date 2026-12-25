@@ -7,7 +7,7 @@
  *
  * Who may start what (the Conductor is read-only, D19, D22, and a watch it starts is fed by other people's words):
  * ARIA only your projects' repositories, never without an end (`forever`), for at most 7 days, 20 at a time. You can
- * also watch a branch's health and the inbox for good. A watch belongs to the GitHub login it was started as: under
+ * also watch a branch's health and the inbox for good (one inbox per account signed in to GitHub CLI). A watch belongs to the GitHub login it was started as: under
  * another one it's paused, not polled (so a `gh auth switch` doesn't end your watches with 404s).
  */
 import { randomUUID } from "node:crypto";
@@ -55,6 +55,9 @@ export type CreateOutcome =
   /** Nothing to wait for: it finished (or closed) already. */
   | { kind: "finished"; title: string; status: string; url?: string }
   | { kind: "refused"; reason: string };
+
+/** A notification, and the account whose it is. */
+export type InboxEntry = InboxItem & { account: string | undefined };
 
 export interface WatchersDeps {
   db: () => Store;
@@ -112,6 +115,8 @@ const BRANCH = /^(?!-)(?!.*\.\.)[^\s~^:?*[\\\p{Cc}\p{Cf}]{1,250}$/u;
 const DIGEST_GROUP: Partial<Record<string, string>> = { ci_success: "ci", ci_failure: "ci", review: "review", review_request: "review", pr_closed: "pr", pr_closed_yours: "pr" };
 
 const SETTING_INBOX = "github.inbox";
+/** The accounts whose inbox you stopped while another's went on (lowercased logins); the switch turned on clears it. */
+const SETTING_INBOX_OFF = "github.inbox.off";
 const SETTING_ACCOUNT = "github.account";
 const SETTING_NOTIFIED = "github.notified";
 
@@ -121,6 +126,9 @@ interface Loaded {
   /** Bumped by anything that changes it outside a poll (a merge, a rebind): a poll that started before is dropped. */
   version: number;
 }
+
+/** One inbox watch per account ("inbox" alone: its account isn't known yet, or a row from before there were several). */
+const inboxKey = (account: string | undefined) => (account ? `inbox:${account.toLowerCase()}` : "inbox");
 
 const refused = (reason: string): CreateOutcome => ({ kind: "refused", reason });
 
@@ -145,6 +153,10 @@ export class Watchers {
   private lastTickAt: number | undefined;
   /** How far the clock was set back while ARIA ran, in all (negative): a poll or a start on its way adds what changed. */
   private shifted = 0;
+  /** The default account's inbox is being started: the others wait for it. */
+  private startingInbox = false;
+  /** Other accounts' inboxes on their way (lowercased logins). */
+  private readonly startingInboxes = new Set<string>();
 
   constructor(private readonly deps: WatchersDeps) {}
 
@@ -175,6 +187,12 @@ export class Watchers {
         // A clock set back since (or another one): nothing waits longer than its longest pause from now.
         loaded.data.nextPollAt = Math.min(loaded.data.nextPollAt, now + MAX_BACKOFF_MS);
         if (loaded.data.pausedUntil !== undefined) loaded.data.pausedUntil = Math.min(loaded.data.pausedUntil, now + SSO_PAUSE_MS);
+        // From before each account had its own: the one inbox gets its account's key.
+        const key = inboxKey(loaded.data.account);
+        if (row.kind === "inbox" && row.targetKey !== key && !this.db.activeWatchByKey(key)) {
+          loaded.row = { ...row, targetKey: key };
+          this.db.saveWatch(loaded.row);
+        }
         this.rows.set(row.id, loaded);
       }
       else if ((KINDS as readonly string[]).includes(row.kind)) {
@@ -186,8 +204,8 @@ export class Watchers {
     // or the 50 were full). The setting says "on" only once its watch exists.
     const inbox = this.db.getSetting<unknown>(SETTING_INBOX);
     const first = inbox === undefined || inbox === null;
-    if (this.deps.access && (first || inbox === "on") && ![...this.rows.values()].some((l) => l.row.kind === "inbox")) {
-      void this.create({ kind: "inbox" }, "system").then((outcome) => {
+    if (this.deps.access && (first || inbox === "on") && this.inboxes().length === 0) {
+      void this.startInbox("system").then((outcome) => {
         if (outcome.kind === "created" && first) {
           this.deps.notice(
             "info",
@@ -195,8 +213,9 @@ export class Watchers {
             "github_inbox",
           );
         }
+        this.syncInboxes();
       });
-    }
+    } else this.syncInboxes();
     this.arm(0);
   }
 
@@ -242,6 +261,8 @@ export class Watchers {
     const now = this.now;
     this.checkClock(now);
     const pool = this.deps.pool;
+    // An account signed in to (or out of) gh while ARIA runs: gh is asked at most every 30 minutes.
+    if (pool) void pool.discover();
     if (!access.ready(now)) {
       const ensurePromise = pool ? pool.ensure() : access.ensure();
       void ensurePromise.then((ok) => {
@@ -468,6 +489,16 @@ export class Watchers {
     delete data.lastError;
     delete data.pausedUntil;
     let row: WatchRow = { ...loaded.row, updatedAt: now };
+    if (row.kind === "inbox" && row.targetKey !== inboxKey(data.account)) {
+      // It started before GitHub said whose it is.
+      const key = inboxKey(data.account);
+      const other = this.db.activeWatchByKey(key);
+      if (other && other.id !== row.id) {
+        this.finish(loaded, "merged_into", undefined, now, `W-${other.id} watches that inbox already`);
+        return;
+      }
+      row = { ...row, targetKey: key };
+    }
     if (outcome.rekey && outcome.rekey !== row.targetKey) {
       const other = this.db.activeWatchByKey(outcome.rekey);
       if (other && other.id !== row.id) {
@@ -525,8 +556,8 @@ export class Watchers {
         // notifications (after `gh auth refresh`). Said once.
         data.pausedUntil = now + INBOX_RETRY_MS;
         data.nextPollAt = data.pausedUntil;
-        data.lastError = INBOX_UNREADABLE;
-        if (missing === NOT_FOUND_ENDS) this.deps.notice("warning", `GitHub: ${INBOX_UNREADABLE} ARIA tries again every hour.`, "github_inbox_access");
+        data.lastError = this.inboxUnreadable(loaded.data.account);
+        if (missing === NOT_FOUND_ENDS) this.deps.notice("warning", `GitHub: ${data.lastError} ARIA tries again every hour.`, "github_inbox_access");
       } else {
         data.nextPollAt = now + 60_000;
       }
@@ -546,6 +577,13 @@ export class Watchers {
     const next = { row, data, version: loaded.version };
     this.rows.set(row.id, next);
     this.emitWatch(next);
+  }
+
+  /** Why an inbox can't be read, and what to do (`gh auth refresh` works on gh's active account only). */
+  private inboxUnreadable(account: string | undefined): string {
+    const active = this.deps.access?.login;
+    if (!account || !active || account.toLowerCase() === active.toLowerCase()) return INBOX_UNREADABLE;
+    return `GitHub CLI's token for @${account} can't read its notifications (it needs the notifications or repo scope: \`gh auth switch --user ${account}\`, then \`gh auth refresh -s notifications\`).`;
   }
 
   // ── what a watch tells ────────────────────────────────────────────────────────────────────────────────────────
@@ -598,11 +636,7 @@ export class Watchers {
     if (reason === "timed_out") this.timedOutEvent(ended, why);
     else if (reason === "not_found") this.endedEvent(ended, reason, "GitHub doesn't know it anymore (gone, renamed, or not visible to this account).");
     else if (reason === "no_access") this.endedEvent(ended, reason, "GitHub doesn't let this account read it.");
-    if (row.kind === "inbox") {
-      // Only your choice (the switch, or `unwatch`) turns it off for good (D37); nothing ARIA ends itself does.
-      if (reason === "unwatched") this.db.setSetting(SETTING_INBOX, "off");
-      this.emitGitHub();
-    }
+    if (row.kind === "inbox") this.emitGitHub();
     return this.view(ended);
   }
 
@@ -735,7 +769,7 @@ export class Watchers {
       key = branchKey(owner, repo, branch, until);
       title = branch;
     } else {
-      key = "inbox";
+      key = inboxKey(watchAccess.login ?? request.account);
       title = "GitHub inbox";
     }
 
@@ -755,7 +789,7 @@ export class Watchers {
       status: "starting",
       tone: "waiting",
       conditional: {},
-      ...(watchAccess.login ? { account: watchAccess.login } : {}),
+      ...(watchAccess.login ? { account: watchAccess.login } : kind === "inbox" && request.account ? { account: request.account } : {}),
       baselined: false,
       nextPollAt: now,
     };
@@ -904,7 +938,7 @@ export class Watchers {
     return { kind: "merged", watch: this.view(loaded) };
   }
 
-  /** Stops a watch (yours, ARIA's, the inbox: that turns its switch off). */
+  /** Stops a watch (yours, ARIA's, an inbox: that account's stays off, and the last one turns the switch off, D37). */
   end(id: number, by: "you" | "aria"): Watch {
     const loaded = this.rows.get(id);
     if (!loaded) {
@@ -912,45 +946,100 @@ export class Watchers {
       if (!row) throw new Error("That watch doesn't exist.");
       throw new Error(`W-${id} isn't watched anymore.`);
     }
+    if (loaded.row.kind === "inbox") {
+      // Only your choice (the switch, or `unwatch`) turns it off for good (D37); nothing ARIA ends itself does.
+      const account = loaded.data.account ?? this.deps.access?.login;
+      if (account && this.inboxes().length > 1) this.db.setSetting(SETTING_INBOX_OFF, [...new Set([...this.inboxesOff(), account.toLowerCase()])]);
+      else this.db.setSetting(SETTING_INBOX, "off");
+    }
     return this.finish(loaded, "unwatched", by, this.now, by === "you" ? "you stopped it" : "ARIA stopped it");
   }
 
+  private inboxes(): Loaded[] {
+    return [...this.rows.values()].filter((l) => l.row.kind === "inbox");
+  }
+
+  private inboxesOff(): string[] {
+    const off = this.db.getSetting<unknown>(SETTING_INBOX_OFF);
+    return Array.isArray(off) ? off.filter((login): login is string => typeof login === "string") : [];
+  }
+
+  /** gh's active account's inbox; the other accounts' follow (syncInboxes). */
+  private async startInbox(by: "you" | "system"): Promise<CreateOutcome> {
+    this.startingInbox = true;
+    try {
+      return await this.create({ kind: "inbox" }, by);
+    } finally {
+      this.startingInbox = false;
+    }
+  }
+
   /**
-   * The inbox switch (D37): on starts the inbox watch, off ends it; the setting remembers your choice ("on" once its
-   * watch exists, so a refused start isn't remembered as on).
+   * An inbox for every account signed in to gh (D104), while the switch is on: called when the accounts change too, so
+   * one you sign in to later gets its own. Not one you stopped. With a single account signed in there's nothing to add:
+   * an inbox started as another login waits for your choice on the account card, as every watch does.
+   */
+  private syncInboxes(tell = true): void {
+    const pool = this.deps.pool;
+    if (this.stopped || !this.started || this.startingInbox || !pool || this.db.getSetting<unknown>(SETTING_INBOX) !== "on") return;
+    const logins = pool.availableLogins();
+    if (logins.length < 2) return;
+    // (One whose account isn't known yet is gh's active account's.)
+    const skip = new Set([...this.inboxes().map((l) => (l.data.account ?? pool.defaultLogin ?? "").toLowerCase()), ...this.inboxesOff(), ...this.startingInboxes]);
+    for (const login of logins) {
+      const key = login.toLowerCase();
+      if (skip.has(key)) continue;
+      this.startingInboxes.add(key);
+      void this.create({ kind: "inbox", account: login }, "system")
+        .then((outcome) => {
+          if (outcome.kind === "refused") this.deps.log(`ARIA didn't start watching @${login}'s GitHub inbox: ${outcome.reason}`);
+          if (outcome.kind !== "created" || !tell) return;
+          this.deps.notice("info", `ARIA watches @${login}'s GitHub notifications too, next to your other account's. To stop only this one, press Stop on it under Watches in My work.`, "github_inbox_account");
+        })
+        .catch((error: unknown) => this.deps.log(`ARIA couldn't start watching @${login}'s GitHub inbox: ${error instanceof Error ? error.name : "unknown"}`))
+        .finally(() => this.startingInboxes.delete(key));
+    }
+  }
+
+  /**
+   * The inbox switch (D37): on starts an inbox watch per account, off ends them; the setting remembers your choice
+   * ("on" once a watch exists, so a refused start isn't remembered as on).
    */
   async setInbox(on: boolean): Promise<void> {
-    const active = [...this.rows.values()].find((l) => l.row.kind === "inbox");
     if (on) {
-      if (active) {
+      this.db.setSetting(SETTING_INBOX_OFF, null);
+      if (this.inboxes().length > 0) {
         this.db.setSetting(SETTING_INBOX, "on");
         this.retryInbox();
       } else {
-        const outcome = await this.create({ kind: "inbox" }, "you");
+        const outcome = await this.startInbox("you");
         if (outcome.kind === "refused") throw new Error(outcome.reason);
       }
+      this.syncInboxes(false);
     } else {
       this.db.setSetting(SETTING_INBOX, "off");
-      if (active) this.finish(active, "unwatched", "you", this.now, "you turned it off");
+      for (const active of this.inboxes()) this.finish(active, "unwatched", "you", this.now, "you turned it off");
     }
     this.emitGitHub();
   }
 
   /**
-   * The inbox waiting after 404s or 403s (its hour between tries): looked at again now, on your Try again or its switch
-   * turned on. Its count of failures stays, so a failure again waits again without saying it twice.
+   * The inboxes waiting after 404s or 403s (their hour between tries): looked at again now, on your Try again or the
+   * switch turned on. Their count of failures stays, so a failure again waits again without saying it twice.
    */
   retryInbox(): void {
-    const loaded = [...this.rows.values()].find((l) => l.row.kind === "inbox");
-    if (!loaded || loaded.data.pausedUntil === undefined) return;
+    const waiting = this.inboxes().filter((l) => l.data.pausedUntil !== undefined);
+    if (waiting.length === 0) return;
     const now = this.now;
-    const data: WatchData = { ...loaded.data, nextPollAt: now };
-    delete data.pausedUntil;
-    const row = { ...loaded.row, updatedAt: now, data };
-    this.db.saveWatch(row);
-    const next = { row, data, version: loaded.version + 1 };
-    this.rows.set(row.id, next);
-    this.emitWatch(next);
+    for (const loaded of waiting) {
+      const data: WatchData = { ...loaded.data, nextPollAt: now };
+      delete data.pausedUntil;
+      const row = { ...loaded.row, updatedAt: now, data };
+      this.db.saveWatch(row);
+      const next = { row, data, version: loaded.version + 1 };
+      this.rows.set(row.id, next);
+      this.emitWatch(next);
+    }
     this.wake();
   }
 
@@ -1003,12 +1092,18 @@ export class Watchers {
     for (const id of watchIds) {
       const loaded = this.rows.get(id);
       if (!loaded || loaded.data.account === undefined || loaded.data.account === login) continue;
+      const other = loaded.row.kind === "inbox" ? this.db.activeWatchByKey(inboxKey(login)) : undefined;
+      if (other && other.id !== id) {
+        this.finish(loaded, "merged_into", undefined, now, `W-${other.id} watches @${login}'s inbox already`);
+        count++;
+        continue;
+      }
       const data: WatchData = { ...loaded.data, account: login, conditional: {}, nextPollAt: now, ...(loaded.row.kind === "inbox" ? { baselined: false, state: {} } : {}) };
       delete data.failures;
       delete data.missing;
       delete data.lastError;
       delete data.pausedUntil;
-      const row = { ...loaded.row, updatedAt: now, data };
+      const row = { ...loaded.row, ...(loaded.row.kind === "inbox" ? { targetKey: inboxKey(login) } : {}), updatedAt: now, data };
       this.db.saveWatch(row);
       const next = { row, data, version: loaded.version + 1 };
       this.rows.set(id, next);
@@ -1067,31 +1162,35 @@ export class Watchers {
       this.deps.notice("info", `GitHub works again${view.login ? ` (as @${view.login})` : ""}: watches go on.`, "github_access");
     }
     for (const loaded of this.rows.values()) this.emitWatch(loaded);
+    this.syncInboxes();
     if (access.ready()) this.wake();
   }
 
-  /** The notifications as last read, and the account they're of (sorting them again after a rule changed). */
-  inbox(): { items: InboxItem[]; account: string | undefined } | undefined {
-    const loaded = [...this.rows.values()].find((l) => l.row.kind === "inbox");
-    return loaded ? { items: this.view(loaded).inbox ?? [], account: loaded.data.account } : undefined;
+  /** Every watched inbox's notifications as last read, each with the account it's of (sorting them); undefined: none is watched. */
+  inbox(): InboxEntry[] | undefined {
+    const inboxes = this.inboxes();
+    if (inboxes.length === 0) return undefined;
+    const items = inboxes.flatMap((l) => (this.view(l).inbox ?? []).map((i): InboxEntry => ({ ...i, account: l.data.account })));
+    return inboxes.length > 1 ? items.sort((a, b) => b.updatedAt - a.updatedAt) : items;
   }
 
   /** These were marked as read: they leave the list now, as GitHub may answer "nothing changed" for a while. A look on its way from before is dropped. */
   inboxMarkedRead(threadIds: ReadonlySet<string>): void {
-    const loaded = [...this.rows.values()].find((l) => l.row.kind === "inbox");
-    const state = loaded ? InboxStateSchema.safeParse(loaded.data.state) : undefined;
-    if (!loaded || !state?.success) return;
-    const items = (state.data.items ?? []).filter((i) => !threadIds.has(i.id));
-    const row: WatchRow = { ...loaded.row, data: { ...loaded.data, state: { ...state.data, items }, status: inboxStatus(items) } };
-    this.db.saveWatch(row);
-    const next: Loaded = { row, data: row.data as WatchData, version: loaded.version + 1 };
-    this.rows.set(row.id, next);
-    this.emitWatch(next);
+    for (const loaded of this.inboxes()) {
+      const state = InboxStateSchema.safeParse(loaded.data.state);
+      if (!state.success || !state.data.items?.some((i) => threadIds.has(i.id))) continue;
+      const items = state.data.items.filter((i) => !threadIds.has(i.id));
+      const row: WatchRow = { ...loaded.row, data: { ...loaded.data, state: { ...state.data, items }, status: inboxStatus(items) } };
+      this.db.saveWatch(row);
+      const next: Loaded = { row, data: row.data as WatchData, version: loaded.version + 1 };
+      this.rows.set(row.id, next);
+      this.emitWatch(next);
+    }
   }
 
   githubState(): GitHubState {
     const access = this.deps.access;
-    const inbox = [...this.rows.values()].some((l) => l.row.kind === "inbox");
+    const inbox = this.inboxes().length > 0;
     if (!access) return { status: "off", inbox: false };
     const accounts = this.deps.pool?.accountsState();
     return { ...access.view(), inbox, ...(accounts && accounts.length > 0 ? { accounts } : {}) };
@@ -1169,7 +1268,7 @@ export class Watchers {
     if (match) return all.find((w) => w.id === Number(match[1]));
     const query = ref.trim().toLowerCase();
     if (!query) return undefined;
-    const hits = all.filter((w) => `${w.title} ${w.repoName ?? ""} ${w.kind}`.toLowerCase().includes(query));
+    const hits = all.filter((w) => `${w.title} ${w.repoName ?? ""} ${w.kind}${w.kind === "inbox" && w.account ? ` ${w.account}` : ""}`.toLowerCase().includes(query));
     return hits.find((w) => w.state === "active") ?? hits[0];
   }
 
@@ -1197,6 +1296,8 @@ export class Watchers {
       const items = watch.inbox ?? [];
       return {
         ...base,
+        // One per account signed in to gh.
+        ...(watch.account ? { account: watch.account } : {}),
         unread: items.length,
         reviewRequests: items.filter((i) => i.reason === "review_requested").length,
         // Where, not what: their titles are anyone's words.

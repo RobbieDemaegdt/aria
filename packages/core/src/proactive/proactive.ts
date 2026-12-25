@@ -216,7 +216,7 @@ export class Proactive {
     if (input.mail) void this.deps.outlook()?.rejudge().then(() => this.changed());
     this.suggestions.pump();
     if (input.github || input.enabled !== undefined) {
-      this.sorter.problem = undefined;
+      this.sorter.clearProblems();
       void this.sorter.sort();
     }
     return this.state();

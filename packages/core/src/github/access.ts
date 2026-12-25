@@ -83,6 +83,27 @@ export function ghEnvironment(source: NodeJS.ProcessEnv): { env: Record<string, 
   return { env, ignored };
 }
 
+/**
+ * git's `-c` arguments for github.com's credentials: gh's, and no other helper (your credential manager isn't asked).
+ * `gh auth git-credential` answers for gh's active account only: asked for another signed-in one, it gives nothing. So
+ * with an `account`, a helper before it takes that account's token (`gh auth token --user`), which leaves gh's active
+ * account as it is. The token only goes through git's pipe, never on a command line.
+ */
+export function ghCredentialArgs(ghPath: string, account?: string): string[] {
+  const gh = `"${ghPath.replace(/\\/g, "/")}"`;
+  const user = account !== undefined ? asLogin(account) : undefined;
+  return [
+    "-c", "credential.helper=",
+    ...(user
+      ? [
+          "-c", `credential.https://github.com.username=${user}`,
+          "-c", `credential.https://github.com.helper=!f() { test "$1" = get || exit 0; t=$(${gh} auth token --hostname github.com --user "${user}" 2>/dev/null) && test -n "$t" && echo "username=${user}" && echo "password=$t"; exit 0; }; f`,
+        ]
+      : []),
+    "-c", `credential.https://github.com.helper=!${gh} auth git-credential`,
+  ];
+}
+
 const envValue = (source: NodeJS.ProcessEnv, name: string) => Object.entries(source).find(([k]) => k.toUpperCase() === name.toUpperCase())?.[1];
 
 /**

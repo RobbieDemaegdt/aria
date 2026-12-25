@@ -47,7 +47,8 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 
 - Windows 11 on x64, which is what ARIA is built and checked on. The installer is Windows-only, and the sandbox, the worktrees
   under `C:\wt` and the PowerShell commands the workers run are Windows features: ARIA is Windows first.
-- Git, and the GitHub CLI signed in (`gh auth login`) for My work, pull requests and CI watches.
+- Git, and the GitHub CLI signed in (`gh auth login`) for My work, pull requests and CI watches. For a personal and a work
+  account, run it once for each: ARIA uses both, and a project's menu in the sidebar says which one is its own.
 - A GitHub Copilot subscription. Copilot bills model use in AI credits, and ARIA's tasks spend them.
 - To build from source: Node 24 or newer.
 - Optional: the Work IQ plugin (Microsoft 365 mail, calendar and Teams), a phone push service, `whisper.cpp`.

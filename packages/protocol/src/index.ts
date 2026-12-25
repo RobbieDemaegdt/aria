@@ -3040,7 +3040,7 @@ export const DirectoryPathInput = z.object({
 const githubLogin = z
   .string()
   .trim()
-  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/, "Invalid GitHub username");
+  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?$/, "Invalid GitHub username");
 export const RemoveProjectInput = z.object({
   repoId: z.number().int().positive(),
 });
