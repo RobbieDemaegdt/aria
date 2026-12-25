@@ -98,7 +98,20 @@ import {
   ConfirmWorkflowDispatchInput,
   SetTaskTrackerInput,
   ListActivitiesInput,
+  DecideFilterRuleInput,
+  DraftReplyInput,
+  FilterFeedbackInput,
+  FinishDraftInput,
+  FilterLogInput,
+  MarkInboxBatchInput,
+  PlanTrackerTaskInput,
+  RewriteDraftInput,
+  StartSuggestionInput,
+  SuggestionIdInput,
+  SuggestionProjectInput,
   SaveTimeRuleInput,
+  SetProactiveInput,
+  TryFilterRulesInput,
   DeleteTimeRuleInput,
   SetTimekeeperSettingsInput,
   PrepareTimesheetInput,
@@ -1193,6 +1206,35 @@ function registerIpc(): void {
     return engine.setTaskTracker(input.taskId, input.trackerTaskId);
   });
   handle(CHANNELS.listActivities, (_e, arg) => engine.listActivities(ListActivitiesInput.parse(arg ?? {})));
+  handle(CHANNELS.setProactive, (_e, arg) => engine.proactive.set(SetProactiveInput.parse(arg)));
+  handle(CHANNELS.tryFilterRules, (_e, arg) => engine.proactive.tryRules(TryFilterRulesInput.parse(arg)));
+  handle(CHANNELS.filterFeedback, (_e, arg) => {
+    const { source, itemId, forMe } = FilterFeedbackInput.parse(arg);
+    return engine.proactive.feedback(source, itemId, forMe);
+  });
+  handle(CHANNELS.filterLog, (_e, arg) => {
+    const { source, decision } = FilterLogInput.parse(arg);
+    return engine.proactive.log(source, decision);
+  });
+  handle(CHANNELS.decideFilterRule, (_e, arg) => {
+    const { cardId, save } = DecideFilterRuleInput.parse(arg);
+    engine.proactive.decideRule(cardId, save);
+  });
+  handle(CHANNELS.draftReply, (_e, arg) => engine.proactive.draftReply(DraftReplyInput.parse(arg).messageId));
+  handle(CHANNELS.rewriteDraft, (_e, arg) => engine.proactive.rewriteDraft(RewriteDraftInput.parse(arg)));
+  handle(CHANNELS.finishDraft, (_e, arg) => engine.proactive.finishDraft(FinishDraftInput.parse(arg)));
+  handle(CHANNELS.planTrackerTask, (_e, arg) => engine.proactive.planTask(PlanTrackerTaskInput.parse(arg).trackerTaskId));
+  handle(CHANNELS.setSuggestionProject, (_e, arg) => {
+    const { id, repoId, remember } = SuggestionProjectInput.parse(arg);
+    engine.proactive.setSuggestionProject(id, repoId, remember);
+  });
+  handle(CHANNELS.startSuggestion, (_e, arg) => engine.proactive.startSuggestion(StartSuggestionInput.parse(arg)));
+  handle(CHANNELS.dismissSuggestion, (_e, arg) => engine.proactive.dismissSuggestion(SuggestionIdInput.parse(arg).id));
+  handle(CHANNELS.retrySuggestion, (_e, arg) => engine.proactive.retrySuggestion(SuggestionIdInput.parse(arg).id));
+  handle(CHANNELS.markInboxBatch, (_e, arg) => {
+    const { cardId, threadIds } = MarkInboxBatchInput.parse(arg);
+    return engine.proactive.markInboxBatch(cardId, threadIds);
+  });
   handle(CHANNELS.saveTimeRule, (_e, arg) => engine.saveTimeRule(SaveTimeRuleInput.parse(arg)));
   handle(CHANNELS.deleteTimeRule, (_e, arg) => engine.deleteTimeRule(DeleteTimeRuleInput.parse(arg).id));
   handle(CHANNELS.setTimekeeperSettings, (_e, arg) => engine.setTimekeeperSettings(SetTimekeeperSettingsInput.parse(arg)));

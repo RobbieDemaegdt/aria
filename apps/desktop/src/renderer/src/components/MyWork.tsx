@@ -4,7 +4,9 @@
  * every 10 minutes while it's open and the window is visible, and on Refresh (the engine waits a minute between
  * searches). Everything from GitHub is plain text; every link is ARIA's own (github.com).
  */
-import type { InboxItem, MyWorkItem, MyWorkOutlookMessage, MyWorkReason, MyWorkTrackerTask, Watch } from "@aria/protocol";
+import { NEEDS_YOU_REASONS, type InboxItem, type MyWorkItem, type MyWorkOutlookMessage, type MyWorkReason, type MyWorkTrackerTask, type Watch } from "@aria/protocol";
+import { SuggestionItem } from "./Suggestions";
+import { RuleOffers, useFeedback, type PickedOffers } from "./FilterRules";
 import { Briefcase, CircleCheck, CircleDot, CircleX, ExternalLink, Eye, GitPullRequest, Hourglass, Mail, Pause, RefreshCw, Square, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { accessText, canRetry } from "../github";
@@ -102,9 +104,18 @@ const sameOutlookMessage = (a: MyWorkOutlookMessage, b: MyWorkOutlookMessage) =>
   a.receivedAt === b.receivedAt &&
   a.urgency === b.urgency &&
   a.reason === b.reason &&
+  a.decidedBy === b.decidedBy &&
   a.preview === b.preview &&
   a.trackerTaskId === b.trackerTaskId &&
   a.webLink === b.webLink;
+
+const WHY: Record<NonNullable<MyWorkOutlookMessage["decidedBy"]>, string> = {
+  you: "Shown because you said it's for you",
+  rule: "Shown by a hard rule of yours",
+  ai: "Shown because the AI says it's for you",
+  builtin: "Shown by ARIA's built-in rules",
+};
+const whyShown = (msg: MyWorkOutlookMessage): string => `${msg.decidedBy ? `${WHY[msg.decidedBy]}: ` : ""}${msg.reason}`;
 
 export function MyWork() {
   const myWork = useAria((s) => s.myWork);
@@ -121,6 +132,14 @@ export function MyWork() {
   const hasTracker = useHasTracker();
   const trackerName = trackerLabel(trackerInfo);
   const [now, setNow] = useState(Date.now());
+  const suggestions = useAria((s) => s.proactive?.suggestions);
+  const planTask = useAria((s) => s.planTrackerTask);
+  const draftReply = useAria((s) => s.draftReply);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<PickedOffers | null>(null);
+  const feedback = useFeedback("mail", setPicked);
+  const [pickedInbox, setPickedInbox] = useState<PickedOffers | null>(null);
+  const inboxFeedback = useFeedback("github", setPickedInbox);
   const root = useRef<HTMLDivElement>(null);
 
   // Searches when it opens, every 10 minutes while it's open and visible (D40), and when it's shown again after that.
@@ -184,6 +203,18 @@ export function MyWork() {
     inboxItemsRef.current = next;
     return next;
   }, [inboxItemsRaw]);
+
+  const planOf = (taskId: string) => suggestions?.find((s) => s.kind === "task_plan" && s.trackerTaskId === taskId && s.trackerId === trackerInfo?.id);
+  const draftOf = (messageId: string) => suggestions?.find((s) => s.kind === "mail_draft" && s.messageId === messageId);
+
+  // What needs you first (what ARIA never marks as read by itself).
+  const inboxGroups = useMemo(
+    () => [
+      { label: "Needs you", items: inboxItems.filter((i) => NEEDS_YOU_REASONS.has(i.reason)) },
+      { label: "Other", items: inboxItems.filter((i) => !NEEDS_YOU_REASONS.has(i.reason)) },
+    ],
+    [inboxItems],
+  );
 
   const active = useMemo(() => {
     const next = reconcileByKey(activeWatchesRef.current, activeRaw, (w) => w.id, sameWatch);
@@ -268,6 +299,21 @@ export function MyWork() {
       </header>
 
       <div className="flex-1 space-y-4 overflow-y-auto px-3 py-3">
+        {planError && (
+          <div className="px-2 text-bad" role="alert">
+            {planError}
+          </div>
+        )}
+        {suggestions && suggestions.length > 0 && (
+          <section data-testid="my-work-prepared">
+            <h3 className="mb-1 font-semibold text-muted">Prepared for you</h3>
+            <ul>
+              {suggestions.map((s) => (
+                <SuggestionItem key={s.id} suggestion={s} />
+              ))}
+            </ul>
+          </section>
+        )}
         {MY_WORK_SECTIONS.map(({ reason, title }) => {
           const groups = reconciledSections[reason];
           const more = myWork.more[reason];
@@ -310,18 +356,35 @@ export function MyWork() {
           <h3 className="mb-1 font-semibold text-muted">Inbox</h3>
           {!inbox && <div className="px-2 text-muted/80">Your GitHub inbox isn't watched (Customize › Integrations › GitHub).</div>}
           {inbox && inboxItems.length === 0 && <div className="px-2 text-muted/80">Nothing unread on your projects.</div>}
-          <ul>
-            {inboxItems.map((item) => (
-              <li key={item.id} className="flex items-center gap-1.5 rounded px-2 py-1 hover:bg-raised" data-testid="my-work-inbox-item">
-                <span className="shrink-0 text-muted">{item.reason.replace(/_/g, " ")}</span>
-                <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                <span className="shrink-0 text-muted">{item.repo}</span>
-                <button aria-label="Open on GitHub" title="Open on GitHub" onClick={() => openPage(item.url)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          {pickedInbox && <RuleOffers source="github" picked={pickedInbox} onDone={() => setPickedInbox(null)} />}
+          {inboxGroups.map(({ label, items }) =>
+            items.length === 0 ? null : (
+              <div key={label} data-testid="my-work-inbox-group" data-group={label}>
+                <div className="px-2 text-[11px] font-medium text-muted">{label}</div>
+                <ul>
+                  {items.map((item) => (
+                    <li key={item.id} className="group flex items-center gap-1.5 rounded px-2 py-1 hover:bg-raised" data-testid="my-work-inbox-item">
+                      <span className="shrink-0 text-muted">{item.reason.replace(/_/g, " ")}</span>
+                      <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                      <span className="shrink-0 text-muted">{item.repo}</span>
+                      <button
+                        type="button"
+                        data-testid="my-work-inbox-read"
+                        title="Mark as read on GitHub (it can't be undone), and make a rule if you like"
+                        onClick={() => void inboxFeedback(item.id, item.title, false)}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted opacity-0 hover:bg-raised hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
+                      >
+                        Mark as read
+                      </button>
+                      <button aria-label="Open on GitHub" title="Open on GitHub" onClick={() => openPage(item.url)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ),
+          )}
           {inboxOthers > 0 && (
             <button onClick={() => openPage("https://github.com/notifications")} className="px-2 text-accent hover:underline">
               {inboxOthers} more in your GitHub inbox
@@ -412,6 +475,22 @@ export function MyWork() {
                       {task.title}
                     </span>
                     <span className="shrink-0 font-mono text-muted">#{task.taskId}</span>
+                    {planOf(task.taskId) ? (
+                      <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10px] text-accent" data-testid="my-work-tracker-planned">
+                        {planOf(task.taskId)!.state === "ready" ? "Plan ready" : planOf(task.taskId)!.state === "needs_project" ? "Which project?" : planOf(task.taskId)!.state === "failed" ? "No plan" : "Planning…"}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="my-work-tracker-plan"
+                        aria-label={`Plan #${task.taskId}`}
+                        title="Read the task and the code, and write a plan. Nothing is changed."
+                        onClick={() => void planTask(task.taskId).then(setPlanError)}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/15 hover:underline"
+                      >
+                        Plan
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="my-work-tracker-ask"
@@ -471,9 +550,10 @@ export function MyWork() {
           </div>
           {(!outlook || (outlook.status === "off" && outlookMessages.length === 0)) && (
             <div className="px-2 text-muted/80" data-testid="my-work-outlook-status-msg">
-              Work IQ / Work IQ Mail isn't connected or Outlook watching is off (Customize › Integrations, or Notifications › Outlook email alerts).
+              Work IQ / Work IQ Mail isn't connected or Outlook watching is off (Customize › Integrations, or Proactive › Outlook emails).
             </div>
           )}
+          {picked && <RuleOffers source="mail" picked={picked} onDone={() => setPicked(null)} />}
           {outlook?.status === "needs_auth" && (
             <div className="px-2 text-warn" data-testid="my-work-outlook-status-msg">
               {outlook.message ?? `Sign in to ${outlook.server ?? "Work IQ Mail"} in Customize › Integrations.`}
@@ -513,9 +593,35 @@ export function MyWork() {
                     </span>
                     <button
                       type="button"
+                      data-testid="my-work-outlook-not-for-me"
+                      aria-label={`"${msg.subject}" isn't for me`}
+                      title="Not for me: hide it, and make a rule if you like"
+                      onClick={() => void feedback(msg.messageId, msg.subject, false)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted opacity-0 hover:bg-raised hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
+                    >
+                      Not for me
+                    </button>
+                    {draftOf(msg.messageId) ? (
+                      <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10px] text-accent" data-testid="my-work-outlook-drafted">
+                        {draftOf(msg.messageId)!.state === "ready" ? "Draft ready" : draftOf(msg.messageId)!.state === "failed" ? "No draft" : "Drafting…"}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="my-work-outlook-draft"
+                        aria-label={`Draft a reply to "${msg.subject}"`}
+                        title="Read the thread and write a reply for you to check. Nothing is sent."
+                        onClick={() => void draftReply(msg.messageId).then(setPlanError)}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/15 hover:underline"
+                      >
+                        Draft reply
+                      </button>
+                    )}
+                    <button
+                      type="button"
                       data-testid="my-work-outlook-ask"
                       aria-label={`Ask ARIA about email "${msg.subject}"`}
-                      title="Draft reply or ask ARIA about this email"
+                      title="Ask ARIA about this email"
                       onClick={() => setPrefill(`About the email from ${msg.fromName} ("${msg.subject}"): `)}
                       className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/15 hover:underline"
                     >
@@ -542,7 +648,9 @@ export function MyWork() {
                       {msg.urgency === "urgent" ? "Urgent" : "Action needed"}
                     </span>
                     <span className="font-medium text-fg">{msg.fromName}</span>
-                    <span className="truncate">{msg.reason}</span>
+                    <span className="truncate" data-testid="my-work-outlook-reason" title={whyShown(msg)}>
+                      {msg.reason}
+                    </span>
                   </div>
                 </li>
               ))}

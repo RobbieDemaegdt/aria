@@ -25,6 +25,7 @@ import { CustomizeMemory } from "../src/renderer/src/components/CustomizeMemory"
 import { CustomizeModels } from "../src/renderer/src/components/CustomizeModels";
 import { CustomizeNotifications } from "../src/renderer/src/components/CustomizeNotifications";
 import { CustomizePermissions } from "../src/renderer/src/components/CustomizePermissions";
+import { CustomizeProactive } from "../src/renderer/src/components/CustomizeProactive";
 import { CustomizePlugins } from "../src/renderer/src/components/CustomizePlugins";
 import { CUSTOMIZE_PAGES, normalizeSearch, searchSettings, sectionsIn, SETTINGS, settingDomId, whereText } from "../src/renderer/src/settingsIndex";
 import { useAria } from "../src/renderer/src/store";
@@ -40,6 +41,7 @@ const PAGES: Partial<Record<CustomizePage, ComponentType>> = {
   models: CustomizeModels,
   permissions: CustomizePermissions,
   notifications: CustomizeNotifications,
+  proactive: CustomizeProactive,
   integrations: CustomizeIntegrations,
   plugins: CustomizePlugins,
   memory: CustomizeMemory,

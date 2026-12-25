@@ -46,7 +46,14 @@ import type {
   SaveMemoryInput,
   SaveProfileInput,
   SaveRoutineInput,
+  FilterLogEntry,
+  FilterRuleOffer,
+  FilterSource,
+  ProactiveState,
   SaveTimeRuleInput,
+  SetProactiveInput,
+  TryFilterResult,
+  TryFilterRulesInput,
   SearchResults,
   SearchScope,
   SetActiveTrackerInput,
@@ -268,6 +275,7 @@ interface AriaStore {
   timeView: TimeViewState | null;
   /** Optional Utility model slot for AI-written summaries (Phase 6B). */
   utility: UtilitySettings;
+  proactive: ProactiveState | undefined;
   /** Scheduled routines and built-in automations (Phase 6B). */
   routines: Routine[];
   /** Active and recent reminders (Phase 6B). */
@@ -560,6 +568,21 @@ interface AriaStore {
   // Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14)
   setTaskTracker(taskId: string, trackerTaskId: string | null): Promise<string | null>;
   listActivities(input?: z.infer<typeof ListActivitiesInput>): Promise<Activity[]>;
+  setProactive(input: SetProactiveInput): Promise<boolean>;
+  tryFilterRules(input: TryFilterRulesInput): Promise<{ result?: TryFilterResult; error?: string }>;
+  filterFeedback(source: FilterSource, itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
+  filterLog(source: FilterSource, decision: FilterLogEntry["decision"]): Promise<FilterLogEntry[]>;
+  markInboxBatch(cardId: string, threadIds: string[]): Promise<string | null>;
+  decideFilterRule(cardId: string, save: boolean): Promise<string | null>;
+  draftReply(messageId: string): Promise<string | null>;
+  rewriteDraft(id: string, text: string, instruction: string): Promise<string | null>;
+  finishDraft(id: string, text: string, how: "reply" | "reply_all" | "draft", anyway?: boolean): Promise<string | null>;
+  planTrackerTask(trackerTaskId: string): Promise<string | null>;
+  setSuggestionProject(id: string, repoId: number, remember: boolean): Promise<string | null>;
+  /** Starts the task and opens it. */
+  startSuggestion(id: string, brief: string, profileId?: string): Promise<string | null>;
+  dismissSuggestion(id: string): Promise<string | null>;
+  retrySuggestion(id: string): Promise<string | null>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<{ rule?: TimeRule; error?: string }>;
   deleteTimeRule(id: string): Promise<string | null>;
 
@@ -841,6 +864,7 @@ export const useAria = create<AriaStore>((set, get) => {
     todayTime: undefined,
     timeView: null,
     utility: { enabled: false },
+    proactive: undefined,
     routines: [],
     reminders: [],
     telegram: { state: "off" },
@@ -1065,6 +1089,9 @@ export const useAria = create<AriaStore>((set, get) => {
           break;
         case "today_time":
           set({ todayTime: event.todayTime });
+          break;
+        case "proactive":
+          set({ proactive: event.proactive });
           break;
         case "utility":
           set({ utility: event.utility });
@@ -2030,6 +2057,63 @@ export const useAria = create<AriaStore>((set, get) => {
       } catch {
         return [];
       }
+    },
+    async setProactive(input) {
+      return ok(async () => set({ proactive: await window.aria.setProactive(input) }));
+    },
+    async tryFilterRules(input) {
+      try {
+        return { result: await window.aria.tryFilterRules(input) };
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async filterFeedback(source, itemId, forMe) {
+      try {
+        return { offers: await window.aria.filterFeedback({ source, itemId, forMe }) };
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async filterLog(source, decision) {
+      try {
+        return await window.aria.filterLog({ source, decision });
+      } catch {
+        return [];
+      }
+    },
+    async decideFilterRule(cardId, save) {
+      return failure(() => window.aria.decideFilterRule({ cardId, save }));
+    },
+    async draftReply(messageId) {
+      return failure(() => window.aria.draftReply({ messageId }));
+    },
+    async rewriteDraft(id, text, instruction) {
+      return failure(() => window.aria.rewriteDraft({ id, text, instruction }));
+    },
+    async finishDraft(id, text, how, anyway) {
+      return failure(() => window.aria.finishDraft({ id, text, how, ...(anyway ? { anyway } : {}) }));
+    },
+    async planTrackerTask(trackerTaskId) {
+      return failure(() => window.aria.planTrackerTask({ trackerTaskId }));
+    },
+    async setSuggestionProject(id, repoId, remember) {
+      return failure(() => window.aria.setSuggestionProject({ id, repoId, remember }));
+    },
+    async startSuggestion(id, brief, profileId) {
+      return failure(async () => {
+        const task = await window.aria.startSuggestion({ id, brief, ...(profileId ? { profileId } : {}) });
+        get().openTask(task.id);
+      });
+    },
+    async dismissSuggestion(id) {
+      return failure(() => window.aria.dismissSuggestion({ id }));
+    },
+    async retrySuggestion(id) {
+      return failure(() => window.aria.retrySuggestion({ id }));
+    },
+    async markInboxBatch(cardId, threadIds) {
+      return failure(() => window.aria.markInboxBatch({ cardId, threadIds }));
     },
     async saveTimeRule(input) {
       try {

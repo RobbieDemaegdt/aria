@@ -38,6 +38,8 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 - **GitHub awareness.** Watches on pull requests and CI, a My work view, and flows for opening a pull request and fixing a red CI.
 - **Integrations.** MCP servers, plugins and skills, each session getting only the servers and tools in its scope.
 - **Work tracking.** A task tracker you configure (none is needed), and a daily timesheet draft you check and submit with a click.
+- **Proactive.** Rules you can read say which emails and notifications matter; ARIA plans new tracker tasks and drafts replies, and
+  waits for your click before anything is sent or changed.
 - **Everyday helpers.** Memory and search, routines, reminders and a morning brief.
 - **Optional extras.** Push to your phone (ntfy, Pushover or Telegram) and voice input (`whisper.cpp`).
 

@@ -8,6 +8,7 @@ import type { WatchToolDeps } from "../conductor/tools.ts";
 import type { EngineOptions } from "../engine-options.ts";
 import { EMPTY_MCP_CONFIG } from "../integrations/config.ts";
 import { isSeen, type Catalog } from "../integrations/rules.ts";
+import type { Proactive } from "../proactive/proactive.ts";
 import type { Integrations } from "../integrations/integrations.ts";
 import { readRepoInfo, type RepoInfo } from "../memory/repos.ts";
 import type { UtilitySummaryRequest, UtilitySummaryResult } from "../runtime/types.ts";
@@ -25,6 +26,8 @@ import { TrackerWatcher } from "../watchers/tracker.ts";
 import { Watchers } from "../watchers/watchers.ts";
 import { findGh, GitHubAccess, GitHubAccountPool } from "./access.ts";
 import { resolveAccountForRepo, type ResolvedAccount } from "./accounts.ts";
+import { markThreadRead } from "./write.ts";
+import type { InboxGitHub } from "../proactive/inbox-sorter.ts";
 import { digestText, login as asLogin, repoKey, validName } from "./text.ts";
 
 export interface GitHubDeps {
@@ -43,6 +46,8 @@ export interface GitHubDeps {
   attentionSettings?: () => AttentionSettings;
   utilitySettings?: () => UtilitySettings;
   runUtilityTriage?: (request: UtilitySummaryRequest) => Promise<UtilitySummaryResult>;
+  /** Your rules for emails and notifications, and what they filtered (Customize › Proactive). */
+  proactive: () => Proactive;
   tasks: () => TaskManager;
   profiles: () => Profiles;
   resolveProject: (ref: string) => Project;
@@ -130,6 +135,19 @@ export class GitHub {
     return map;
   }
 
+  /** What sorting the inbox may do on GitHub: read, and mark one notification as read. */
+  inboxAccess(account: string | undefined): InboxGitHub | undefined {
+    const access = this.githubPool?.forAccount(account) ?? this.githubAccess;
+    if (!access) return undefined;
+    return {
+      get: async (route, params) => {
+        const answer = await access.get(route, params, {});
+        return answer.status === 304 ? undefined : answer.data;
+      },
+      markRead: (threadId) => access.write((ctx) => markThreadRead({ ...ctx, threadId })),
+    };
+  }
+
   startWatchers(): void {
     const clock = this.deps.options.watchClock ?? this.deps.options.attentionClock ?? realClock;
     let watchers: Watchers | undefined;
@@ -181,6 +199,7 @@ export class GitHub {
         return project ? { repoName: project.name, repoId: project.id } : { repoName: `${owner}/${repo}` };
       },
       log: (line) => this.deps.log(line),
+      inboxRead: () => this.deps.proactive().inboxRead(),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),
       ...(this.deps.options.watchTickMs !== undefined ? { tickMs: this.deps.options.watchTickMs } : {}),
     });
@@ -216,6 +235,7 @@ export class GitHub {
       addCard: (card) => this.deps.addToTimeline(card),
       attention: (event) => this.deps.attention(event),
       digest: (line) => this.deps.digest.add(line),
+      updated: (updates, assigned) => this.deps.proactive().trackerUpdated(updates, assigned),
       onStateChanged: () => this.myWorkList?.trackerChanged(),
       log: (line) => this.deps.log(line),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),
@@ -235,7 +255,14 @@ export class GitHub {
       addCard: (card) => this.deps.addToTimeline(card),
       attention: (event) => this.deps.attention(event),
       digest: (line) => this.deps.digest.add(line),
-      onStateChanged: () => this.myWorkList?.outlookChanged(),
+      filters: () => this.deps.proactive().settings().mail,
+      aiOn: () => this.deps.proactive().mailAi() === "on",
+      decided: (mails) => this.deps.proactive().mailDecided(mails),
+      arrived: (mails) => this.deps.proactive().mailArrived(mails),
+      onStateChanged: () => {
+        this.myWorkList?.outlookChanged();
+        this.deps.proactive().changed();
+      },
       log: (line) => this.deps.log(line),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),
     });

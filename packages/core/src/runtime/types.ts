@@ -230,6 +230,16 @@ export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequ
   shapeResult?: (answer: { tool: string; texts: readonly string[]; failed?: boolean }) => string | undefined;
 }
 
+/**
+ * The task planner's session (docs/proactive-plan.md, Part 3): short-lived, in a copy of a project's code it can only read, with the
+ * runtime's file readers and one tool of ARIA's. `beforeTool` decides every call, as the runtime asks no permission for
+ * a read. The project's own MCP and plugin configuration isn't loaded.
+ */
+export interface TaskPlannerSessionRequest extends Omit<TrackerDrafterSessionRequest, "shapeResult" | "mcpServers" | "pluginDirectories"> {
+  /** Unset: a plan without code. */
+  workingDirectory?: string;
+}
+
 export interface UtilitySummaryRequest {
   sessionId: string;
   model: string;
@@ -521,6 +531,8 @@ export interface AgentRuntime {
   runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult>;
   /** Runs the short-lived, read-only tracker drafter session (D83) until it ends its turn, the time is up or it's cancelled. */
   runTrackerDrafter?(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult>;
+  /** Writes a plan for a tracker task (docs/proactive-plan.md): reads code, and can't change or run anything. */
+  runTaskPlanner?(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult>;
   /**
    * Runs a short-lived, tool-free Utility model session (Phase 6B, PLAN.md §4.12, §10 Phase 6B) to write a brief prose
    * summary from plain-code facts.
