@@ -212,6 +212,8 @@ export interface UtilitySummaryRequest {
   disabledMcpServers: string[];
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** What it costs, toward the daily budget (D75). */
+  onUsage?: (nanoAiu: number) => void;
 }
 
 export type UtilitySummaryResult =

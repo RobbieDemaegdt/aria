@@ -1819,6 +1819,9 @@ export class CopilotRuntime implements AgentRuntime {
           if (event.agentId) return;
           if (event.type === "assistant.message" && event.data.content.trim()) {
             assistantText = event.data.content.trim();
+          } else if (event.type === "assistant.usage") {
+            const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
+            if (request.onUsage && typeof nano === "number" && nano > 0) request.onUsage(nano);
           } else if (event.type === "session.error") {
             sessionError ??= event.data.message;
           }

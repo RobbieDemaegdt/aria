@@ -22,6 +22,7 @@ import { credits, duration, modelLabel } from "./tasks";
 import { openPage } from "../openPage";
 import { askAboutTaskPrefill, trackerLabel, trackerRef } from "../tracker";
 import { Button, Shell, useTask } from "./CardParts";
+import { RuleOffers, useFeedback, type PickedOffers } from "./FilterRules";
 
 const RUN_WORDS: Record<string, string> = {
   success: "succeeded",
@@ -584,6 +585,8 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
   const [reminded, setReminded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const tracker = useTracker();
+  const [picked, setPicked] = useState<PickedOffers | null>(null);
+  const feedback = useFeedback("mail", setPicked);
   const p = card.payload;
   const urgent = p.urgency === "urgent";
 
@@ -654,6 +657,9 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
             <ExternalLink className="h-3 w-3" /> Open in Outlook
           </Button>
         )}
+        <Button testId="outlook-mail-not-for-me" disabled={picked !== null} onClick={() => void feedback(p.messageId, p.subject, false)}>
+          Not for me
+        </Button>
         <Button
           testId="outlook-mail-dismiss"
           onClick={() => void dismissCard(card.id).then(setError)}
@@ -661,6 +667,11 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
           Dismiss
         </Button>
       </div>
+      {picked && (
+        <div className="mt-2">
+          <RuleOffers source="mail" picked={picked} onDone={() => void dismissCard(card.id).then(setError)} />
+        </div>
+      )}
       {error && <div className="mt-1 text-xs text-bad">{error}</div>}
     </Shell>
   );

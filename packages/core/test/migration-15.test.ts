@@ -22,16 +22,42 @@ const SCHEMA_V15 = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/sch
   version: number;
   tables: Array<{ name: string; columns: unknown[]; indexes: unknown[] }>;
 };
+const column = (name: string, type: string, notNull: boolean, primaryKey = 0, defaultValue: string | null = null) => ({ name, type, notNull, default: defaultValue, primaryKey });
+/** The tables added after version 15, by name. */
+const NEW_TABLES = [
+  {
+    name: "filter_log",
+    columns: [
+      column("source", "TEXT", true, 1),
+      column("item_id", "TEXT", true, 2),
+      column("at", "INTEGER", true),
+      column("decision", "TEXT", true),
+      column("decided_by", "TEXT", true),
+      column("reason", "TEXT", true),
+      column("title", "TEXT", true),
+      column("meta_json", "TEXT", true, 0, "'{}'"),
+      column("feedback", "TEXT", false),
+      column("feedback_at", "INTEGER", false),
+    ],
+    indexes: [
+      { name: "filter_log_recent", unique: false, origin: "c", partial: false, columns: ["source", "decision", "at"] },
+      { name: "sqlite_autoindex_filter_log_1", unique: true, origin: "pk", partial: false, columns: ["source", "item_id"] },
+    ],
+  },
+];
 const SCHEMA_LATEST = {
   version: LATEST_VERSION,
-  tables: SCHEMA_V15.tables.map((t) =>
-    t.name === "repos"
-      ? {
-          ...t,
-          columns: [...t.columns, { name: "github_account", type: "TEXT", notNull: false, default: null, primaryKey: 0 }],
-        }
-      : t,
-  ),
+  tables: [
+    ...SCHEMA_V15.tables.map((t) =>
+      t.name === "repos"
+        ? {
+            ...t,
+            columns: [...t.columns, { name: "github_account", type: "TEXT", notNull: false, default: null, primaryKey: 0 }],
+          }
+        : t,
+    ),
+    ...NEW_TABLES,
+  ].sort((x, y) => (x.name < y.name ? -1 : 1)),
 };
 const DATE = "2026-10-23";
 const MB = 1024 * 1024;
@@ -179,13 +205,14 @@ const noRoom = (file: string): string =>
   `ARIA needs about ${Math.ceil(roomBytes(file) / MB)} MB free ${driveName(file)} to back up its database before updating it. Free some space and start ARIA again; your data hasn't changed.`;
 
 describe("the baseline and the numbering", () => {
-  it("is version 14 with steps 15 and 16 after it, so the latest is 16", () => {
+  it("is version 14 with steps 15 to 17 after it, so the latest is 17", () => {
     expect(BASELINE_VERSION).toBe(14);
     expect(MIGRATIONS.map((m) => [m.name, m.backup])).toEqual([
       ["tracker ids", true],
       ["project github account", undefined],
+      ["filter log", undefined],
     ]);
-    expect(LATEST_VERSION).toBe(16);
+    expect(LATEST_VERSION).toBe(17);
   });
 
   it("gives a new database the latest schema in one go: every table, column and index, with no backup", () => {

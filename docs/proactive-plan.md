@@ -1,7 +1,7 @@
 # Plan: ARIA prepares work, and you decide
 
-> Status: proposal · 2026-12-25. Nothing is built. When a phase is built, its decisions get rows in
-> [the decisions log](../PLAN.md#03-decisions-log), from D99.
+> Status: being built · 2026-12-25. Phase 1 is built (D99 in [the decisions log](../PLAN.md#03-decisions-log)). "Why the wrong
+> emails show up today" describes ARIA before it.
 
 ## What you asked for
 
@@ -52,7 +52,7 @@ A hard rule has conditions (all must match) and one outcome. Rules run from top 
 | --- | --- | --- |
 | **Conditions** | From (address, domain, name) · I'm in To / CC / neither · To or CC contains (a list, say) · number of recipients · subject or preview contains · importance · flagged · mentions a tracker task | Repository or owner · reason (review requested, mention, assigned, subscribed, CI…) · type (PR, issue, release…) · title contains · PR or issue is open / merged / closed · last activity by a bot |
 | **Outcomes** | Urgent · Show · Hide · Let AI decide | Keep · Mark as read · Let AI decide |
-| **Extra** | Also draft a reply: always / never / when AI says one is needed | |
+| **Extra** (Phase 4) | Also draft a reply: always / never / when AI says one is needed | |
 
 "Hide" only hides an email in ARIA. ARIA never marks an email as read, moves it or deletes it.
 
@@ -190,7 +190,7 @@ give ARIA your address, stop a lone `?` in a CC email from counting, and say on 
 ### Done means
 
 - **Phase 1:** mail to a list you're on isn't "sent directly to you"; every shown and hidden email names its reason; changing a rule changes
-  the current list; the old VIP and ignore lists work the same as before.
+  the current list; the old VIP and ignore lists are hard rules (so a VIP now wins over ARIA's own rule for automated mail).
 - **Phase 2:** no protected notification is marked read automatically, whatever the rules say; one with new activity is left alone; every one
   marked read is in the log.
 - **Phase 3:** a new task gets one plan and only one; the planning session can't write, run or send anything; the daily limit holds after a

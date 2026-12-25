@@ -132,6 +132,7 @@ import type { CiFixes } from "./tasks/fix.ts";
 import { digestText } from "./github/text.ts";
 import { GitHub } from "./github/github.ts";
 import type { MyWork } from "./watchers/mywork.ts";
+import { Proactive } from "./proactive/proactive.ts";
 import type { OutlookWatcher } from "./watchers/outlook.ts";
 import type { TrackerWatcher } from "./watchers/tracker.ts";
 import {
@@ -424,6 +425,8 @@ export class AriaEngine {
   private readonly plugins: Plugins;
   /** GitHub (who ARIA reads it as) and the watchers (PLAN.md §4.6). */
   private readonly github: GitHub;
+  /** Customize › Proactive: your rules, and what ARIA prepares by itself (docs/proactive-plan.md). */
+  readonly proactive: Proactive;
   /** ARIA's own updates: the check for a newer release, and Update now (D80). */
   private readonly updates: AppUpdates;
 
@@ -521,6 +524,17 @@ export class AriaEngine {
       logFailure: (step) => this.logFailure(step),
       notice: (level, text, cause) => this.notice(level, text, cause),
     });
+    this.proactive = new Proactive({
+      db: () => this.db,
+      isOpen: () => this.isOpen(),
+      now: () => (options.watchClock ?? options.attentionClock ?? realClock).now(),
+      emit: (event) => this.emit(event),
+      attentionSettings: () => this.attentionSettings(),
+      utilitySettings: () => this.utilitySettings(),
+      canAskUtility: options.runtime.runUtilitySummary !== undefined,
+      budgetReached: () => this.dailyBudgetState().limitReached,
+      outlook: () => this.outlookWatcher,
+    });
     this.github = new GitHub({
       db: () => this.db,
       tracker: () => this.tracker,
@@ -536,8 +550,9 @@ export class AriaEngine {
       attentionSettings: () => this.attentionSettings(),
       utilitySettings: () => this.utilitySettings(),
       ...(options.runtime.runUtilitySummary
-        ? { runUtilityTriage: (req) => options.runtime.runUtilitySummary!(req) }
+        ? { runUtilityTriage: (req) => options.runtime.runUtilitySummary!({ onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu), ...req }) }
         : {}),
+      proactive: () => this.proactive,
       tasks: () => this.tasks,
       profiles: () => this.profiles,
       resolveProject: (ref) => this.resolveProject(ref),
@@ -912,7 +927,7 @@ export class AriaEngine {
       helperId: () => this.helperSessions.helperId(),
       helperDone: (id) => this.helperSessions.helperDone(id),
       ...(this.options.runtime.runUtilitySummary
-        ? { runUtilitySummary: (req) => this.options.runtime.runUtilitySummary!(req) }
+        ? { runUtilitySummary: (req) => this.options.runtime.runUtilitySummary!({ onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu), ...req }) }
         : {}),
       prepareTimesheet: (date) => this.prepareTimesheet(date),
       getTimeView: (date) => this.getTimeView(date),
@@ -1838,6 +1853,7 @@ export class AriaEngine {
       timekeeper: this.store ? this.timekeeperSettings() : DEFAULT_TIMEKEEPER_SETTINGS,
       ...(this.store && this.timekeeper ? { todayTime: this.timekeeper.todaySummary() } : {}),
       utility: this.store ? this.utilitySettings() : { enabled: false },
+      ...(this.store ? { proactive: this.proactive.state() } : {}),
       routines: this.store && this.scheduler ? this.scheduler.listRoutines() : [],
       reminders: this.store && this.scheduler ? this.scheduler.listReminders() : [],
       telegram: this.telegram.getStatus(),
@@ -2024,6 +2040,7 @@ export class AriaEngine {
     }
     if (!this.stopped) {
       this.outlookWatcher?.wake();
+      if (cleanPatch.outlookTriageMode !== undefined) this.proactive.aiChanged();
     }
     return settings;
   }
@@ -4324,6 +4341,7 @@ export class AriaEngine {
     const next = patchedUtilitySettings(this.utilitySettings(), patch, this.models);
     this.db.setSetting("utility.settings", next);
     this.emit({ type: "utility", utility: next });
+    this.proactive.aiChanged();
     return next;
   }
 

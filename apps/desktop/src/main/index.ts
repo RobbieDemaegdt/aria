@@ -96,7 +96,11 @@ import {
   ConfirmWorkflowDispatchInput,
   SetTaskTrackerInput,
   ListActivitiesInput,
+  FilterFeedbackInput,
+  FilterLogInput,
   SaveTimeRuleInput,
+  SetProactiveInput,
+  TryFilterRulesInput,
   DeleteTimeRuleInput,
   SetTimekeeperSettingsInput,
   PrepareTimesheetInput,
@@ -1144,6 +1148,16 @@ function registerIpc(): void {
     return engine.setTaskTracker(input.taskId, input.trackerTaskId);
   });
   handle(CHANNELS.listActivities, (_e, arg) => engine.listActivities(ListActivitiesInput.parse(arg ?? {})));
+  handle(CHANNELS.setProactive, (_e, arg) => engine.proactive.set(SetProactiveInput.parse(arg)));
+  handle(CHANNELS.tryFilterRules, (_e, arg) => engine.proactive.tryRules(TryFilterRulesInput.parse(arg)));
+  handle(CHANNELS.filterFeedback, (_e, arg) => {
+    const { source, itemId, forMe } = FilterFeedbackInput.parse(arg);
+    return engine.proactive.feedback(source, itemId, forMe);
+  });
+  handle(CHANNELS.filterLog, (_e, arg) => {
+    const { source, decision } = FilterLogInput.parse(arg);
+    return engine.proactive.log(source, decision);
+  });
   handle(CHANNELS.saveTimeRule, (_e, arg) => engine.saveTimeRule(SaveTimeRuleInput.parse(arg)));
   handle(CHANNELS.deleteTimeRule, (_e, arg) => engine.deleteTimeRule(DeleteTimeRuleInput.parse(arg).id));
   handle(CHANNELS.setTimekeeperSettings, (_e, arg) => engine.setTimekeeperSettings(SetTimekeeperSettingsInput.parse(arg)));

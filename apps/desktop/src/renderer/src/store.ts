@@ -44,7 +44,13 @@ import type {
   SaveMemoryInput,
   SaveProfileInput,
   SaveRoutineInput,
+  FilterLogEntry,
+  FilterRuleOffer,
+  ProactiveState,
   SaveTimeRuleInput,
+  SetProactiveInput,
+  TryFilterResult,
+  TryFilterRulesInput,
   SearchResults,
   SearchScope,
   SetActiveTrackerInput,
@@ -263,6 +269,7 @@ interface AriaStore {
   timeView: TimeViewState | null;
   /** Optional Utility model slot for AI-written summaries (Phase 6B). */
   utility: UtilitySettings;
+  proactive: ProactiveState | undefined;
   /** Scheduled routines and built-in automations (Phase 6B). */
   routines: Routine[];
   /** Active and recent reminders (Phase 6B). */
@@ -546,6 +553,10 @@ interface AriaStore {
   // Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14)
   setTaskTracker(taskId: string, trackerTaskId: string | null): Promise<string | null>;
   listActivities(input?: z.infer<typeof ListActivitiesInput>): Promise<Activity[]>;
+  setProactive(input: SetProactiveInput): Promise<boolean>;
+  tryFilterRules(input: TryFilterRulesInput): Promise<{ result?: TryFilterResult; error?: string }>;
+  filterFeedback(source: "mail", itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
+  filterLog(source: "mail", decision: "shown" | "hidden"): Promise<FilterLogEntry[]>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<{ rule?: TimeRule; error?: string }>;
   deleteTimeRule(id: string): Promise<string | null>;
 
@@ -827,6 +838,7 @@ export const useAria = create<AriaStore>((set, get) => {
     todayTime: undefined,
     timeView: null,
     utility: { enabled: false },
+    proactive: undefined,
     routines: [],
     reminders: [],
     telegram: { state: "off" },
@@ -1049,6 +1061,9 @@ export const useAria = create<AriaStore>((set, get) => {
           break;
         case "today_time":
           set({ todayTime: event.todayTime });
+          break;
+        case "proactive":
+          set({ proactive: event.proactive });
           break;
         case "utility":
           set({ utility: event.utility });
@@ -1994,6 +2009,30 @@ export const useAria = create<AriaStore>((set, get) => {
     async listActivities(input = {}) {
       try {
         return await window.aria.listActivities(input);
+      } catch {
+        return [];
+      }
+    },
+    async setProactive(input) {
+      return ok(async () => set({ proactive: await window.aria.setProactive(input) }));
+    },
+    async tryFilterRules(input) {
+      try {
+        return { result: await window.aria.tryFilterRules(input) };
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async filterFeedback(source, itemId, forMe) {
+      try {
+        return { offers: await window.aria.filterFeedback({ source, itemId, forMe }) };
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async filterLog(source, decision) {
+      try {
+        return await window.aria.filterLog({ source, decision });
       } catch {
         return [];
       }

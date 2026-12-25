@@ -9,6 +9,8 @@ import type {
   CardItem,
   ChatItem,
   DatabaseCompact,
+  FilterDecider,
+  FilterSource,
   Memory,
   MemoryScope,
   MemorySource,
@@ -294,6 +296,63 @@ const toTimeRule = (r: TimeRuleDbRow): TimeRule[] => {
   } catch {
     return [];
   }
+};
+
+/** What ARIA keeps of an item it filtered: enough for the Hidden list, and to offer a rule. */
+export interface FilterLogRecord {
+  source: FilterSource;
+  itemId: string;
+  at: number;
+  decision: string;
+  by: FilterDecider;
+  reason: string;
+  title: string;
+  meta: FilterLogMeta;
+  feedback?: "for_me" | "not_for_me";
+  feedbackAt?: number;
+}
+
+export interface FilterLogMeta {
+  from?: string;
+  fromAddress?: string;
+  /** Who it went to, when you aren't in To or CC. */
+  list?: string;
+  url?: string;
+}
+
+interface FilterLogDbRow {
+  source: string;
+  item_id: string;
+  at: number;
+  decision: string;
+  decided_by: string;
+  reason: string;
+  title: string;
+  meta_json: string;
+  feedback: string | null;
+  feedback_at: number | null;
+}
+
+const toFilterLog = (r: FilterLogDbRow): FilterLogRecord => {
+  let meta: FilterLogMeta = {};
+  try {
+    const parsed = JSON.parse(r.meta_json) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) meta = parsed as FilterLogMeta;
+  } catch {
+    // A row that can't be read keeps its decision, without the details.
+  }
+  return {
+    source: r.source as FilterSource,
+    itemId: r.item_id,
+    at: r.at,
+    decision: r.decision,
+    by: r.decided_by as FilterDecider,
+    reason: r.reason,
+    title: r.title,
+    meta,
+    ...(r.feedback === "for_me" || r.feedback === "not_for_me" ? { feedback: r.feedback } : {}),
+    ...(r.feedback_at !== null ? { feedbackAt: r.feedback_at } : {}),
+  };
 };
 
 interface TrackerTaskCacheDbRow {
@@ -1317,6 +1376,50 @@ export class Store {
 
   deleteTimeRule(id: string): boolean {
     return Number(this.db.prepare("DELETE FROM time_rules WHERE id = ?").run(id).changes) > 0;
+  }
+
+  // ── filter_log (docs/proactive-plan.md) ─────────────────────────────────────────────────────────────────────────
+
+  /** The latest decision about an item; what you said about it (`feedback`) stays. */
+  saveFilterLog(entry: FilterLogRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO filter_log (source, item_id, at, decision, decided_by, reason, title, meta_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (source, item_id) DO UPDATE SET
+           at = excluded.at, decision = excluded.decision, decided_by = excluded.decided_by, reason = excluded.reason,
+           title = excluded.title, meta_json = excluded.meta_json`,
+      )
+      .run(entry.source, entry.itemId, entry.at, entry.decision, entry.by, entry.reason, entry.title, JSON.stringify(entry.meta));
+  }
+
+  getFilterLog(source: FilterSource, itemId: string): FilterLogRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM filter_log WHERE source = ? AND item_id = ?").get(source, itemId) as unknown as FilterLogDbRow | undefined;
+    return row ? toFilterLog(row) : undefined;
+  }
+
+  /** The newest decisions of one kind since `since`. */
+  listFilterLog(source: FilterSource, decision: string, since: number, limit = 200): FilterLogRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM filter_log WHERE source = ? AND decision = ? AND at >= ? ORDER BY at DESC, rowid DESC LIMIT ?")
+      .all(source, decision, since, limit) as unknown as FilterLogDbRow[];
+    return rows.map(toFilterLog);
+  }
+
+  setFilterFeedback(source: FilterSource, itemId: string, feedback: "for_me" | "not_for_me", at: number): boolean {
+    return Number(this.db.prepare("UPDATE filter_log SET feedback = ?, feedback_at = ? WHERE source = ? AND item_id = ?").run(feedback, at, source, itemId).changes) > 0;
+  }
+
+  /** Items you gave feedback on since `since`, newest first. */
+  listFilterFeedback(source: FilterSource, since: number): FilterLogRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM filter_log WHERE source = ? AND feedback IS NOT NULL AND feedback_at >= ? ORDER BY feedback_at DESC")
+      .all(source, since) as unknown as FilterLogDbRow[];
+    return rows.map(toFilterLog);
+  }
+
+  pruneFilterLog(before: number): number {
+    return Number(this.db.prepare("DELETE FROM filter_log WHERE at < ? AND (feedback_at IS NULL OR feedback_at < ?)").run(before, before).changes);
   }
 
   /**

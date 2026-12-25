@@ -8,6 +8,7 @@ import type { WatchToolDeps } from "../conductor/tools.ts";
 import type { EngineOptions } from "../engine-options.ts";
 import { EMPTY_MCP_CONFIG } from "../integrations/config.ts";
 import { isSeen, type Catalog } from "../integrations/rules.ts";
+import type { Proactive } from "../proactive/proactive.ts";
 import type { Integrations } from "../integrations/integrations.ts";
 import { readRepoInfo, type RepoInfo } from "../memory/repos.ts";
 import type { UtilitySummaryRequest, UtilitySummaryResult } from "../runtime/types.ts";
@@ -43,6 +44,8 @@ export interface GitHubDeps {
   attentionSettings?: () => AttentionSettings;
   utilitySettings?: () => UtilitySettings;
   runUtilityTriage?: (request: UtilitySummaryRequest) => Promise<UtilitySummaryResult>;
+  /** Your rules for emails and notifications, and what they filtered (Customize › Proactive). */
+  proactive: () => Proactive;
   tasks: () => TaskManager;
   profiles: () => Profiles;
   resolveProject: (ref: string) => Project;
@@ -235,7 +238,13 @@ export class GitHub {
       addCard: (card) => this.deps.addToTimeline(card),
       attention: (event) => this.deps.attention(event),
       digest: (line) => this.deps.digest.add(line),
-      onStateChanged: () => this.myWorkList?.outlookChanged(),
+      filters: () => this.deps.proactive().settings().mail,
+      aiOn: () => this.deps.proactive().mailAi() === "on",
+      decided: (mails) => this.deps.proactive().mailDecided(mails),
+      onStateChanged: () => {
+        this.myWorkList?.outlookChanged();
+        this.deps.proactive().changed();
+      },
       log: (line) => this.deps.log(line),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),
     });

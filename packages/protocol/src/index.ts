@@ -4,6 +4,17 @@
  */
 import { z } from "zod";
 import type { EncodingDamage } from "./encoding.ts";
+import type {
+  FilterDecider,
+  FilterLogEntry,
+  FilterLogInput,
+  FilterFeedbackInput,
+  FilterRuleOffer,
+  ProactiveState,
+  SetProactiveInput,
+  TryFilterResult,
+  TryFilterRulesInput,
+} from "./proactive.ts";
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS } from "./transcript.ts";
 
 // ── Attachments ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -362,7 +373,8 @@ export interface OutlookMailCardPayload {
   fromName: string;
   fromAddress?: string;
   receivedAt: number;
-  recipientRole?: "to" | "cc";
+  /** "list": you're in neither To nor CC. */
+  recipientRole?: "to" | "cc" | "list";
   importance?: "high" | "normal" | "low";
   flagged?: boolean;
   urgency: OutlookMailUrgency;
@@ -890,10 +902,6 @@ export interface AttentionSettings {
   outlookPollMinutes?: number;
   /** How candidate emails are triaged: "rules_and_utility" (default, uses Utility model when enabled) or "rules_only" (deterministic plain-code signals only). */
   outlookTriageMode?: OutlookMailTriageMode;
-  /** Sender email addresses, domains, or names always treated as high-priority VIPs (max 50). */
-  outlookVipSenders?: string[];
-  /** Sender email addresses, domains, or subject patterns to ignore (max 50). */
-  outlookIgnoreSenders?: string[];
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
@@ -1045,7 +1053,7 @@ export interface UiState {
 }
 
 /** Customize's pages (D81): the side menu's order is `CUSTOMIZE_PAGES` in the renderer's settings index. */
-export type CustomizePage = "general" | "models" | "permissions" | "notifications" | "integrations" | "plugins" | "prompts" | "memory" | "data";
+export type CustomizePage = "general" | "models" | "permissions" | "notifications" | "proactive" | "integrations" | "plugins" | "prompts" | "memory" | "data";
 
 export interface TodayTimeSummary {
   date: string;
@@ -1093,6 +1101,8 @@ export interface AppState {
   todayTime?: TodayTimeSummary;
   /** Optional Utility model slot for AI-written morning brief summaries (Phase 6B, PLAN.md §4.12). */
   utility?: UtilitySettings;
+  /** Your rules for what matters, and what ARIA prepares by itself (docs/proactive-plan.md). */
+  proactive?: ProactiveState;
   /** Scheduled routines and built-in automations (Phase 6B, PLAN.md §5.2, §10 Phase 6B). */
   routines?: Routine[];
   /** Active and recent reminders (Phase 6B, PLAN.md §4.3, §5.4, §10 Phase 6B). */
@@ -1253,6 +1263,8 @@ export interface MyWorkOutlookMessage {
   receivedAt: number;
   urgency: OutlookMailUrgency;
   reason: string;
+  /** Who decided it is for you. */
+  decidedBy?: FilterDecider;
   preview?: string;
   trackerTaskId?: string;
   webLink?: string;
@@ -2036,6 +2048,7 @@ export interface TranscriptPage {
   plan: boolean;
 }
 
+export * from "./proactive.ts";
 export { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, pageStart, startsTurn, TRANSCRIPT_PAGE, transcriptPage, widenTo, writesPlan } from "./transcript.ts";
 export { ENCODING_DAMAGE_MAX_PATHS, encodingDamageText, type EncodingDamage } from "./encoding.ts";
 export {
@@ -2144,6 +2157,8 @@ export type EngineEvent =
   | { type: "today_time"; todayTime: TodayTimeSummary }
   /** Utility model settings changed (Phase 6B). */
   | { type: "utility"; utility: UtilitySettings }
+  /** Customize › Proactive changed: your rules, your addresses, or whether the AI is used. */
+  | { type: "proactive"; proactive: ProactiveState }
   /** Scheduled routines changed (Phase 6B). */
   | { type: "routines"; routines: Routine[] }
   /** Reminders changed (Phase 6B). */
@@ -2545,7 +2560,7 @@ export const CloneProjectInput = z.object({
 export const UiPatchInput = z.object({
   sidebarCollapsed: z.boolean().optional(),
   view: z.enum(["chat", "customize", "time", "search", "automations"]).optional(),
-  customizePage: z.enum(["general", "models", "permissions", "notifications", "integrations", "plugins", "prompts", "memory", "data"]).optional(),
+  customizePage: z.enum(["general", "models", "permissions", "notifications", "proactive", "integrations", "plugins", "prompts", "memory", "data"]).optional(),
   editingProfileId: z.string().min(1).max(100).nullable().optional(),
   selectedTimeDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
@@ -2704,8 +2719,6 @@ export const SetAttentionInput = z.object({
   outlookWatchEnabled: z.boolean().optional(),
   outlookPollMinutes: z.number().int().min(1).max(60).optional(),
   outlookTriageMode: z.enum(["rules_and_utility", "rules_only"]).optional(),
-  outlookVipSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
-  outlookIgnoreSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   autoUpdateCheck: z.boolean().optional(),
 });
 /** Update now (D80); `whenIdle`: Update when they're done, the install waits until no task is in progress. */
@@ -3596,6 +3609,14 @@ export interface AriaApi {
   setTaskTracker(input: z.infer<typeof SetTaskTrackerInput>): Promise<Task>;
   listActivities(input: z.infer<typeof ListActivitiesInput>): Promise<Activity[]>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<TimeRule>;
+  /** Saves a part of Customize › Proactive; the emails that are here are judged again. */
+  setProactive(input: SetProactiveInput): Promise<ProactiveState>;
+  /** What unsaved rules would do to what's here now. */
+  tryFilterRules(input: TryFilterRulesInput): Promise<TryFilterResult>;
+  /** "Not for me" / "This was for me": decides this item, and offers rules for the next ones like it. */
+  filterFeedback(input: z.infer<typeof FilterFeedbackInput>): Promise<FilterRuleOffer[]>;
+  /** What the rules hid or showed in the last 7 days, newest first. */
+  filterLog(input: z.infer<typeof FilterLogInput>): Promise<FilterLogEntry[]>;
   deleteTimeRule(input: z.infer<typeof DeleteTimeRuleInput>): Promise<void>;
 
   // Timekeeper and Timesheet draft card (Phase 5C, PLAN.md §4.12, §4.14, §5.4)

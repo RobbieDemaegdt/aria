@@ -17,6 +17,7 @@ import type { TimesheetEntry } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeRuntime, AriaEngine, SETTING_TRACKER_WATCHER, Store } from "../src/index.ts";
 import { writeTrackerChoice } from "../src/trackers/active.ts";
+import { LATEST_VERSION } from "../src/store/migrations.ts";
 import "./no-network.ts";
 
 const ACME = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/trackers/acme.json", import.meta.url)), "utf8")) as Record<string, any>;
@@ -155,7 +156,7 @@ describe("clearing another tracker's data", () => {
       expect((copy.prepare("SELECT COUNT(*) AS n FROM tracker_tasks_cache WHERE tracker_id = 'orbit'").get() as { n: number }).n).toBe(2);
       expect((copy.prepare("SELECT COUNT(*) AS n FROM time_rules WHERE tracker_id = 'orbit'").get() as { n: number }).n).toBe(1);
       expect((copy.prepare("SELECT COUNT(*) AS n FROM activities WHERE linked_tracker_id = 'orbit'").get() as { n: number }).n).toBe(1);
-      expect((copy.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(16);
+      expect((copy.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(LATEST_VERSION);
     } finally {
       copy.close();
     }

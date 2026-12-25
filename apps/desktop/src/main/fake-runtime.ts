@@ -594,8 +594,57 @@ function uiTrackerInventory(): ToolInventory {
   };
 }
 
+/**
+ * The mailbox of the ui-proactive scenario (e2e/ui-proactive.spec.ts): Work IQ Mail is signed in and answers with these
+ * unread emails to a made-up Sam. A spec adds to `mcpResults[MAIL_SEARCH]`, or replaces it.
+ */
+const MAIL_SEARCH = "Work-IQ-Mail-SearchMessagesQueryParameters";
+const uiMail = (id: string, subject: string, from: string, to: string[], preview: string) => ({
+  id,
+  conversationId: `conv-${id}`,
+  subject,
+  from: { emailAddress: { name: from, address: `${from.toLowerCase().replace(/\s+/g, ".")}@example.com` } },
+  toRecipients: to.map((address) => ({ emailAddress: { name: address.split("@")[0], address } })),
+  ccRecipients: [],
+  receivedDateTime: new Date().toISOString(),
+  isRead: false,
+  isDraft: false,
+  importance: "normal",
+  bodyPreview: preview,
+  webLink: `https://outlook.office.com/mail/inbox/id/${id}`,
+});
+const UI_MAILBOX = () => ({
+  value: [
+    uiMail("mail-review", "Review the release notes", "Alice Smith", ["sam@example.com"], "Hi Sam, could you review the notes before Friday?"),
+    uiMail("mail-coffee", "Coffee machine", "Facilities", ["sam@example.com", "bob@example.com"], "The coffee machine on floor 2 is back."),
+    uiMail("mail-survey", "Yearly survey", "People Team", ["all-staff@example.com"], "Can you all fill in the survey?"),
+    uiMail("mail-build", "Build finished", "Build Server", ["sam@example.com"], "The nightly build finished."),
+  ],
+});
+
+function uiProactiveInventory(): ToolInventory {
+  const inventory = structuredClone(INVENTORY);
+  return {
+    ...inventory,
+    servers: inventory.servers.map((s) => (s.name === "Work IQ Mail" ? { ...s, status: "connected" as const } : s)),
+    tools: [...inventory.tools, { name: MAIL_SEARCH, server: "Work IQ Mail", tool: "SearchMessagesQueryParameters", description: "Searches your mail." }],
+  };
+}
+
+/** The Utility model of the ui-proactive scenario: emails about coffee aren't for Sam once a rule of Sam's says so. */
+function uiUtility(request: { systemPrompt: string; prompt: string }): { ok: true; text: string } {
+  const items = JSON.parse(/<untrusted_data>\n([\s\S]*)\n<\/untrusted_data>/.exec(request.prompt)?.[1] ?? "[]") as Array<{ id: string; subject?: string }>;
+  const coffeeRule = /^(\d+)\. .*coffee/im.exec(request.systemPrompt)?.[1];
+  return {
+    ok: true,
+    text: JSON.stringify(
+      items.map((item) => (coffeeRule && /coffee/i.test(item.subject ?? "") ? { id: item.id, verdict: "ignore", rule: Number(coffeeRule), reason: "It's about coffee." } : { id: item.id, verdict: "action_needed", reason: "The AI thinks it's for you." })),
+    ),
+  };
+}
+
 export function fakeRuntime(scenario: string): AgentRuntime {
-  if (scenario !== "ui-cards" && scenario !== "ui-offline" && scenario !== "ui-tracker") throw new Error(`Unknown ARIA_FAKE_RUNTIME scenario: ${scenario}`);
+  if (scenario !== "ui-cards" && scenario !== "ui-offline" && scenario !== "ui-tracker" && scenario !== "ui-proactive") throw new Error(`Unknown ARIA_FAKE_RUNTIME scenario: ${scenario}`);
   const runtime = new FakeRuntime();
   // Copilot isn't available when ARIA starts, and is by the time you reconnect (e2e/ui-reconnect.spec.ts).
   if (scenario === "ui-offline") runtime.failStarts = 1;
@@ -608,8 +657,10 @@ export function fakeRuntime(scenario: string): AgentRuntime {
     schedulerReplies(prompt) ??
     sandboxAccessReplies(prompt) ??
     streamReplies(prompt);
-  runtime.inventoryResult = scenario === "ui-tracker" ? uiTrackerInventory() : structuredClone(INVENTORY);
+  runtime.inventoryResult = scenario === "ui-tracker" ? uiTrackerInventory() : scenario === "ui-proactive" ? uiProactiveInventory() : structuredClone(INVENTORY);
+  if (scenario === "ui-proactive") runtime.utilityHandler = uiUtility;
   runtime.mcpResults = {
+    ...(scenario === "ui-proactive" ? { [MAIL_SEARCH]: UI_MAILBOX() } : {}),
     // Try it (D82) reads each of them once: the issues by key, and no worklogs on the day.
     ...(scenario === "ui-tracker"
       ? {

@@ -5,6 +5,7 @@
  * searches). Everything from GitHub is plain text; every link is ARIA's own (github.com).
  */
 import type { InboxItem, MyWorkItem, MyWorkOutlookMessage, MyWorkReason, MyWorkTrackerTask, Watch } from "@aria/protocol";
+import { RuleOffers, useFeedback, type PickedOffers } from "./FilterRules";
 import { Briefcase, CircleCheck, CircleDot, CircleX, ExternalLink, Eye, GitPullRequest, Hourglass, Mail, Pause, RefreshCw, Square, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { accessText, canRetry } from "../github";
@@ -102,9 +103,18 @@ const sameOutlookMessage = (a: MyWorkOutlookMessage, b: MyWorkOutlookMessage) =>
   a.receivedAt === b.receivedAt &&
   a.urgency === b.urgency &&
   a.reason === b.reason &&
+  a.decidedBy === b.decidedBy &&
   a.preview === b.preview &&
   a.trackerTaskId === b.trackerTaskId &&
   a.webLink === b.webLink;
+
+const WHY: Record<NonNullable<MyWorkOutlookMessage["decidedBy"]>, string> = {
+  you: "Shown because you said it's for you",
+  rule: "Shown by a hard rule of yours",
+  ai: "Shown because the AI says it's for you",
+  builtin: "Shown by ARIA's built-in rules",
+};
+const whyShown = (msg: MyWorkOutlookMessage): string => `${msg.decidedBy ? `${WHY[msg.decidedBy]}: ` : ""}${msg.reason}`;
 
 export function MyWork() {
   const myWork = useAria((s) => s.myWork);
@@ -121,6 +131,8 @@ export function MyWork() {
   const hasTracker = useHasTracker();
   const trackerName = trackerLabel(trackerInfo);
   const [now, setNow] = useState(Date.now());
+  const [picked, setPicked] = useState<PickedOffers | null>(null);
+  const feedback = useFeedback("mail", setPicked);
   const root = useRef<HTMLDivElement>(null);
 
   // Searches when it opens, every 10 minutes while it's open and visible (D40), and when it's shown again after that.
@@ -471,9 +483,10 @@ export function MyWork() {
           </div>
           {(!outlook || (outlook.status === "off" && outlookMessages.length === 0)) && (
             <div className="px-2 text-muted/80" data-testid="my-work-outlook-status-msg">
-              Work IQ / Work IQ Mail isn't connected or Outlook watching is off (Customize › Integrations, or Notifications › Outlook email alerts).
+              Work IQ / Work IQ Mail isn't connected or Outlook watching is off (Customize › Integrations, or Proactive › Outlook emails).
             </div>
           )}
+          {picked && <RuleOffers source="mail" picked={picked} onDone={() => setPicked(null)} />}
           {outlook?.status === "needs_auth" && (
             <div className="px-2 text-warn" data-testid="my-work-outlook-status-msg">
               {outlook.message ?? `Sign in to ${outlook.server ?? "Work IQ Mail"} in Customize › Integrations.`}
@@ -513,6 +526,16 @@ export function MyWork() {
                     </span>
                     <button
                       type="button"
+                      data-testid="my-work-outlook-not-for-me"
+                      aria-label={`"${msg.subject}" isn't for me`}
+                      title="Not for me: hide it, and make a rule if you like"
+                      onClick={() => void feedback(msg.messageId, msg.subject, false)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted opacity-0 hover:bg-raised hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
+                    >
+                      Not for me
+                    </button>
+                    <button
+                      type="button"
                       data-testid="my-work-outlook-ask"
                       aria-label={`Ask ARIA about email "${msg.subject}"`}
                       title="Draft reply or ask ARIA about this email"
@@ -542,7 +565,9 @@ export function MyWork() {
                       {msg.urgency === "urgent" ? "Urgent" : "Action needed"}
                     </span>
                     <span className="font-medium text-fg">{msg.fromName}</span>
-                    <span className="truncate">{msg.reason}</span>
+                    <span className="truncate" data-testid="my-work-outlook-reason" title={whyShown(msg)}>
+                      {msg.reason}
+                    </span>
                   </div>
                 </li>
               ))}

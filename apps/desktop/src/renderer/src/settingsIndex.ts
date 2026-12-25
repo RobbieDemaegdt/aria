@@ -61,10 +61,21 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
     sections: [
       { id: "focus-mode", title: "Focus mode" },
       { id: "away-summary", title: "“While you were away” summary" },
-      { id: "outlook", title: "Outlook email alerts" },
       { id: "phone-push", title: "Phone push notifications" },
       { id: "telegram", title: "Telegram two-way relay" },
       { id: "toasts", title: "Toasts" },
+    ],
+  },
+  {
+    page: "proactive",
+    label: "Proactive",
+    description: "What is for you and what isn't, and what ARIA prepares by itself.",
+    sections: [
+      { id: "outlook", title: "Outlook emails" },
+      { id: "mail-addresses", title: "My addresses" },
+      { id: "mail-rules", title: "Email: hard rules" },
+      { id: "mail-ai-rules", title: "Email: AI rules" },
+      { id: "mail-hidden", title: "Email: hidden" },
     ],
   },
   {
@@ -164,10 +175,15 @@ export const SETTINGS: readonly SettingEntry[] = [
   // Notifications
   { title: "Focus mode", keywords: ["do not disturb", "quiet", "interruptions", "pop ups"], target: at("notifications", "focus-mode") },
   { title: "“While you were away” summary", keywords: ["away", "summary", "card", "minutes away", "came back"], target: at("notifications", "away-summary") },
-  { title: "Outlook email alerts", keywords: ["email", "mail", "outlook", "inbox", "work iq", "triage"], target: at("notifications", "outlook") },
   { title: "Phone push notifications", keywords: ["phone", "mobile", "push", "ntfy", "pushover"], target: at("notifications", "phone-push") },
   { title: "Telegram two-way relay", keywords: ["telegram", "bot", "phone", "relay", "chat id"], target: at("notifications", "telegram") },
   { title: "Toasts", keywords: ["notifications", "pop up", "popup", "windows notifications", "banner"], target: at("notifications", "toasts") },
+  // Proactive
+  { title: "Outlook email alerts", keywords: ["email", "mail", "outlook", "inbox", "work iq", "triage"], target: at("proactive", "outlook") },
+  { title: "My email addresses", keywords: ["address", "alias", "email", "me"], target: at("proactive", "mail-addresses") },
+  { title: "Email rules", keywords: ["filter", "hide", "vip", "ignore", "sender", "distribution list", "cc", "hard rules"], target: at("proactive", "mail-rules") },
+  { title: "Email AI rules", keywords: ["filter", "ai", "own words", "utility model", "triage"], target: at("proactive", "mail-ai-rules") },
+  { title: "Hidden emails", keywords: ["filtered", "missing email", "ignored", "why"], target: at("proactive", "mail-hidden") },
   // Integrations
   { title: "GitHub access", keywords: ["github", "gh", "github cli", "sign in", "login", "token", "account", "auth"], target: at("integrations", "github") },
   { title: "Watch my GitHub notifications", keywords: ["github", "inbox", "review requests", "notifications"], target: at("integrations", "github") },
