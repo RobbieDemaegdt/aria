@@ -96,6 +96,7 @@ import {
   ConfirmWorkflowDispatchInput,
   SetTaskTrackerInput,
   ListActivitiesInput,
+  DecideFilterRuleInput,
   DraftReplyInput,
   FilterFeedbackInput,
   FinishDraftInput,
@@ -1165,6 +1166,10 @@ function registerIpc(): void {
   handle(CHANNELS.filterLog, (_e, arg) => {
     const { source, decision } = FilterLogInput.parse(arg);
     return engine.proactive.log(source, decision);
+  });
+  handle(CHANNELS.decideFilterRule, (_e, arg) => {
+    const { cardId, save } = DecideFilterRuleInput.parse(arg);
+    engine.proactive.decideRule(cardId, save);
   });
   handle(CHANNELS.draftReply, (_e, arg) => engine.proactive.draftReply(DraftReplyInput.parse(arg).messageId));
   handle(CHANNELS.rewriteDraft, (_e, arg) => engine.proactive.rewriteDraft(RewriteDraftInput.parse(arg)));

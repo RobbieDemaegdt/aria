@@ -641,6 +641,15 @@ function uiProactiveInventory(): ToolInventory {
   };
 }
 
+/** ARIA's own replies of the ui-proactive scenario: a rule asked for in the chat goes on a card. */
+function proactiveReplies(prompt: string): FakeReply | undefined {
+  if (!prompt.endsWith("never show me mail from the build server")) return undefined;
+  return {
+    toolCalls: [{ name: "propose_filter_rule", args: { source: "mail", conditions: [{ field: "from", value: "build.server" }], outcome: "hide" } }],
+    text: "There's a card with that rule: save it, and those emails stay away.",
+  };
+}
+
 /** The models of the ui-proactive scenario: emails about coffee aren't for Sam once a rule of Sam's says so; a reply has a gap, and a rewrite has none. */
 function uiUtility(request: { systemPrompt: string; prompt: string }): { ok: true; text: string } {
   if (request.systemPrompt.startsWith("You write email replies")) {
@@ -663,6 +672,7 @@ export function fakeRuntime(scenario: string): AgentRuntime {
   if (scenario === "ui-offline") runtime.failStarts = 1;
   runtime.workerScriptFor = uiCards;
   runtime.replyFor = (prompt) =>
+    proactiveReplies(prompt) ??
     attentionReplies(prompt) ??
     integrationReplies(prompt) ??
     githubReplies(prompt) ??

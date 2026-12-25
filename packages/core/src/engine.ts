@@ -973,6 +973,7 @@ export class AriaEngine {
       ...(this.options.runtime.runUtilitySummary
         ? { runUtilitySummary: (req) => this.options.runtime.runUtilitySummary!({ onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu), ...req }) }
         : {}),
+      prepared: () => this.proactive.preparedCounts(),
       prepareTimesheet: (date) => this.prepareTimesheet(date),
       getTimeView: (date) => this.getTimeView(date),
       getDaySummary: (date, today) => this.timekeeperRunner.getDaySummary(date, today),
@@ -2712,7 +2713,13 @@ export class AriaEngine {
       time: this.timeToolDeps(),
       memory: this.memoryToolDeps(),
       scheduler: this.schedulerToolDeps(),
-      proactive: { list: () => this.proactive.forAria() },
+      proactive: {
+        list: () => this.proactive.forAria(),
+        proposeRule: (input) => {
+          if (this.inAutomatedTurn) throw new Error("Not proposed: automated routine turns can't propose rules.");
+          this.proactive.proposeFromChat(this.lastConductorUserMessage, input);
+        },
+      },
     });
   }
 

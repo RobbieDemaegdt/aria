@@ -130,6 +130,7 @@ export const CHANNELS = {
   filterFeedback: "aria:filter-feedback",
   filterLog: "aria:filter-log",
   markInboxBatch: "aria:mark-inbox-batch",
+  decideFilterRule: "aria:decide-filter-rule",
   draftReply: "aria:draft-reply",
   rewriteDraft: "aria:rewrite-draft",
   finishDraft: "aria:finish-draft",

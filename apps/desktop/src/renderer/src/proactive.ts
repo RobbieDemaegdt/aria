@@ -1,5 +1,5 @@
 /** Customize › Proactive's texts and small steps (docs/proactive-plan.md): pure, so a unit test reads them. */
-import { DRAFT_GAP, FILTER_OUTCOMES, conditionProblem, type FilterAiStatus, type FilterRule, type FilterRuleOffer, type FilterSource, type SetProactiveInput, type DraftSuggestion, type Suggestion } from "@aria/protocol";
+import { DRAFT_GAP, FILTER_OUTCOMES, conditionProblem, type FilterAiStatus, type FilterRule, type FilterRuleOffer, type FilterSource, type SetProactiveInput, type DraftSuggestion, type PreparedCounts, type Suggestion } from "@aria/protocol";
 
 export const newId = (): string => `rule-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -91,3 +91,9 @@ export const firstGap = (text: string): string | undefined => text.match(DRAFT_G
 
 /** Addresses in a line: the first few, and how many more. */
 export const addressLine = (addresses: readonly string[], max = 3): string => (addresses.length <= max ? addresses.join(", ") : `${addresses.slice(0, max).join(", ")} and ${addresses.length - max} more`);
+
+/** "2 plans · 1 draft": what the morning brief says is waiting. */
+export function preparedText(p: PreparedCounts): string {
+  const count = (n: number, one: string, many = `${one}s`) => (n > 0 ? [`${n} ${n === 1 ? one : many}`] : []);
+  return [...count(p.plans, "plan"), ...count(p.drafts, "draft reply", "draft replies"), ...count(p.questions, "question"), ...count(p.notifications, "notification to clear", "notifications to clear")].join(" · ");
+}

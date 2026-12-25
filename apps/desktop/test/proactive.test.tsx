@@ -17,12 +17,12 @@ vi.mock("zustand", async (importOriginal) => {
 });
 
 import { CustomizeProactive } from "../src/renderer/src/components/CustomizeProactive";
-import { InboxBatchCard } from "../src/renderer/src/components/CardsProactive";
+import { FilterRuleCard, InboxBatchCard } from "../src/renderer/src/components/CardsProactive";
 import { OutlookMailCard } from "../src/renderer/src/components/CardsWatch";
 import { DraftReplyView } from "../src/renderer/src/components/DraftReply";
 import { SuggestionItem } from "../src/renderer/src/components/Suggestions";
 import { RuleOffers } from "../src/renderer/src/components/FilterRules";
-import { acceptOffer, addressLine, aiStatusText, firstGap, listOf, moved, ruleProblem, suggestionStatus } from "../src/renderer/src/proactive";
+import { acceptOffer, addressLine, aiStatusText, firstGap, listOf, moved, preparedText, ruleProblem, suggestionStatus } from "../src/renderer/src/proactive";
 import { useAria } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
@@ -156,6 +156,32 @@ describe("a drafted reply", () => {
     const { draft: _none, ...fresh } = draft({ state: "working" });
     expect(suggestionStatus(fresh)).toBe("Reading the thread and writing a reply…");
     expect(addressLine(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2 more");
+  });
+});
+
+describe("a rule ARIA proposes", () => {
+  type Payload = Extract<CardItem, { cardType: "filter_rule" }>["payload"];
+  const html = (over: Partial<Payload>) =>
+    renderToStaticMarkup(<FilterRuleCard card={{ kind: "card", id: "c", cardType: "filter_rule", createdAt: 1, payload: { source: "mail", why: "You asked for it in the chat.", rule: { conditions: [{ field: "from", value: "build" }], outcome: "hide" }, status: "open", ...over } }} />);
+  const text = (page: string) => page.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+
+  it("says what it does and why, and leaves the click to you", () => {
+    const open = html({});
+    expect(text(open)).toContain("You asked for it in the chat.");
+    expect(text(open)).toContain("From contains “build” → Hide");
+    expect(open).toContain('data-testid="filter-rule-save"');
+    expect(html({ status: "saved" })).not.toContain('data-testid="filter-rule-save"');
+    expect(text(html({ source: "github", rule: { conditions: [{ field: "bot", value: "yes" }], outcome: "read" } }))).toContain("starts in preview");
+  });
+
+  it("shows a sentence of yours as it is", () => {
+    const { rule: _rule, ...payload } = { source: "mail" as const, why: "w", rule: undefined, aiText: "Nothing about <coffee>.", status: "open" as const };
+    expect(text(renderToStaticMarkup(<FilterRuleCard card={{ kind: "card", id: "c", cardType: "filter_rule", createdAt: 1, payload }} />))).toContain("“Nothing about &lt;coffee&gt;.”");
+  });
+
+  it("counts what waits in the morning brief", () => {
+    expect(preparedText({ plans: 2, drafts: 1, questions: 0, notifications: 4 })).toBe("2 plans · 1 draft reply · 4 notifications to clear");
+    expect(preparedText({ plans: 1, drafts: 2, questions: 1, notifications: 1 })).toBe("1 plan · 2 draft replies · 1 question · 1 notification to clear");
   });
 });
 

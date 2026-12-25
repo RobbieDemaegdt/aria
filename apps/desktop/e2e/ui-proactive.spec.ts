@@ -10,6 +10,8 @@
  *    limits page.
  * 4. Email drafts: Draft reply on an email, a gap that has to be filled in, written again on your wish, sent with exactly
  *    what's in the box, and an email that arrives getting its draft by itself on its card.
+ * 5. Learning: the third "Not for me" about one sender proposes a rule, one asked for in the chat comes on a card, and the
+ *    morning brief says what is prepared.
  * Run after `npm run build`:  npx playwright test ui-proactive   (from apps/desktop)
  */
 import { execFileSync } from "node:child_process";
@@ -348,4 +350,54 @@ test("Email drafts: fill in the gap, write it again, send it; and one by itself 
   await expect(card.getByTestId("outlook-mail-replied")).toHaveText("Reply sent.");
   await page.screenshot({ path: path.join(shots, "proactive-draft-card.png") });
   expect((await sent()).at(-1)).toEqual({ tool: "ReplyToMessage", args: { id: "mail-bob", comment: "Sure!" } });
+});
+
+test("Learning: a rule from repeated feedback, a rule from the chat, and the morning brief's line", async () => {
+  test.setTimeout(3 * 60_000);
+  const page = await launch("learning");
+  await app!.evaluate(() => {
+    const { mcpResults } = (globalThis as unknown as { __ariaE2E: Hooks }).__ariaE2E.runtime;
+    const box = mcpResults["Work-IQ-Mail-SearchMessagesQueryParameters"] as { value: Array<Record<string, unknown>> };
+    for (const n of [1, 2, 3, 4]) box.value.push({ ...box.value[0], id: `mail-promo-${n}`, subject: `Offer ${n}`, from: { emailAddress: { name: "Promo", address: "promo@example.com" } } });
+  });
+  await advance(5 * 60_000);
+  await page.getByTestId("nav-my-work").click();
+  for (const n of [1, 2, 3]) {
+    await mail(page, `mail-promo-${n}`).hover();
+    await mail(page, `mail-promo-${n}`).getByTestId("my-work-outlook-not-for-me").click();
+    await page.getByTestId("rule-offers-none").first().click();
+    await expect(mail(page, `mail-promo-${n}`)).toHaveCount(0);
+  }
+  const card = page.getByTestId("card-filter-rule");
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText("3 times lately you said that one of the emails from promo@example.com wasn't for you.");
+  await expect(mail(page, "mail-promo-4")).toBeVisible();
+  await card.getByTestId("filter-rule-save").click();
+  await expect(card).toContainText("Rule saved");
+  await expect(mail(page, "mail-promo-4")).toHaveCount(0);
+
+  // Asked for in the chat: a card, and nothing changes before Save.
+  await page.getByTestId("composer").fill("never show me mail from the build server");
+  await page.getByTestId("composer").press("Enter");
+  const asked = card.filter({ hasText: "build.server" });
+  await expect(asked.getByTestId("filter-rule-text")).toHaveText("From contains “build.server” → Hide");
+  await expect(mail(page, "mail-build")).toBeVisible();
+  await page.screenshot({ path: path.join(shots, "proactive-rule-card.png") });
+  await asked.getByTestId("filter-rule-save").click();
+  await expect(mail(page, "mail-build")).toHaveCount(0);
+
+  // The morning brief counts what is prepared, and leads to it.
+  await openProactive(page);
+  await page.getByTestId("proactive-hours").uncheck();
+  await page.getByTestId("nav-my-work").click();
+  await mail(page, "mail-review").getByTestId("my-work-outlook-draft").click();
+  await expect(mail(page, "mail-review").getByTestId("my-work-outlook-drafted")).toHaveText("Draft ready");
+  await page.getByTestId("my-work-close").click();
+  await page.getByTestId("nav-automations").click();
+  await page.locator('[data-routine-id="builtin:morning-brief"]').getByTestId("routine-run-now").click();
+  await page.getByTestId("nav-aria").click();
+  const line = page.getByTestId("morning-brief-prepared").first();
+  await expect(line).toContainText("1 draft reply");
+  await line.click();
+  await expect(page.getByTestId("my-work-prepared")).toBeVisible();
 });

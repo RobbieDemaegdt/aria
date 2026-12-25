@@ -559,6 +559,7 @@ interface AriaStore {
   filterFeedback(source: FilterSource, itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
   filterLog(source: FilterSource, decision: FilterLogEntry["decision"]): Promise<FilterLogEntry[]>;
   markInboxBatch(cardId: string, threadIds: string[]): Promise<string | null>;
+  decideFilterRule(cardId: string, save: boolean): Promise<string | null>;
   draftReply(messageId: string): Promise<string | null>;
   rewriteDraft(id: string, text: string, instruction: string): Promise<string | null>;
   finishDraft(id: string, text: string, how: "reply" | "reply_all" | "draft", anyway?: boolean): Promise<string | null>;
@@ -2047,6 +2048,9 @@ export const useAria = create<AriaStore>((set, get) => {
       } catch {
         return [];
       }
+    },
+    async decideFilterRule(cardId, save) {
+      return failure(() => window.aria.decideFilterRule({ cardId, save }));
     },
     async draftReply(messageId) {
       return failure(() => window.aria.draftReply({ messageId }));

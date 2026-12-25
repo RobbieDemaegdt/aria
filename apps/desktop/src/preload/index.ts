@@ -141,6 +141,7 @@ const api: AriaApi = {
   tryFilterRules: (input) => ipcRenderer.invoke(CHANNELS.tryFilterRules, input),
   filterFeedback: (input) => ipcRenderer.invoke(CHANNELS.filterFeedback, input),
   filterLog: (input) => ipcRenderer.invoke(CHANNELS.filterLog, input),
+  decideFilterRule: (input) => ipcRenderer.invoke(CHANNELS.decideFilterRule, input),
   draftReply: (input) => ipcRenderer.invoke(CHANNELS.draftReply, input),
   rewriteDraft: (input) => ipcRenderer.invoke(CHANNELS.rewriteDraft, input),
   finishDraft: (input) => ipcRenderer.invoke(CHANNELS.finishDraft, input),

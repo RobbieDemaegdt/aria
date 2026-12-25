@@ -9,7 +9,9 @@ import type {
   FilterLogEntry,
   FilterLogInput,
   FilterFeedbackInput,
+  FilterRuleCardPayload,
   FilterRuleOffer,
+  DecideFilterRuleInput,
   DraftReplyInput,
   FinishDraftInput,
   InboxBatchCardPayload,
@@ -167,6 +169,8 @@ export type CardItem =
   | (CardBase & { cardType: "tracker_draft"; payload: TrackerDraftCardPayload })
   /** An unread Outlook email that requires your attention or reply. */
   | (CardBase & { cardType: "outlook_mail"; payload: OutlookMailCardPayload })
+  /** A rule for your emails or notifications that ARIA proposes (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "filter_rule"; payload: FilterRuleCardPayload })
   /** What ARIA prepared by itself: plans that are ready (docs/proactive-plan.md). */
   | (CardBase & { cardType: "suggestions"; payload: SuggestionsCardPayload })
   /** GitHub notifications that look unimportant, to mark as read with one click (docs/proactive-plan.md). */
@@ -3347,6 +3351,15 @@ export interface MorningBriefGitHubLine {
   detail: string;
 }
 
+export interface PreparedCounts {
+  plans: number;
+  drafts: number;
+  /** Plans that wait for you to say which project they're about. */
+  questions: number;
+  /** Notifications on the card that look unimportant. */
+  notifications: number;
+}
+
 export interface MorningBriefCardPayload {
   variant: "morning_brief" | "weekly_time_overview";
   date: string;
@@ -3361,6 +3374,8 @@ export interface MorningBriefCardPayload {
   tasks: MorningBriefTaskLine[];
   github: MorningBriefGitHubLine[];
   reminders: Array<{ reminderId: string; shortId: string; text: string; dueAt: number }>;
+  /** What ARIA prepared and what waits for a click: how many of each (docs/proactive-plan.md). */
+  prepared?: PreparedCounts;
   generatedAt: number;
 }
 
@@ -3639,6 +3654,8 @@ export interface AriaApi {
   markInboxBatch(input: z.infer<typeof MarkInboxBatchInput>): Promise<void>;
   /** The Plan button on a tracker task: queued at once, whatever the daily limits. */
   planTrackerTask(input: z.infer<typeof PlanTrackerTaskInput>): Promise<void>;
+  /** Save or No thanks, on the card of a rule ARIA proposes. */
+  decideFilterRule(input: z.infer<typeof DecideFilterRuleInput>): Promise<void>;
   /** Draft a reply to an email: queued at once, whatever the daily limits. */
   draftReply(input: z.infer<typeof DraftReplyInput>): Promise<void>;
   /** Writes the draft again, from your text and what you ask for. */

@@ -410,6 +410,19 @@ export interface InboxBatchCardPayload {
   result?: { marked: number; changed: number; failed: number; error?: string };
 }
 
+/** A rule ARIA proposes, from what you keep saying or from what you asked in the chat. Your click saves it. */
+export interface FilterRuleCardPayload {
+  source: FilterSource;
+  why: string;
+  rule?: { conditions: FilterCondition[]; outcome: FilterOutcome };
+  aiText?: string;
+  status: "open" | "saved" | "declined";
+  /** What a "No thanks" is remembered for. */
+  key?: string;
+}
+
+export const DecideFilterRuleInput = z.object({ cardId: z.string().min(1).max(200), save: z.boolean() }).strict();
+
 export const MarkInboxBatchInput = z.object({ cardId: z.string().min(1).max(200), threadIds: z.array(z.string().regex(/^\d{1,30}$/)).min(1).max(50) }).strict();
 
 /** What was filtered, for the Hidden list. Titles and names are other people's words. */

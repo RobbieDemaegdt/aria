@@ -369,6 +369,7 @@ export { globLeaves, PlannerPolicy, planBrief, projectFor, readsInside, taskDeta
 export { answeredAfter, cleanDraft, draftReply, gapsIn, recipients, type ThreadMail } from "./proactive/drafter.ts";
 export { mailWrite, type MailWriteInput } from "./proactive/mail-writes.ts";
 export { Suggestions, withinHours, type SuggestionsDeps } from "./proactive/suggestions.ts";
+export { assertRuleGrounded, proposalProblem, ruleFromFeedback } from "./proactive/learning.ts";
 export { Proactive } from "./proactive/proactive.ts";
 export {
   DEFAULT_OUTLOOK_POLL_MINUTES,

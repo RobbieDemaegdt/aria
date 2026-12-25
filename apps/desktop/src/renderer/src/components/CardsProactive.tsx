@@ -1,8 +1,9 @@
 // The cards of what ARIA prepares by itself (docs/proactive-plan.md): plans that are ready, and notifications to mark as read.
-import type { CardItem } from "@aria/protocol";
-import { ClipboardList, ExternalLink, Inbox } from "lucide-react";
+import { conditionsText, type CardItem } from "@aria/protocol";
+import { ClipboardList, ExternalLink, Filter, Inbox } from "lucide-react";
 import { useState } from "react";
 import { openPage } from "../openPage";
+import { outcomeText } from "../proactive";
 import { useAria } from "../store";
 import { Button, Shell } from "./CardParts";
 import { SuggestionItem } from "./Suggestions";
@@ -103,6 +104,48 @@ export function SuggestionsCard({ card }: { card: Extract<CardItem, { cardType: 
           <SuggestionItem key={s.id} suggestion={s} />
         ))}
       </ul>
+    </Shell>
+  );
+}
+
+/** A rule ARIA proposes: what it would do, why, and your click. */
+export function FilterRuleCard({ card }: { card: Extract<CardItem, { cardType: "filter_rule" }> }) {
+  const decide = useAria((s) => s.decideFilterRule);
+  const openSetting = useAria((s) => s.openSetting);
+  const [error, setError] = useState<string | null>(null);
+  const { source, rule, aiText, why, status } = card.payload;
+  const what = source === "mail" ? "emails" : "GitHub notifications";
+  const preview = source === "github" && rule?.outcome === "read";
+  return (
+    <Shell testId="card-filter-rule" cardId={card.id} icon={<Filter className="h-4 w-4 text-accent" />} title={status === "saved" ? "Rule saved" : status === "declined" ? "No rule" : `A rule for your ${what}?`}>
+      <div className="mt-1 text-xs text-muted">{why}</div>
+      <div className="mt-1 text-xs" data-testid="filter-rule-text">
+        {rule ? (
+          <>
+            {conditionsText(source, rule)} <span className="text-muted">→</span> <span className="font-medium">{outcomeText(source, rule)}</span>
+          </>
+        ) : (
+          <>“{aiText}”</>
+        )}
+      </div>
+      {preview && status !== "declined" && <div className="mt-1 text-xs text-muted">It starts in preview: turn it on in Customize › Proactive to let ARIA mark them by itself.</div>}
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {status === "open" ? (
+          <>
+            <Button testId="filter-rule-save" primary onClick={() => void decide(card.id, true).then(setError)}>
+              Save rule
+            </Button>
+            <Button testId="filter-rule-decline" onClick={() => void decide(card.id, false).then(setError)}>
+              No thanks
+            </Button>
+          </>
+        ) : (
+          <Button testId="filter-rule-open" onClick={() => openSetting({ view: "customize", page: "proactive", section: `${source}-${rule ? "rules" : "ai-rules"}` })}>
+            Show the rules
+          </Button>
+        )}
+      </div>
+      {error && <div className="mt-1 text-xs text-bad">{error}</div>}
     </Shell>
   );
 }

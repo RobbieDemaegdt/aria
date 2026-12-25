@@ -1,6 +1,6 @@
 # Plan: ARIA prepares work, and you decide
 
-> Status: being built · 2026-12-25. Phases 1 to 4 are built (D99 to D102 in [the decisions log](../PLAN.md#03-decisions-log)). "Why the wrong
+> Status: built · 2026-12-25, D99 to D103 in [the decisions log](../PLAN.md#03-decisions-log). Still to do before a tag: the checks on your PC, below. "Why the wrong
 > emails show up today" describes ARIA before it.
 
 ## What you asked for

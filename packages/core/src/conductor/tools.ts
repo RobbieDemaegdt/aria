@@ -1,5 +1,6 @@
 import path from "node:path";
-import type {
+import { FILTER_FIELDS, FILTER_OUTCOMES } from "@aria/protocol";
+import type { FilterCondition, FilterSource,
   Activity,
   ActivitySource,
   DiscoveredAgentItem,
@@ -65,6 +66,8 @@ export interface SchedulerToolDeps {
 
 export interface ProactiveToolDeps {
   list(): unknown[];
+  /** Puts a rule on a card for your click; refused when it isn't about what you wrote. */
+  proposeRule(input: { source: FilterSource; conditions?: FilterCondition[] | undefined; outcome?: string | undefined; aiText?: string | undefined }): void;
 }
 
 export interface MemoryToolDeps {
@@ -1409,7 +1412,28 @@ function proactiveTools(deps: ProactiveToolDeps): AnyAriaTool[] {
     readOnly: true,
     handler: () => ({ suggestions: deps.list() }),
   };
-  return [listSuggestions];
+  const fields = (source: FilterSource) => FILTER_FIELDS[source].map((f) => (f.choices ? `${f.field} (${f.choices.map((c) => c.value).join("|")})` : f.field)).join(", ");
+  const args = z
+    .object({
+      source: z.enum(["mail", "github"]).describe("mail: Outlook emails; github: GitHub notifications"),
+      conditions: z.array(z.object({ field: z.string().max(40), value: z.string().min(1).max(200) }).strict()).max(8).optional().describe(`All have to match. Fields for mail: ${fields("mail")}. For github: ${fields("github")}. Texts match as "contains"`),
+      outcome: z.string().max(20).optional().describe(`With conditions. mail: ${FILTER_OUTCOMES.mail.map((o) => o.value).join("|")}; github: ${FILTER_OUTCOMES.github.map((o) => o.value).join("|")}`),
+      aiText: z.string().max(300).optional().describe("Instead of conditions: a sentence in the user's words, for what conditions can't say"),
+    })
+    .strict();
+  const proposeRule: AriaTool<z.infer<typeof args>> = {
+    name: "propose_filter_rule",
+    description:
+      "Propose a rule for which emails or GitHub notifications matter, when the user asks for one in their own message (\"never show me mail from the build server\"). " +
+      "It shows a card; the user's click saves it, and there is no tool to save, change or turn on a rule. Prefer conditions; use only words the user gave.",
+    parameters: args,
+    readOnly: true,
+    handler: (input) => {
+      deps.proposeRule(input);
+      return { proposed: true, note: "Shown on a card. Nothing changes until the user clicks Save." };
+    },
+  };
+  return [listSuggestions, proposeRule];
 }
 
 function schedulerTools(deps: SchedulerToolDeps): AnyAriaTool[] {

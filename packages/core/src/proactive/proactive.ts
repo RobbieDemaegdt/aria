@@ -10,6 +10,9 @@ import {
   type EngineEvent,
   type FilterAiStatus,
   type FilterLogEntry,
+  type FilterCondition,
+  type FilterOutcome,
+  type FilterRuleCardPayload,
   type FilterRuleOffer,
   type CardItem,
   type FilterSource,
@@ -19,6 +22,7 @@ import {
   type DraftSuggestion,
   type OutlookMailCardPayload,
   type PlanSuggestion,
+  type PreparedCounts,
   type Suggestion,
   type Task,
   type TrackerUpdateCardPayload,
@@ -42,7 +46,8 @@ import type { UtilitySummaryRequest, UtilitySummaryResult } from "../runtime/typ
 import type { FilterLogRecord, Store, SuggestionRow } from "../store/store.ts";
 import type { KnownOutlookMail, OutlookWatcher } from "../watchers/outlook.ts";
 import { InboxSorter, type InboxBatchCard, type InboxSorterDeps } from "./inbox-sorter.ts";
-import { patchProactiveSettings, readProactiveSettings } from "./settings.ts";
+import { assertRuleGrounded, FEEDBACK_DAYS, proposalProblem, ruleFromFeedback, rulesOf } from "./learning.ts";
+import { newRuleId, patchProactiveSettings, readProactiveSettings } from "./settings.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 /** How long Hidden shows what was filtered. */
@@ -79,12 +84,15 @@ export interface ProactiveDeps {
   write: (call: { server: string; tool: string; args: Record<string, unknown> }) => Promise<McpActionOutcome>;
   attention: (event: AttentionEvent) => void;
   digest: (line: string) => void;
-  saveCard: (card: InboxBatchCard | SuggestionsCard | MailCard) => void;
+  saveCard: (card: InboxBatchCard | SuggestionsCard | MailCard | RuleCard) => void;
   removeCard: (cardId: string) => void;
   log: (line: string) => void;
 }
 
 export type SuggestionsCard = Extract<CardItem, { cardType: "suggestions" }>;
+type RuleCard = Extract<CardItem, { cardType: "filter_rule" }>;
+/** Rules you said "No thanks" to: not proposed again. */
+const DECLINED_KEY = "proactive.declinedRules";
 type MailCard = Extract<CardItem, { cardType: "outlook_mail" }>;
 const PLAN = "task_plan";
 const DRAFT = "mail_draft";
@@ -594,14 +602,83 @@ export class Proactive {
       if (!forMe) await this.sorter.markOne(itemId);
       const read = db.getFilterLog(source, itemId);
       if (!read) throw new Error("ARIA doesn't have that notification any more.");
-      db.setFilterFeedback(source, itemId, forMe ? "for_me" : "not_for_me", this.deps.clock.now());
+      this.keepFeedback(source, itemId, forMe);
       return inboxRuleOffers({ title: read.title, repo: read.meta.from, reason: read.meta.why }, forMe);
     }
     this.deps.outlook()?.setOverride(itemId, forMe);
     const record = db.getFilterLog(source, itemId);
     if (!record) throw new Error("ARIA doesn't have that email any more.");
-    db.setFilterFeedback(source, itemId, forMe ? "for_me" : "not_for_me", this.deps.clock.now());
+    this.keepFeedback(source, itemId, forMe);
     return mailRuleOffers({ title: record.title, from: record.meta.from, fromAddress: record.meta.fromAddress, list: record.meta.list }, forMe);
+  }
+
+  /** Kept for a while: what you say again and again becomes a rule to propose. */
+  private keepFeedback(source: FilterSource, itemId: string, forMe: boolean): void {
+    const db = this.deps.db();
+    const now = this.deps.clock.now();
+    db.setFilterFeedback(source, itemId, forMe ? "for_me" : "not_for_me", now);
+    const latest = db.getFilterLog(source, itemId);
+    if (!latest) return;
+    const proposed = ruleFromFeedback({
+      source,
+      latest,
+      feedback: db.listFilterFeedback(source, now - FEEDBACK_DAYS * DAY_MS),
+      rules: rulesOf(this.settings(), source),
+      declined: new Set(this.declined()),
+    });
+    if (proposed) this.proposeRule({ source, why: proposed.why, rule: proposed.rule, key: proposed.key, status: "open" });
+  }
+
+  private declined(): string[] {
+    const stored = this.deps.db().getSetting<unknown>(DECLINED_KEY);
+    return Array.isArray(stored) ? stored.filter((k): k is string => typeof k === "string") : [];
+  }
+
+  private proposeRule(payload: FilterRuleCardPayload): void {
+    const same = (c: RuleCard) => c.payload.status === "open" && c.payload.source === payload.source && JSON.stringify([c.payload.rule, c.payload.aiText]) === JSON.stringify([payload.rule, payload.aiText]);
+    if (this.deps.db().listCards("filter_rule").some(same)) return;
+    this.deps.saveCard({ kind: "card", id: `rule-${randomUUID()}`, cardType: "filter_rule", createdAt: this.deps.clock.now(), payload });
+  }
+
+  /** ARIA's `propose_filter_rule`: a card with the rule you asked for in your own message. */
+  proposeFromChat(message: string, input: { source: FilterSource; conditions?: FilterCondition[] | undefined; outcome?: string | undefined; aiText?: string | undefined }): void {
+    assertRuleGrounded(message, input);
+    const aiText = input.aiText?.trim();
+    if (aiText) {
+      this.proposeRule({ source: input.source, why: "You asked for it in the chat.", aiText: aiText.slice(0, 300), status: "open" });
+      return;
+    }
+    const problem = proposalProblem(input.source, input);
+    if (problem) throw new Error(problem);
+    this.proposeRule({ source: input.source, why: "You asked for it in the chat.", rule: { conditions: input.conditions!, outcome: input.outcome as FilterOutcome }, status: "open" });
+  }
+
+  /** Save or No thanks on such a card. */
+  decideRule(cardId: string, save: boolean): void {
+    const card = this.deps.db().listCards("filter_rule").find((c) => c.id === cardId);
+    if (!card) throw new Error("That card isn't in the chat any more.");
+    if (card.payload.status !== "open") return;
+    const { source, rule, aiText, key } = card.payload;
+    if (save) {
+      const current = this.settings()[source];
+      // On top, so it wins over what was there. A GitHub rule that marks as read starts in preview, as every new one.
+      this.set({ [source]: rule ? { rules: [{ id: newRuleId(), enabled: true, ...rule }, ...current.rules] } : { aiRules: [...current.aiRules, { id: newRuleId(), enabled: true, text: aiText ?? "" }] } });
+    } else if (key) {
+      this.deps.db().setSetting(DECLINED_KEY, [...new Set([...this.declined(), key])].slice(-200));
+    }
+    this.deps.saveCard({ ...card, payload: { ...card.payload, status: save ? "saved" : "declined" }, updatedAt: this.deps.clock.now() });
+  }
+
+  /** For the morning brief: what waits for you. */
+  preparedCounts(): PreparedCounts {
+    const rows = this.deps.db().listSuggestions(["ready", "needs_project"]);
+    const batch = this.deps.db().listCards("inbox_batch").filter((c) => c.payload.status === "open").at(-1);
+    return {
+      plans: rows.filter((r) => r.kind === PLAN && r.state === "ready").length,
+      drafts: rows.filter((r) => r.kind === DRAFT && r.state === "ready").length,
+      questions: rows.filter((r) => r.state === "needs_project").length,
+      notifications: batch?.payload.items.length ?? 0,
+    };
   }
 
   async tryRules(input: TryFilterRulesInput): Promise<TryFilterResult> {
