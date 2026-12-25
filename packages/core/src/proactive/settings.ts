@@ -17,7 +17,7 @@ export const starterInboxRules = (): FilterRule[] => [
 
 export const defaultProactiveSettings = (): ProactiveSettings => ({
   enabled: true,
-  mail: { addresses: [], rules: [], aiRules: [] },
+  mail: { addresses: [], rules: [], aiRules: [], autoDraft: false, writingNotes: "" },
   github: { sort: true, rules: starterInboxRules(), aiRules: [] },
   plans: { mode: "auto", statuses: [], types: [], dailyLimit: 5, projects: [] },
   limits: { creditsPerDay: 10, hours: { from: "07:00", to: "19:00", workdaysOnly: true } },
@@ -96,6 +96,8 @@ export function readProactiveSettings(db: Store): ProactiveSettings {
       addresses: Array.isArray(stored.mail?.addresses) ? stored.mail.addresses.filter((a) => typeof a === "string") : [],
       rules: parsed(MailRulesSchema, stored.mail?.rules, []),
       aiRules: parsed(AiRulesSchema, stored.mail?.aiRules, []),
+      autoDraft: stored.mail?.autoDraft === true,
+      writingNotes: typeof stored.mail?.writingNotes === "string" ? stored.mail.writingNotes : "",
     },
     github: stored.github
       ? { sort: stored.github.sort !== false, rules: parsed(GitHubRulesSchema, stored.github.rules, []), aiRules: parsed(AiRulesSchema, stored.github.aiRules, []) }
@@ -114,6 +116,8 @@ export function patchProactiveSettings(db: Store, input: SetProactiveInput): Pro
       addresses: patch.mail?.addresses ? [...new Set(patch.mail.addresses)] : current.mail.addresses,
       rules: patch.mail?.rules ?? current.mail.rules,
       aiRules: patch.mail?.aiRules ?? current.mail.aiRules,
+      autoDraft: patch.mail?.autoDraft ?? current.mail.autoDraft,
+      writingNotes: patch.mail?.writingNotes ?? current.mail.writingNotes,
     },
     github: {
       sort: patch.github?.sort ?? current.github.sort,

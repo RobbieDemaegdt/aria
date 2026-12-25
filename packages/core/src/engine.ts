@@ -164,7 +164,7 @@ import { unionToolSets } from "./trackers/tool-sets.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { Watchers } from "./watchers/watchers.ts";
 import type { WorkflowDispatches } from "./watchers/dispatch.ts";
-import { isSeen, type Catalog, type Scopes, type StoredRule } from "./integrations/rules.ts";
+import { viewTools, isSeen, type Catalog, type Scopes, type StoredRule } from "./integrations/rules.ts";
 import { Integrations } from "./integrations/integrations.ts";
 import { Plugins } from "./integrations/plugins.ts";
 import { serverWirePrefix } from "./integrations/scope.ts";
@@ -549,6 +549,15 @@ export class AriaEngine {
         helperDone: (id) => this.helperSessions.helperDone(id),
       },
       startPlan: (input) => this.taskStarts.startPlan(input),
+      draftModel: () => {
+        const { model, reasoningEffort } = this.conductorSettings();
+        return model ? { model, ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined;
+      },
+      mailTools: () => viewTools(this.catalog, this.integrations.toolRules),
+      write: async (call) => {
+        if (!this.actions) throw new Error("ARIA is still starting.");
+        return (await this.actions.executeApprovedMcpCall(call)).outcome;
+      },
       queue: { ready: () => this.runtimeReady && !this.stopped, tasksWaiting: () => this.tasks.list().some((t) => t.state === "queued"), spent: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu) },
       attention: (event) => this.attention.event(event),
       digest: (line) => this.digest.add(line),

@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CardItem, EngineEvent, Project, Suggestion } from "@aria/protocol";
+import type { CardItem, EngineEvent, PlanSuggestion, Project } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { AriaEngine, FakeRuntime, globLeaves, ManualClock, planBrief, PlannerPolicy, projectFor, readsInside, taskDetails, taskInAnswer, type EngineOptions } from "../src/index.ts";
 import { MAX_PLANNER_READS } from "../src/proactive/planner.ts";
@@ -166,7 +166,7 @@ async function rig(options: { engine?: Partial<EngineOptions>; dir?: string; iss
   await until(() => engine.getState().status.state === "ready", "the start");
   await until(() => runtime.actionCalls.some((c) => c.tool === "list_my_issues"), "the first check");
   await new Promise((r) => setTimeout(r, 30));
-  const suggestions = (): Suggestion[] => engine.getState().proactive!.suggestions;
+  const suggestions = (): PlanSuggestion[] => engine.getState().proactive!.suggestions.filter((s) => s.kind === "task_plan");
   return {
     dir, repo, clock, runtime, engine, events, details, suggestions,
     cards: () => engine.getState().timeline.filter((i): i is Extract<CardItem, { cardType: "suggestions" }> => i.kind === "card" && i.cardType === "suggestions"),

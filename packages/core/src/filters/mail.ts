@@ -81,9 +81,14 @@ export interface MailDecision {
   by: FilterDecider;
   role: RecipientRole;
   needsReply?: boolean;
+  /** Your rule says to draft a reply, or not to. */
+  draft?: "always" | "never";
   /** The AI has to be asked: until it answers, this is what counts. */
   askAi?: boolean;
 }
+
+/** Whether ARIA drafts a reply by itself: your rule says so, or the AI says one is needed and no rule says never. */
+export const wantsDraft = (d: MailDecision): boolean => d.show && d.draft !== "never" && (d.draft === "always" || d.needsReply === true);
 
 export interface MailFilters {
   addresses: readonly string[];
@@ -126,7 +131,7 @@ export function decideMail(
   tracker: TaskTracker,
   msg: ParsedOutlookMessage,
   filters: MailFilters,
-  known: { verdict?: AiVerdict | undefined; override?: boolean | undefined } = {},
+  known: { verdict?: AiVerdict | undefined; override?: boolean | undefined; answered?: boolean | undefined } = {},
 ): MailDecision {
   const own = evaluateOutlookMessageRules(tracker, msg, { addresses: filters.addresses });
   const role = own.recipientRole;
@@ -134,11 +139,13 @@ export function decideMail(
   if (known.override !== undefined) {
     return { show: known.override, urgency: own.urgency, reason: known.override ? "You said this was for you." : "You said this isn't for you.", by: "you", role };
   }
+  if (known.answered) return { show: false, urgency: own.urgency, reason: "You answered it.", by: "builtin", role };
   const hard = firstMatch(filters.rules, mailField(msg, filters.addresses));
   if (hard && hard.rule.outcome !== "ai") {
     const { outcome } = hard.rule;
-    return { show: outcome !== "hide", urgency: outcome === "urgent" ? "urgent" : "action_needed", reason: `Your rule ${hard.number}.`, by: "rule", role };
+    return { show: outcome !== "hide", urgency: outcome === "urgent" ? "urgent" : "action_needed", reason: `Your rule ${hard.number}.`, by: "rule", role, ...(hard.rule.draft ? { draft: hard.rule.draft } : {}) };
   }
+  const draft = hard?.rule.draft ? { draft: hard.rule.draft } : {};
   if (!hard && own.fixed) return { show: own.candidate, urgency: own.urgency, reason: own.reason, by: "builtin", role };
   const verdict = known.verdict;
   if (verdict) {
@@ -149,12 +156,13 @@ export function decideMail(
       by: "ai",
       role,
       ...(verdict.needsReply !== undefined ? { needsReply: verdict.needsReply } : {}),
+      ...draft,
     };
   }
   if (filters.ai) {
-    return { show: true, urgency: own.urgency, reason: own.candidate ? own.reason : "The AI check didn't answer, so it's shown.", by: "builtin", role, askAi: true };
+    return { show: true, urgency: own.urgency, reason: own.candidate ? own.reason : "The AI check didn't answer, so it's shown.", by: "builtin", role, askAi: true, ...draft };
   }
-  if (hard) return { show: true, urgency: own.urgency, reason: `Your rule ${hard.number} leaves it to the AI, which is off.`, by: "rule", role };
+  if (hard) return { show: true, urgency: own.urgency, reason: `Your rule ${hard.number} leaves it to the AI, which is off.`, by: "rule", role, ...draft };
   return { show: own.candidate, urgency: own.urgency, reason: own.reason, by: "builtin", role };
 }
 

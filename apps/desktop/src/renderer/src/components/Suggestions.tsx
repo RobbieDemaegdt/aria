@@ -2,27 +2,28 @@
  * What ARIA prepared by itself (docs/proactive-plan.md, Part 2): a line per suggestion that opens to the whole thing, in My work and
  * on the card in the chat. Nothing happens to a tracker task or your code until you press a button here.
  */
-import type { Suggestion } from "@aria/protocol";
-import { ChevronDown, ChevronRight, CircleHelp, ClipboardList, ExternalLink, Hourglass, LoaderCircle, TriangleAlert, X } from "lucide-react";
+import type { PlanSuggestion, Suggestion } from "@aria/protocol";
+import { ChevronDown, ChevronRight, CircleHelp, ClipboardList, ExternalLink, Hourglass, LoaderCircle, Mail, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { openPage } from "../openPage";
 import { suggestionStatus } from "../proactive";
 import { useAria } from "../store";
 import { Button } from "./CardParts";
+import { DraftReplyView } from "./DraftReply";
 import { Markdown } from "./Markdown";
 import { credits } from "./tasks";
 
-function StateIcon({ state }: { state: Suggestion["state"] }) {
+function StateIcon({ state, kind }: Pick<Suggestion, "state" | "kind">) {
   const cls = "h-3.5 w-3.5 shrink-0";
   if (state === "working") return <LoaderCircle className={`${cls} animate-spin text-accent`} />;
   if (state === "queued") return <Hourglass className={`${cls} text-muted`} />;
   if (state === "needs_project") return <CircleHelp className={`${cls} text-warn`} />;
   if (state === "failed") return <TriangleAlert className={`${cls} text-bad`} />;
-  return <ClipboardList className={`${cls} text-accent`} />;
+  return kind === "mail_draft" ? <Mail className={`${cls} text-accent`} /> : <ClipboardList className={`${cls} text-accent`} />;
 }
 
 /** ARIA doesn't know which project the task is about: asked once, and remembered if you like. */
-function PickProject({ suggestion, onError }: { suggestion: Suggestion; onError: (text: string | null) => void }) {
+function PickProject({ suggestion, onError }: { suggestion: PlanSuggestion; onError: (text: string | null) => void }) {
   const projects = useAria((s) => s.projects);
   const setProject = useAria((s) => s.setSuggestionProject);
   const [repoId, setRepoId] = useState("");
@@ -58,7 +59,7 @@ function PickProject({ suggestion, onError }: { suggestion: Suggestion; onError:
   );
 }
 
-function PlanView({ suggestion, onError }: { suggestion: Suggestion; onError: (text: string | null) => void }) {
+function PlanView({ suggestion, onError }: { suggestion: PlanSuggestion; onError: (text: string | null) => void }) {
   const start = useAria((s) => s.startSuggestion);
   const plan = useAria((s) => s.planTrackerTask);
   const setPrefill = useAria((s) => s.setPrefill);
@@ -165,14 +166,15 @@ export function SuggestionItem({ suggestion, startOpen = false }: { suggestion: 
   const [open, setOpen] = useState(startOpen);
   const [error, setError] = useState<string | null>(null);
   const { state } = suggestion;
-  const opens = state === "ready" || state === "needs_project";
+  const opens = state === "ready" || state === "needs_project" || (suggestion.kind === "mail_draft" && suggestion.draft !== undefined);
+  const ref = suggestion.kind === "task_plan" ? suggestion.trackerTaskId : suggestion.from;
   return (
-    <li data-testid="suggestion" data-state={state} data-task-id={suggestion.trackerTaskId} className="rounded px-2 py-1 text-xs hover:bg-raised/50">
+    <li data-testid="suggestion" data-state={state} data-kind={suggestion.kind} data-task-id={ref} className="rounded px-2 py-1 text-xs hover:bg-raised/50">
       <div className="flex items-center gap-1.5">
-        <StateIcon state={state} />
+        <StateIcon state={state} kind={suggestion.kind} />
         <button type="button" data-testid="suggestion-open" disabled={!opens} aria-expanded={opens ? open : undefined} onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 items-center gap-1 text-left">
           <span className="min-w-0 flex-1 truncate" title={suggestion.title}>
-            <span className="font-mono text-muted">{suggestion.trackerTaskId}</span> <span className="font-medium text-fg">{suggestion.title}</span>
+            <span className={suggestion.kind === "task_plan" ? "font-mono text-muted" : "text-muted"}>{ref}</span> <span className="font-medium text-fg">{suggestion.title}</span>
           </span>
           {opens && (open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted" />)}
         </button>
@@ -181,10 +183,12 @@ export function SuggestionItem({ suggestion, startOpen = false }: { suggestion: 
             Try again
           </Button>
         )}
-        <button type="button" aria-label={`Open ${suggestion.trackerTaskId}`} title="Open the task" onClick={() => openPage(suggestion.url)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
-          <ExternalLink className="h-3.5 w-3.5" />
-        </button>
-        <button type="button" data-testid="suggestion-dismiss" aria-label={`Dismiss ${suggestion.trackerTaskId}`} title="Dismiss" onClick={() => void dismiss(suggestion.id).then(setError)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
+        {suggestion.url && (
+          <button type="button" aria-label={`Open ${ref}`} title={suggestion.kind === "task_plan" ? "Open the task" : "Open in Outlook"} onClick={() => openPage(suggestion.url!)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
+            <ExternalLink className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <button type="button" data-testid="suggestion-dismiss" aria-label={`Dismiss ${ref}`} title="Dismiss" onClick={() => void dismiss(suggestion.id).then(setError)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -193,7 +197,7 @@ export function SuggestionItem({ suggestion, startOpen = false }: { suggestion: 
       </div>
       {opens && open && (
         <div className="mt-1.5 border-l border-line pl-4">
-          {state === "needs_project" ? <PickProject suggestion={suggestion} onError={setError} /> : suggestion.plan ? <PlanView suggestion={suggestion} onError={setError} /> : null}
+          {suggestion.kind === "mail_draft" ? <DraftReplyView suggestion={suggestion} /> : state === "needs_project" ? <PickProject suggestion={suggestion} onError={setError} /> : suggestion.plan ? <PlanView suggestion={suggestion} onError={setError} /> : null}
         </div>
       )}
       {error && (

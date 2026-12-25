@@ -22,6 +22,8 @@ import { credits, duration, modelLabel } from "./tasks";
 import { openPage } from "../openPage";
 import { askAboutTaskPrefill, trackerLabel, trackerRef } from "../tracker";
 import { Button, Shell, useTask } from "./CardParts";
+import { DraftReplyView } from "./DraftReply";
+import { suggestionStatus } from "../proactive";
 import { RuleOffers, useFeedback, type PickedOffers } from "./FilterRules";
 
 const RUN_WORDS: Record<string, string> = {
@@ -588,6 +590,9 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
   const [picked, setPicked] = useState<PickedOffers | null>(null);
   const feedback = useFeedback("mail", setPicked);
   const p = card.payload;
+  const draftReply = useAria((s) => s.draftReply);
+  const dismissDraft = useAria((s) => s.dismissSuggestion);
+  const draft = useAria((s) => s.proactive?.suggestions.find((x) => x.kind === "mail_draft" && x.messageId === p.messageId));
   const urgent = p.urgency === "urgent";
 
   return (
@@ -625,17 +630,41 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
           {p.preview}
         </div>
       )}
+      {p.reply && (
+        <div className="mt-1.5 text-xs text-ok" data-testid="outlook-mail-replied">
+          {p.reply.how === "draft" ? "The reply is in your Outlook drafts." : p.reply.how === "reply_all" ? "Reply sent to everyone." : "Reply sent."}
+        </div>
+      )}
+      {draft?.kind === "mail_draft" && !p.reply && (
+        <div className="mt-1.5 space-y-1">
+          {draft.state !== "ready" && (
+            <div className="text-xs text-muted" data-testid="outlook-mail-draft-status">
+              {suggestionStatus(draft)}
+            </div>
+          )}
+          <DraftReplyView suggestion={draft} />
+          {draft.state === "ready" && (
+            <button type="button" data-testid="outlook-mail-draft-dismiss" className="text-xs text-muted hover:text-fg hover:underline" onClick={() => void dismissDraft(draft.id).then(setError)}>
+              Drop this draft
+            </button>
+          )}
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap gap-1.5">
+        {!p.reply && (!draft || draft.state === "failed") && (
+          <Button testId="outlook-mail-draft" primary onClick={() => void draftReply(p.messageId).then(setError)}>
+            <MessageSquareReply className="h-3 w-3" /> Draft reply
+          </Button>
+        )}
         <Button
           testId="outlook-mail-ask"
-          primary
           onClick={() =>
             setPrefill(
               `About the email from ${p.fromName} ("${p.subject}"): `,
             )
           }
         >
-          <MessageSquareReply className="h-3 w-3" /> Draft reply / Ask ARIA
+          Ask ARIA
         </Button>
         <Button
           testId="outlook-mail-remind"

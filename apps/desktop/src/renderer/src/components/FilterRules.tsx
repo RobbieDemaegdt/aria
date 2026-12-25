@@ -94,6 +94,22 @@ function RuleForm({ source, rule, onDone, onCancel }: { source: FilterSource; ru
             </option>
           ))}
         </select>
+        {source === "mail" && draft.outcome !== "hide" && (
+          <select
+            aria-label="Draft a reply"
+            data-testid="rule-draft"
+            value={draft.draft ?? ""}
+            onChange={(e) => {
+              const { draft: _draft, ...rest } = draft;
+              setDraft(e.target.value ? { ...rest, draft: e.target.value as "always" | "never" } : rest);
+            }}
+            className={INPUT}
+          >
+            <option value="">draft a reply when the AI says it needs one</option>
+            <option value="always">always draft a reply</option>
+            <option value="never">never draft a reply</option>
+          </select>
+        )}
         <span className="flex-1" />
         <button type="button" className={SMALL} onClick={onCancel}>
           Cancel
@@ -288,6 +304,7 @@ export function FilterRulesSections({ source, onSaved }: { source: FilterSource;
                   {conditionsText(source, rule)}
                   <span className="text-muted"> → </span>
                   <span className="font-medium">{outcomeText(source, rule)}</span>
+                  {rule.draft && rule.outcome !== "hide" && <span className="text-muted">, {rule.draft} draft a reply</span>}
                 </span>
                 {rule.outcome === "read" && (
                   <>

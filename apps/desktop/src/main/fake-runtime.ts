@@ -627,12 +627,25 @@ function uiProactiveInventory(): ToolInventory {
   return {
     ...inventory,
     servers: inventory.servers.map((s) => (s.name === "Work IQ Mail" ? { ...s, status: "connected" as const } : s)),
-    tools: [...inventory.tools, { name: MAIL_SEARCH, server: "Work IQ Mail", tool: "SearchMessagesQueryParameters", description: "Searches your mail." }],
+    tools: [
+      ...inventory.tools,
+      { name: MAIL_SEARCH, server: "Work IQ Mail", tool: "SearchMessagesQueryParameters", description: "Searches your mail." },
+      ...["ReplyToMessage", "ReplyAllToMessage"].map((tool) => ({
+        name: `Work-IQ-Mail-${tool}`,
+        server: "Work IQ Mail",
+        tool,
+        description: "Replies to a mail.",
+        inputSchema: { type: "object", properties: { id: { type: "string" }, comment: { type: "string" } }, required: ["id", "comment"] },
+      })),
+    ],
   };
 }
 
-/** The Utility model of the ui-proactive scenario: emails about coffee aren't for Sam once a rule of Sam's says so. */
+/** The models of the ui-proactive scenario: emails about coffee aren't for Sam once a rule of Sam's says so; a reply has a gap, and a rewrite has none. */
 function uiUtility(request: { systemPrompt: string; prompt: string }): { ok: true; text: string } {
+  if (request.systemPrompt.startsWith("You write email replies")) {
+    return { ok: true, text: request.prompt.startsWith("Rewrite") ? "Hi Alice,\n\nThursday, then." : "Hi Alice,\n\nI'll review them by [fill in: which day].\n\nSam" };
+  }
   const items = JSON.parse(/<untrusted_data>\n([\s\S]*)\n<\/untrusted_data>/.exec(request.prompt)?.[1] ?? "[]") as Array<{ id: string; subject?: string }>;
   const coffeeRule = /^(\d+)\. .*coffee/im.exec(request.systemPrompt)?.[1];
   return {

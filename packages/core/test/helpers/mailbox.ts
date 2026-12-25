@@ -59,7 +59,24 @@ export interface MailRig {
   stop(): Promise<void>;
 }
 
+/** An email of a thread: `body` is its whole text. */
+export type TestThreadMail = TestMail & { body?: string; replyTo?: string[]; isDraft?: boolean };
+
+/** The mail server's write tools, with input schemas like a server publishes. */
+export const REPLY_SCHEMA = { type: "object", properties: { id: { type: "string" }, comment: { type: "string" }, preferHtml: { type: "boolean" } }, required: ["id", "comment"] };
+export const MAIL_WRITES: Record<string, Record<string, unknown>> = {
+  ReplyToMessage: REPLY_SCHEMA,
+  ReplyAllToMessage: REPLY_SCHEMA,
+  CreateDraftMessage: { type: "object", properties: { subject: { type: "string" }, toRecipients: { type: "array", items: { type: "string" } }, body: { type: "string" }, contentType: { type: "string", enum: ["HTML", "Text"] } }, required: ["subject", "toRecipients", "body"] },
+};
+
 export interface MailRigOptions {
+  /** Threads by conversation id: the answer to a question about one. */
+  threads?: Record<string, TestThreadMail[]>;
+  /** The server can also write (MAIL_WRITES, or your own). */
+  writes?: Record<string, Record<string, unknown>>;
+  /** The model that writes replies: its answer to each request. */
+  draft?: (request: { systemPrompt: string; prompt: string; model: string }) => string | { error: string };
   mailbox?: TestMail[];
   addresses?: string[];
   /** Answers per email id; an id that isn't here gets no answer. Turns the Utility model on. */
@@ -84,17 +101,31 @@ export async function mailRig(options: MailRigOptions = {}): Promise<MailRig> {
   const wire = options.unified ? "workiq-fetch" : "Work-IQ-Mail-SearchMessagesQueryParameters";
   runtime.inventoryResult = {
     servers: [{ name: server, status: "connected", source: "plugin" }],
-    tools: [{ name: wire, server, tool: options.unified ? "fetch" : "SearchMessagesQueryParameters", description: "Reads mail." }],
+    tools: [
+      { name: wire, server, tool: options.unified ? "fetch" : "SearchMessagesQueryParameters", description: "Reads mail." },
+      ...Object.entries(options.writes ?? {}).map(([tool, inputSchema]) => ({ name: `Work-IQ-Mail-${tool}`, server, tool, description: tool, inputSchema })),
+    ],
   };
+  const threads = options.threads ?? {};
   runtime.mcpResults[wire] = {};
   runtime.actionHandler = (req) => {
     const urls = (req.approvedArgs as { entityUrls?: string[] }).entityUrls;
     if (urls?.[0]?.startsWith("/me?")) return { result: JSON.stringify(options.unified?.me ?? {}) };
+    const query = decodeURIComponent(urls?.[0] ?? String((req.approvedArgs as { queryParameters?: string }).queryParameters ?? ""));
+    const conversation = /conversationId eq '((?:[^']|'')*)'/.exec(query)?.[1];
+    if (req.wireName === wire && conversation !== undefined) {
+      return { result: JSON.stringify({ value: (threads[conversation.replace(/''/g, "'")] ?? []).map((m) => ({ ...graphMail(m), isDraft: m.isDraft ?? false, body: { contentType: "text", content: m.body ?? m.preview ?? "" }, ...(m.replyTo ? { replyTo: m.replyTo.map(person) } : {}) })) }) };
+    }
     if (req.wireName === wire) return { result: JSON.stringify({ value: mailbox.map(graphMail) }) };
     return {};
   };
   const ai = options.ai;
   runtime.utilityHandler = (req) => {
+    if (req.systemPrompt.startsWith("You write email replies")) {
+      req.onUsage?.(2e8);
+      const text = options.draft?.({ systemPrompt: req.systemPrompt, prompt: req.prompt, model: req.model }) ?? "Hi Alice, that works for me.";
+      return typeof text === "string" ? { ok: true, text } : { ok: false, error: text.error };
+    }
     const ids = [...req.prompt.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]!);
     asked.push(ids);
     return { ok: true, text: JSON.stringify(ids.filter((id) => ai?.[id]).map((id) => ({ id, ...ai![id] }))) };

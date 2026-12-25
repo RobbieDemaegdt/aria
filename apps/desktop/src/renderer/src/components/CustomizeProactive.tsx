@@ -1,7 +1,7 @@
 /**
  * Customize › Proactive (docs/proactive-plan.md): what is for you, in rules you can read and change, and what ARIA prepares by itself.
  */
-import type { OutlookMailTriageMode, SetProactiveInput } from "@aria/protocol";
+import { MAX_WRITING_NOTES, type OutlookMailTriageMode, type SetProactiveInput } from "@aria/protocol";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { listOf } from "../proactive";
@@ -50,7 +50,7 @@ function OverviewSection({ onSaved }: { onSaved: OnSaved }) {
       <p className="text-xs text-muted">It reads, sorts and drafts. Sending, changing a task or changing code always waits for your click.</p>
       {today && (
         <div className="text-xs" data-testid="proactive-today">
-          Today, by itself: {today.plans} plan{today.plans === 1 ? "" : "s"} · {today.markedRead} notification{today.markedRead === 1 ? "" : "s"} marked as read · {today.credits.toFixed(2)} of {limits?.creditsPerDay ?? 0} credits
+          Today, by itself: {today.plans} plan{today.plans === 1 ? "" : "s"} · {today.drafts} draft{today.drafts === 1 ? "" : "s"} · {today.markedRead} notification{today.markedRead === 1 ? "" : "s"} marked as read · {today.credits.toFixed(2)} of {limits?.creditsPerDay ?? 0} credits
         </div>
       )}
       <div className="flex flex-wrap items-end gap-3 text-xs text-muted">
@@ -287,6 +287,43 @@ function AddressesSection({ onSaved }: { onSaved: OnSaved }) {
   );
 }
 
+/** Whether ARIA drafts replies by itself, and how you write. */
+function DraftsSection({ onSaved }: { onSaved: OnSaved }) {
+  const mail = useAria((s) => s.proactive?.settings.mail);
+  const cannot = useAria((s) => s.proactive?.mail.cannot);
+  const save = useSave(onSaved);
+  const saved = mail?.writingNotes ?? "";
+  const [notes, setNotes] = useState(saved);
+  useEffect(() => setNotes(saved), [saved]);
+  return (
+    <SettingsSection id="mail-drafts" testId="mail-drafts-section" className="space-y-2">
+      <label className="flex items-center gap-2 font-medium">
+        <input type="checkbox" data-testid="mail-auto-draft" checked={mail?.autoDraft === true} onChange={(e) => void save({ mail: { autoDraft: e.target.checked } }, e.target.checked ? "ARIA drafts replies by itself." : "Only when you press Draft reply.")} />
+        Draft a reply by itself when an email needs one
+      </label>
+      <p className="text-xs text-muted">
+        The whole thread then goes to ARIA's model, not only the preview. “Needs one” is what the AI rules' model says, or a hard rule of yours. The draft waits on the email's card: ARIA never sends anything without your click.
+      </p>
+      <label className="block text-xs text-muted">
+        How I write
+        <textarea
+          data-testid="mail-writing-notes"
+          value={notes}
+          rows={4}
+          maxLength={MAX_WRITING_NOTES}
+          placeholder={"Short and friendly. Sign with “Greetings, Sam”.\nNever promise a date."}
+          onChange={(e) => setNotes(e.target.value)}
+          className={`${FIELD} mt-1 block w-full`}
+        />
+      </label>
+      <button type="button" data-testid="mail-writing-save" disabled={notes.trim() === saved} onClick={() => void save({ mail: { writingNotes: notes } }, "Saved: the next drafts follow it.")} className="rounded bg-accent px-2.5 py-1 text-xs text-white disabled:opacity-40">
+        Save
+      </button>
+      {(cannot?.reply ?? cannot?.draft) && <div className="text-xs text-muted">{cannot.reply ?? cannot.draft}</div>}
+    </SettingsSection>
+  );
+}
+
 /** Whether ARIA sorts the GitHub notifications it watches. */
 function InboxSection({ onSaved }: { onSaved: OnSaved }) {
   const proactive = useAria((s) => s.proactive);
@@ -334,6 +371,7 @@ export function CustomizeProactive() {
           <AddressesSection onSaved={setSaved} />
           <FilterRulesSections source="mail" onSaved={setSaved} />
           <HiddenSection source="mail" onSaved={setSaved} />
+          <DraftsSection onSaved={setSaved} />
           <InboxSection onSaved={setSaved} />
           <FilterRulesSections source="github" onSaved={setSaved} />
           <MarkedReadSection onSaved={setSaved} />

@@ -1,6 +1,6 @@
 # Plan: ARIA prepares work, and you decide
 
-> Status: being built · 2026-12-25. Phases 1 to 3 are built (D99 to D101 in [the decisions log](../PLAN.md#03-decisions-log)). "Why the wrong
+> Status: being built · 2026-12-25. Phases 1 to 4 are built (D99 to D102 in [the decisions log](../PLAN.md#03-decisions-log)). "Why the wrong
 > emails show up today" describes ARIA before it.
 
 ## What you asked for
@@ -52,7 +52,7 @@ A hard rule has conditions (all must match) and one outcome. Rules run from top 
 | --- | --- | --- |
 | **Conditions** | From (address, domain, name) · I'm in To / CC / neither · To or CC contains (a list, say) · number of recipients · subject or preview contains · importance · flagged · mentions a tracker task | Repository or owner · reason (review requested, mention, assigned, subscribed, CI…) · type (PR, issue, release…) · title contains · PR or issue is open / merged / closed · opened by a bot |
 | **Outcomes** | Urgent · Show · Hide · Let AI decide | Keep unread · Mark as read · Let AI decide |
-| **Extra** (Phase 4) | Also draft a reply: always / never / when AI says one is needed | |
+| **Extra** | Also draft a reply: always / never / when AI says one is needed | |
 
 "Hide" only hides an email in ARIA. ARIA never marks an email as read, moves it or deletes it.
 
@@ -165,12 +165,12 @@ tracker task is someone else's text. A task started from a plan also gets the wi
 1. **Trigger:** the email is for you and needs a reply, or a hard rule says to draft.
 2. **Read:** ARIA gets the whole thread, not only the preview. If you already answered it, it drops off the list and there's no draft.
 3. **Write:** a session with no tools writes the draft in the thread's language, using your **writing notes** (tone, sign-off, things never to
-   promise). Where it lacks a fact, it leaves `[a gap to fill]` instead of making one up.
+   promise). Where it lacks a fact, it leaves `[fill in: …]` instead of making one up.
 4. **You get:** the draft on the email's card, editable, with **Send**, **Save to Outlook drafts**, **Rewrite…** (shorter, more formal, or
    your words) and **Dismiss**.
 
 Send and Save use the approved-write path ARIA has ([actions.ts](../packages/core/src/integrations/actions.ts)): exactly the text on
-the card, once. Send is off while a gap is left. Reply goes to the sender; Reply all is a choice on the card that shows the recipients.
+the card, once. Send is off while a gap is left. Reply goes to the sender; Reply all is a choice on the card that shows the recipients. **Copy** is there when the mail server can't send.
 
 ## Phases
 
@@ -236,8 +236,8 @@ These can't be seen from the repository, and Phase 1, 3 or 4 depends on them:
 1. **Your address:** whether Work IQ can say it (`/me`), including aliases. If not, you type it once in Customize.
 2. **Your tracker's task details:** whether the SkylineApi config's `tasks.byId` returns the full description and all comments. If they need
    another tool, the config format gets an optional `tasks.details`.
-3. **Email threads and drafts:** the exact Work IQ tools for reading a thread, replying and saving a draft, and the 51,200-byte answer limit
-   on long threads.
+3. **Email threads and drafts:** that Work IQ Mail answers a `conversationId` filter, that ARIA finds its tools for replying and saving a
+   draft (the Proactive page says so when it doesn't), and that line breaks arrive as they were typed: send one to yourself first.
 4. **Notifications:** whether the GitHub CLI's token may mark one as read (it needs the `notifications` or `repo` scope).
 5. **Cost:** three real plans and twenty sorted emails, measured, before the default limits are set.
 

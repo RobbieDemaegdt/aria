@@ -134,6 +134,7 @@ export function MyWork() {
   const [now, setNow] = useState(Date.now());
   const suggestions = useAria((s) => s.proactive?.suggestions);
   const planTask = useAria((s) => s.planTrackerTask);
+  const draftReply = useAria((s) => s.draftReply);
   const [planError, setPlanError] = useState<string | null>(null);
   const [picked, setPicked] = useState<PickedOffers | null>(null);
   const feedback = useFeedback("mail", setPicked);
@@ -203,7 +204,8 @@ export function MyWork() {
     return next;
   }, [inboxItemsRaw]);
 
-  const planOf = (taskId: string) => suggestions?.find((s) => s.trackerTaskId === taskId && s.trackerId === trackerInfo?.id);
+  const planOf = (taskId: string) => suggestions?.find((s) => s.kind === "task_plan" && s.trackerTaskId === taskId && s.trackerId === trackerInfo?.id);
+  const draftOf = (messageId: string) => suggestions?.find((s) => s.kind === "mail_draft" && s.messageId === messageId);
 
   // What needs you first (what ARIA never marks as read by itself).
   const inboxGroups = useMemo(
@@ -297,6 +299,11 @@ export function MyWork() {
       </header>
 
       <div className="flex-1 space-y-4 overflow-y-auto px-3 py-3">
+        {planError && (
+          <div className="px-2 text-bad" role="alert">
+            {planError}
+          </div>
+        )}
         {suggestions && suggestions.length > 0 && (
           <section data-testid="my-work-prepared">
             <h3 className="mb-1 font-semibold text-muted">Prepared for you</h3>
@@ -453,7 +460,6 @@ export function MyWork() {
               No open {trackerName} tasks assigned to you.
             </div>
           )}
-          {planError && <div className="px-2 text-bad">{planError}</div>}
           {trackerTasks.length > 0 && (
             <ul>
               {trackerTasks.map((task) => (
@@ -595,11 +601,27 @@ export function MyWork() {
                     >
                       Not for me
                     </button>
+                    {draftOf(msg.messageId) ? (
+                      <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10px] text-accent" data-testid="my-work-outlook-drafted">
+                        {draftOf(msg.messageId)!.state === "ready" ? "Draft ready" : draftOf(msg.messageId)!.state === "failed" ? "No draft" : "Drafting…"}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="my-work-outlook-draft"
+                        aria-label={`Draft a reply to "${msg.subject}"`}
+                        title="Read the thread and write a reply for you to check. Nothing is sent."
+                        onClick={() => void draftReply(msg.messageId).then(setPlanError)}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/15 hover:underline"
+                      >
+                        Draft reply
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="my-work-outlook-ask"
                       aria-label={`Ask ARIA about email "${msg.subject}"`}
-                      title="Draft reply or ask ARIA about this email"
+                      title="Ask ARIA about this email"
                       onClick={() => setPrefill(`About the email from ${msg.fromName} ("${msg.subject}"): `)}
                       className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/15 hover:underline"
                     >

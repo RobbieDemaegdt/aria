@@ -28,6 +28,8 @@ export interface FilterRule {
    * the card for your click: GitHub can't mark a notification unread again.
    */
   live?: boolean;
+  /** Email only: draft a reply to what it matches always, or never. Without it, when the AI says one is needed. */
+  draft?: "always" | "never";
 }
 
 /** An AI rule: a sentence in your own words. */
@@ -170,6 +172,7 @@ const hardRules = (source: FilterSource) =>
           conditions: z.array(conditionSchema).min(1, "A rule needs at least one condition.").max(8),
           outcome: z.enum(FILTER_OUTCOMES[source].map((o) => o.value) as [FilterOutcome, ...FilterOutcome[]]),
           live: z.boolean().optional(),
+          draft: z.enum(["always", "never"]).optional(),
         })
         .strict(),
     )
@@ -195,7 +198,13 @@ export interface ProactiveMailSettings {
   addresses: string[];
   rules: FilterRule[];
   aiRules: AiFilterRule[];
+  /** Draft replies by itself. Off until you turn it on: whole threads then go to the model. */
+  autoDraft: boolean;
+  /** How you write: tone, sign-off, what never to promise. */
+  writingNotes: string;
 }
+
+export const MAX_WRITING_NOTES = 2_000;
 
 export interface ProactiveGitHubSettings {
   /** Sort the notifications ARIA watches. Off: they're only listed. */
@@ -258,7 +267,7 @@ export const SetProactiveInput = z
     enabled: z.boolean().optional(),
     plans: PlanSettingsSchema.optional(),
     limits: LimitSettingsSchema.optional(),
-    mail: z.object({ addresses: z.array(address).max(20), rules: MailRulesSchema, aiRules: AiRulesSchema }).partial().strict().optional(),
+    mail: z.object({ addresses: z.array(address).max(20), rules: MailRulesSchema, aiRules: AiRulesSchema, autoDraft: z.boolean(), writingNotes: z.string().trim().max(MAX_WRITING_NOTES) }).partial().strict().optional(),
     github: z.object({ sort: z.boolean(), rules: GitHubRulesSchema, aiRules: AiRulesSchema }).partial().strict().optional(),
   })
   .strict();
@@ -278,6 +287,8 @@ export interface ProactiveState {
     /** An address that is on most of your emails, when ARIA knows none: probably yours. */
     suggestedAddress?: string;
     ai: FilterAiStatus;
+    /** Why ARIA can't reply, reply to everyone or save a draft with the mail server there is; absent when it can. */
+    cannot: { reply?: string; reply_all?: string; draft?: string };
   };
   github: {
     ai: FilterAiStatus;
@@ -287,10 +298,10 @@ export interface ProactiveState {
   /** What ARIA prepared and is preparing, newest first. */
   suggestions: Suggestion[];
   /** What ARIA did by itself today; what you clicked for isn't in it. */
-  today: { credits: number; plans: number; markedRead: number };
+  today: { credits: number; plans: number; drafts: number; markedRead: number };
 }
 
-export type SuggestionKind = "task_plan";
+export type SuggestionKind = "task_plan" | "mail_draft";
 /**
  * queued → working → ready → used (you took it) or dismissed. needs_project: ARIA doesn't know which project the task is
  * about. outdated: the task changed since. failed: `error` says why.
@@ -309,14 +320,25 @@ export interface TaskPlan {
   size: "S" | "M" | "L";
 }
 
-export interface Suggestion {
+interface SuggestionBase {
   id: string;
-  kind: SuggestionKind;
   state: SuggestionState;
-  /** Whose idea: ARIA's (it counts toward the limits) or yours (the Plan button). */
+  /** Whose idea: ARIA's (it counts toward the limits) or yours (a button). */
   by: "aria" | "you";
-  /** The tracker task's title: someone else's words. */
+  /** The tracker task's title, or the email's subject: someone else's words. */
   title: string;
+  /** Something new happened on it since it was made, or it isn't on your list any more. */
+  stale?: boolean;
+  /** Why it's still waiting ("Waits for your working hours."). */
+  note?: string;
+  error?: string;
+  credits?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PlanSuggestion extends SuggestionBase {
+  kind: "task_plan";
   trackerTaskId: string;
   trackerId: string;
   url: string;
@@ -327,17 +349,35 @@ export interface Suggestion {
   plan?: TaskPlan;
   /** What Start would tell the task: the plan as a brief, yours to edit. */
   brief?: string;
-  /** Something new happened on the task since it was made, or it isn't on your list any more. */
-  stale?: boolean;
-  /** Why it's still waiting ("Today's 5 plans are made"). */
-  note?: string;
-  error?: string;
-  credits?: number;
   /** The ARIA task you started from it. */
   taskId?: string;
-  createdAt: number;
-  updatedAt: number;
 }
+
+export interface DraftSuggestion extends SuggestionBase {
+  kind: "mail_draft";
+  messageId: string;
+  from: string;
+  url?: string;
+  draft?: {
+    text: string;
+    /** Where Send goes, and where it goes to everyone. */
+    to: string[];
+    all: string[];
+    /** The sender asked for answers at another address than theirs. */
+    elsewhere?: boolean;
+    /** Why the last rewrite didn't work; the text is the one before it. */
+    error?: string;
+  };
+}
+
+/** Something ARIA prepared. The plan's and the draft's words are a model's. */
+export type Suggestion = PlanSuggestion | DraftSuggestion;
+
+/** Why Send refuses when you answered in Outlook meanwhile: the window offers to send it anyway. */
+export const ANSWERED_ALREADY = "You answered this email already.";
+
+/** A place in a draft the model left for you: it can't be sent with one in it. */
+export const DRAFT_GAP = /\[fill in:[^\]]*\]/gi;
 
 /** The one card that says what is ready; it's updated in place. The details are in My work and on the card. */
 export interface SuggestionsCardPayload {
@@ -424,3 +464,10 @@ export interface TryFilterResult {
 }
 
 export const FilterLogInput = z.object({ source: z.enum(["mail", "github"]), decision: z.enum(["shown", "hidden", "read"]) }).strict();
+
+export const MAX_DRAFT_TEXT = 10_000;
+const draftText = z.string().trim().min(1, "Write something first.").max(MAX_DRAFT_TEXT);
+export const DraftReplyInput = z.object({ messageId: z.string().min(1).max(1_000) }).strict();
+export const RewriteDraftInput = z.object({ id: z.string().min(1).max(100), text: draftText, instruction: z.string().trim().min(1).max(500) }).strict();
+/** Your click. `how`: send it to the sender, to everyone, or keep it in Outlook's drafts. `anyway`: although you answered already. */
+export const FinishDraftInput = z.object({ id: z.string().min(1).max(100), text: draftText, how: z.enum(["reply", "reply_all", "draft"]), anyway: z.boolean().optional() }).strict();

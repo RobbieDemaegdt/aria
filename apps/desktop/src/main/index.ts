@@ -96,10 +96,13 @@ import {
   ConfirmWorkflowDispatchInput,
   SetTaskTrackerInput,
   ListActivitiesInput,
+  DraftReplyInput,
   FilterFeedbackInput,
+  FinishDraftInput,
   FilterLogInput,
   MarkInboxBatchInput,
   PlanTrackerTaskInput,
+  RewriteDraftInput,
   StartSuggestionInput,
   SuggestionIdInput,
   SuggestionProjectInput,
@@ -1163,6 +1166,9 @@ function registerIpc(): void {
     const { source, decision } = FilterLogInput.parse(arg);
     return engine.proactive.log(source, decision);
   });
+  handle(CHANNELS.draftReply, (_e, arg) => engine.proactive.draftReply(DraftReplyInput.parse(arg).messageId));
+  handle(CHANNELS.rewriteDraft, (_e, arg) => engine.proactive.rewriteDraft(RewriteDraftInput.parse(arg)));
+  handle(CHANNELS.finishDraft, (_e, arg) => engine.proactive.finishDraft(FinishDraftInput.parse(arg)));
   handle(CHANNELS.planTrackerTask, (_e, arg) => engine.proactive.planTask(PlanTrackerTaskInput.parse(arg).trackerTaskId));
   handle(CHANNELS.setSuggestionProject, (_e, arg) => {
     const { id, repoId, remember } = SuggestionProjectInput.parse(arg);

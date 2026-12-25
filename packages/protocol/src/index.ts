@@ -10,9 +10,12 @@ import type {
   FilterLogInput,
   FilterFeedbackInput,
   FilterRuleOffer,
+  DraftReplyInput,
+  FinishDraftInput,
   InboxBatchCardPayload,
   MarkInboxBatchInput,
   PlanTrackerTaskInput,
+  RewriteDraftInput,
   StartSuggestionInput,
   SuggestionIdInput,
   SuggestionProjectInput,
@@ -397,6 +400,8 @@ export interface OutlookMailCardPayload {
   trackerTaskId?: string;
   /** Validated Outlook web link when provided by Graph. */
   webLink?: string;
+  /** What you did with ARIA's draft of a reply. */
+  reply?: { how: "reply" | "reply_all" | "draft"; at: number };
 }
 
 /**
@@ -3634,6 +3639,12 @@ export interface AriaApi {
   markInboxBatch(input: z.infer<typeof MarkInboxBatchInput>): Promise<void>;
   /** The Plan button on a tracker task: queued at once, whatever the daily limits. */
   planTrackerTask(input: z.infer<typeof PlanTrackerTaskInput>): Promise<void>;
+  /** Draft a reply to an email: queued at once, whatever the daily limits. */
+  draftReply(input: z.infer<typeof DraftReplyInput>): Promise<void>;
+  /** Writes the draft again, from your text and what you ask for. */
+  rewriteDraft(input: z.infer<typeof RewriteDraftInput>): Promise<void>;
+  /** Your click on Send, Reply all or Save to Outlook drafts: exactly this text, once. */
+  finishDraft(input: z.infer<typeof FinishDraftInput>): Promise<void>;
   /** Which project a plan is for, when ARIA couldn't tell. */
   setSuggestionProject(input: z.infer<typeof SuggestionProjectInput>): Promise<void>;
   /** Start with this plan: an ordinary task with it as its brief. */

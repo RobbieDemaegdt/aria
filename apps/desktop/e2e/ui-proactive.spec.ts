@@ -8,6 +8,8 @@
  * 3. Task plans, with the fictional Acme Tracker and a planner that is scripted: Plan on a task, its project already known,
  *    the plan read and started; a task that is new to you planned by itself, its project asked once and remembered; the
  *    limits page.
+ * 4. Email drafts: Draft reply on an email, a gap that has to be filled in, written again on your wish, sent with exactly
+ *    what's in the box, and an email that arrives getting its draft by itself on its card.
  * Run after `npm run build`:  npx playwright test ui-proactive   (from apps/desktop)
  */
 import { execFileSync } from "node:child_process";
@@ -28,7 +30,7 @@ let env: Record<string, string> = {};
 let app: ElectronApplication | undefined;
 const mock = new MockGitHub();
 
-type Hooks = { clock: { advance(ms: number): void }; runtime: { mcpResults: Record<string, unknown> } };
+type Hooks = { clock: { advance(ms: number): void }; runtime: { mcpResults: Record<string, unknown>; actionCalls: Array<{ tool: string; args: Record<string, unknown> }> } };
 /** What the tracker answers from now on. */
 const trackerTasks = (issues: unknown[]) =>
   app!.evaluate((_electron, next) => {
@@ -283,7 +285,67 @@ test("Task plans: Plan on a task, start from it; a new task planned by itself, i
   await card.locator('[data-task-id="ACME-701"]').getByTestId("suggestion-dismiss").click();
   await expect(card).toContainText("ARIA prepared something for you");
   await openProactive(page);
-  await expect(page.getByTestId("proactive-today")).toContainText("Today, by itself: 1 plan · 0 notifications marked as read · 0.40 of 10 credits");
+  await expect(page.getByTestId("proactive-today")).toContainText("Today, by itself: 1 plan · 0 drafts · 0 notifications marked as read · 0.40 of 10 credits");
   await expect(page.getByTestId("plans-mapping")).toContainText("Billing→Demo App");
   await page.screenshot({ path: path.join(shots, "proactive-plans-settings.png") });
+});
+
+test("Email drafts: fill in the gap, write it again, send it; and one by itself on the email's card", async () => {
+  test.setTimeout(3 * 60_000);
+  const page = await launch("drafts");
+  const sent = () => app!.evaluate(() => (globalThis as unknown as { __ariaE2E: Hooks }).__ariaE2E.runtime.actionCalls.filter((c) => c.tool.startsWith("Reply")).map((c) => ({ tool: c.tool, args: c.args })));
+  await openProactive(page);
+  await page.getByTestId("proactive-hours").uncheck();
+  await page.getByTestId("mail-address-suggested").click();
+  await expect(page.getByTestId("mail-address")).toHaveText("sam@example.com");
+  await page.getByTestId("mail-writing-notes").fill("Sign with Sam.");
+  await page.getByTestId("mail-writing-save").click();
+  await expect(page.getByTestId("proactive-saved")).toContainText("Saved");
+
+  await page.getByTestId("nav-my-work").click();
+  await mail(page, "mail-review").getByTestId("my-work-outlook-draft").click();
+  await expect(mail(page, "mail-review").getByTestId("my-work-outlook-drafted")).toHaveText("Draft ready");
+  const item = page.getByTestId("my-work-prepared").locator('[data-kind="mail_draft"]');
+  await item.getByTestId("suggestion-open").click();
+  const text = item.getByTestId("draft-text");
+  await expect(text).toHaveValue(/by \[fill in: which day\]/);
+  await expect(item.getByTestId("draft-to")).toContainText("alice.smith@example.com");
+  await expect(item.getByTestId("draft-send")).toBeDisabled();
+  await expect(item.getByTestId("draft-gap")).toContainText("Fill in [fill in: which day]");
+  await page.screenshot({ path: path.join(shots, "proactive-draft.png") });
+  await item.getByTestId("draft-wish").fill("Say Thursday");
+  await item.getByTestId("draft-rewrite").click();
+  await expect(text).toHaveValue("Hi Alice,\n\nThursday, then.");
+  await text.fill("Hi Alice,\n\nThursday it is.\n\nSam");
+  expect(await sent()).toEqual([]);
+  await item.getByTestId("draft-send").click();
+  await expect(item).toHaveCount(0);
+  await expect(mail(page, "mail-review")).toHaveCount(0);
+  expect(await sent()).toEqual([{ tool: "ReplyToMessage", args: { id: "mail-review", comment: "Hi Alice,\n\nThursday it is.\n\nSam" } }]);
+
+  // By itself: a rule that always drafts, and an email that arrives.
+  await openProactive(page);
+  await page.getByTestId("mail-auto-draft").check();
+  await page.getByTestId("mail-rule-add").click();
+  await page.getByTestId("mail-rules-section").getByTestId("rule-value").fill("bob@");
+  await page.getByTestId("mail-rules-section").getByTestId("rule-outcome").selectOption("show");
+  await page.getByTestId("mail-rules-section").getByTestId("rule-draft").selectOption("always");
+  await page.getByTestId("mail-rules-section").getByTestId("rule-done").click();
+  await page.getByTestId("mail-rules-save").click();
+  await expect(page.getByTestId("mail-rule")).toContainText("From contains “bob@” → Show, always draft a reply");
+  await app!.evaluate(() => {
+    const { mcpResults } = (globalThis as unknown as { __ariaE2E: Hooks }).__ariaE2E.runtime;
+    const box = mcpResults["Work-IQ-Mail-SearchMessagesQueryParameters"] as { value: Array<Record<string, unknown>> };
+    box.value.push({ ...box.value[0], id: "mail-bob", conversationId: "conv-bob", subject: "Lunch", from: { emailAddress: { name: "Bob", address: "bob@example.com" } } });
+  });
+  await advance(5 * 60_000);
+  await page.getByTestId("nav-aria").click();
+  const card = page.getByTestId("card-outlook-mail").filter({ hasText: "Lunch" });
+  await expect(card.getByTestId("draft-text")).toHaveValue(/which day/);
+  await expect(page.getByTestId("card-suggestions")).toHaveCount(0);
+  await card.getByTestId("draft-text").fill("Sure!");
+  await card.getByTestId("draft-send").click();
+  await expect(card.getByTestId("outlook-mail-replied")).toHaveText("Reply sent.");
+  await page.screenshot({ path: path.join(shots, "proactive-draft-card.png") });
+  expect((await sent()).at(-1)).toEqual({ tool: "ReplyToMessage", args: { id: "mail-bob", comment: "Sure!" } });
 });

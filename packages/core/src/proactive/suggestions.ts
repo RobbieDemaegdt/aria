@@ -20,7 +20,8 @@ const MAX_QUEUED = 20;
 
 /** What preparing one gave: what to keep, and the state it's in now. */
 export interface Prepared {
-  state: "ready" | "needs_project";
+  /** outdated: there was nothing left to prepare (you answered the email already). */
+  state: "ready" | "needs_project" | "outdated";
   data: Record<string, unknown>;
 }
 
@@ -197,7 +198,7 @@ export class Suggestions {
     this.close(this.get(id), "used", data);
   }
 
-  /** Starting from it failed: it's ready as it was. */
+  /** Using it failed: it's ready as it was. */
   restore(row: SuggestionRow): void {
     this.save({ ...row, updatedAt: this.deps.clock.now() });
   }
@@ -213,6 +214,14 @@ export class Suggestions {
     if (row.state !== "failed" && row.state !== "needs_project") return;
     const { error: _error, interrupted: _interrupted, ...rest } = row.data;
     this.save({ ...row, state: "queued", by: "you", data: { ...rest, ...data }, updatedAt: this.deps.clock.now() });
+    this.pump();
+  }
+
+  /** Made again on your click, from what you give; what's there is kept until then. */
+  redo(id: string, data: Record<string, unknown>): void {
+    const row = this.get(id);
+    if (row.state !== "ready") throw new Error("That one isn't ready any more.");
+    this.save({ ...row, state: "queued", by: "you", data: { ...row.data, ...data }, updatedAt: this.deps.clock.now() });
     this.pump();
   }
 

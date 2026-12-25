@@ -366,6 +366,8 @@ export { patchProactiveSettings, readProactiveSettings, rulesFromSenderLists } f
 export { decideInbox, inboxRuleOffers, needsYou, parseInboxVerdicts, type InboxFacts } from "./filters/github.ts";
 export { previewNewRules, starterInboxRules } from "./proactive/settings.ts";
 export { globLeaves, PlannerPolicy, planBrief, projectFor, readsInside, taskDetails, taskInAnswer } from "./proactive/planner.ts";
+export { answeredAfter, cleanDraft, draftReply, gapsIn, recipients, type ThreadMail } from "./proactive/drafter.ts";
+export { mailWrite, type MailWriteInput } from "./proactive/mail-writes.ts";
 export { Suggestions, withinHours, type SuggestionsDeps } from "./proactive/suggestions.ts";
 export { Proactive } from "./proactive/proactive.ts";
 export {
@@ -382,6 +384,7 @@ export {
   OutlookWatcher,
   ownAddresses,
   parseOutlookMessagesPayload,
+  parseThread,
   parseUtilityTriageResponse,
   readStoredOutlookWatcherState,
   SETTING_OUTLOOK_WATCHER,

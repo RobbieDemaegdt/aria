@@ -1,5 +1,5 @@
 /** Customize › Proactive's texts and small steps (docs/proactive-plan.md): pure, so a unit test reads them. */
-import { FILTER_OUTCOMES, conditionProblem, type FilterAiStatus, type FilterRule, type FilterRuleOffer, type FilterSource, type SetProactiveInput, type Suggestion } from "@aria/protocol";
+import { DRAFT_GAP, FILTER_OUTCOMES, conditionProblem, type FilterAiStatus, type FilterRule, type FilterRuleOffer, type FilterSource, type SetProactiveInput, type DraftSuggestion, type Suggestion } from "@aria/protocol";
 
 export const newId = (): string => `rule-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -48,6 +48,7 @@ export function acceptOffer(source: FilterSource, offer: FilterRuleOffer, settin
 
 /** A suggestion's second line. */
 export function suggestionStatus(s: Suggestion): string {
+  if (s.kind === "mail_draft") return draftStatus(s);
   switch (s.state) {
     case "queued":
       return s.note ?? "Next in line.";
@@ -69,3 +70,24 @@ export function suggestionStatus(s: Suggestion): string {
 
 /** Words separated by commas, as a list without repeats. */
 export const listOf = (text: string): string[] => [...new Set(text.split(",").map((w) => w.trim()).filter(Boolean))];
+
+function draftStatus(s: DraftSuggestion): string {
+  switch (s.state) {
+    case "queued":
+      return s.note ?? "Next in line.";
+    case "working":
+      return s.draft ? "Writing it again…" : "Reading the thread and writing a reply…";
+    case "failed":
+      return `No draft: ${s.error ?? "it didn't work."}`;
+    case "ready":
+      return `Draft ready · to ${s.from}`;
+    default:
+      return "";
+  }
+}
+
+/** The first place in a draft that still has to be filled in. */
+export const firstGap = (text: string): string | undefined => text.match(DRAFT_GAP)?.[0];
+
+/** Addresses in a line: the first few, and how many more. */
+export const addressLine = (addresses: readonly string[], max = 3): string => (addresses.length <= max ? addresses.join(", ") : `${addresses.slice(0, max).join(", ")} and ${addresses.length - max} more`);

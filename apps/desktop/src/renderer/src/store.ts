@@ -559,6 +559,9 @@ interface AriaStore {
   filterFeedback(source: FilterSource, itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
   filterLog(source: FilterSource, decision: FilterLogEntry["decision"]): Promise<FilterLogEntry[]>;
   markInboxBatch(cardId: string, threadIds: string[]): Promise<string | null>;
+  draftReply(messageId: string): Promise<string | null>;
+  rewriteDraft(id: string, text: string, instruction: string): Promise<string | null>;
+  finishDraft(id: string, text: string, how: "reply" | "reply_all" | "draft", anyway?: boolean): Promise<string | null>;
   planTrackerTask(trackerTaskId: string): Promise<string | null>;
   setSuggestionProject(id: string, repoId: number, remember: boolean): Promise<string | null>;
   /** Starts the task and opens it. */
@@ -2044,6 +2047,15 @@ export const useAria = create<AriaStore>((set, get) => {
       } catch {
         return [];
       }
+    },
+    async draftReply(messageId) {
+      return failure(() => window.aria.draftReply({ messageId }));
+    },
+    async rewriteDraft(id, text, instruction) {
+      return failure(() => window.aria.rewriteDraft({ id, text, instruction }));
+    },
+    async finishDraft(id, text, how, anyway) {
+      return failure(() => window.aria.finishDraft({ id, text, how, ...(anyway ? { anyway } : {}) }));
     },
     async planTrackerTask(trackerTaskId) {
       return failure(() => window.aria.planTrackerTask({ trackerTaskId }));

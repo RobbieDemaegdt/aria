@@ -1,5 +1,5 @@
 /** Customize › Proactive (docs/proactive-plan.md): its words, its small steps, and what the page shows. */
-import { conditionsText, conditionText, FILTER_FIELDS, SetProactiveInput, type AriaApi, type CardItem, type FilterRule, type ProactiveState, type Suggestion } from "@aria/protocol";
+import { conditionsText, conditionText, FILTER_FIELDS, SetProactiveInput, type AriaApi, type CardItem, type FilterRule, type DraftSuggestion, type PlanSuggestion, type ProactiveState, type Suggestion } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,9 +18,11 @@ vi.mock("zustand", async (importOriginal) => {
 
 import { CustomizeProactive } from "../src/renderer/src/components/CustomizeProactive";
 import { InboxBatchCard } from "../src/renderer/src/components/CardsProactive";
+import { OutlookMailCard } from "../src/renderer/src/components/CardsWatch";
+import { DraftReplyView } from "../src/renderer/src/components/DraftReply";
 import { SuggestionItem } from "../src/renderer/src/components/Suggestions";
 import { RuleOffers } from "../src/renderer/src/components/FilterRules";
-import { acceptOffer, aiStatusText, listOf, moved, ruleProblem, suggestionStatus } from "../src/renderer/src/proactive";
+import { acceptOffer, addressLine, aiStatusText, firstGap, listOf, moved, ruleProblem, suggestionStatus } from "../src/renderer/src/proactive";
 import { useAria } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
@@ -31,11 +33,11 @@ const state = (over: Partial<ProactiveState["mail"]> = {}, mail: Partial<Proacti
     enabled: true,
     plans: { mode: "auto", statuses: [], types: [], dailyLimit: 5, projects: [] },
     limits: { creditsPerDay: 10 },
-    mail: { addresses: [], rules: [], aiRules: [], ...mail }, github: { sort: true, rules: [], aiRules: [] },
+    mail: { addresses: [], rules: [], aiRules: [], autoDraft: false, writingNotes: "", ...mail }, github: { sort: true, rules: [], aiRules: [] },
   },
   suggestions: [],
-  today: { credits: 0, plans: 0, markedRead: 0 },
-  mail: { detectedAddresses: [], ai: "on", ...over },
+  today: { credits: 0, plans: 0, drafts: 0, markedRead: 0 },
+  mail: { detectedAddresses: [], ai: "on", cannot: {}, ...over },
   github: { ai: "on" },
 });
 beforeEach(() => useAria.setState({ proactive: state() }));
@@ -78,8 +80,8 @@ describe("a rule you accept", () => {
 });
 
 describe("a suggestion", () => {
-  const plan: Suggestion["plan"] = { asked: "Asked.", approach: "Do **it**.", files: [{ path: "a.ts", why: "Here", isNew: true }], testing: "Run it.", risks: [], questions: ["Which one?", "When?"], size: "M" };
-  const make = (over: Partial<Suggestion>): Suggestion => ({ id: "s", kind: "task_plan", state: "ready", by: "aria", title: "CSV <b>export</b>", trackerTaskId: "ACME-1", trackerId: "acme", url: "https://acme.example/browse/ACME-1", createdAt: 1, updatedAt: 1, ...over });
+  const plan: PlanSuggestion["plan"] = { asked: "Asked.", approach: "Do **it**.", files: [{ path: "a.ts", why: "Here", isNew: true }], testing: "Run it.", risks: [], questions: ["Which one?", "When?"], size: "M" };
+  const make = (over: Partial<PlanSuggestion>): PlanSuggestion => ({ id: "s", kind: "task_plan", state: "ready", by: "aria", title: "CSV <b>export</b>", trackerTaskId: "ACME-1", trackerId: "acme", url: "https://acme.example/browse/ACME-1", createdAt: 1, updatedAt: 1, ...over });
   const html = (s: Suggestion) => renderToStaticMarkup(<SuggestionItem suggestion={s} startOpen />);
 
   it("says where it stands", () => {
@@ -103,6 +105,57 @@ describe("a suggestion", () => {
     const failed = html(make({ state: "failed", error: "No." }));
     expect(failed).toContain('data-testid="suggestion-retry"');
     expect(failed).not.toContain('data-testid="suggestion-start"');
+  });
+});
+
+describe("a drafted reply", () => {
+  const draft = (over: Partial<DraftSuggestion> = {}, text = "Hi Alice, fine by me."): DraftSuggestion => ({ id: "d", kind: "mail_draft", state: "ready", by: "aria", title: "Notes", messageId: "m", from: "Alice", createdAt: 1, updatedAt: 1, draft: { text, to: ["alice@example.com"], all: ["alice@example.com", "bob@example.com"] }, ...over });
+  const html = (s: DraftSuggestion) => renderToStaticMarkup(<DraftReplyView suggestion={s} />);
+  const button = (page: string, id: string) => new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`).exec(page)?.[0] ?? "";
+
+  it("says who gets it, and offers everyone only when there are more", () => {
+    const page = html(draft());
+    expect(page).toContain("alice@example.com");
+    expect(button(page, "draft-send")).not.toContain('disabled=""');
+    expect(button(page, "draft-send-all")).not.toBe("");
+    expect(button(html(draft({ draft: { text: "x", to: ["a@x.com"], all: ["a@x.com"] } })), "draft-send-all")).toBe("");
+    expect(html(draft({ draft: { text: "x", to: ["a@evil.example"], all: ["a@evil.example"], elsewhere: true } }))).toContain("isn&#x27;t the address they wrote from");
+  });
+
+  it("can't be sent with a gap, but can be kept as a draft", () => {
+    const page = html(draft({}, "See you on [fill in: which day]."));
+    expect(page).toContain("Fill in [fill in: which day] before you send it.");
+    expect(button(page, "draft-send")).toContain('disabled=""');
+    expect(button(page, "draft-save")).not.toContain('disabled=""');
+    expect(firstGap("All set [see attachment].")).toBeUndefined();
+  });
+
+  it("says why it can't send, and keeps Copy", () => {
+    const now = state({ cannot: { reply: "Work IQ Mail isn't connected.", reply_all: "x", draft: "y" } });
+    useAria.setState({ proactive: now });
+    const page = html(draft());
+    for (const id of ["draft-send", "draft-send-all", "draft-save"]) expect(button(page, id)).toContain('disabled=""');
+    expect(button(page, "draft-copy")).not.toContain('disabled=""');
+    expect(page).toContain("Work IQ Mail isn&#x27;t connected.");
+  });
+
+  it("is on the email's card, with what became of it", () => {
+    const card = (reply?: { how: "reply" | "draft"; at: number }): Extract<CardItem, { cardType: "outlook_mail" }> => ({ kind: "card", id: "c", cardType: "outlook_mail", createdAt: 1, payload: { messageId: "m", subject: "Notes", fromName: "Alice", receivedAt: 1, urgency: "action_needed", reason: "r", ...(reply ? { reply } : {}) } });
+    const render = (c: ReturnType<typeof card>) => renderToStaticMarkup(<OutlookMailCard card={c} />);
+    expect(render(card())).toContain('data-testid="outlook-mail-draft"');
+    useAria.setState({ proactive: { ...state(), suggestions: [draft()] } });
+    expect(render(card())).toContain('data-testid="draft-text"');
+    expect(render(card())).not.toContain('data-testid="outlook-mail-draft"');
+    expect(render(card({ how: "reply", at: 1 }))).toContain("Reply sent.");
+    expect(render(card({ how: "reply", at: 1 }))).not.toContain('data-testid="draft-text"');
+  });
+
+  it("says where it stands", () => {
+    expect(suggestionStatus(draft())).toBe("Draft ready · to Alice");
+    expect(suggestionStatus(draft({ state: "working" }))).toBe("Writing it again…");
+    const { draft: _none, ...fresh } = draft({ state: "working" });
+    expect(suggestionStatus(fresh)).toBe("Reading the thread and writing a reply…");
+    expect(addressLine(["a", "b", "c", "d", "e"])).toBe("a, b, c and 2 more");
   });
 });
 

@@ -258,6 +258,7 @@ export class GitHub {
       filters: () => this.deps.proactive().settings().mail,
       aiOn: () => this.deps.proactive().mailAi() === "on",
       decided: (mails) => this.deps.proactive().mailDecided(mails),
+      arrived: (mails) => this.deps.proactive().mailArrived(mails),
       onStateChanged: () => {
         this.myWorkList?.outlookChanged();
         this.deps.proactive().changed();

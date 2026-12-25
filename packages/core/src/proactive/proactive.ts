@@ -3,6 +3,7 @@
  * filtered, and the rules offered from your feedback.
  */
 import {
+  ANSWERED_ALREADY,
   GitHubRulesSchema,
   MailRulesSchema,
   type AttentionSettings,
@@ -15,21 +16,27 @@ import {
   type ProactiveSettings,
   type ProactiveState,
   type SetProactiveInput,
+  type DraftSuggestion,
+  type OutlookMailCardPayload,
+  type PlanSuggestion,
   type Suggestion,
   type Task,
-  type TaskPlan,
   type TrackerUpdateCardPayload,
   type TryFilterResult,
   type TryFilterRulesInput,
   type UtilitySettings,
 } from "@aria/protocol";
 import { inboxRuleOffers } from "../filters/github.ts";
-import { mailRuleOffers } from "../filters/mail.ts";
+import { mailRuleOffers, wantsDraft } from "../filters/mail.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { AttentionEvent } from "../attention/attention.ts";
 import type { Clock } from "../attention/clock.ts";
 import type { TaskTracker } from "../trackers/types.ts";
+import { answeredAfter, draftReply, gapsIn, type DrafterDeps } from "./drafter.ts";
+import { mailWrite, type MailWriteInput, type MailWriteKind } from "./mail-writes.ts";
 import { planTask, type PlannerDeps } from "./planner.ts";
+import type { ToolView } from "../integrations/rules.ts";
+import type { McpActionOutcome } from "../runtime/types.ts";
 import { Suggestions, type SuggestionsDeps } from "./suggestions.ts";
 import type { UtilitySummaryRequest, UtilitySummaryResult } from "../runtime/types.ts";
 import type { FilterLogRecord, Store, SuggestionRow } from "../store/store.ts";
@@ -64,15 +71,27 @@ export interface ProactiveDeps {
   planner: Omit<PlannerDeps, "mapping" | "model"> & { model: (profileId: string | undefined) => ReturnType<PlannerDeps["model"]> };
   startPlan: (input: { repoId: number; title: string; brief: string; trackerTaskId: string; profileId?: string | undefined }) => Promise<Task>;
   queue: Pick<SuggestionsDeps, "ready" | "tasksWaiting" | "spent">;
+  /** The model drafts are written with: ARIA's own. */
+  draftModel: DrafterDeps["model"];
+  /** The setup's tools with your rules, to find the ones that answer an email. */
+  mailTools: () => readonly ToolView[];
+  /** The approved write (D10, D19): exactly these arguments, once. */
+  write: (call: { server: string; tool: string; args: Record<string, unknown> }) => Promise<McpActionOutcome>;
   attention: (event: AttentionEvent) => void;
   digest: (line: string) => void;
-  saveCard: (card: InboxBatchCard | SuggestionsCard) => void;
+  saveCard: (card: InboxBatchCard | SuggestionsCard | MailCard) => void;
   removeCard: (cardId: string) => void;
   log: (line: string) => void;
 }
 
 export type SuggestionsCard = Extract<CardItem, { cardType: "suggestions" }>;
+type MailCard = Extract<CardItem, { cardType: "outlook_mail" }>;
 const PLAN = "task_plan";
+const DRAFT = "mail_draft";
+/** Drafts ARIA may write by itself in a day: a bad rule shouldn't answer a whole mailbox. */
+const DRAFTS_A_DAY = 20;
+/** A draft nobody used for this long is about an old conversation. */
+const DRAFT_DAYS = 7;
 /** What the window shows of the queue: the newest. */
 const SHOWN = 30;
 
@@ -103,9 +122,22 @@ export class Proactive {
       today: deps.today,
       enabled: () => this.settings().enabled,
       limits: () => this.settings().limits,
-      dailyLimit: () => this.settings().plans.dailyLimit,
+      dailyLimit: (kind) => (kind === DRAFT ? DRAFTS_A_DAY : this.settings().plans.dailyLimit),
       budgetReached: deps.budgetReached,
-      prepare: (work) => planTask({ ...deps.planner, mapping: () => this.settings().plans.projects, model: () => deps.planner.model(this.settings().plans.profileId) }, work),
+      prepare: (work) =>
+        work.row.kind === DRAFT
+          ? draftReply(
+              {
+                readThread: (mail, signal) => this.outlook().readThread(mail, signal),
+                addresses: () => this.outlook().addresses(),
+                notes: () => this.settings().mail.writingNotes,
+                model: deps.draftModel,
+                run: deps.runUtility,
+                answered: (messageId) => this.answered(messageId),
+              },
+              work,
+            )
+          : planTask({ ...deps.planner, mapping: () => this.settings().plans.projects, model: () => deps.planner.model(this.settings().plans.profileId) }, work),
       changed: (row) => this.suggestionChanged(row),
       log: deps.log,
     });
@@ -146,10 +178,10 @@ export class Proactive {
     const suggested = outlook?.suggestedAddress();
     return {
       settings: this.settings(),
-      mail: { detectedAddresses: outlook?.detectedAddresses() ?? [], ...(suggested ? { suggestedAddress: suggested } : {}), ai: this.mailAi() },
+      mail: { detectedAddresses: outlook?.detectedAddresses() ?? [], ...(suggested ? { suggestedAddress: suggested } : {}), ai: this.mailAi(), cannot: this.cannotWrite() },
       github: { ai: this.ai(), ...(this.sorter.problem ? { problem: this.sorter.problem } : {}) },
       suggestions: this.shownSuggestions(),
-      today: { credits: this.suggestions.creditsToday, plans: this.suggestions.usage().made[PLAN] ?? 0, markedRead: this.markedReadToday() },
+      today: { credits: this.suggestions.creditsToday, plans: this.suggestions.usage().made[PLAN] ?? 0, drafts: this.suggestions.usage().made[DRAFT] ?? 0, markedRead: this.markedReadToday() },
     };
   }
 
@@ -212,50 +244,91 @@ export class Proactive {
   }
 
   private toSuggestion(row: SuggestionRow): Suggestion {
-    const d = row.data as Partial<Suggestion> & { plan?: TaskPlan };
+    const d = row.data;
+    const text = (key: string): string | undefined => (typeof d[key] === "string" && d[key] !== "" ? d[key] : undefined);
+    const addresses = (key: string): string[] => (Array.isArray(d[key]) ? d[key].filter((a): a is string => typeof a === "string") : []);
     const note = row.state === "queued" ? this.suggestions.waitingFor(row) : undefined;
-    return {
+    const error = row.state === "failed" ? text("error") : undefined;
+    const base = {
       id: row.id,
-      kind: "task_plan",
       state: row.state,
       by: row.by,
-      title: d.title ?? "",
-      trackerTaskId: d.trackerTaskId ?? "",
-      trackerId: d.trackerId ?? "",
-      url: d.url ?? "",
-      ...(d.trackerProject ? { trackerProject: d.trackerProject } : {}),
-      ...(d.repoId !== undefined ? { repoId: d.repoId } : {}),
-      ...(d.repoName ? { repoName: d.repoName } : {}),
-      ...(d.plan ? { plan: d.plan } : {}),
-      ...(d.brief ? { brief: d.brief } : {}),
-      ...(d.stale ? { stale: true } : {}),
+      title: text("title") ?? "",
+      ...(d.stale === true ? { stale: true } : {}),
       ...(note ? { note } : {}),
-      ...(row.state === "failed" && d.error ? { error: d.error } : {}),
-      ...(d.credits !== undefined ? { credits: d.credits } : {}),
-      ...(d.taskId ? { taskId: d.taskId } : {}),
+      ...(error ? { error } : {}),
+      ...(typeof d.credits === "number" ? { credits: d.credits } : {}),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
+    if (row.kind === DRAFT) {
+      const draft = text("text");
+      const draftError = text("draftError");
+      const url = text("url");
+      return {
+        ...base,
+        kind: DRAFT,
+        messageId: text("messageId") ?? "",
+        from: text("from") ?? "",
+        ...(url ? { url } : {}),
+        ...(draft ? { draft: { text: draft, to: addresses("to"), all: addresses("all"), ...(d.elsewhere === true ? { elsewhere: true } : {}), ...(draftError ? { error: draftError } : {}) } } : {}),
+      } satisfies DraftSuggestion;
+    }
+    const plan = d.plan as PlanSuggestion["plan"];
+    const [trackerProject, repoName, brief, taskId] = [text("trackerProject"), text("repoName"), text("brief"), text("taskId")];
+    return {
+      ...base,
+      kind: PLAN,
+      trackerTaskId: text("trackerTaskId") ?? "",
+      trackerId: text("trackerId") ?? "",
+      url: text("url") ?? "",
+      ...(trackerProject ? { trackerProject } : {}),
+      ...(typeof d.repoId === "number" ? { repoId: d.repoId } : {}),
+      ...(repoName ? { repoName } : {}),
+      ...(plan ? { plan } : {}),
+      ...(brief ? { brief } : {}),
+      ...(taskId ? { taskId } : {}),
+    } satisfies PlanSuggestion;
+  }
+
+  /** The card of an email, while it's in the chat: a draft for it shows there. */
+  private mailCard(messageId: unknown): MailCard | undefined {
+    return this.deps.db().listCards("outlook_mail").findLast((c) => c.payload.messageId === messageId);
   }
 
   /** The card follows the queue, and something that's ready is news: a milestone, once. */
   private suggestionChanged(row: SuggestionRow): void {
-    const waiting = this.deps.db().listSuggestions(["needs_project", "ready"], SHOWN).map((r) => r.id);
-    const card = this.deps.db().listCards("suggestions").at(-1);
+    const db = this.deps.db();
+    // One that's being written again stays where it is.
+    const onCard = db
+      .listSuggestions(["needs_project", "ready", "queued", "working"], SHOWN)
+      .filter((r) => (r.state === "needs_project" || r.state === "ready" || r.data.told === true) && (r.kind !== DRAFT || !this.mailCard(r.data.messageId)));
+    const waiting = onCard.map((r) => r.id);
+    const card = db.listCards("suggestions").at(-1);
     const now = this.deps.clock.now();
-    const news = (row.state === "ready" && row.data.stale !== true) || row.state === "needs_project";
-    if (news && !card?.payload.ids.includes(row.id)) {
-      // One card, where you'll see it: the new one takes the old one's place, at the end of the chat.
-      if (card) this.deps.removeCard(card.id);
-      const next: SuggestionsCard = { kind: "card", id: `suggestions-${randomUUID()}`, cardType: "suggestions", createdAt: now, payload: { ids: waiting } };
-      this.deps.saveCard(next);
+    // Told once: not when only its mark changed, nor for a draft you had written again.
+    const news = row.data.told !== true && (row.state === "ready" || row.state === "needs_project");
+    if (news) {
+      // Without another round here: only the mark changes.
+      db.saveSuggestion({ ...row, data: { ...row.data, told: row.state === "ready" } });
+      const mail = row.kind === DRAFT ? this.mailCard(row.data.messageId) : undefined;
+      let cardId = mail?.id;
+      if (!mail) {
+        // One card, where you'll see it: the new one takes the old one's place, at the end of the chat.
+        if (card) this.deps.removeCard(card.id);
+        const next: SuggestionsCard = { kind: "card", id: `suggestions-${randomUUID()}`, cardType: "suggestions", createdAt: now, payload: { ids: waiting } };
+        this.deps.saveCard(next);
+        cardId = next.id;
+      }
       const where = `${this.deps.tracker().label} #${String(row.data.trackerTaskId)}`;
-      this.deps.digest(row.state === "ready" ? `[prepared] ARIA's plan for ${where} is ready (list_suggestions has it).` : `[prepared] ARIA needs to know which project ${where} is about before it can plan it: the user picks it on the card.`);
+      if (row.kind === DRAFT) this.deps.digest("[prepared] ARIA drafted a reply to an email: it's on the email's card, or in My work. The user sends it.");
+      else if (row.state === "ready") this.deps.digest(`[prepared] ARIA's plan for ${where} is ready (list_suggestions has it).`);
+      else this.deps.digest(`[prepared] ARIA needs to know which project ${where} is about before it can plan it: the user picks it on the card.`);
       this.deps.attention({
         kind: "suggestion",
-        title: row.state === "ready" ? `Plan ready · ${where}` : `Which project? · ${where}`,
+        title: row.kind === DRAFT ? `Draft ready · ${String(row.data.from ?? "")}` : row.state === "ready" ? `Plan ready · ${where}` : `Which project? · ${where}`,
         body: String(row.data.title ?? ""),
-        cardId: next.id,
+        ...(cardId ? { cardId } : {}),
       });
     } else if (card) {
       const ids = card.payload.ids.filter((id) => waiting.includes(id));
@@ -336,7 +409,7 @@ export class Proactive {
 
   async startSuggestion(input: { id: string; brief: string; profileId?: string | undefined }): Promise<Task> {
     const row = this.suggestions.get(input.id);
-    if (row.state !== "ready") throw new Error(row.state === "used" ? "You started that one already." : "That plan isn't ready any more.");
+    if (row.state !== "ready" || row.kind !== PLAN) throw new Error(row.state === "used" ? "You started that one already." : "That plan isn't ready any more.");
     // Taken before the task is made: a second click finds it used.
     this.suggestions.used(input.id, {});
     try {
@@ -363,17 +436,124 @@ export class Proactive {
     this.suggestions.requeue(id);
   }
 
-  /** For ARIA's own conversation: what is ready, with the plans (a model's words, from the task's text). */
+  // ── replies ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private outlook(): OutlookWatcher {
+    const outlook = this.deps.outlook();
+    if (!outlook) throw new Error("ARIA doesn't watch Outlook now.");
+    return outlook;
+  }
+
+  private queueDraft(messageId: string, by: "aria" | "you"): void {
+    const mail = this.outlook().mail(messageId)?.msg;
+    if (!mail) throw new Error("ARIA doesn't have that email any more. Open it in Outlook.");
+    this.suggestions.add({
+      kind: DRAFT,
+      sourceKey: messageId,
+      fingerprint: messageId,
+      by,
+      data: {
+        messageId,
+        title: mail.subject,
+        from: mail.fromName,
+        ...(mail.conversationId ? { conversationId: mail.conversationId } : {}),
+        ...(mail.webLink ? { url: mail.webLink } : {}),
+      },
+    });
+  }
+
+  /** New emails that are for you: one that needs a reply gets a draft, when you turned that on. */
+  mailArrived(mails: readonly KnownOutlookMail[]): void {
+    const old = this.deps.clock.now() - DRAFT_DAYS * DAY_MS;
+    for (const row of this.deps.db().listSuggestions(["queued", "ready"])) if (row.kind === DRAFT && row.updatedAt < old) this.suggestions.outdate(DRAFT, row.sourceKey);
+    if (!this.settings().mail.autoDraft) return;
+    for (const mail of mails) if (wantsDraft(mail.decision)) this.queueDraft(mail.msg.messageId, "aria");
+  }
+
+  /** Draft reply, on an email. */
+  draftReply(messageId: string): void {
+    this.queueDraft(messageId, "you");
+  }
+
+  rewriteDraft(input: { id: string; text: string; instruction: string }): void {
+    if (this.suggestions.get(input.id).kind !== DRAFT) throw new Error("That isn't a draft.");
+    this.suggestions.redo(input.id, { text: input.text, instruction: input.instruction, draftError: undefined });
+  }
+
+  private cannotWrite(): ProactiveState["mail"]["cannot"] {
+    const sample: MailWriteInput = { messageId: "id", subject: "s", to: ["a@b.c"], cc: [], text: "t" };
+    const tools = this.deps.mailTools();
+    const why = (kind: MailWriteKind) => {
+      const write = mailWrite(tools, kind, sample);
+      return write.ok ? undefined : write.reason;
+    };
+    const [reply, replyAll, draft] = [why("reply"), why("reply_all"), why("draft")];
+    return { ...(reply ? { reply } : {}), ...(replyAll ? { reply_all: replyAll } : {}), ...(draft ? { draft } : {}) };
+  }
+
+  /** You answered it: it leaves the list, and a draft for it has nothing to do any more. */
+  private answered(messageId: string): void {
+    this.deps.outlook()?.markAnswered(messageId);
+  }
+
+  /** Your click: exactly the text on the card goes out, once, or into Outlook's drafts. */
+  async finishDraft(input: { id: string; text: string; how: MailWriteKind; anyway?: boolean | undefined }): Promise<void> {
+    const row = this.suggestions.get(input.id);
+    if (row.kind !== DRAFT || row.state !== "ready") throw new Error(row.state === "used" ? "That reply is on its way already." : "That draft isn't ready any more.");
+    const gaps = gapsIn(input.text);
+    if (input.how !== "draft" && gaps.length > 0) throw new Error(`Fill in ${gaps[0]} first.`);
+    const { messageId, conversationId } = row.data;
+    const addresses = (key: string): string[] => (Array.isArray(row.data[key]) ? (row.data[key] as string[]) : []);
+    const write = mailWrite(this.deps.mailTools(), input.how, {
+      messageId: String(messageId),
+      subject: String(row.data.title ?? ""),
+      to: addresses("to"),
+      cc: [],
+      text: input.text,
+    });
+    if (!write.ok) throw new Error(write.reason);
+    // Taken before anything else: a second click finds it used. Whatever goes wrong gives it back, with your text.
+    this.suggestions.used(input.id, { text: input.text });
+    try {
+      if (input.how !== "draft" && !input.anyway) await this.refuseIfAnswered(String(messageId), typeof conversationId === "string" ? conversationId : undefined);
+      const outcome = await this.deps.write({ server: write.server, tool: write.tool, args: write.args });
+      if (!outcome.ok) throw new Error(`${outcome.error} ${input.how === "draft" ? "Look in your drafts" : "It may have gone out all the same: look in Sent Items"} before you try again.`);
+    } catch (error) {
+      if (this.deps.isOpen()) this.suggestions.restore({ ...row, data: { ...row.data, text: input.text } });
+      throw error;
+    }
+    const at = this.deps.clock.now();
+    const card = this.mailCard(messageId);
+    if (card) this.deps.saveCard({ ...card, payload: { ...card.payload, reply: { how: input.how, at } satisfies OutlookMailCardPayload["reply"] }, updatedAt: at });
+    if (input.how !== "draft") this.answered(String(messageId));
+    this.deps.digest(input.how === "draft" ? "[action] The user kept ARIA's draft of a reply in Outlook's drafts." : "[action] The user sent the reply ARIA drafted.");
+    this.changed();
+  }
+
+  /** Between the draft and your click you may have answered it in Outlook. A thread that can't be read doesn't stop you. */
+  private async refuseIfAnswered(messageId: string, conversationId: string | undefined): Promise<void> {
+    const outlook = this.outlook();
+    const thread = await outlook.readThread({ messageId, ...(conversationId ? { conversationId } : {}) }, AbortSignal.timeout(30_000)).catch(() => []);
+    const mail = thread.find((m) => m.id === messageId);
+    if (mail && answeredAfter(thread, mail.at, outlook.addresses())) throw new Error(ANSWERED_ALREADY);
+  }
+
+  /** For ARIA's own conversation: what is ready, with the plans (a model's words, from the task's text). No email is in it. */
   forAria(): unknown[] {
-    return this.shownSuggestions().map((s) => ({
-      id: s.id,
-      state: s.state,
-      task: s.trackerTaskId,
-      ...(s.repoName ? { project: s.repoName } : {}),
-      ...(s.note ? { note: s.note } : {}),
-      ...(s.error ? { error: s.error } : {}),
-      ...(s.plan ? { plan: s.plan } : {}),
-    }));
+    return this.shownSuggestions().map((s) =>
+      s.kind === DRAFT
+        ? { id: s.id, kind: "email reply", state: s.state }
+        : {
+            id: s.id,
+            kind: "plan",
+            state: s.state,
+            task: s.trackerTaskId,
+            ...(s.repoName ? { project: s.repoName } : {}),
+            ...(s.note ? { note: s.note } : {}),
+            ...(s.error ? { error: s.error } : {}),
+            ...(s.plan ? { plan: s.plan } : {}),
+          },
+    );
   }
 
   // ── what was filtered ───────────────────────────────────────────────────────────────────────────────────────

@@ -32,6 +32,7 @@ import type { McpConfigState } from "../integrations/config.ts";
 import { isMcpAuthError, type McpDirectClient } from "../integrations/mcp-client.ts";
 import { duplicates, isSeen, viewTools, type Catalog, type StoredRule } from "../integrations/rules.ts";
 import { serverWirePrefix } from "../integrations/scope.ts";
+import type { ThreadMail } from "../proactive/drafter.ts";
 import type { UtilitySummaryRequest, UtilitySummaryResult } from "../runtime/types.ts";
 import type { Store } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
@@ -99,6 +100,8 @@ export interface KnownOutlookMail {
   override?: boolean;
   /** Dismissed: gone from My work, whatever the rules say. */
   dismissed?: boolean;
+  /** You answered it (through ARIA, or as its thread says). */
+  answered?: boolean;
 }
 
 export interface StoredOutlookWatcherState {
@@ -438,6 +441,35 @@ export function parseOutlookMessagesPayload(tracker: TaskTracker, rawResult: unk
   return [...byId.values()].sort((a, b) => b.receivedAt - a.receivedAt);
 }
 
+/** Emails of a thread asked for, tried in turn while the reply is too big. */
+const THREAD_PAGE_SIZES = [15, 5, 2] as const;
+const THREAD_SELECT_FIELDS = "id,conversationId,subject,from,toRecipients,ccRecipients,replyTo,receivedDateTime,sentDateTime,isDraft,body";
+
+/** A thread's emails, oldest first, with their texts. */
+export function parseThread(tracker: TaskTracker, rawResult: unknown, nowMs: number): ThreadMail[] {
+  const byId = new Map<string, ThreadMail>();
+  for (const payload of extractJsonPayloads(rawResult)) {
+    for (const item of collectMailObjectsFromPayload(payload).items) {
+      const msg = parseSingleMailObject(tracker, item, nowMs);
+      if (!msg) continue;
+      const body = item.body && typeof item.body === "object" ? (item.body as { content?: unknown }).content : item.body;
+      const replyTo = extractAddressList(item.replyTo);
+      byId.set(msg.messageId, {
+        id: msg.messageId,
+        from: msg.fromName,
+        ...(msg.fromAddress ? { fromAddress: msg.fromAddress } : {}),
+        to: msg.toAddresses,
+        cc: msg.ccAddresses,
+        ...(replyTo.length ? { replyTo } : {}),
+        at: msg.receivedAt,
+        text: cleanUntrustedText(body ?? msg.preview, 12_000),
+        isDraft: msg.isDraft,
+      });
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.at - b.at);
+}
+
 /** Your addresses in Graph's `/me` answer, however the server wraps it. */
 export function ownAddresses(rawResult: unknown): string[] {
   const found = new Set<string>();
@@ -521,6 +553,8 @@ export interface OutlookWatcherDeps {
   filters: () => { addresses: readonly string[]; rules: readonly FilterRule[]; aiRules: readonly AiFilterRule[] };
   /** Whether the AI rules can be used now (the triage mode, the Utility model, the daily budget). */
   aiOn: () => boolean;
+  /** New emails that are for you, at the check that found them (docs/proactive-plan.md: a draft for one that needs a reply). */
+  arrived?: (mails: readonly KnownOutlookMail[]) => void;
   /** Decisions that are new or changed, for the Hidden list. */
   decided?: (mails: readonly KnownOutlookMail[]) => void;
   utilitySettings?: () => UtilitySettings;
@@ -1155,7 +1189,7 @@ export class OutlookWatcher {
     return best && best[1] >= 3 && best[1] >= mails.length * 0.6 && best[1] > (second?.[1] ?? 0) ? best[0] : undefined;
   }
 
-  private decide(msg: ParsedOutlookMessage, known: Pick<KnownOutlookMail, "verdict" | "override">, rules = this.deps.filters().rules, ai = this.deps.aiOn()): MailDecision {
+  private decide(msg: ParsedOutlookMessage, known: Pick<KnownOutlookMail, "verdict" | "override" | "answered">, rules = this.deps.filters().rules, ai = this.deps.aiOn()): MailDecision {
     return decideMail(this.deps.tracker(), msg, { addresses: this.addresses(), rules, ai }, known);
   }
 
@@ -1204,9 +1238,9 @@ export class OutlookWatcher {
   }
 
   /** Which of these the AI still has to be asked about, with the rules as they are now. */
-  private needsAi(mails: ReadonlyArray<Pick<KnownOutlookMail, "msg" | "verdict" | "verdictKey" | "aiTries" | "override" | "dismissed">>, key: string): ParsedOutlookMessage[] {
+  private needsAi(mails: ReadonlyArray<Pick<KnownOutlookMail, "msg" | "verdict" | "verdictKey" | "aiTries" | "override" | "dismissed" | "answered">>, key: string): ParsedOutlookMessage[] {
     return mails
-      .filter((m) => !m.dismissed && (m.verdictKey !== key || (!m.verdict && (m.aiTries ?? 0) < MAX_AI_TRIES)))
+      .filter((m) => !m.dismissed && !m.answered && (m.verdictKey !== key || (!m.verdict && (m.aiTries ?? 0) < MAX_AI_TRIES)))
       .filter((m) => this.decide(m.msg, { ...(m.override !== undefined ? { override: m.override } : {}) }).askAi)
       .map((m) => m.msg);
   }
@@ -1242,6 +1276,7 @@ export class OutlookWatcher {
         ...(wasAsked && !answer ? { aiTries: (old?.verdictKey === key ? (old.aiTries ?? 0) : 0) + 1 } : old?.verdictKey === key && old.aiTries ? { aiTries: old.aiTries } : {}),
         ...(old?.override !== undefined ? { override: old.override } : {}),
         ...(dismissed ? { dismissed: true } : {}),
+        ...(old?.answered ? { answered: true } : {}),
       };
       return { msg, ...kept, decision: this.decide(msg, kept) };
     });
@@ -1264,9 +1299,9 @@ export class OutlookWatcher {
     const mails = await this.judge(messages, signal, { baselined: true, seenMessageIds, lastCheckedAt: now, server });
     if (!mails || !baselined) return;
     const freshIds = new Set(fresh.map((m) => m.messageId));
-    for (const { msg, decision, dismissed, override } of mails) {
-      if (freshIds.has(msg.messageId) && decision.show && !dismissed && override === undefined) this.announce(msg, decision, now);
-    }
+    const arrived = mails.filter((m) => freshIds.has(m.msg.messageId) && m.decision.show && !m.dismissed && m.override === undefined);
+    for (const { msg, decision } of arrived) this.announce(msg, decision, now);
+    if (arrived.length > 0) this.deps.arrived?.(arrived);
   }
 
   /** A new email that is for you: its card, ARIA's digest line, and a toast when you're away. */
@@ -1368,6 +1403,50 @@ export class OutlookWatcher {
     });
     if (mail) this.deps.decided?.([mail]);
     return mail !== undefined;
+  }
+
+  /** An unread email as ARIA has it. */
+  mail(messageId: string): KnownOutlookMail | undefined {
+    return this.storedState()?.mails?.find((m) => m.msg.messageId === messageId);
+  }
+
+  /** You answered it: it needs you no longer. */
+  markAnswered(messageId: string): void {
+    const mail = this.updateMail(messageId, (m) => ({ ...m, answered: true, decision: this.decide(m.msg, { ...m, answered: true }) }));
+    if (mail) this.deps.decided?.([mail]);
+  }
+
+  /**
+   * An email's thread with the texts of its emails, oldest first, for a draft. Only the email itself, as far as its
+   * preview goes, when the server can't give the thread.
+   */
+  async readThread(mail: { messageId: string; conversationId?: string }, signal: AbortSignal): Promise<ThreadMail[]> {
+    const known = this.mail(mail.messageId)?.msg;
+    const alone = (): ThreadMail[] =>
+      known ? [{ id: known.messageId, from: known.fromName, ...(known.fromAddress ? { fromAddress: known.fromAddress } : {}), to: known.toAddresses, cc: known.ccAddresses, at: known.receivedAt, text: known.preview ?? "", isDraft: false }] : [];
+    const client = this.deps.mcpClient();
+    const target = this.resolveTarget();
+    if (!client || !mail.conversationId || target.kind !== "ready" || target.tool === "SearchMessages") return alone();
+    const filter = encodeURIComponent(`conversationId eq '${mail.conversationId.replace(/'/g, "''")}'`);
+    for (const top of THREAD_PAGE_SIZES) {
+      const query = `?$filter=${filter}&$select=${THREAD_SELECT_FIELDS}&$top=${top}`;
+      const outcome = await client.callTool({
+        server: target.server,
+        tool: target.tool,
+        wireName: target.wireName,
+        approvedArgs: target.tool === "fetch" ? { entityUrls: [`/me/messages${query}`] } : { queryParameters: query, preferTextBody: true },
+        signal,
+      });
+      if (!outcome.ok) {
+        if (isMailResponseTooLarge(outcome.error) && !signal.aborted) continue;
+        this.deps.log?.(`Outlook watcher: couldn't read a thread (${cleanUntrustedText(outcome.error, 200)}).`);
+        return alone();
+      }
+      const thread = parseThread(this.deps.tracker(), outcome.result, this.deps.clock.now());
+      // The email that is answered has to be in it: an answer without it is about something else.
+      return thread.some((m) => m.id === mail.messageId) ? thread : alone();
+    }
+    return alone();
   }
 
   dismissMessage(messageId: string): void {
