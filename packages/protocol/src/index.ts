@@ -12,6 +12,11 @@ import type {
   FilterRuleOffer,
   InboxBatchCardPayload,
   MarkInboxBatchInput,
+  PlanTrackerTaskInput,
+  StartSuggestionInput,
+  SuggestionIdInput,
+  SuggestionProjectInput,
+  SuggestionsCardPayload,
   ProactiveState,
   SetProactiveInput,
   TryFilterResult,
@@ -159,6 +164,8 @@ export type CardItem =
   | (CardBase & { cardType: "tracker_draft"; payload: TrackerDraftCardPayload })
   /** An unread Outlook email that requires your attention or reply. */
   | (CardBase & { cardType: "outlook_mail"; payload: OutlookMailCardPayload })
+  /** What ARIA prepared by itself: plans that are ready (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "suggestions"; payload: SuggestionsCardPayload })
   /** GitHub notifications that look unimportant, to mark as read with one click (docs/proactive-plan.md). */
   | (CardBase & { cardType: "inbox_batch"; payload: InboxBatchCardPayload })
   /** Release notes shown when an update is installed. */
@@ -628,7 +635,7 @@ export interface PrConfirmPayload {
    * D52: the task was started from someone else's text (a CI log, a review): these files need the same tick as
    * workflows (anything under .github, manifests and lockfiles, build scripts, deleted or weakened tests).
    */
-  extended?: { from: "ci_log" | "review"; paths: string[] };
+  extended?: { from: TextSource; paths: string[] };
   result?: { number: number; url: string; draft: boolean; watchId?: number; updated?: boolean };
   error?: string;
 }
@@ -1358,6 +1365,8 @@ export type TaskState =
   | "interrupted";
 
 /** plan: the worker plans first and waits for your approval (a plan card), then works in the mode you pick. */
+/** Someone else's text a task worked from (D52): a CI log, a review, or a tracker task (through a plan, D101). */
+export type TextSource = "ci_log" | "review" | "tracker";
 export type TaskMode = "interactive" | "autopilot" | "plan";
 
 export type TaskLocation = "local" | "cloud";
@@ -1504,7 +1513,7 @@ export interface Task {
    * D52: someone else's text went into it (a CI log, a review), so its PR card's tick covers more. Kept once set: the
    * commits it made since may come from that text.
    */
-  fromText?: "ci_log" | "review";
+  fromText?: TextSource;
   /** What it's fixing now (item 4): the card it came from, in ARIA's words with cleaned names; shown in the window only. */
   fixing?: { kind: "ci" | "review"; cardId: string; label: string; at: number };
   /** It took over this task's branch (D46). */
@@ -3623,6 +3632,15 @@ export interface AriaApi {
   filterLog(input: z.infer<typeof FilterLogInput>): Promise<FilterLogEntry[]>;
   /** Your click on the inbox card: marks these as read, but not one that something new happened on. */
   markInboxBatch(input: z.infer<typeof MarkInboxBatchInput>): Promise<void>;
+  /** The Plan button on a tracker task: queued at once, whatever the daily limits. */
+  planTrackerTask(input: z.infer<typeof PlanTrackerTaskInput>): Promise<void>;
+  /** Which project a plan is for, when ARIA couldn't tell. */
+  setSuggestionProject(input: z.infer<typeof SuggestionProjectInput>): Promise<void>;
+  /** Start with this plan: an ordinary task with it as its brief. */
+  startSuggestion(input: z.infer<typeof StartSuggestionInput>): Promise<Task>;
+  dismissSuggestion(input: z.infer<typeof SuggestionIdInput>): Promise<void>;
+  /** Tries one that failed again. */
+  retrySuggestion(input: z.infer<typeof SuggestionIdInput>): Promise<void>;
   deleteTimeRule(input: z.infer<typeof DeleteTimeRuleInput>): Promise<void>;
 
   // Timekeeper and Timesheet draft card (Phase 5C, PLAN.md §4.12, §4.14, §5.4)

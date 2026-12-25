@@ -1,6 +1,6 @@
 # Plan: ARIA prepares work, and you decide
 
-> Status: being built · 2026-12-25. Phases 1 and 2 are built (D99 and D100 in [the decisions log](../PLAN.md#03-decisions-log)). "Why the wrong
+> Status: being built · 2026-12-25. Phases 1 to 3 are built (D99 to D101 in [the decisions log](../PLAN.md#03-decisions-log)). "Why the wrong
 > emails show up today" describes ARIA before it.
 
 ## What you asked for
@@ -109,16 +109,16 @@ The VIP and ignored senders you have now become hard rules (Urgent and Hide), so
 Plans, drafts and inbox batches are all **suggestions**: something ARIA prepared that waits for you.
 
 - **Queue:** one at a time, in the background. Your own tasks and chat go first.
-- **Limits:** a proactive budget per day, inside the daily budget ARIA already has. When it's used up, ARIA stops preparing and says so
-  once. The buttons still work.
+- **Limits:** a proactive budget per day, inside the daily budget ARIA already has. When it's used up, ARIA stops preparing, and what
+  waits says why. The buttons still work, and don't count toward it.
 - **States:** queued → working → ready → used / dismissed / out of date / failed. If the task or email changes, its suggestion is marked
-  out of date.
+  out of date, until a new one is ready.
 - **After a restart:** a suggestion being made goes back into the queue once, then fails.
 - **No repeats:** each is stored with a fingerprint of what it was made from. The same version is never prepared twice, and dismissing one
   means ARIA doesn't make it again for that version.
 
 **Where you see them:** at the top of My work, under **Prepared for you**, and as a chip on the item itself ("Plan ready", "Draft ready").
-The chat gets **one card that updates in place**, not one per suggestion. They count as milestones: no red dot, quiet in Focus mode. The
+The chat gets **one card**, not one per suggestion: when something new is ready, it moves to the end of the chat. They count as milestones: no red dot, quiet in Focus mode. The
 morning brief gets a line.
 
 ## Part 3: The three features
@@ -149,13 +149,13 @@ signed in to, and only the 50 newest unread.
 2. **Read:** ARIA's own code gets the full task from the tracker (its `tasks.byId` tool): description, comments, fields. It also adds what
    ARIA already has on it: earlier tasks, branches and PRs linked to it.
 3. **Pick the project:** your mapping (tracker project → ARIA project), else a project already linked to this task, else a repository link in
-   the text. If none fits, the suggestion asks you once and offers to remember the answer. ARIA doesn't guess.
+   the text, else a project of the same name. If none fits, the suggestion asks you once and offers to remember the answer. ARIA doesn't guess.
 4. **Plan:** a read-only session looks through that project's code and writes the plan. It can view and search files in a clean checkout of
    the default branch. It can't run commands, change files, use the network or write to the tracker.
 5. **You get:** what's asked, the approach, the files involved, how to test it, risks, open questions, and a size (S/M/L).
 
 Buttons: **Start with this plan** (a normal ARIA task, linked to the tracker task, with the plan as its brief) · **Edit** · **Ask ARIA** ·
-**Dismiss**. If there are open questions, **Copy as comment** gives you text for the tracker.
+**Dismiss**.
 
 Why not an ordinary task in plan mode? That one can run commands, and D48 says someone else's text starts such a task only on your click. A
 tracker task is someone else's text. A task started from a plan also gets the wider check before its PR (D52).

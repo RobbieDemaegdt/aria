@@ -205,7 +205,8 @@ import { TaskManager, within, type MessageOutcome } from "./tasks/manager.ts";
 import { Profiles, type ProfileInput, unavailableProfilesNotice } from "./tasks/profiles.ts";
 import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
-import { resolveWorktreeRoot } from "./tasks/worktrees.ts";
+import { createReadingCopy, currentBranch, removeWorktree, resolveWorktreeRoot, slugify } from "./tasks/worktrees.ts";
+import { taskInAnswer } from "./proactive/planner.ts";
 import { FileLogger, parseLogLevel, type Logger } from "./util/logger.ts";
 import { redactText } from "./util/redact.ts";
 import { runDoctor } from "./doctor/doctor.ts";
@@ -527,12 +528,34 @@ export class AriaEngine {
     this.proactive = new Proactive({
       db: () => this.db,
       isOpen: () => this.isOpen(),
-      now: () => (options.watchClock ?? options.attentionClock ?? realClock).now(),
+      clock: options.watchClock ?? options.attentionClock ?? realClock,
+      today: () => this.dailyBudgetState().date,
       emit: (event) => this.emit(event),
+      tracker: () => this.tracker,
+      yourNames: () => [...(this.timekeeperSettings().ownAuthors ?? []), ...(this.githubAccess?.login ? [this.githubAccess.login] : [])],
+      planner: {
+        label: () => this.tracker.label,
+        readTask: (taskId, signal) => this.readTrackerTask(taskId, signal),
+        projects: () => this.db.listRepos().filter((p) => !p.hidden),
+        tasks: () => this.tasks.list(),
+        model: (profileId) => {
+          const profile = (profileId ? this.profiles.get(profileId) : undefined) ?? this.profiles.default();
+          return profile ? { model: profile.model, ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}) } : undefined;
+        },
+        disabledMcpServers: () => this.catalog.servers.map((s) => s.name),
+        run: options.runtime.runTaskPlanner ? (request) => options.runtime.runTaskPlanner!(request) : undefined,
+        copy: (project, name) => this.readingCopy(project, name),
+        helperId: () => this.helperSessions.helperId(),
+        helperDone: (id) => this.helperSessions.helperDone(id),
+      },
+      startPlan: (input) => this.taskStarts.startPlan(input),
+      queue: { ready: () => this.runtimeReady && !this.stopped, tasksWaiting: () => this.tasks.list().some((t) => t.state === "queued"), spent: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu) },
+      attention: (event) => this.attention.event(event),
+      digest: (line) => this.digest.add(line),
       attentionSettings: () => this.attentionSettings(),
       utilitySettings: () => this.utilitySettings(),
       runUtility: options.runtime.runUtilitySummary
-        ? (req) => options.runtime.runUtilitySummary!({ onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu), ...req })
+        ? (req) => options.runtime.runUtilitySummary!({ ...req, onUsage: (nanoAiu) => this.proactiveUsage(nanoAiu) })
         : undefined,
       inbox: {
         github: (account) => this.github.inboxAccess(account),
@@ -562,7 +585,7 @@ export class AriaEngine {
       attentionSettings: () => this.attentionSettings(),
       utilitySettings: () => this.utilitySettings(),
       ...(options.runtime.runUtilitySummary
-        ? { runUtilityTriage: (req) => options.runtime.runUtilitySummary!({ onUsage: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu), ...req }) }
+        ? { runUtilityTriage: (req) => options.runtime.runUtilitySummary!({ ...req, onUsage: (nanoAiu) => this.proactiveUsage(nanoAiu) }) }
         : {}),
       proactive: () => this.proactive,
       tasks: () => this.tasks,
@@ -1037,6 +1060,7 @@ export class AriaEngine {
       this.runtimeReady = true;
       this.trackerWatcher?.wake();
       this.outlookWatcher?.wake();
+      this.proactive.start();
       this.watchRuntime();
       // Tasks still in the queue start now.
       this.tasks.startQueued();
@@ -1177,7 +1201,8 @@ export class AriaEngine {
     this.myWorkList?.stop();
     this.trackerWatcher?.stop();
     this.outlookWatcher?.stop();
-    this.proactive.stop();
+    // A plan being written ends with ARIA: it goes back in the queue at the next start.
+    await within(this.options.shutdownWaitMs ?? DISCONNECT_WAIT_MS, () => this.proactive.stop());
     this.prs?.stop();
     this.fixes?.stop();
     await this.dispatches?.stop().catch(this.logFailure("Stopping workflow dispatches"));
@@ -2678,6 +2703,7 @@ export class AriaEngine {
       time: this.timeToolDeps(),
       memory: this.memoryToolDeps(),
       scheduler: this.schedulerToolDeps(),
+      proactive: { list: () => this.proactive.forAria() },
     });
   }
 
@@ -3044,6 +3070,44 @@ export class AriaEngine {
     } finally {
       this.trackerTry = undefined;
     }
+  }
+
+  /** One task as the tracker gives it now, whole (its `tasks.byId`); what ARIA last saw of it when that can't be read. */
+  private async readTrackerTask(taskId: string, signal: AbortSignal): Promise<unknown> {
+    const { tracker } = this;
+    const ctx = this.integrations.trackerContext();
+    const server = rankTrackerServers(tracker, ctx.catalog, ctx.mcpConfig, { remembered: false })[0];
+    const { byId } = tracker.tasks;
+    if (server && byId) {
+      for (const candidate of readToolCandidates(tracker, server, byId.tools, ctx).candidates) {
+        const outcome = await this.callTrackerRead({ server, ...candidate, args: byId.args([taskId]), signal: AbortSignal.any([signal, AbortSignal.timeout(TRY_CALL_TIMEOUT_MS)]) });
+        if (outcome?.ok) return taskInAnswer(outcome.result, (value) => Object.values(value).some((v) => (typeof v === "string" || typeof v === "number") && String(v) === taskId));
+      }
+    }
+    const cached = this.db.getTrackerTaskCache(tracker.id, taskId);
+    if (!cached) throw new Error(`${tracker.label} doesn't give ARIA task ${taskId} now.`);
+    return cached.lastSeen && Object.keys(cached.lastSeen).length > 0 ? cached.lastSeen : { title: cached.title };
+  }
+
+  /** What ARIA prepares and sorts by itself costs: toward the daily budget, and toward its own limit. */
+  private proactiveUsage(nanoAiu: number): void {
+    this.dailyBudget.recordDailyUsage(nanoAiu);
+    this.proactive.recordUsage(nanoAiu);
+  }
+
+  /** The project's committed code, to read: a worktree on no branch. A plain folder has only itself. */
+  private async readingCopy(project: Project, name: string): Promise<{ path: string; remove: () => Promise<void> }> {
+    if (project.kind === "folder") return { path: project.path, remove: () => Promise.resolve() };
+    const base = project.defaultBranch ?? (await currentBranch(project.path));
+    if (!base) throw new Error(`ARIA doesn't know ${project.name}'s default branch.`);
+    const root = this.worktreeRoot();
+    const make = () => createReadingCopy({ repoPath: project.path, root, repoName: project.name, name, base });
+    const drop = (worktree: string) => removeWorktree({ repoPath: project.path, root, worktree });
+    // One a crash left behind has the same name: it goes first.
+    const left = path.join(root, slugify(project.name, 30), name);
+    if (existsSync(left)) await drop(left);
+    const copy = await make();
+    return { path: copy.path, remove: () => drop(copy.path).catch(this.logFailure("Removing a plan's copy of the code")) };
   }
 
   /** Try it's reads (D82) with `tracker` on `server`: the tracker in use, a config of the folder, or a draft (D83). */

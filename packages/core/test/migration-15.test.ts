@@ -44,6 +44,25 @@ const NEW_TABLES = [
       { name: "sqlite_autoindex_filter_log_1", unique: true, origin: "pk", partial: false, columns: ["source", "item_id"] },
     ],
   },
+  {
+    name: "suggestions",
+    columns: [
+      column("id", "TEXT", false, 1),
+      column("kind", "TEXT", true),
+      column("source_key", "TEXT", true),
+      column("fingerprint", "TEXT", true),
+      column("state", "TEXT", true),
+      column("made_by", "TEXT", true),
+      column("data_json", "TEXT", true),
+      column("created_at", "INTEGER", true),
+      column("updated_at", "INTEGER", true),
+    ],
+    indexes: [
+      { name: "sqlite_autoindex_suggestions_1", unique: true, origin: "pk", partial: false, columns: ["id"] },
+      { name: "suggestions_source", unique: false, origin: "c", partial: false, columns: ["kind", "source_key", "created_at"] },
+      { name: "suggestions_state", unique: false, origin: "c", partial: false, columns: ["state", "created_at"] },
+    ],
+  },
 ];
 const SCHEMA_LATEST = {
   version: LATEST_VERSION,
@@ -205,14 +224,15 @@ const noRoom = (file: string): string =>
   `ARIA needs about ${Math.ceil(roomBytes(file) / MB)} MB free ${driveName(file)} to back up its database before updating it. Free some space and start ARIA again; your data hasn't changed.`;
 
 describe("the baseline and the numbering", () => {
-  it("is version 14 with steps 15 to 17 after it, so the latest is 17", () => {
+  it("is version 14 with steps 15 to 18 after it, so the latest is 18", () => {
     expect(BASELINE_VERSION).toBe(14);
     expect(MIGRATIONS.map((m) => [m.name, m.backup])).toEqual([
       ["tracker ids", true],
       ["project github account", undefined],
       ["filter log", undefined],
+      ["suggestions", undefined],
     ]);
-    expect(LATEST_VERSION).toBe(17);
+    expect(LATEST_VERSION).toBe(18);
   });
 
   it("gives a new database the latest schema in one go: every table, column and index, with no backup", () => {

@@ -99,6 +99,10 @@ import {
   FilterFeedbackInput,
   FilterLogInput,
   MarkInboxBatchInput,
+  PlanTrackerTaskInput,
+  StartSuggestionInput,
+  SuggestionIdInput,
+  SuggestionProjectInput,
   SaveTimeRuleInput,
   SetProactiveInput,
   TryFilterRulesInput,
@@ -1159,6 +1163,14 @@ function registerIpc(): void {
     const { source, decision } = FilterLogInput.parse(arg);
     return engine.proactive.log(source, decision);
   });
+  handle(CHANNELS.planTrackerTask, (_e, arg) => engine.proactive.planTask(PlanTrackerTaskInput.parse(arg).trackerTaskId));
+  handle(CHANNELS.setSuggestionProject, (_e, arg) => {
+    const { id, repoId, remember } = SuggestionProjectInput.parse(arg);
+    engine.proactive.setSuggestionProject(id, repoId, remember);
+  });
+  handle(CHANNELS.startSuggestion, (_e, arg) => engine.proactive.startSuggestion(StartSuggestionInput.parse(arg)));
+  handle(CHANNELS.dismissSuggestion, (_e, arg) => engine.proactive.dismissSuggestion(SuggestionIdInput.parse(arg).id));
+  handle(CHANNELS.retrySuggestion, (_e, arg) => engine.proactive.retrySuggestion(SuggestionIdInput.parse(arg).id));
   handle(CHANNELS.markInboxBatch, (_e, arg) => {
     const { cardId, threadIds } = MarkInboxBatchInput.parse(arg);
     return engine.proactive.markInboxBatch(cardId, threadIds);

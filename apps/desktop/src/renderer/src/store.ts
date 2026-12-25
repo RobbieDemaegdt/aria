@@ -559,6 +559,12 @@ interface AriaStore {
   filterFeedback(source: FilterSource, itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
   filterLog(source: FilterSource, decision: FilterLogEntry["decision"]): Promise<FilterLogEntry[]>;
   markInboxBatch(cardId: string, threadIds: string[]): Promise<string | null>;
+  planTrackerTask(trackerTaskId: string): Promise<string | null>;
+  setSuggestionProject(id: string, repoId: number, remember: boolean): Promise<string | null>;
+  /** Starts the task and opens it. */
+  startSuggestion(id: string, brief: string, profileId?: string): Promise<string | null>;
+  dismissSuggestion(id: string): Promise<string | null>;
+  retrySuggestion(id: string): Promise<string | null>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<{ rule?: TimeRule; error?: string }>;
   deleteTimeRule(id: string): Promise<string | null>;
 
@@ -2038,6 +2044,24 @@ export const useAria = create<AriaStore>((set, get) => {
       } catch {
         return [];
       }
+    },
+    async planTrackerTask(trackerTaskId) {
+      return failure(() => window.aria.planTrackerTask({ trackerTaskId }));
+    },
+    async setSuggestionProject(id, repoId, remember) {
+      return failure(() => window.aria.setSuggestionProject({ id, repoId, remember }));
+    },
+    async startSuggestion(id, brief, profileId) {
+      return failure(async () => {
+        const task = await window.aria.startSuggestion({ id, brief, ...(profileId ? { profileId } : {}) });
+        get().openTask(task.id);
+      });
+    },
+    async dismissSuggestion(id) {
+      return failure(() => window.aria.dismissSuggestion({ id }));
+    },
+    async retrySuggestion(id) {
+      return failure(() => window.aria.retrySuggestion({ id }));
     },
     async markInboxBatch(cardId, threadIds) {
       return failure(() => window.aria.markInboxBatch({ cardId, threadIds }));

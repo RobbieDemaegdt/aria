@@ -1,14 +1,159 @@
 /**
  * Customize › Proactive (docs/proactive-plan.md): what is for you, in rules you can read and change, and what ARIA prepares by itself.
  */
-import type { OutlookMailTriageMode } from "@aria/protocol";
+import type { OutlookMailTriageMode, SetProactiveInput } from "@aria/protocol";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useAria } from "../store";
+import { listOf } from "../proactive";
+import { useAria, useHasTracker, useTracker } from "../store";
+import { trackerLabel } from "../tracker";
 import { FilterRulesSections, HiddenSection, MarkedReadSection } from "./FilterRules";
 import { SettingsSection, SettingsStatus } from "./Settings";
 
 type OnSaved = (text: string | null) => void;
+
+const FIELD = "rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent";
+
+/** Saves a part of the settings and says so. */
+function useSave(onSaved: OnSaved) {
+  const setProactive = useAria((s) => s.setProactive);
+  return async (patch: SetProactiveInput, done: string) => {
+    onSaved(null);
+    if (await setProactive(patch)) onSaved(done);
+  };
+}
+
+/** The master switch, what ARIA did today, and what it may spend and when. */
+function OverviewSection({ onSaved }: { onSaved: OnSaved }) {
+  const proactive = useAria((s) => s.proactive);
+  const save = useSave(onSaved);
+  const limits = proactive?.settings.limits;
+  const [spend, setSpend] = useState(String(limits?.creditsPerDay ?? 10));
+  useEffect(() => setSpend(String(limits?.creditsPerDay ?? 10)), [limits?.creditsPerDay]);
+  const [hours, setHours] = useState(limits?.hours ?? { from: "07:00", to: "19:00", workdaysOnly: true });
+  useEffect(() => {
+    if (limits?.hours) setHours(limits.hours);
+  }, [limits?.hours]);
+  const amount = Number(spend);
+  const validAmount = spend.trim() !== "" && Number.isFinite(amount) && amount >= 0;
+  const setHour = (next: typeof hours) => {
+    setHours(next);
+    if (next.from < next.to) void save({ limits: { hours: next } }, "Working hours saved.");
+  };
+  const today = proactive?.today;
+  return (
+    <SettingsSection id="proactive-overview" testId="proactive-overview-section" className="space-y-2">
+      <label className="flex items-center gap-2 font-medium">
+        <input type="checkbox" data-testid="proactive-enabled" checked={proactive?.settings.enabled !== false} onChange={(e) => void save({ enabled: e.target.checked }, e.target.checked ? "ARIA prepares things by itself." : "ARIA prepares nothing by itself. Your buttons still work.")} />
+        Let ARIA prepare things by itself
+      </label>
+      <p className="text-xs text-muted">It reads, sorts and drafts. Sending, changing a task or changing code always waits for your click.</p>
+      {today && (
+        <div className="text-xs" data-testid="proactive-today">
+          Today, by itself: {today.plans} plan{today.plans === 1 ? "" : "s"} · {today.markedRead} notification{today.markedRead === 1 ? "" : "s"} marked as read · {today.credits.toFixed(2)} of {limits?.creditsPerDay ?? 0} credits
+        </div>
+      )}
+      <div className="flex flex-wrap items-end gap-3 text-xs text-muted">
+        <label className="block">
+          Credits a day, at most
+          <input type="number" min={0} data-testid="proactive-credits" value={spend} onChange={(e) => setSpend(e.target.value)} className={`${FIELD} mt-1 block w-24`} />
+        </label>
+        <button type="button" data-testid="proactive-credits-save" disabled={!validAmount || amount === limits?.creditsPerDay} onClick={() => void save({ limits: { creditsPerDay: amount } }, `ARIA spends at most ${amount} credits a day by itself.`)} className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40">
+          Save
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" data-testid="proactive-hours" checked={limits?.hours !== undefined} onChange={(e) => void save({ limits: { hours: e.target.checked ? hours : null } }, e.target.checked ? "Only in your working hours." : "At any time.")} />
+          Only between
+        </label>
+        <input type="time" aria-label="From" disabled={!limits?.hours} value={hours.from} onChange={(e) => e.target.value && setHour({ ...hours, from: e.target.value })} className={`${FIELD} disabled:opacity-50`} />
+        and
+        <input type="time" aria-label="To" disabled={!limits?.hours} value={hours.to} onChange={(e) => e.target.value && setHour({ ...hours, to: e.target.value })} className={`${FIELD} disabled:opacity-50`} />
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" disabled={!limits?.hours} checked={hours.workdaysOnly} onChange={(e) => setHour({ ...hours, workdaysOnly: e.target.checked })} />
+          on workdays only
+        </label>
+        {hours.from >= hours.to && <span className="text-bad">The end has to be later than the start.</span>}
+      </div>
+    </SettingsSection>
+  );
+}
+
+/** When a tracker task gets a plan by itself, and which project it's about. */
+function PlansSection({ onSaved }: { onSaved: OnSaved }) {
+  const plans = useAria((s) => s.proactive?.settings.plans);
+  const projects = useAria((s) => s.projects);
+  const profiles = useAria((s) => s.profiles);
+  const label = trackerLabel(useTracker());
+  const hasTracker = useHasTracker();
+  const save = useSave(onSaved);
+  const [draft, setDraft] = useState({ limit: "5", statuses: "", types: "" });
+  const saved = { limit: String(plans?.dailyLimit ?? 5), statuses: (plans?.statuses ?? []).join(", "), types: (plans?.types ?? []).join(", ") };
+  const savedKey = JSON.stringify(saved);
+  useEffect(() => setDraft(JSON.parse(savedKey) as typeof saved), [savedKey]);
+  const limit = Number(draft.limit);
+  const valid = Number.isInteger(limit) && limit >= 0 && limit <= 100;
+  return (
+    <SettingsSection id="task-plans" testId="task-plans-section" className="space-y-2">
+      <div className="font-medium">Task plans</div>
+      <p className="text-xs text-muted">
+        ARIA reads a task and the project's code, and writes a plan you can start from. It can't change or run anything while it does.
+        {!hasTracker && " It needs a task tracker (Customize › Integrations)."}
+      </p>
+      <label className="block text-xs text-muted">
+        Plan by itself
+        <select data-testid="plans-mode" value={plans?.mode ?? "auto"} onChange={(e) => void save({ plans: { mode: e.target.value as "auto" | "manual" } }, e.target.value === "auto" ? "New and changed tasks get a plan." : "Only on your click.")} className={`${FIELD} mt-1 block`}>
+          <option value="auto">Tasks new to me, and ones with a new comment</option>
+          <option value="manual">Never: only when I press Plan</option>
+        </select>
+      </label>
+      <div className="grid grid-cols-1 gap-2 text-xs text-muted sm:grid-cols-2">
+        <label className="block">
+          Plans a day, by itself
+          <input type="number" min={0} max={100} data-testid="plans-limit" value={draft.limit} onChange={(e) => setDraft({ ...draft, limit: e.target.value })} className={`${FIELD} mt-1 block w-full`} />
+        </label>
+        <label className="block">
+          Planned with the model of
+          <select data-testid="plans-profile" value={plans?.profileId ?? ""} onChange={(e) => void save({ plans: { profileId: e.target.value || null } }, "Saved.")} className={`${FIELD} mt-1 block w-full`}>
+            <option value="">the default worker profile</option>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.model})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          Only with these statuses (comma-separated)
+          <input data-testid="plans-statuses" value={draft.statuses} placeholder="any" onChange={(e) => setDraft({ ...draft, statuses: e.target.value })} className={`${FIELD} mt-1 block w-full`} />
+        </label>
+        <label className="block">
+          Only of these types (comma-separated)
+          <input data-testid="plans-types" value={draft.types} placeholder="any" onChange={(e) => setDraft({ ...draft, types: e.target.value })} className={`${FIELD} mt-1 block w-full`} />
+        </label>
+      </div>
+      <button type="button" data-testid="plans-save" disabled={!valid || JSON.stringify(draft) === savedKey} onClick={() => void save({ plans: { dailyLimit: limit, statuses: listOf(draft.statuses), types: listOf(draft.types) } }, "Saved.")} className="rounded bg-accent px-2.5 py-1 text-xs text-white disabled:opacity-40">
+        Save
+      </button>
+      {plans && plans.projects.length > 0 && (
+        <div className="space-y-1 text-xs">
+          <div className="text-muted">Which of your projects a project in {label} is about:</div>
+          <ul className="space-y-1">
+            {plans.projects.map((m) => (
+              <li key={m.trackerProject} className="flex items-center gap-2" data-testid="plans-mapping">
+                <span className="min-w-0 truncate">{m.trackerProject}</span>→<span className="font-medium">{m.repoId === 0 ? "no code" : (projects.find((p) => p.id === m.repoId)?.name ?? "a project that's gone")}</span>
+                <button type="button" aria-label={`Forget ${m.trackerProject}`} className="text-muted hover:text-fg" onClick={() => void save({ plans: { projects: plans.projects.filter((x) => x !== m) } }, "Forgotten: ARIA asks again.")}>
+                  <X className="h-3 w-3" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </SettingsSection>
+  );
+}
 
 /** Whether ARIA watches Outlook, how often, and whether the AI helps. */
 function OutlookSection({ onSaved }: { onSaved: OnSaved }) {
@@ -183,6 +328,8 @@ export function CustomizeProactive() {
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-2xl space-y-5 p-6 text-sm">
         <SettingsStatus saved={saved} error={actionError} savedTestId="proactive-saved">
+          <OverviewSection onSaved={setSaved} />
+          <PlansSection onSaved={setSaved} />
           <OutlookSection onSaved={setSaved} />
           <AddressesSection onSaved={setSaved} />
           <FilterRulesSections source="mail" onSaved={setSaved} />

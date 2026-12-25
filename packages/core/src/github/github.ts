@@ -235,6 +235,7 @@ export class GitHub {
       addCard: (card) => this.deps.addToTimeline(card),
       attention: (event) => this.deps.attention(event),
       digest: (line) => this.deps.digest.add(line),
+      updated: (updates, assigned) => this.deps.proactive().trackerUpdated(updates, assigned),
       onStateChanged: () => this.myWorkList?.trackerChanged(),
       log: (line) => this.deps.log(line),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),

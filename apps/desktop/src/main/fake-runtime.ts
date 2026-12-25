@@ -658,7 +658,22 @@ export function fakeRuntime(scenario: string): AgentRuntime {
     sandboxAccessReplies(prompt) ??
     streamReplies(prompt);
   runtime.inventoryResult = scenario === "ui-tracker" ? uiTrackerInventory() : scenario === "ui-proactive" ? uiProactiveInventory() : structuredClone(INVENTORY);
-  if (scenario === "ui-proactive") runtime.utilityHandler = uiUtility;
+  if (scenario === "ui-proactive") {
+    runtime.utilityHandler = uiUtility;
+    runtime.plannerHandler = (request) => ({
+      reads: [{ tool: "glob", args: { pattern: "**/*" } }],
+      usageNano: 4e8,
+      plan: {
+        asked: "Add a button that exports the invoices as CSV.",
+        approach: "1. Add `toCsv` next to the existing export.\n2. Call it from a new button.",
+        files: request.workingDirectory ? [{ path: "README.md", why: "Mention the export" }, { path: "src/csv.ts", why: "The writer" }] : [],
+        testing: "A unit test for `toCsv`, with commas and quotes in names.",
+        risks: ["Names with commas"],
+        questions: ["Which separator do customers expect?"],
+        size: "S",
+      },
+    });
+  }
   runtime.mcpResults = {
     ...(scenario === "ui-proactive" ? { [MAIL_SEARCH]: UI_MAILBOX() } : {}),
     // Try it (D82) reads each of them once: the issues by key, and no worklogs on the day.

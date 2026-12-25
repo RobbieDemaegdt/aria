@@ -365,6 +365,8 @@ export { aiRulesKey, aiRulesPrompt, untrustedJson } from "./filters/ai.ts";
 export { patchProactiveSettings, readProactiveSettings, rulesFromSenderLists } from "./proactive/settings.ts";
 export { decideInbox, inboxRuleOffers, needsYou, parseInboxVerdicts, type InboxFacts } from "./filters/github.ts";
 export { previewNewRules, starterInboxRules } from "./proactive/settings.ts";
+export { globLeaves, PlannerPolicy, planBrief, projectFor, readsInside, taskDetails, taskInAnswer } from "./proactive/planner.ts";
+export { Suggestions, withinHours, type SuggestionsDeps } from "./proactive/suggestions.ts";
 export { Proactive } from "./proactive/proactive.ts";
 export {
   DEFAULT_OUTLOOK_POLL_MINUTES,

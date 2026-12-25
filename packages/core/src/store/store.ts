@@ -11,6 +11,7 @@ import type {
   DatabaseCompact,
   FilterDecider,
   FilterSource,
+  SuggestionState,
   Memory,
   MemoryScope,
   MemorySource,
@@ -355,6 +356,44 @@ const toFilterLog = (r: FilterLogDbRow): FilterLogRecord => {
     ...(r.feedback === "for_me" || r.feedback === "not_for_me" ? { feedback: r.feedback } : {}),
     ...(r.feedback_at !== null ? { feedbackAt: r.feedback_at } : {}),
   };
+};
+
+/** Something ARIA prepares, as stored; `data` is its kind's own. */
+export interface SuggestionRow {
+  id: string;
+  kind: string;
+  /** What it's for: one suggestion at a time per source. */
+  sourceKey: string;
+  /** The version of the source it was made from: the same one isn't prepared twice. */
+  fingerprint: string;
+  state: SuggestionState;
+  by: "aria" | "you";
+  data: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface SuggestionDbRow {
+  id: string;
+  kind: string;
+  source_key: string;
+  fingerprint: string;
+  state: string;
+  made_by: string;
+  data_json: string;
+  created_at: number;
+  updated_at: number;
+}
+
+const toSuggestion = (r: SuggestionDbRow): SuggestionRow => {
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(r.data_json) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
+  } catch {
+    // A row that can't be read is one without details: its state still counts.
+  }
+  return { id: r.id, kind: r.kind, sourceKey: r.source_key, fingerprint: r.fingerprint, state: r.state as SuggestionState, by: r.made_by === "you" ? "you" : "aria", data, createdAt: r.created_at, updatedAt: r.updated_at };
 };
 
 interface TrackerTaskCacheDbRow {
@@ -1422,6 +1461,43 @@ export class Store {
 
   pruneFilterLog(before: number): number {
     return Number(this.db.prepare("DELETE FROM filter_log WHERE at < ? AND (feedback_at IS NULL OR feedback_at < ?)").run(before, before).changes);
+  }
+
+  // ── suggestions (docs/proactive-plan.md, Part 2) ────────────────────────────────────────────────────────────────
+
+  saveSuggestion(row: SuggestionRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO suggestions (id, kind, source_key, fingerprint, state, made_by, data_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET state = excluded.state, made_by = excluded.made_by, fingerprint = excluded.fingerprint,
+           data_json = excluded.data_json, updated_at = excluded.updated_at`,
+      )
+      .run(row.id, row.kind, row.sourceKey, row.fingerprint, row.state, row.by, JSON.stringify(row.data), row.createdAt, row.updatedAt);
+  }
+
+  getSuggestion(id: string): SuggestionRow | undefined {
+    const row = this.db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as unknown as SuggestionDbRow | undefined;
+    return row ? toSuggestion(row) : undefined;
+  }
+
+  /** In these states, oldest first. */
+  listSuggestions(states: readonly string[], limit = 100): SuggestionRow[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM suggestions WHERE state IN (${states.map(() => "?").join(", ")}) ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(...states, limit) as unknown as SuggestionDbRow[];
+    return rows.reverse().map(toSuggestion);
+  }
+
+  /** Everything ever prepared for one source, newest first. */
+  suggestionsFor(kind: string, sourceKey: string): SuggestionRow[] {
+    const rows = this.db.prepare("SELECT * FROM suggestions WHERE kind = ? AND source_key = ? ORDER BY created_at DESC, rowid DESC").all(kind, sourceKey) as unknown as SuggestionDbRow[];
+    return rows.map(toSuggestion);
+  }
+
+  /** The ones that are over since before `before`: their details aren't needed, and no version is that old. */
+  pruneSuggestions(before: number): number {
+    return Number(this.db.prepare("DELETE FROM suggestions WHERE updated_at < ? AND state IN ('used', 'dismissed', 'outdated', 'failed')").run(before).changes);
   }
 
   /**

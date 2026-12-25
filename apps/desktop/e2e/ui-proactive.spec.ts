@@ -5,14 +5,18 @@
  *    was hidden and why, "This was for me", and "Not for me" in My work with the rule it offers. Kept over a restart.
  * 2. The GitHub inbox, against the local mock GitHub: the card from the starter rules, a tick taken off, a rule turned on
  *    that then marks by itself (never a mention), what was marked and why, and "Mark as read" in My work.
+ * 3. Task plans, with the fictional Acme Tracker and a planner that is scripted: Plan on a task, its project already known,
+ *    the plan read and started; a task that is new to you planned by itself, its project asked once and remembered; the
+ *    limits page.
  * Run after `npm run build`:  npx playwright test ui-proactive   (from apps/desktop)
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AppState, AriaApi } from "@aria/protocol";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { useAcmeTracker } from "./acme.ts";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
 import { MockGitHub } from "../../../packages/core/test/mock-github.ts";
 import { TEST_GITHUB_TOKEN } from "../src/main/github-options.ts";
@@ -24,7 +28,12 @@ let env: Record<string, string> = {};
 let app: ElectronApplication | undefined;
 const mock = new MockGitHub();
 
-type Hooks = { clock: { advance(ms: number): void } };
+type Hooks = { clock: { advance(ms: number): void }; runtime: { mcpResults: Record<string, unknown> } };
+/** What the tracker answers from now on. */
+const trackerTasks = (issues: unknown[]) =>
+  app!.evaluate((_electron, next) => {
+    (globalThis as unknown as { __ariaE2E: Hooks }).__ariaE2E.runtime.mcpResults["Acme-list_my_issues"] = { issues: next };
+  }, issues);
 const advance = (ms: number) => app!.evaluate((_electron, by) => (globalThis as unknown as { __ariaE2E: Hooks }).__ariaE2E.clock.advance(by), ms);
 
 test.describe.configure({ mode: "serial" });
@@ -141,14 +150,21 @@ test("Email rules: my address, hard rules, AI rules, Hidden and Not for me", asy
   await expect(mail(page, "mail-survey")).toHaveCount(0);
 });
 
-test("GitHub inbox: the card, a rule turned on, the log, and Mark as read", async () => {
-  test.setTimeout(3 * 60_000);
+/** A project with one commit, as a rescan finds it. */
+function demoProject(): void {
   const repo = path.join(base, "GitHub", "Demo App");
   mkdirSync(repo, { recursive: true });
   const git = (...args: string[]) => execFileSync("git", [...GIT_NO_FSMONITOR, "-c", "user.name=ARIA E2E", "-c", "user.email=e2e@example.invalid", ...args], { cwd: repo });
   git("init", "-q", "-b", "main");
-  git("commit", "-q", "--allow-empty", "-m", "Initial commit");
+  writeFileSync(path.join(repo, "README.md"), "# Demo App\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "Initial commit");
   git("remote", "add", "origin", "https://github.com/demo/demo-app.git");
+}
+
+test("GitHub inbox: the card, a rule turned on, the log, and Mark as read", async () => {
+  test.setTimeout(3 * 60_000);
+  demoProject();
   await mock.start();
   mock.token = TEST_GITHUB_TOKEN;
   mock.addRepo("demo", "demo-app");
@@ -206,4 +222,68 @@ test("GitHub inbox: the card, a rule turned on, the log, and Mark as read", asyn
   await page.getByTestId("nav-aria").click();
   await expect(card.filter({ hasText: "Open work" })).toContainText("1 GitHub notification looks unimportant");
   expect(mock.requests.filter((r) => r.method !== "GET").map((r) => r.method)).toEqual(["PATCH", "PATCH", "PATCH"]);
+});
+
+test("Task plans: Plan on a task, start from it; a new task planned by itself, its project asked once", async () => {
+  test.setTimeout(3 * 60_000);
+  const page = await launch("plans", useAcmeTracker(path.join(base, "plans")));
+  // Any time of the day: this test doesn't know when it runs.
+  await openProactive(page);
+  await page.getByTestId("proactive-hours").uncheck();
+  await expect(page.getByTestId("proactive-saved")).toHaveText("At any time.");
+
+  await page.getByTestId("nav-my-work").click();
+  const task = (id: string) => page.locator(`[data-testid="my-work-tracker-item"][data-task-id="${id}"]`);
+  const prepared = page.getByTestId("my-work-prepared");
+  const suggestion = (id: string) => prepared.locator(`[data-testid="suggestion"][data-task-id="${id}"]`);
+  await expect(task("ACME-123")).toBeVisible();
+  // What was there already gets no plan by itself.
+  await expect(prepared).toHaveCount(0);
+  await task("ACME-123").getByTestId("my-work-tracker-plan").click();
+  await expect(suggestion("ACME-123")).toHaveAttribute("data-state", "ready");
+  await expect(task("ACME-123").getByTestId("my-work-tracker-planned")).toHaveText("Plan ready");
+  await expect(suggestion("ACME-123").getByTestId("suggestion-status")).toHaveText("Plan ready · Demo App · small · 1 open question");
+  await suggestion("ACME-123").getByTestId("suggestion-open").click();
+  const plan = suggestion("ACME-123").getByTestId("suggestion-plan-view");
+  await expect(plan).toContainText("exports the invoices as CSV");
+  await expect(plan).toContainText("src/csv.ts");
+  await expect(plan.getByTestId("suggestion-questions")).toContainText("Which separator");
+  await page.screenshot({ path: path.join(shots, "proactive-plan.png") });
+
+  // Two tasks that are new: one is planned, the other asks for its project first.
+  const issue = (key: string, summary: string, project: string) => ({ key, fields: { summary, status: { name: "To Do" }, priority: { name: "High" }, project: { key: project.slice(0, 3).toUpperCase(), name: project } } });
+  const known = [issue("ACME-123", "Dark mode toggle", "Demo App"), issue("ACME-456", "Design sync", "Demo App")];
+  await trackerTasks([...known, issue("ACME-700", "Invoice export", "Demo App"), issue("ACME-701", "Billing page", "Billing")]);
+  await advance(10 * 60_000);
+  await expect(suggestion("ACME-700")).toHaveAttribute("data-state", "ready");
+  await expect(suggestion("ACME-701")).toHaveAttribute("data-state", "needs_project");
+  await page.getByTestId("nav-aria").click();
+  const card = page.getByTestId("card-suggestions");
+  await expect(card).toHaveCount(1);
+  await expect(card).toContainText("ARIA prepared 3 things for you");
+  const asks = card.locator('[data-task-id="ACME-701"]');
+  await asks.getByTestId("suggestion-open").click();
+  await expect(asks.getByTestId("suggestion-plan")).toBeDisabled();
+  await asks.getByTestId("suggestion-project").selectOption({ label: "Demo App" });
+  await asks.getByTestId("suggestion-plan").click();
+  await expect(asks).toHaveAttribute("data-state", "ready");
+  expect((await state(page)).proactive?.settings.plans.projects).toEqual([{ trackerProject: "Billing", repoId: expect.any(Number) }]);
+
+  // Started with a change of yours: an ordinary task, linked to the tracker's; the plan is gone from the list.
+  await card.locator('[data-task-id="ACME-700"]').getByTestId("suggestion-open").click();
+  await card.locator('[data-task-id="ACME-700"]').getByTestId("suggestion-edit").click();
+  const brief = card.locator('[data-task-id="ACME-700"]').getByTestId("suggestion-brief");
+  await expect(brief).toHaveValue(/Carry out this plan for Acme Tracker task ACME-700: Invoice export/);
+  await brief.fill("Template task: do it with semicolons.");
+  await card.locator('[data-task-id="ACME-700"]').getByTestId("suggestion-start").click();
+  await expect(card).toContainText("ARIA prepared 2 things for you");
+  expect((await state(page)).tasks[0]).toMatchObject({ title: "Invoice export", trackerTaskId: "ACME-700", fromText: "tracker", brief: expect.stringContaining("semicolons") });
+
+  // Dismissed: not made again by itself, and the page counts what was made today.
+  await card.locator('[data-task-id="ACME-701"]').getByTestId("suggestion-dismiss").click();
+  await expect(card).toContainText("ARIA prepared something for you");
+  await openProactive(page);
+  await expect(page.getByTestId("proactive-today")).toContainText("Today, by itself: 1 plan · 0 notifications marked as read · 0.40 of 10 credits");
+  await expect(page.getByTestId("plans-mapping")).toContainText("Billing→Demo App");
+  await page.screenshot({ path: path.join(shots, "proactive-plans-settings.png") });
 });

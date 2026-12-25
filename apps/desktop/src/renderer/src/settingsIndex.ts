@@ -71,6 +71,8 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
     label: "Proactive",
     description: "What is for you and what isn't, and what ARIA prepares by itself.",
     sections: [
+      { id: "proactive-overview", title: "Overview & limits" },
+      { id: "task-plans", title: "Task plans" },
       { id: "outlook", title: "Outlook emails" },
       { id: "mail-addresses", title: "My addresses" },
       { id: "mail-rules", title: "Email: hard rules" },
@@ -183,6 +185,8 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Telegram two-way relay", keywords: ["telegram", "bot", "phone", "relay", "chat id"], target: at("notifications", "telegram") },
   { title: "Toasts", keywords: ["notifications", "pop up", "popup", "windows notifications", "banner"], target: at("notifications", "toasts") },
   // Proactive
+  { title: "Let ARIA prepare things by itself", keywords: ["proactive", "automatic", "suggestions", "limit", "credits", "working hours", "quiet hours"], target: at("proactive", "proactive-overview") },
+  { title: "Task plans", keywords: ["plan", "tracker", "tickets", "automatic", "statuses", "prepare"], target: at("proactive", "task-plans") },
   { title: "Outlook email alerts", keywords: ["email", "mail", "outlook", "inbox", "work iq", "triage"], target: at("proactive", "outlook") },
   { title: "My email addresses", keywords: ["address", "alias", "email", "me"], target: at("proactive", "mail-addresses") },
   { title: "Email rules", keywords: ["filter", "hide", "vip", "ignore", "sender", "distribution list", "cc", "hard rules"], target: at("proactive", "mail-rules") },

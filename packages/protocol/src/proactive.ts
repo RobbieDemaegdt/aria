@@ -204,13 +204,60 @@ export interface ProactiveGitHubSettings {
   aiRules: AiFilterRule[];
 }
 
+/** When ARIA plans a tracker task by itself. */
+export interface ProactivePlanSettings {
+  /** auto: tasks newly assigned to you, and ones with a new comment; manual: only the Plan button. */
+  mode: "auto" | "manual";
+  /** Only tasks with one of these statuses or types (letter case ignored); empty: any. */
+  statuses: string[];
+  types: string[];
+  /** Plans ARIA makes by itself in a day; your own clicks don't count. */
+  dailyLimit: number;
+  /** The worker profile whose model plans; unset: the default one. */
+  profileId?: string;
+  /** Which project a tracker's project (or customer) is about. */
+  projects: Array<{ trackerProject: string; repoId: number }>;
+}
+
+/** What ARIA may spend by itself, and when. Your own clicks go through whatever these say. */
+export interface ProactiveLimits {
+  creditsPerDay: number;
+  /** Unset: any time. */
+  hours?: { from: string; to: string; workdaysOnly: boolean };
+}
+
 export interface ProactiveSettings {
+  /** The master switch: off, ARIA prepares nothing and marks nothing by itself. Your email rules still sort. */
+  enabled: boolean;
   mail: ProactiveMailSettings;
   github: ProactiveGitHubSettings;
+  plans: ProactivePlanSettings;
+  limits: ProactiveLimits;
 }
+
+const hhmm = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm.");
+const words = z.array(z.string().trim().min(1).max(80)).max(30);
+export const PlanSettingsSchema = z
+  .object({
+    mode: z.enum(["auto", "manual"]),
+    statuses: words,
+    types: words,
+    dailyLimit: z.number().int().min(0).max(100),
+    profileId: z.string().min(1).max(100).nullable(),
+    projects: z.array(z.object({ trackerProject: z.string().trim().min(1).max(200), repoId: z.number().int().min(0) }).strict()).max(200),
+  })
+  .partial()
+  .strict();
+export const LimitSettingsSchema = z
+  .object({ creditsPerDay: z.number().min(0).max(100_000), hours: z.object({ from: hhmm, to: hhmm, workdaysOnly: z.boolean() }).strict().refine((h) => h.from < h.to, "The end has to be later than the start.").nullable() })
+  .partial()
+  .strict();
 
 export const SetProactiveInput = z
   .object({
+    enabled: z.boolean().optional(),
+    plans: PlanSettingsSchema.optional(),
+    limits: LimitSettingsSchema.optional(),
     mail: z.object({ addresses: z.array(address).max(20), rules: MailRulesSchema, aiRules: AiRulesSchema }).partial().strict().optional(),
     github: z.object({ sort: z.boolean(), rules: GitHubRulesSchema, aiRules: AiRulesSchema }).partial().strict().optional(),
   })
@@ -237,7 +284,71 @@ export interface ProactiveState {
     /** Why ARIA can't mark notifications as read now (GitHub refused it). */
     problem?: string;
   };
+  /** What ARIA prepared and is preparing, newest first. */
+  suggestions: Suggestion[];
+  /** What ARIA did by itself today; what you clicked for isn't in it. */
+  today: { credits: number; plans: number; markedRead: number };
 }
+
+export type SuggestionKind = "task_plan";
+/**
+ * queued → working → ready → used (you took it) or dismissed. needs_project: ARIA doesn't know which project the task is
+ * about. outdated: the task changed since. failed: `error` says why.
+ */
+export type SuggestionState = "queued" | "working" | "needs_project" | "ready" | "used" | "dismissed" | "outdated" | "failed";
+
+/** A plan for a tracker task. Its words are a model's, written from the task's text and the project's code. */
+export interface TaskPlan {
+  asked: string;
+  approach: string;
+  /** Paths in the project; `isNew`: there's no such file yet. */
+  files: Array<{ path: string; why: string; isNew?: boolean }>;
+  testing: string;
+  risks: string[];
+  questions: string[];
+  size: "S" | "M" | "L";
+}
+
+export interface Suggestion {
+  id: string;
+  kind: SuggestionKind;
+  state: SuggestionState;
+  /** Whose idea: ARIA's (it counts toward the limits) or yours (the Plan button). */
+  by: "aria" | "you";
+  /** The tracker task's title: someone else's words. */
+  title: string;
+  trackerTaskId: string;
+  trackerId: string;
+  url: string;
+  /** The tracker's own project, for remembering which of yours it is. */
+  trackerProject?: string;
+  repoId?: number;
+  repoName?: string;
+  plan?: TaskPlan;
+  /** What Start would tell the task: the plan as a brief, yours to edit. */
+  brief?: string;
+  /** Something new happened on the task since it was made, or it isn't on your list any more. */
+  stale?: boolean;
+  /** Why it's still waiting ("Today's 5 plans are made"). */
+  note?: string;
+  error?: string;
+  credits?: number;
+  /** The ARIA task you started from it. */
+  taskId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** The one card that says what is ready; it's updated in place. The details are in My work and on the card. */
+export interface SuggestionsCardPayload {
+  ids: string[];
+}
+
+export const PlanTrackerTaskInput = z.object({ trackerTaskId: z.string().trim().min(1).max(300) }).strict();
+/** Which project a plan is for: 0 is none (a plan without code). */
+export const SuggestionProjectInput = z.object({ id: z.string().min(1).max(100), repoId: z.number().int().min(0), remember: z.boolean() }).strict();
+export const StartSuggestionInput = z.object({ id: z.string().min(1).max(100), brief: z.string().trim().min(1).max(20_000), profileId: z.string().min(1).max(100).optional() }).strict();
+export const SuggestionIdInput = z.object({ id: z.string().min(1).max(100) }).strict();
 
 /** A notification on the card that proposes to mark some as read. Titles are other people's words, shown to you only. */
 export interface InboxBatchItem {

@@ -1,5 +1,5 @@
 /** Customize › Proactive (docs/proactive-plan.md): its words, its small steps, and what the page shows. */
-import { conditionsText, conditionText, FILTER_FIELDS, SetProactiveInput, type AriaApi, type CardItem, type FilterRule, type ProactiveState } from "@aria/protocol";
+import { conditionsText, conditionText, FILTER_FIELDS, SetProactiveInput, type AriaApi, type CardItem, type FilterRule, type ProactiveState, type Suggestion } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,15 +18,23 @@ vi.mock("zustand", async (importOriginal) => {
 
 import { CustomizeProactive } from "../src/renderer/src/components/CustomizeProactive";
 import { InboxBatchCard } from "../src/renderer/src/components/CardsProactive";
+import { SuggestionItem } from "../src/renderer/src/components/Suggestions";
 import { RuleOffers } from "../src/renderer/src/components/FilterRules";
-import { acceptOffer, aiStatusText, moved, ruleProblem } from "../src/renderer/src/proactive";
+import { acceptOffer, aiStatusText, listOf, moved, ruleProblem, suggestionStatus } from "../src/renderer/src/proactive";
 import { useAria } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
 
 const rule = (field: string, value: string, outcome: FilterRule["outcome"] = "hide"): FilterRule => ({ id: `${field}-${value}`, enabled: true, conditions: [{ field, value }], outcome });
 const state = (over: Partial<ProactiveState["mail"]> = {}, mail: Partial<ProactiveState["settings"]["mail"]> = {}): ProactiveState => ({
-  settings: { mail: { addresses: [], rules: [], aiRules: [], ...mail }, github: { sort: true, rules: [], aiRules: [] } },
+  settings: {
+    enabled: true,
+    plans: { mode: "auto", statuses: [], types: [], dailyLimit: 5, projects: [] },
+    limits: { creditsPerDay: 10 },
+    mail: { addresses: [], rules: [], aiRules: [], ...mail }, github: { sort: true, rules: [], aiRules: [] },
+  },
+  suggestions: [],
+  today: { credits: 0, plans: 0, markedRead: 0 },
   mail: { detectedAddresses: [], ai: "on", ...over },
   github: { ai: "on" },
 });
@@ -66,6 +74,35 @@ describe("a rule you accept", () => {
     const ai = acceptOffer("mail", { label: "l", aiText: "Offered." }, settings, " Mine. ");
     expect(ai.mail?.aiRules?.map((r) => r.text)).toEqual(["Old.", "Mine."]);
     expect(SetProactiveInput.safeParse(hard).success && SetProactiveInput.safeParse(ai).success).toBe(true);
+  });
+});
+
+describe("a suggestion", () => {
+  const plan: Suggestion["plan"] = { asked: "Asked.", approach: "Do **it**.", files: [{ path: "a.ts", why: "Here", isNew: true }], testing: "Run it.", risks: [], questions: ["Which one?", "When?"], size: "M" };
+  const make = (over: Partial<Suggestion>): Suggestion => ({ id: "s", kind: "task_plan", state: "ready", by: "aria", title: "CSV <b>export</b>", trackerTaskId: "ACME-1", trackerId: "acme", url: "https://acme.example/browse/ACME-1", createdAt: 1, updatedAt: 1, ...over });
+  const html = (s: Suggestion) => renderToStaticMarkup(<SuggestionItem suggestion={s} startOpen />);
+
+  it("says where it stands", () => {
+    expect(suggestionStatus(make({ plan, repoName: "Ledger" }))).toBe("Plan ready · Ledger · medium · 2 open questions");
+    expect(suggestionStatus(make({ plan, stale: true }))).toBe("The task changed since · medium · 2 open questions");
+    expect(suggestionStatus(make({ state: "queued", note: "Waits for your working hours." }))).toBe("Waits for your working hours.");
+    expect(suggestionStatus(make({ state: "failed", error: "The model is overloaded." }))).toBe("No plan: The model is overloaded.");
+    expect(listOf(" To Do, In Progress ,,To Do")).toEqual(["To Do", "In Progress"]);
+  });
+
+  it("shows the plan with Start, and other people's words as text", () => {
+    const ready = html(make({ plan }));
+    expect(ready).toContain("CSV &lt;b&gt;export&lt;/b&gt;");
+    for (const id of ["suggestion-start", "suggestion-edit", "suggestion-questions", "suggestion-dismiss"]) expect(ready).toContain(`data-testid="${id}"`);
+    expect(ready).not.toContain('data-testid="suggestion-replan"');
+    expect(html(make({ plan, stale: true }))).toContain('data-testid="suggestion-replan"');
+  });
+
+  it("asks for the project, and offers to try again", () => {
+    expect(html(make({ state: "needs_project", trackerProject: "Billing" }))).toContain("Billing");
+    const failed = html(make({ state: "failed", error: "No." }));
+    expect(failed).toContain('data-testid="suggestion-retry"');
+    expect(failed).not.toContain('data-testid="suggestion-start"');
   });
 });
 

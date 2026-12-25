@@ -5,6 +5,7 @@
  * searches). Everything from GitHub is plain text; every link is ARIA's own (github.com).
  */
 import { NEEDS_YOU_REASONS, type InboxItem, type MyWorkItem, type MyWorkOutlookMessage, type MyWorkReason, type MyWorkTrackerTask, type Watch } from "@aria/protocol";
+import { SuggestionItem } from "./Suggestions";
 import { RuleOffers, useFeedback, type PickedOffers } from "./FilterRules";
 import { Briefcase, CircleCheck, CircleDot, CircleX, ExternalLink, Eye, GitPullRequest, Hourglass, Mail, Pause, RefreshCw, Square, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -131,6 +132,9 @@ export function MyWork() {
   const hasTracker = useHasTracker();
   const trackerName = trackerLabel(trackerInfo);
   const [now, setNow] = useState(Date.now());
+  const suggestions = useAria((s) => s.proactive?.suggestions);
+  const planTask = useAria((s) => s.planTrackerTask);
+  const [planError, setPlanError] = useState<string | null>(null);
   const [picked, setPicked] = useState<PickedOffers | null>(null);
   const feedback = useFeedback("mail", setPicked);
   const [pickedInbox, setPickedInbox] = useState<PickedOffers | null>(null);
@@ -198,6 +202,8 @@ export function MyWork() {
     inboxItemsRef.current = next;
     return next;
   }, [inboxItemsRaw]);
+
+  const planOf = (taskId: string) => suggestions?.find((s) => s.trackerTaskId === taskId && s.trackerId === trackerInfo?.id);
 
   // What needs you first (what ARIA never marks as read by itself).
   const inboxGroups = useMemo(
@@ -291,6 +297,16 @@ export function MyWork() {
       </header>
 
       <div className="flex-1 space-y-4 overflow-y-auto px-3 py-3">
+        {suggestions && suggestions.length > 0 && (
+          <section data-testid="my-work-prepared">
+            <h3 className="mb-1 font-semibold text-muted">Prepared for you</h3>
+            <ul>
+              {suggestions.map((s) => (
+                <SuggestionItem key={s.id} suggestion={s} />
+              ))}
+            </ul>
+          </section>
+        )}
         {MY_WORK_SECTIONS.map(({ reason, title }) => {
           const groups = reconciledSections[reason];
           const more = myWork.more[reason];
@@ -437,6 +453,7 @@ export function MyWork() {
               No open {trackerName} tasks assigned to you.
             </div>
           )}
+          {planError && <div className="px-2 text-bad">{planError}</div>}
           {trackerTasks.length > 0 && (
             <ul>
               {trackerTasks.map((task) => (
@@ -452,6 +469,22 @@ export function MyWork() {
                       {task.title}
                     </span>
                     <span className="shrink-0 font-mono text-muted">#{task.taskId}</span>
+                    {planOf(task.taskId) ? (
+                      <span className="shrink-0 rounded bg-accent/15 px-1.5 py-px text-[10px] text-accent" data-testid="my-work-tracker-planned">
+                        {planOf(task.taskId)!.state === "ready" ? "Plan ready" : planOf(task.taskId)!.state === "needs_project" ? "Which project?" : planOf(task.taskId)!.state === "failed" ? "No plan" : "Planning…"}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="my-work-tracker-plan"
+                        aria-label={`Plan #${task.taskId}`}
+                        title="Read the task and the code, and write a plan. Nothing is changed."
+                        onClick={() => void planTask(task.taskId).then(setPlanError)}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/15 hover:underline"
+                      >
+                        Plan
+                      </button>
+                    )}
                     <button
                       type="button"
                       data-testid="my-work-tracker-ask"

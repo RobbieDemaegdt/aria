@@ -1,6 +1,7 @@
 /** Customize › Proactive's settings (docs/proactive-plan.md), kept as one JSON value in `settings`. */
 import { randomUUID } from "node:crypto";
-import { AiRulesSchema, GitHubRulesSchema, MailRulesSchema, SetProactiveInput, type FilterRule, type ProactiveSettings } from "@aria/protocol";
+import { AiRulesSchema, GitHubRulesSchema, LimitSettingsSchema, MailRulesSchema, PlanSettingsSchema, SetProactiveInput, type ProactiveLimits, type ProactivePlanSettings, type FilterRule, type ProactiveSettings } from "@aria/protocol";
+import type { z } from "zod";
 import type { Store } from "../store/store.ts";
 
 const KEY = "proactive.settings";
@@ -15,9 +16,32 @@ export const starterInboxRules = (): FilterRule[] => [
 ];
 
 export const defaultProactiveSettings = (): ProactiveSettings => ({
+  enabled: true,
   mail: { addresses: [], rules: [], aiRules: [] },
   github: { sort: true, rules: starterInboxRules(), aiRules: [] },
+  plans: { mode: "auto", statuses: [], types: [], dailyLimit: 5, projects: [] },
+  limits: { creditsPerDay: 10, hours: { from: "07:00", to: "19:00", workdaysOnly: true } },
 });
+
+/** The stored part with the changes; `null` takes an optional one away. */
+function mergePlans(current: ProactivePlanSettings, patch: z.infer<typeof PlanSettingsSchema> | undefined): ProactivePlanSettings {
+  if (!patch) return current;
+  const { profileId, ...rest } = patch;
+  const next = { ...current, ...definedOnly(rest) } as ProactivePlanSettings;
+  if (profileId === null) delete next.profileId;
+  else if (profileId !== undefined) next.profileId = profileId;
+  return next;
+}
+
+function mergeLimits(current: ProactiveLimits, patch: z.infer<typeof LimitSettingsSchema> | undefined): ProactiveLimits {
+  if (!patch) return current;
+  const next = { ...current, ...(patch.creditsPerDay !== undefined ? { creditsPerDay: patch.creditsPerDay } : {}) };
+  if (patch.hours === null) delete next.hours;
+  else if (patch.hours !== undefined) next.hours = patch.hours;
+  return next;
+}
+
+const definedOnly = <T extends object>(value: T): Partial<T> => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 /**
  * A rule marks notifications as read by itself only once you turned on exactly that rule: a new one, or one whose
@@ -53,7 +77,7 @@ const parsed = <T>(schema: { safeParse(value: unknown): { success: true; data: T
 
 export function readProactiveSettings(db: Store): ProactiveSettings {
   const defaults = defaultProactiveSettings();
-  const stored = db.getSetting<{ mail?: Partial<ProactiveSettings["mail"]>; github?: Partial<ProactiveSettings["github"]> }>(KEY);
+  const stored = db.getSetting<{ mail?: Partial<ProactiveSettings["mail"]>; github?: Partial<ProactiveSettings["github"]>; enabled?: boolean; plans?: unknown; limits?: { hours?: unknown } }>(KEY);
   if (!stored) {
     const before = db.getSetting<{ outlookVipSenders?: unknown; outlookIgnoreSenders?: unknown }>("attention.settings");
     defaults.mail.rules = rulesFromSenderLists(before?.outlookVipSenders, before?.outlookIgnoreSenders);
@@ -61,7 +85,13 @@ export function readProactiveSettings(db: Store): ProactiveSettings {
     db.setSetting(KEY, defaults);
     return defaults;
   }
+  const limits = stored.limits ? mergeLimits(defaults.limits, parsed(LimitSettingsSchema, stored.limits, {})) : defaults.limits;
+  // No hours stored: any time, as you set it.
+  if (stored.limits && stored.limits.hours === undefined) delete limits.hours;
   return {
+    enabled: stored.enabled !== false,
+    plans: mergePlans(defaults.plans, parsed(PlanSettingsSchema, stored.plans ?? {}, {})),
+    limits,
     mail: {
       addresses: Array.isArray(stored.mail?.addresses) ? stored.mail.addresses.filter((a) => typeof a === "string") : [],
       rules: parsed(MailRulesSchema, stored.mail?.rules, []),
@@ -77,6 +107,9 @@ export function patchProactiveSettings(db: Store, input: SetProactiveInput): Pro
   const patch = SetProactiveInput.parse(input);
   const current = readProactiveSettings(db);
   const next: ProactiveSettings = {
+    enabled: patch.enabled ?? current.enabled,
+    plans: mergePlans(current.plans, patch.plans),
+    limits: mergeLimits(current.limits, patch.limits),
     mail: {
       addresses: patch.mail?.addresses ? [...new Set(patch.mail.addresses)] : current.mail.addresses,
       rules: patch.mail?.rules ?? current.mail.rules,

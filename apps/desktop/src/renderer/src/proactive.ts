@@ -1,5 +1,5 @@
 /** Customize › Proactive's texts and small steps (docs/proactive-plan.md): pure, so a unit test reads them. */
-import { FILTER_OUTCOMES, conditionProblem, type FilterAiStatus, type FilterRule, type FilterRuleOffer, type FilterSource, type SetProactiveInput } from "@aria/protocol";
+import { FILTER_OUTCOMES, conditionProblem, type FilterAiStatus, type FilterRule, type FilterRuleOffer, type FilterSource, type SetProactiveInput, type Suggestion } from "@aria/protocol";
 
 export const newId = (): string => `rule-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -45,3 +45,27 @@ export function acceptOffer(source: FilterSource, offer: FilterRuleOffer, settin
     : { aiRules: [...settings.aiRules, { id: newId(), enabled: true, text: (aiText ?? offer.aiText ?? "").trim() }] };
   return { [source]: change } as SetProactiveInput;
 }
+
+/** A suggestion's second line. */
+export function suggestionStatus(s: Suggestion): string {
+  switch (s.state) {
+    case "queued":
+      return s.note ?? "Next in line.";
+    case "working":
+      return "ARIA is reading the task and the code…";
+    case "needs_project":
+      return "ARIA doesn't know which project it's about.";
+    case "failed":
+      return `No plan: ${s.error ?? "it didn't work."}`;
+    case "ready": {
+      const size = s.plan ? { S: "small", M: "medium", L: "large" }[s.plan.size] : undefined;
+      const questions = s.plan?.questions.length ?? 0;
+      return [s.stale ? "The task changed since" : "Plan ready", s.repoName, size, questions > 0 ? `${questions} open question${questions === 1 ? "" : "s"}` : undefined].filter(Boolean).join(" · ");
+    }
+    default:
+      return "";
+  }
+}
+
+/** Words separated by commas, as a list without repeats. */
+export const listOf = (text: string): string[] => [...new Set(text.split(",").map((w) => w.trim()).filter(Boolean))];

@@ -1,10 +1,11 @@
-// The cards of what ARIA prepares by itself (docs/proactive-plan.md): notifications to mark as read.
+// The cards of what ARIA prepares by itself (docs/proactive-plan.md): plans that are ready, and notifications to mark as read.
 import type { CardItem } from "@aria/protocol";
-import { ExternalLink, Inbox } from "lucide-react";
+import { ClipboardList, ExternalLink, Inbox } from "lucide-react";
 import { useState } from "react";
 import { openPage } from "../openPage";
 import { useAria } from "../store";
 import { Button, Shell } from "./CardParts";
+import { SuggestionItem } from "./Suggestions";
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -87,6 +88,21 @@ export function InboxBatchCard({ card }: { card: Extract<CardItem, { cardType: "
         </div>
       )}
       {error && <div className="mt-1 text-xs text-bad">{error}</div>}
+    </Shell>
+  );
+}
+
+/** What is ready, in one card that follows the list: with nothing left on it, it's gone. */
+export function SuggestionsCard({ card }: { card: Extract<CardItem, { cardType: "suggestions" }> }) {
+  const suggestions = useAria((s) => s.proactive?.suggestions);
+  const items = card.payload.ids.flatMap((id) => suggestions?.find((s) => s.id === id) ?? []);
+  return (
+    <Shell testId="card-suggestions" cardId={card.id} icon={<ClipboardList className="h-4 w-4 text-accent" />} title={`ARIA prepared ${items.length === 1 ? "something" : `${items.length} things`} for you`}>
+      <ul className="mt-1 space-y-0.5">
+        {items.map((s) => (
+          <SuggestionItem key={s.id} suggestion={s} />
+        ))}
+      </ul>
     </Shell>
   );
 }

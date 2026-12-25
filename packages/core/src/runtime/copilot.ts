@@ -37,6 +37,7 @@ import type {
   SignInStart,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
+  TaskPlannerSessionRequest,
   TrackerDrafterSessionRequest,
   ToolInventory,
   UtilitySummaryRequest,
@@ -220,7 +221,7 @@ function toSdkTool(tool: AnyAriaTool) {
  * marked read-only. `shapeResult` sees each answer whole (its `contents`, not the model's copy, which is cut when it is
  * large) and may replace what the model gets. The session's own tools go as they did.
  */
-function drafterHooks({ tools, beforeTool, shapeResult }: TrackerDrafterSessionRequest): NonNullable<SessionConfig["hooks"]> {
+function drafterHooks({ tools, beforeTool, shapeResult }: Pick<TrackerDrafterSessionRequest, "tools" | "beforeTool" | "shapeResult">): NonNullable<SessionConfig["hooks"]> {
   const own = new Set(tools.map((tool) => tool.name));
   const hooks: NonNullable<SessionConfig["hooks"]> = {};
   if (beforeTool) {
@@ -1705,6 +1706,17 @@ export class CopilotRuntime implements AgentRuntime {
     return this.runReadSession(request, { ...(request.onUsage ? { onUsage: request.onUsage } : {}), hooks: drafterHooks(request), timeoutMs: 600_000 });
   }
 
+  async runTaskPlanner(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult> {
+    return this.runReadSession(request, {
+      ...(request.onUsage ? { onUsage: request.onUsage } : {}),
+      hooks: drafterHooks(request),
+      ...(request.workingDirectory ? { workingDirectory: request.workingDirectory } : {}),
+      // A repository's own configuration could bring servers, hooks and tools along.
+      configDiscovery: false,
+      timeoutMs: 600_000,
+    });
+  }
+
   /**
    * A short-lived session with custom tools, the MCP tools `availableTools` names and a policy: the Timekeeper's and the
    * tracker drafter's. It runs one turn (the model calls tools until it is done) and is deleted after.
@@ -1716,11 +1728,13 @@ export class CopilotRuntime implements AgentRuntime {
       onUsage?: (nanoAiu: number) => void;
       hooks?: SessionConfig["hooks"];
       largeOutput?: SessionConfig["largeOutput"];
+      workingDirectory?: string;
+      configDiscovery?: boolean;
       timeoutMs: number;
     },
   ): Promise<TimekeeperSessionResult> {
     const { sessionId, model, reasoningEffort, systemPrompt, prompt, tools, availableTools, disabledMcpServers, policy, timeoutMs, signal } = request;
-    const { onToolResult, onUsage, hooks, largeOutput } = options;
+    const { onToolResult, onUsage, hooks, largeOutput, workingDirectory, configDiscovery = true } = options;
     if (signal?.aborted) return { ok: false, error: "Cancelled." };
     let session: CopilotSession | undefined;
     let sessionError: string | undefined;
@@ -1731,7 +1745,8 @@ export class CopilotRuntime implements AgentRuntime {
         sessionId,
         clientName: "aria",
         remoteSession: "off",
-        enableConfigDiscovery: true,
+        enableConfigDiscovery: configDiscovery,
+        ...(workingDirectory ? { workingDirectory } : {}),
         model,
         ...(reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
         systemMessage: { mode: "append", content: systemPrompt },

@@ -27,6 +27,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { name: "tracker ids", backup: true, run: migrateTrackerIds },
   { name: "project github account", run: migrateProjectGitHubAccount },
   { name: "filter log", run: migrateFilterLog },
+  { name: "suggestions", run: migrateSuggestions },
 ];
 
 /** The version a database ends at. */
@@ -348,5 +349,24 @@ function migrateFilterLog(db: DatabaseSync): void {
       PRIMARY KEY (source, item_id)
     );
     CREATE INDEX filter_log_recent ON filter_log (source, decision, at);
+  `);
+}
+
+/** What ARIA prepares by itself (docs/proactive-plan.md, Part 2): a queue that outlives a restart, and what became of each. */
+function migrateSuggestions(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE suggestions (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      source_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      state TEXT NOT NULL,
+      made_by TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX suggestions_source ON suggestions (kind, source_key, created_at);
+    CREATE INDEX suggestions_state ON suggestions (state, created_at);
   `);
 }
