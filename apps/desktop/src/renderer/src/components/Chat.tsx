@@ -3,7 +3,7 @@ import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Comma
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFollow } from "../follow";
 import { dayLabel, fullDateTime, sameCalendarDay, turnTime } from "../inspector";
-import { offeredTo } from "../models";
+import { ENGINE_LABELS, engineOf, offeredTo } from "../models";
 import { watchChips } from "../rows";
 import { SidebarToggle } from "../sidebar";
 import { useHasTracker, useAria, useTracker } from "../store";
@@ -27,6 +27,10 @@ function StatusPill() {
   const saveConductorModel = useAria((s) => s.saveConductorModel);
   const setDefaultProfile = useAria((s) => s.setDefaultProfile);
   const setCustomizePage = useAria((s) => s.setCustomizePage);
+  const edition = useAria((s) => s.appEdition);
+  const nativeRuntime = useAria((s) => s.nativeRuntime);
+  const setNativeRuntimeKind = useAria((s) => s.setNativeRuntimeKind);
+  const [switchingEngine, setSwitchingEngine] = useState(false);
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -48,7 +52,11 @@ function StatusPill() {
 
   const dot = { starting: "bg-warn", ready: "bg-ok", busy: "bg-accent", error: "bg-bad" }[status.state];
   const label = { starting: status.detail ?? "Starting", ready: "Ready", busy: "Working", error: "Not connected" }[status.state];
-  const model = status.model ? `${status.model}${status.reasoningEffort ? ` · ${status.reasoningEffort}` : ""}` : undefined;
+  // ARIA Preview's engine for this conversation (D96): where the setting puts it, and where the model it runs on now is.
+  const chosenEngine = edition === "preview" && nativeRuntime.available ? nativeRuntime.kinds.find((k) => k.kind === "conductor")?.runtime : undefined;
+  const engine = chosenEngine && status.model ? engineOf(status.model) : undefined;
+  const modelName = engine ? `${engine.name} · ${engine.model}` : status.model;
+  const model = modelName ? `${modelName}${status.reasoningEffort ? ` · ${status.reasoningEffort}` : ""}` : undefined;
   const enabledModels = models.filter((m) => m.enabled && offeredTo(m, "conductor"));
   const activeModelObj = enabledModels.find((m) => m.id === status.model);
 
@@ -76,6 +84,35 @@ function StatusPill() {
           data-testid="status-model-menu"
           className="absolute right-0 top-full z-40 mt-1.5 w-72 space-y-2.5 rounded-lg border border-line bg-panel p-3 text-xs text-fg shadow-xl"
         >
+          {chosenEngine && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">ARIA chat engine</div>
+              <select
+                data-testid="header-conductor-engine"
+                aria-label="ARIA chat engine"
+                value={chosenEngine}
+                disabled={nativeRuntime.fromEnvironment || switchingEngine}
+                onChange={async (e) => {
+                  setSwitchingEngine(true);
+                  try {
+                    await setNativeRuntimeKind("conductor", e.target.value === "native");
+                  } finally {
+                    setSwitchingEngine(false);
+                  }
+                }}
+                className="w-full rounded border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent disabled:opacity-60"
+              >
+                <option value="copilot">{ENGINE_LABELS.copilot}</option>
+                <option value="native">{ENGINE_LABELS.native}</option>
+              </select>
+              <div className="text-[11px] text-muted" data-testid="header-conductor-engine-note">
+                {engine && engine.runtime !== chosenEngine
+                  ? `This conversation is still on ${engine.name}: ARIA moves before its next answer.`
+                  : "Switching starts a fresh conversation: ARIA doesn't remember this one."}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">ARIA chat model</div>
             <div className="flex items-center gap-1.5">

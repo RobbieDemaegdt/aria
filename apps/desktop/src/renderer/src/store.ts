@@ -461,6 +461,8 @@ interface AriaStore {
   setAttention(patch: Partial<AttentionSettings>): Promise<boolean>;
   /** Moves a kind of session to ARIA's own runtime, or back to Copilot's, in ARIA Preview (D96). New sessions only. */
   setNativeRuntimeKind(kind: NativeRuntimeKind, native: boolean): Promise<boolean>;
+  /** Moves every kind ARIA Preview's switch has, in one change. */
+  setAllNativeRuntimeKinds(native: boolean): Promise<boolean>;
   /** Saves the Anthropic API key ARIA Preview's own runtime signs in with, in the OS keychain; null removes it (D96). */
   setAnthropicApiKey(apiKey: string | null): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
@@ -1688,6 +1690,10 @@ export const useAria = create<AriaStore>((set, get) => {
       if (native) chosen.add(kind);
       else chosen.delete(kind);
       return ok(() => window.aria.setAttention({ nativeRuntimeKinds: [...chosen] }));
+    },
+    async setAllNativeRuntimeKinds(native) {
+      const nativeRuntimeKinds = native ? get().nativeRuntime.kinds.map((k) => k.kind) : [];
+      return ok(() => window.aria.setAttention({ nativeRuntimeKinds }));
     },
     async setAnthropicApiKey(apiKey) {
       return ok(async () => set({ nativeRuntime: await window.aria.setAnthropicApiKey({ apiKey }) }));

@@ -89,12 +89,11 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   const runtimeSection = page.getByTestId("native-runtime");
   await expect(runtimeSection).toBeInViewport();
   await expect(runtimeSection).toContainText("ANTHROPIC_API_KEY");
-  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
-  await expect(page.getByTestId("native-runtime-drafter-where")).toHaveText("Copilot's runtime");
-  await expect(page.getByTestId("native-runtime-timekeeper-where")).toHaveText("Copilot's runtime");
-  await expect(page.getByTestId("native-runtime-conductor-where")).toHaveText("Copilot's runtime");
+  await expect(page.getByTestId("native-runtime-utility")).toHaveValue("copilot");
+  await expect(page.getByTestId("native-runtime-drafter")).toHaveValue("copilot");
+  await expect(page.getByTestId("native-runtime-timekeeper")).toHaveValue("copilot");
+  await expect(page.getByTestId("native-runtime-conductor")).toHaveValue("copilot");
   await expect(page.getByTestId("native-runtime-kind-conductor")).toContainText("in a fresh conversation");
-  await expect(page.getByTestId("native-runtime-utility")).not.toBeChecked();
   await expect(page.getByTestId("native-runtime-environment")).toHaveCount(0);
 
   // The key it signs in with: refused when it isn't one, saved in the OS keychain when it is, and not shown again.
@@ -119,12 +118,27 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   expect(copilotModel).not.toBe("");
 
   // On: the next summary starts on ARIA's own runtime, with no restart.
-  await page.getByTestId("native-runtime-utility").check();
-  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own (Anthropic)");
-  await expect(page.getByTestId("native-runtime-drafter-where")).toHaveText("Copilot's runtime");
+  await page.getByTestId("native-runtime-utility").selectOption("native");
+  await expect(page.getByTestId("native-runtime-utility")).toHaveValue("native");
+  await expect(page.getByTestId("native-runtime-drafter")).toHaveValue("copilot");
   await expect(nativeOptions(page).first()).toBeAttached();
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
   await runtimeSection.screenshot({ path: path.join(shots, "ui-native-runtime-1-preview.png") });
+
+  // One toggle moves every kind, and shows when they differ.
+  const all = { copilot: page.getByTestId("native-runtime-all-copilot"), native: page.getByTestId("native-runtime-all-native") };
+  const kinds = ["utility", "drafter", "timekeeper", "conductor"];
+  await expect(page.getByTestId("native-runtime-all-note")).toContainText("Mixed");
+  await all.native.click();
+  for (const kind of kinds) await expect(page.getByTestId(`native-runtime-${kind}`)).toHaveValue("native");
+  await expect(all.native).toHaveAttribute("aria-pressed", "true");
+  await runtimeSection.screenshot({ path: path.join(shots, "ui-native-runtime-3-all.png") });
+  await all.copilot.click();
+  for (const kind of kinds) await expect(page.getByTestId(`native-runtime-${kind}`)).toHaveValue("copilot");
+  await expect(all.copilot).toHaveAttribute("aria-pressed", "true");
+  // Back to the Utility summaries only, for the restart below.
+  await page.getByTestId("native-runtime-utility").selectOption("native");
+  await expect(all.copilot).toHaveAttribute("aria-pressed", "false");
 
   // The search finds it here.
   await page.getByTestId("settings-search").fill("anthropic");
@@ -132,13 +146,25 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await page.getByTestId("settings-search").fill("");
   // ARIA opens where you left it: back to the chat, whose status says when it's ready.
   await page.getByTestId("nav-aria").click();
+  // The chat's header names the engine, and its menu switches it: to ARIA's own, and back.
+  await expect(page.getByTestId("status-model")).toContainText("Copilot · ");
+  await page.getByTestId("status-model").click();
+  const engine = page.getByTestId("header-conductor-engine");
+  await expect(engine).toHaveValue("copilot");
+  await engine.selectOption("native");
+  await expect(page.getByTestId("status-model")).toContainText("Claude · ");
+  await expect(engine).toHaveValue("native");
+  await page.getByTestId("status-model-menu").screenshot({ path: path.join(shots, "ui-native-runtime-2-header.png") });
+  await engine.selectOption("copilot");
+  await expect(page.getByTestId("status-model")).toContainText("Copilot · ");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("status")).toHaveAttribute("data-state", "ready");
   await close();
 
   // Still on after a restart; off moves the summaries back to Copilot's runtime.
   page = await launch("preview", PREVIEW);
   await openModels(page);
-  await expect(page.getByTestId("native-runtime-utility")).toBeChecked();
-  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("ARIA's own (Anthropic)");
+  await expect(page.getByTestId("native-runtime-utility")).toHaveValue("native");
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
   // The key is still saved; Remove key removes it.
   await expect(page.getByTestId("anthropic-key-status")).toHaveText("saved in the OS keychain");
@@ -146,8 +172,8 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("anthropic-key-saved")).toContainText("Removed.");
   await expect(page.getByTestId("anthropic-key-status")).toHaveText("none saved");
   await expect(page.getByTestId("anthropic-key-remove")).toHaveCount(0);
-  await page.getByTestId("native-runtime-utility").uncheck();
-  await expect(page.getByTestId("native-runtime-utility-where")).toHaveText("Copilot's runtime");
+  await page.getByTestId("native-runtime-utility").selectOption("copilot");
+  await expect(page.getByTestId("native-runtime-utility")).toHaveValue("copilot");
   await expect(page.getByTestId("utility-model-select")).toHaveValue(copilotModel);
   await expect(nativeOptions(page)).toHaveCount(0);
 });

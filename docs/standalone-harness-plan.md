@@ -312,11 +312,14 @@ Built, and in ARIA Preview v0.6.0-beta.2. ARIA Preview v0.6.0-beta.1 carried Pha
 packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its own, in Customize › Models & budget,
 *ARIA's own runtime (preview)*:
 
-- One switch for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
+- One dropdown (GitHub Copilot or Claude) for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
   a test): Utility summaries, Draft a config, Timesheet drafts (since the Timekeeper went native) and ARIA's conversation
   (since Phase 3), on Copilot's runtime or on ARIA's own (Anthropic). The section says that its calls go to your own Anthropic account and count in AI credits. For
   Timesheet drafts it names the servers ARIA can't reach itself, which keep the drafts on Copilot's runtime; it's told again
   when an integration changes, such as ARIA's own sign-in.
+- An *Everything* toggle above them moves every kind in one change; when the kinds differ, neither side is on.
+- The chat's header names the engine ARIA's conversation runs on, and its menu has that kind's dropdown too, with a line
+  saying that switching starts a fresh conversation.
 - A field for the Anthropic API key ARIA's own signs in with, kept in the OS keychain (`anthropicApiKey`, next to the voice
   and Telegram keys): you can replace it or remove it, not read it back. The engine trims it, refuses one with spaces or
   special characters, and tells the section whether one is saved (`anthropicKey`); the Anthropic provider reads it before each

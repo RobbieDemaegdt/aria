@@ -1,7 +1,7 @@
 import type { ModelOption, NativeRuntimeKind, Profile, ProfilePolicy, TaskMode, TimesheetRounding } from "@aria/protocol";
 import { Pencil, Plus, Star, Trash } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { offeredTo } from "../models";
+import { ENGINE_LABELS, offeredTo } from "../models";
 import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
 import { SettingsSection } from "./Settings";
@@ -199,8 +199,11 @@ const NATIVE_KIND_LABELS: Record<NativeRuntimeKind, { title: string; detail: str
 function NativeRuntimeSlot() {
   const state = useAria((s) => s.nativeRuntime);
   const setKind = useAria((s) => s.setNativeRuntimeKind);
-  const [busy, setBusy] = useState<NativeRuntimeKind | null>(null);
+  const setAll = useAria((s) => s.setAllNativeRuntimeKinds);
+  const [busy, setBusy] = useState<NativeRuntimeKind | "all" | null>(null);
   const locked = !state.available || state.fromEnvironment;
+  // The engine every kind is on, or none of them when they differ.
+  const everyKind = state.kinds.every((k) => k.runtime === state.kinds[0]?.runtime) ? state.kinds[0]?.runtime : undefined;
   return (
     <SettingsSection id="native-runtime" testId="native-runtime" className="space-y-4">
       <div>
@@ -229,10 +232,40 @@ function NativeRuntimeSlot() {
         </div>
       )}
 
+      <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium">Everything</div>
+          <div className="text-xs text-muted" data-testid="native-runtime-all-note">
+            {everyKind ? "All of the below." : "Mixed: the ones below are on different engines."}
+          </div>
+        </div>
+        <div role="group" aria-label="Engine for everything" className="inline-flex shrink-0 rounded border border-line bg-canvas p-0.5 text-xs">
+          {(["copilot", "native"] as const).map((runtime) => (
+            <button
+              key={runtime}
+              type="button"
+              data-testid={`native-runtime-all-${runtime}`}
+              aria-pressed={everyKind === runtime}
+              disabled={locked || busy !== null}
+              onClick={async () => {
+                setBusy("all");
+                try {
+                  await setAll(runtime === "native");
+                } finally {
+                  setBusy(null);
+                }
+              }}
+              className={`rounded px-2 py-0.5 disabled:opacity-60 ${everyKind === runtime ? "bg-accent text-white" : "text-muted hover:text-fg"}`}
+            >
+              {ENGINE_LABELS[runtime]}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <ul className="space-y-3">
         {state.kinds.map((k) => {
           const label = NATIVE_KIND_LABELS[k.kind];
-          const native = k.runtime === "native";
           return (
             <li key={k.kind} className="space-y-1" data-testid={`native-runtime-kind-${k.kind}`}>
               <div className="flex items-start justify-between gap-3">
@@ -240,23 +273,24 @@ function NativeRuntimeSlot() {
                   <div className="text-sm">{label.title}</div>
                   <div className="text-xs text-muted">{label.detail}</div>
                 </div>
-                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-fg">
-                  <input
-                    type="checkbox"
-                    data-testid={`native-runtime-${k.kind}`}
-                    checked={native}
-                    disabled={locked || busy !== null}
-                    onChange={async (e) => {
-                      setBusy(k.kind);
-                      try {
-                        await setKind(k.kind, e.target.checked);
-                      } finally {
-                        setBusy(null);
-                      }
-                    }}
-                  />
-                  <span data-testid={`native-runtime-${k.kind}-where`}>{native ? "ARIA's own (Anthropic)" : "Copilot's runtime"}</span>
-                </label>
+                <select
+                  data-testid={`native-runtime-${k.kind}`}
+                  aria-label={`Engine for ${label.title}`}
+                  value={k.runtime}
+                  disabled={locked || busy !== null}
+                  onChange={async (e) => {
+                    setBusy(k.kind);
+                    try {
+                      await setKind(k.kind, e.target.value === "native");
+                    } finally {
+                      setBusy(null);
+                    }
+                  }}
+                  className="w-44 shrink-0 rounded border border-line bg-canvas px-2 py-1 text-xs text-fg outline-none focus:border-accent disabled:opacity-60"
+                >
+                  <option value="copilot">{ENGINE_LABELS.copilot}</option>
+                  <option value="native">{ENGINE_LABELS.native}</option>
+                </select>
               </div>
               {k.note && (
                 <div className="text-xs text-warn" data-testid={`native-runtime-${k.kind}-note`}>
