@@ -1,6 +1,6 @@
 # Plan: ARIA from any device on your network
 
-> Status: proposal · 2026-12-26. Nothing is built. Decided so far: the phone comes first. The other [open decisions](#open-decisions) come
+> Status: proposal · 2026-12-26. Nothing is built. Decided so far: the phone comes first, and it's an Android. The other [open decisions](#open-decisions) come
 > before the server is built; the choices made then get rows in [the decisions log](../PLAN.md#03-decisions-log), from D99 on.
 
 **In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser
@@ -17,7 +17,7 @@ safe, and making the PC-only actions work from elsewhere.
 3. The phone shows ARIA in a [layout made for it](#on-a-phone): one screen at a time, with the navigation under your thumb. You chat, start
    tasks, answer questions, approve or reject, read transcripts and diffs, submit the timesheet and change settings. The PC's window
    follows along, and the other way round.
-4. A message or approval made elsewhere says so (*from iPhone*), as a Telegram message does today.
+4. A message or approval made elsewhere says so (*from my phone*, the name you gave it), as a Telegram message does today.
 5. The Devices page lists every device with when it was last seen. **Remove** ends its access at once.
 
 "Fully" means every action of the window works from another device or has an equivalent there, except the few listed under
@@ -176,7 +176,7 @@ shows the real card with its exact content, so its click counts. Telegram stays 
 | Open a session | Chat and session get 179 px each, side by side. Neither can be read |
 | Message box | With its keyboard hints, 261 of 740 px, before the phone's keyboard opens |
 | Buttons | Nearly all are smaller than 44 px, a comfortable size for a finger. *Approve once* and *Approve for this task* sit close together |
-| Text fields | All smaller than 16 px, so an iPhone zooms in at every tap |
+| Text fields | All smaller than 16 px, too small to read comfortably while typing (an iPhone also zooms in at every tap) |
 | Hover | Some buttons only appear under a mouse, and explanations in tooltips can't be reached |
 | Time, Automations, Customize | They open, but squeezed: seven day columns of 43 px, text in columns of 90 px, a three-row menu above every settings page |
 
@@ -250,16 +250,19 @@ time you open ARIA on your phone it fits.
 
 These answers can change the design, so they come first. Your own phone is the one that counts:
 
-1. **Certificates.** Make the restricted authority and install it on your phone, and on a Windows laptop. Does each accept it, and what
-   works with only a click through the warning: the stream, the microphone, uploads? Node can't create certificates itself, so this also
+1. **Certificates.** Make the restricted authority and install it on your Android phone, and on a Windows laptop. Android wants a screen lock
+   for this, and then shows a standing notice that the network may be monitored. Does Chrome accept the certificate, and what works with
+   only a click through the warning: the stream, the microphone, uploads? Node can't create certificates itself, so this also
    tries the library (`@peculiar/x509`, MIT).
-2. **The name.** Does `<pc-name>.local` resolve on the phone without help from ARIA? If not, the address is the PC's IP. When that changes,
+2. **The name.** Does `<pc-name>.local` resolve in Chrome on your Android version, also with Private DNS on? If not, the address is the PC's IP. When that changes,
    the phone has to pair again, unless the router keeps it fixed.
 3. **The phone itself.** How does the stream behave when the screen locks for a minute and for an hour? Does the message box stay above the
-   keyboard?
-4. **The firewall.** What does Windows ask for a per-user install, and what does it leave behind when you click Cancel?
-5. **From a sandboxed task**, in Workspace and Strict: can it reach the port? The plan assumes yes for Workspace.
-6. **Packaging.** Does the server read the web client from inside the installed app's archive?
+   keyboard, and does Android's back gesture close a session instead of leaving ARIA?
+4. **The home screen.** Chrome normally has a Google server build the installed app, and that server can't reach your PC. Does it still open
+   without browser bars, or does it become a plain shortcut?
+5. **The firewall.** What does Windows ask for a per-user install, and what does it leave behind when you click Cancel?
+6. **From a sandboxed task**, in Workspace and Strict: can it reach the port? The plan assumes yes for Workspace.
+7. **Packaging.** Does the server read the web client from inside the installed app's archive?
 
 **Done when** each has an answer in [spike-notes.md](spike-notes.md) and this plan is corrected.
 
@@ -309,7 +312,7 @@ and Remove cuts it off at once.
 - The rest of the 11 actions of the table above.
 - The PIN question, which opens the sensitive actions.
 - The inspector counted per viewer.
-- *From iPhone* on messages and decisions, and a line in ARIA's log for every action from a device (its name and the action, not the content).
+- *From my phone* on messages and decisions, and a line in ARIA's log for every action from a device (its name and the action, not the content).
 - When two devices answer the same card, the second one sees who answered instead of an error.
 - Voice with the phone's microphone and the PC's transcription. Spoken announcements are set per device.
 - **Keep this PC awake while this is on** (off by default). A sleeping PC can't answer.
@@ -319,8 +322,9 @@ phone checks pass on **every** screen.
 
 ### Phase E: Like an app, and pushes that open the card (S)
 
-- **Add to Home Screen**, with ARIA's icon and no browser bars, where the certificate is installed. On an iPhone the home screen app pairs
-  separately from Safari. It's also the better choice there: Safari can clear a site's storage after 7 days without a visit.
+- **Add to Home Screen**, with ARIA's icon and no browser bars, where the certificate is installed. If Chrome only makes a shortcut
+  (question 4 of the spike), ARIA still works the same, with the browser's bar on top. An iPhone would have to pair its home screen app
+  separately from Safari, which can clear a site's storage after 7 days without a visit.
 - **ntfy and Pushover messages open the card.** They already reach your phone (D73); now a tap opens the question or approval itself.
   Optional, because the PC's name then goes through that service.
 - No web push of ARIA's own: it always goes through Google's or Apple's servers, and ntfy, Pushover and Telegram already cover it.
@@ -341,10 +345,10 @@ phone checks pass on **every** screen.
 | Connection | Lost in the middle of a call, missed events, too long away, a slow reader, an answer ahead of its events |
 | The window's tests | The store's tests also run against the web client |
 | **Phone checks** | On every screen and card, at 360 × 740, 390 × 844 and on its side: nothing outside the screen, no sideways scrolling of the page, touch areas of at least 44 px, fields of at least 16 px, no button that needs hover. The test goes through the list of screens, so a new one is covered by itself |
-| Phone flows | Phase B's flows with touch only, in Chromium (Android) and WebKit (iPhone) |
+| Phone flows | Phase B's flows with touch only, in Chromium with an Android phone's settings. WebKit runs them too, as a cheap check that an iPhone keeps working |
 | The desktop | Its screenshots before and after the phone layout are the same |
 | Whole app | New `ui-lan` specs: the scripted runtime, the real app and a second browser at phone and laptop size, on 127.0.0.1 |
-| By hand | Your phone first (browser and home screen), then the other kind and a laptop, on Wi-Fi: one-handed use, the keyboard, phone locked for an hour, PC asleep, router restarted |
+| By hand | Your Android phone (Chrome and home screen), then a laptop, on Wi-Fi. An iPhone only if you get one: one-handed use, the keyboard, phone locked for an hour, PC asleep, router restarted |
 
 These stay within the rule that tests never reach the network: loopback is allowed.
 
@@ -358,7 +362,7 @@ These stay within the rule that tests never reach the network: loopback is allow
 - **A new way in** for every future action. The table's required access level and the test over the whole table guard that.
 - **A second layout to keep working.** Sharing the components keeps it small, and the phone checks fail when a new screen or card doesn't
   fit.
-- **An emulated phone isn't a phone.** Keyboards, Safari and locked screens behave differently on real ones, so each phase from C on is
+- **An emulated phone isn't a phone.** Keyboards, battery saving and locked screens behave differently on real ones, so each phase from C on is
   also tried on yours.
 
 ## Not in this plan
@@ -375,10 +379,11 @@ These stay within the rule that tests never reach the network: loopback is allow
    phone left unlocked can turn the sandbox off) or no sensitive changes at all (safer, but not the full control you asked for).
 2. **HTTPS with ARIA's own certificate?** *Recommended:* yes. Plain HTTP saves the certificate step, but shows the token to the network and
    rules out voice and Add to Home Screen.
-3. **Is your phone an iPhone or an Android?** The plan covers both. It decides which one the spike and the checks by hand start with; the
-   iPhone has the stricter rules for certificates and storage.
 
-Decided: **the phone comes first** (2026-12-26). The layout is Phase B, and a laptop or tablet uses the desktop's layout.
+Decided on 2026-12-26:
+
+- **The phone comes first.** The layout is Phase B, and a laptop or tablet uses the desktop's layout.
+- **It's an Android phone.** Chrome on Android is what the spike and the checks by hand use. Nothing is built that only works there.
 
 ## Sizes
 
