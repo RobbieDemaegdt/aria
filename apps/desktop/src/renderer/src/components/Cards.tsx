@@ -11,7 +11,7 @@ import { WhatsNewCardView } from "./Onboarding";
 
 // The views import these from here; they live in the files beside this one.
 export { Button, CardMetaContext, formatHoursMinutes, ShortId } from "./CardParts";
-export { PermissionActions, PlanActions } from "./CardsApproval";
+export { PermissionActions, PermissionDecide, PlanActions } from "./CardsApproval";
 export { PrConfirmCard } from "./CardsPr";
 export { OpenPrButton, QuestionForm, ReplyButton, TaskPrLink, TaskReplyForm } from "./CardsTask";
 import { CardMetaContext } from "./CardParts";

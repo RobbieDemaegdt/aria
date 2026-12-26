@@ -7,6 +7,7 @@ import { AttachmentButton, AttachmentStrip, toWireAttachments, useAttachments } 
 import { AlwaysAllow } from "./Flow";
 import { Markdown } from "./Markdown";
 import { Button, oneLine, Receipt, Shell, ShortId, useTask } from "./CardParts";
+import { FullScreen, ReadFirstButton, useReadFirst } from "./PhoneParts";
 
 const PERMISSION_DECIDED: Record<PermissionDecision | "expired", string> = {
   once: "Approved once",
@@ -42,7 +43,7 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
   };
   return (
     <div className="mt-2 space-y-1.5">
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 phone:flex-col phone:gap-2">
         {/* Asked ahead through request_access (B4): nothing to approve once, it's for the task. */}
         {!pending.standing && (
           <Button testId="permission-once" primary disabled={busy} title="It may do this now, and asks again next time" onClick={() => void act("once")}>
@@ -72,9 +73,12 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
           </Button>
         )}
         {!rejecting && (
-          <Button testId="permission-reject" disabled={busy} title="It carries on without it" onClick={() => setRejecting(true)}>
-            Reject…
-          </Button>
+          // Apart from the approve buttons on a phone, where a thumb is less exact.
+          <span className="contents phone:mt-2 phone:flex phone:flex-col">
+            <Button testId="permission-reject" disabled={busy} title="It carries on without it" onClick={() => setRejecting(true)}>
+              Reject…
+            </Button>
+          </span>
         )}
       </div>
       {allowingRule && pending.offerId && (
@@ -84,7 +88,7 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
         <div className="rounded-md border border-warn/40 bg-canvas p-2 text-xs text-muted" data-testid="permission-always-confirm">
           Save an exact exception for <span className="break-all font-mono text-fg">{pending.sandbox.target}</span>? It applies to future sandboxed tasks
           {projectName ? `, in ${projectName} only or in every project,` : " in every project,"} and can be removed in Customize › Permissions.
-          <div className="mt-2 flex gap-1.5">
+          <div className="mt-2 flex gap-1.5 phone:gap-2">
             {projectName && (
               <Button testId="permission-always-project" primary disabled={busy} onClick={() => void act("always", true)}>
                 Save for {projectName}
@@ -116,7 +120,7 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
             onDismissError={attachments.clearError}
             compact
           />
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 phone:gap-2">
             <AttachmentButton
               compact
               disabled={busy || attachments.busy}
@@ -157,11 +161,60 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
   );
 }
 
+type PermissionAsk = Pick<PendingPermission, "what" | "why" | "where" | "reason" | "sandbox"> & { sandboxed?: boolean | undefined };
+
+/** Why it asks, and what allowing it opens: under what it wants to do. */
+function PermissionReasons({ ask }: { ask: PermissionAsk }) {
+  return (
+    <div className="mt-1 space-y-0.5 text-xs text-muted">
+      {ask.why && <div>For: {ask.why}</div>}
+      {ask.where && <div className="truncate phone:whitespace-normal phone:wrap-anywhere">In: {ask.where}</div>}
+      <div data-testid="permission-reason">{ask.reason}</div>
+      {ask.sandbox && <div className="text-warn" data-testid="permission-sandbox-risk">Allowing this exception would {ask.sandbox.label}.</div>}
+      {ask.sandboxed === false && <div className="text-warn">This task isn't sandboxed: what you approve runs with your own access to this PC.</div>}
+    </div>
+  );
+}
+
+/**
+ * The decision on a request, under what it asks (`ask.what`, which the caller shows). When that's long, a phone shows it on a
+ * screen of its own, with the buttons at its end.
+ */
+export function PermissionDecide({ task, pending, ask }: { task: Task; pending: PendingPermission; ask: PermissionAsk }) {
+  const readFirst = useReadFirst(ask.what);
+  const [reading, setReading] = useState(false);
+  if (!readFirst) return <PermissionActions key={pending.id} task={task} pending={pending} />;
+  return (
+    <>
+      <ReadFirstButton testId="permission-read" onClick={() => setReading(true)} />
+      {reading && (
+        <FullScreen
+          testId="permission-screen"
+          title={
+            <>
+              <ShortId id={pending.shortId} />
+              {task.title}
+            </>
+          }
+          onClose={() => setReading(false)}
+          footer={<PermissionActions key={pending.id} task={task} pending={pending} />}
+        >
+          <pre className="whitespace-pre-wrap wrap-anywhere rounded bg-panel px-3 py-2 font-mono text-xs" data-testid="permission-screen-what">
+            {ask.what}
+          </pre>
+          <PermissionReasons ask={ask} />
+        </FullScreen>
+      )}
+    </>
+  );
+}
+
 /** A worker wants to do something the policy doesn't allow on its own (§4.8): what, where, why, and your decision. */
 export function PermissionCard({ card }: { card: Extract<CardItem, { cardType: "task_permission" }> }) {
   const task = useTask(card.payload.taskId);
   const openTaskGrants = useAria((s) => s.openTaskGrants);
   const p = card.payload;
+  const readFirst = useReadFirst(p.what);
   const [expanded, setExpanded] = useState(false);
   const pending = task?.permissions?.find((x) => x.id === p.permissionId);
   const decided = p.decision ?? (pending ? undefined : "expired");
@@ -213,16 +266,10 @@ export function PermissionCard({ card }: { card: Extract<CardItem, { cardType: "
         </span>
       }
     >
-      <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-canvas px-2 py-1 font-mono text-xs" data-testid="permission-what">
-        {p.what}
+      <pre className={`mt-1.5 whitespace-pre-wrap rounded bg-canvas px-2 py-1 font-mono text-xs phone:wrap-anywhere ${readFirst && pending ? "" : "max-h-40 overflow-auto"}`} data-testid="permission-what">
+        {readFirst && pending ? <span className="line-clamp-6">{p.what}</span> : p.what}
       </pre>
-      <div className="mt-1 space-y-0.5 text-xs text-muted">
-        {p.why && <div>For: {p.why}</div>}
-        {p.where && <div className="truncate">In: {p.where}</div>}
-        <div data-testid="permission-reason">{p.reason}</div>
-        {p.sandbox && <div className="text-warn" data-testid="permission-sandbox-risk">Allowing this exception would {p.sandbox.label}.</div>}
-        {!p.sandboxed && <div className="text-warn">This task isn't sandboxed: what you approve runs with your own access to this PC.</div>}
-      </div>
+      <PermissionReasons ask={{ ...p, sandboxed: p.sandboxed === true }} />
       {decided && (
         <div className="mt-1.5 text-xs text-muted">
           {decision}
@@ -230,7 +277,7 @@ export function PermissionCard({ card }: { card: Extract<CardItem, { cardType: "
         </div>
       )}
       {alwaysAllow}
-      {task && pending && <PermissionActions key={pending.id} task={task} pending={pending} />}
+      {task && pending && <PermissionDecide task={task} pending={pending} ask={{ ...p, sandboxed: p.sandboxed === true }} />}
     </Shell>
   );
 }
@@ -263,7 +310,7 @@ export function PlanActions({ task, plan }: { task: Task; plan: PendingPlan }) {
   };
   return (
     <div className="mt-2 space-y-1.5">
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 phone:flex-col phone:gap-2">
         <Button testId="plan-autopilot" primary disabled={busy} title="It carries out the plan until it's done" onClick={() => void act("autopilot")}>
           Approve
         </Button>
@@ -275,9 +322,11 @@ export function PlanActions({ task, plan }: { task: Task; plan: PendingPlan }) {
             Revise…
           </Button>
         )}
-        <Button testId="plan-cancel" disabled={busy} title="Stop the task (you can continue it later from its view)" onClick={() => void act("cancel")}>
-          <Square className="h-3 w-3" /> Stop
-        </Button>
+        <span className="contents phone:mt-2 phone:flex phone:flex-col">
+          <Button testId="plan-cancel" disabled={busy} title="Stop the task (you can continue it later from its view)" onClick={() => void act("cancel")}>
+            <Square className="h-3 w-3" /> Stop
+          </Button>
+        </span>
       </div>
       {revising && (
         <form
@@ -319,7 +368,7 @@ export function PlanActions({ task, plan }: { task: Task; plan: PendingPlan }) {
             placeholder="What to change in the plan (Enter to send, Shift+Enter for new line, or paste/drop files)"
             className="w-full resize-y rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
           />
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 phone:gap-2">
             <AttachmentButton
               compact
               disabled={busy || attachments.busy}

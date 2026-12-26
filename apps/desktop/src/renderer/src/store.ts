@@ -1,5 +1,6 @@
 // The transcript helpers' own entry point: the protocol's main one would bundle zod and the IPC schemas.
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, startsTurn, writesPlan } from "@aria/protocol/transcript";
+import { isPhone, type PhoneTab } from "./phone";
 import type {
   Activity,
   AppEdition,
@@ -90,7 +91,8 @@ import type { SettingTarget } from "./settingsIndex";
 import { watchTarget } from "./rows";
 import { isActive } from "./components/tasks";
 
-export type SessionTab = "transcript" | "plan" | "diff";
+/** `details`: what the session's header holds, as a tab of its own on a phone. */
+export type SessionTab = "transcript" | "plan" | "diff" | "details";
 
 /** Where your next chat message goes instead of ARIA (reply-to, PLAN.md §4.5): a task, or the question it asks. */
 export interface ReplyTarget {
@@ -322,6 +324,8 @@ interface AriaStore {
   sessionTab: SessionTab;
   /** The session view takes the whole width (the chat is hidden). */
   sessionFull: boolean;
+  /** What the phone layout shows in place of `ui.view` (phone.ts); the window ignores it. */
+  phoneTab: PhoneTab | null;
   /** A task whose session composer should take the focus (Continue on a Done card), until it has. */
   composeFor: string | null;
   /** A task whose approved grants list in the session header should open ("Undo in the task's view"), until it has. */
@@ -369,6 +373,8 @@ interface AriaStore {
   createProject(input: CreateProjectInput): Promise<boolean>;
   cloneProject(url: string): Promise<boolean>;
   setPrefill(text: string | null): void;
+  /** A tab of the phone layout's bar that isn't one of the window's views. */
+  setPhoneTab(tab: PhoneTab): void;
   clearError(): void;
 
   openTask(taskId: string, tab?: SessionTab, entryId?: string): void;
@@ -783,6 +789,15 @@ export const useAria = create<AriaStore>((set, get) => {
     });
   }
   /**
+   * Goes with every change of view: the phone layout shows one screen at a time, so what's open over the last one goes. In
+   * the window a session stays open next to the new view.
+   */
+  function alone(): Partial<AriaStore> {
+    if (!isPhone()) return { phoneTab: null };
+    closeInspector();
+    return { ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: false, transcriptFocus: null, phoneTab: null };
+  }
+  /**
    * Adds the chunks collected since the last frame in one update. Chunks of a message that's already final (e.g.
    * replayed after the snapshot) change nothing. Called first by anything that changes the timeline or what's
    * streaming, so each chunk is checked against the timeline it arrived with and events keep their order.
@@ -860,6 +875,7 @@ export const useAria = create<AriaStore>((set, get) => {
     inspectorFocus: 0,
     sessionTab: "transcript",
     sessionFull: false,
+    phoneTab: null,
     composeFor: null,
     grantsOpenFor: null,
     transcripts: {},
@@ -1106,7 +1122,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     setView(view) {
-      set({ ui: { ...get().ui, view }, sessionFull: false });
+      set({ ...alone(), ui: { ...get().ui, view }, sessionFull: false });
       void window.aria.setUiState({ view });
     },
 
@@ -1117,7 +1133,7 @@ export const useAria = create<AriaStore>((set, get) => {
         customizePage: page,
         ...(editingProfileId !== undefined ? { editingProfileId } : {}),
       };
-      set({ ui: nextUi, sessionFull: false });
+      set({ ...alone(), ui: nextUi, sessionFull: false });
       void window.aria.setUiState({
         view: "customize",
         customizePage: page,
@@ -1224,6 +1240,7 @@ export const useAria = create<AriaStore>((set, get) => {
         prefill: text,
         ...(text
           ? {
+              ...alone(),
               ui: { ...get().ui, view: "chat" as const },
               sessionFull: false,
               composerFocus: get().composerFocus + 1,
@@ -1234,6 +1251,10 @@ export const useAria = create<AriaStore>((set, get) => {
 
     clearError() {
       set({ actionError: null });
+    },
+
+    setPhoneTab(tab) {
+      set({ ...alone(), phoneTab: tab });
     },
 
     openTask(taskId, tab = "transcript", entryId) {
@@ -1314,6 +1335,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openSearch() {
       set({
+        ...alone(),
         ui: { ...get().ui, view: "search" },
         sessionFull: false,
         searchFocus: get().searchFocus + 1,
@@ -1450,7 +1472,7 @@ export const useAria = create<AriaStore>((set, get) => {
         return;
       }
       const seenWatchCards = cardId ? [...get().seenWatchCards.filter((c) => c !== cardId), cardId].slice(-200) : get().seenWatchCards;
-      set({ focus: { ...(cardId ? { cardId } : {}), ...(taskId ? { taskId } : {}), at: Date.now() }, seenWatchCards, ui: { ...get().ui, view: "chat" }, sessionFull: false });
+      set({ ...alone(), focus: { ...(cardId ? { cardId } : {}), ...(taskId ? { taskId } : {}), at: Date.now() }, seenWatchCards, ui: { ...get().ui, view: "chat" }, sessionFull: false });
       void window.aria.setUiState?.({ view: "chat" });
     },
 
@@ -2046,6 +2068,7 @@ export const useAria = create<AriaStore>((set, get) => {
     openTimeView(date) {
       const nextDate = date ?? get().ui.selectedTimeDate ?? get().todayTime?.date;
       set({
+        ...alone(),
         ui: {
           ...get().ui,
           view: "time",
@@ -2095,6 +2118,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openAutomations() {
       set({
+        ...alone(),
         ui: { ...get().ui, view: "automations" },
         sessionFull: false,
       });
@@ -2163,7 +2187,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openMyWork(focus) {
       closeInspector();
-      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
+      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, phoneTab: "work", ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
     },
 
     async loadMyWork(refresh) {

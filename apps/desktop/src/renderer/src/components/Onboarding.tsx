@@ -1113,7 +1113,7 @@ export function WhatsNewCardView({ card }: { card: Extract<CardItem, { cardType:
           data-testid="whats-new-card-dismiss"
           title="Dismiss release notes"
           onClick={() => void dismissCard(card.id)}
-          className="rounded p-0.5 text-muted hover:bg-raised hover:text-fg"
+          className="rounded p-0.5 text-muted hover:bg-raised hover:text-fg phone:hidden"
         >
           <X className="h-3.5 w-3.5" />
         </button>

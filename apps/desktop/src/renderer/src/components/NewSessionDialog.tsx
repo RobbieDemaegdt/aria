@@ -1,9 +1,11 @@
 import type { TaskLocation, TaskMode } from "@aria/protocol";
 import { Paperclip, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useBackLayer, usePhone } from "../phone";
 import { selectAgents, useHasTracker, useAria, useTracker } from "../store";
 import { trackerLabel, trackerTaskRefPlaceholder } from "../tracker";
 import { AgentSelectOptions } from "./AgentOptions";
+import { BackButton } from "./PhoneParts";
 import { AttachmentStrip, seedAttachmentsFromPaths, useAttachments } from "./AttachmentStrip";
 
 /** Start a task yourself (PLAN.md §5.2 "+ New session"): it skips ARIA but reports back into the chat. */
@@ -59,6 +61,8 @@ export function NewSessionDialog() {
     seedAttachmentsFromPaths(sourceTask?.files ?? dialog?.files ?? []),
   );
   const [manualFile, setManualFile] = useState("");
+  const phone = usePhone();
+  useBackLayer(dialog !== null, close);
   const element = useRef<HTMLDialogElement>(null);
   const briefInput = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -139,7 +143,7 @@ export function NewSessionDialog() {
       ref={element}
       data-testid="new-session"
       aria-labelledby="new-session-heading"
-      className="m-auto max-h-[92vh] max-w-[92vw] overflow-auto border-0 bg-transparent p-0 text-fg backdrop:bg-black/50"
+      className="m-auto max-h-[92vh] max-w-[92vw] overflow-auto border-0 bg-transparent p-0 text-fg backdrop:bg-black/50 phone:m-0 phone:h-dvh phone:max-h-none phone:w-dvw phone:max-w-none phone:bg-panel"
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -151,7 +155,7 @@ export function NewSessionDialog() {
     >
       <form
         {...attachments.dragProps}
-        className={`w-[34rem] max-w-full space-y-3 rounded-lg border bg-panel p-4 shadow-xl transition-colors ${
+        className={`w-[34rem] max-w-full space-y-3 rounded-lg border bg-panel p-4 shadow-xl transition-colors phone:w-full phone:rounded-none phone:border-0 phone:pb-0 phone:shadow-none ${
           attachments.dragging ? "border-accent ring-2 ring-accent/40" : "border-line"
         }`}
         onSubmit={async (e) => {
@@ -183,7 +187,8 @@ export function NewSessionDialog() {
           }
         }}
       >
-        <div id="new-session-heading" data-testid="new-session-heading" className="text-base font-semibold">
+        <div id="new-session-heading" data-testid="new-session-heading" className="text-base font-semibold phone:flex phone:items-center phone:gap-1">
+          {phone && <BackButton label="Close without starting" onClick={close} />}
           {sourceTask ? `Rerun “${sourceTask.title}”` : isChat ? "New chat" : "New session"}
         </div>
         {sourceTask && (
@@ -304,7 +309,7 @@ export function NewSessionDialog() {
             removeTestIdPrefix="new-session-remove-file-"
           />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 phone:grid-cols-1">
           <label className="block space-y-1">
             <span className="text-xs text-muted">Title (optional)</span>
             <input data-testid="new-session-title" className={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="From the first line" maxLength={120} />
@@ -457,11 +462,11 @@ export function NewSessionDialog() {
               : "It runs in its own worktree and branch (in the sandbox when this PC can), commits its work and never pushes. What needs your approval, its questions and its plan show up in the chat and in its session."}
         </div>
         {actionError && <div className="text-xs text-bad">{actionError}</div>}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={close} className="rounded-md px-3 py-1.5 text-sm text-muted hover:text-fg">
+        <div className="flex justify-end gap-2 phone:sticky phone:bottom-0 phone:-mx-4 phone:border-t phone:border-line phone:bg-panel phone:px-4 phone:pb-[max(0.75rem,env(safe-area-inset-bottom))] phone:pt-2">
+          <button type="button" onClick={close} className="rounded-md px-3 py-1.5 text-sm text-muted hover:text-fg phone:hidden">
             Cancel
           </button>
-          <button data-testid="new-session-start" type="submit" disabled={busy || attachments.busy || (!isChat && !project) || (!brief.trim() && !hasAttachments) || profiles.length === 0} className="rounded-md bg-accent px-3 py-1.5 text-sm text-white disabled:opacity-40">
+          <button data-testid="new-session-start" type="submit" disabled={busy || attachments.busy || (!isChat && !project) || (!brief.trim() && !hasAttachments) || profiles.length === 0} className="rounded-md bg-accent px-3 py-1.5 text-sm text-white disabled:opacity-40 phone:flex-1">
             {busy ? "Starting…" : "Start"}
           </button>
         </div>

@@ -1,8 +1,8 @@
 # Plan: ARIA from any device on your network
 
-> Status: Phase A built · 2026-12-26 (D99 in [the decisions log](../PLAN.md#03-decisions-log)); nothing listens on the network yet.
-> Decided so far: the phone comes first, and it's an Android. The other [open decisions](#open-decisions) come before the server is
-> built.
+> Status: Phases A and B built · 2026-12-26 (D99 and D100 in [the decisions log](../PLAN.md#03-decisions-log)); nothing listens on the
+> network yet. Decided so far: the phone comes first, and it's an Android. The other [open decisions](#open-decisions) come before the
+> server is built.
 
 **In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser
 after you pair it once with a QR code. It shows the same chat, cards, sessions and settings, live, and what you click there counts as your
@@ -169,7 +169,7 @@ shows the real card with its exact content, so its click counts. Telegram stays 
 
 ### On a phone
 
-**What today's window does at 360 × 740** (measured in the try-out above, with touch):
+**What the window did at 360 × 740 before Phase B** (measured in the try-out above, with touch):
 
 | What | Measured |
 |---|---|
@@ -202,7 +202,7 @@ shows the real card with its exact content, so its click counts. Telegram stays 
 ```
 
 - **When.** Under 700 px wide, and for a phone on its side. ARIA's own window can't be made that narrow (its minimum is 760 px), so the
-  desktop doesn't change.
+  desktop doesn't change, unless you zoom a small window in far enough.
 - **One app, not two.** The screens use the same components and store as the window. Only the frame around them differs, so a new card or
   setting works on the phone too.
 
@@ -211,15 +211,15 @@ shows the real card with its exact content, so its click counts. Telegram stays 
 | **Navigation** | A bar at the bottom: **Chat**, **Tasks**, **Work**, **Time** and **More** (Automations, Customize, Search, Inspect). A red count on Chat says how many things need you. The bar hides while you type |
 | **Chat** | The whole width. *Needs you* in the header jumps to the next one. Focus mode and the model's status move into ⋯ |
 | **Message box** | One line that grows as you type, up to a third of the screen. No keyboard hints. Enter starts a new line; the button sends. ＋ offers the camera, photos and files. A draft survives a lost connection or a closed tab |
-| **Cards** | Full titles over two lines. The main button takes the whole width; the others sit below it with room between. A long command or a list of arguments opens as its own screen, so you read all of it before you approve |
+| **Cards** | Titles over up to three lines. The buttons that decide take the whole width, below each other. A long command or a list of arguments opens as its own screen, with the buttons that decide at its end |
 | **Tasks** | What the sidebar shows: what needs you first, then projects with their sessions. **＋ New** starts a session, in a full-screen form |
 | **Session** | A full screen with Transcript, Diff and Details. Model, agent, branch and credits move to Details, which leaves the top for the transcript. It scrolls to the newest step |
-| **Diff** | One file at a time from a list, one column, long lines wrapped. Swipe or tap for the next file |
+| **Diff** | One file at a time from a list, one column, long lines wrapped, with Previous and Next |
 | **My work** | One list with filters on top. A row opens on GitHub in the phone's browser |
 | **Time** | One day at a time, with a week strip to pick it. An entry opens as a form. Submit stays in reach at the bottom |
 | **Automations, Search** | One column, with text above its buttons |
 | **Customize** | A list of pages; a page opens on its own with a way back. The search stays on top. What only makes sense on the PC, such as the hotkey, says so |
-| **Dialogs** | Full-screen, or a sheet from the bottom for a short choice |
+| **Dialogs** | Full-screen, with a way back |
 
 **Made for touch:**
 
@@ -280,17 +280,21 @@ Built · 2026-12-26:
 
 ### Phase B: The phone layout, for everyday use (M)
 
-What you do most from a phone, from [On a phone](#on-a-phone):
+Built · 2026-12-26, for what you do most from a phone:
 
-- The frame: one screen at a time, the bottom bar, More, and the back gesture. In [App.tsx](../apps/desktop/src/renderer/src/App.tsx) it takes
-  the place of the resizable panes, which stay for the desktop.
-- Chat, the message box and **every card**: questions, permissions, plans, actions, pull requests, done, failed.
-- Tasks, New session and the session screen with its transcript and diff.
-- The touch rules, as shared styles and components, so later screens get them without extra work.
-- Tested with a second, narrow test window on the scripted runtime. No server yet.
+- The frame ([Phone.tsx](../apps/desktop/src/renderer/src/components/Phone.tsx)): one screen at a time, the bar, More. The chat stays loaded
+  under the other screens, so what you were writing is still there.
+- [phone.ts](../apps/desktop/src/renderer/src/phone.ts): when the layout is on, and the back gesture. Each thing open on top of the chat has
+  one entry in the browser's history, added when a tap opens it: Chrome skips entries that no tap led to.
+- The touch rules are in [styles.css](../apps/desktop/src/renderer/src/styles.css), for every button and field at once, so the screens of
+  Phase D have most of them already.
+- The chat with its message box and every card, Tasks, New session, and a session with its transcript, diff and details.
+- [phone-checks.ts](../apps/desktop/e2e/phone-checks.ts) measures a screen (see [Testing](#testing)), and
+  [phone-cards.ts](../apps/desktop/e2e/phone-cards.ts) has every card at its busiest. Its type asks for each kind of card.
 
-**Done when** at 360 × 740, with touch only, you can start a task, answer its question, approve its command, read its diff and open its pull
-request; [the phone checks](#testing) pass on these screens; and the desktop's screenshots haven't changed.
+Checked with an emulated phone in ARIA's own window: the everyday flow with touches only, from starting a task to opening its pull request;
+the phone checks on these screens and on every card, at three sizes. The window's own screens, at 1280 and 760 px, are pixel for pixel what
+they were. Not checked yet: a real phone, its keyboard and its back gesture (Phase C), and Safari's engine, which needs the server too.
 
 ### Phase C: Server, pairing and devices (M)
 
@@ -300,11 +304,13 @@ request; [the phone checks](#testing) pass on these screens; and the desktop's s
   phone, and the *Reconnecting…* bar.
 - The connection as described under [On a phone](#on-a-phone): catching up, drafts, waiting messages, and a short first load (a new call
   gets older chat items).
+- What needs a connection or a real phone to check: drafts that survive a closed tab, the message box above the keyboard, the bar that hides
+  while you type, and Phase B's flow in WebKit.
 - Attaching photos and files, since `/api/upload` is small and a phone is where the camera is.
 - Customize › General › Devices: the switch, the PIN, Add a device, the list, and a **Check** that tests the port, the firewall and the
   network's type and says what to do. **Allow in Windows Firewall** adds the rule through Windows' own administrator question.
 - UI state per device and presence from devices, so the phone doesn't move the PC's window or get pushes for what it shows.
-- Until Phase D, sensitive actions are refused from devices, and the screens Phase B left out open squeezed, as measured above.
+- Until Phase D, sensitive actions are refused from devices, and the screens Phase B left out open, but squeezed.
 - ARIA Preview gets its own port (47801), so both can run side by side.
 
 **Done when** your phone pairs by QR code and does everything Phase B lists on the real ARIA, over Wi-Fi; an unpaired device gets nothing;
@@ -313,6 +319,7 @@ and Remove cuts it off at once.
 ### Phase D: Everything else, from the phone (M)
 
 - The other screens in the phone layout: My work, Time, Automations, Search, Inspect and every Customize page.
+- Explanations that are only in a tooltip, as visible text or behind an ⓘ.
 - The rest of the 11 actions of the table above.
 - The PIN question, which opens the sensitive actions.
 - The inspector counted per viewer.
@@ -348,7 +355,7 @@ phone checks pass on **every** screen.
 | Requests | Wrong `Host`, public address, oversized body, broken JSON, unknown action, paths that leave the web client's folder |
 | Connection | Lost in the middle of a call, missed events, too long away, a slow reader, an answer ahead of its events |
 | The window's tests | The store's tests also run against the web client |
-| **Phone checks** | On every screen and card, at 360 × 740, 390 × 844 and on its side: nothing outside the screen, no sideways scrolling of the page, touch areas of at least 44 px, fields of at least 16 px, no button that needs hover. The test goes through the list of screens, so a new one is covered by itself |
+| **Phone checks** | On every screen and card, at 360 × 740, 390 × 844 and on its side: nothing past the edges, no sideways scrolling of the page, touch areas of at least 44 px that don't overlap, fields of at least 16 px, no text cut off at the side of a card, no button that needs hover. A new kind of card can't be left out: the fixtures don't compile without it |
 | Phone flows | Phase B's flows with touch only, in Chromium with an Android phone's settings. WebKit runs them too, as a cheap check that an iPhone keeps working |
 | The desktop | Its screenshots before and after the phone layout are the same |
 | Whole app | New `ui-lan` specs: the scripted runtime, the real app and a second browser at phone and laptop size, on 127.0.0.1 |

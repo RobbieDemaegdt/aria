@@ -44,6 +44,54 @@ const snapshot = (over: Partial<AppState> = {}): AppState => ({
 const chat = (id: string, role: ChatItem["role"], content = id): ChatItem => ({ kind: "chat", id, role, content, createdAt: 1 });
 const notice = (id: string, message: string): NoticeItem => ({ kind: "notice", id, level: "info", message, createdAt: 1 });
 
+/** Runs `fn` with a page of a phone's size, or of the window's. */
+function sized(phone: boolean, fn: () => void): void {
+  const page = (globalThis as unknown as { window: { matchMedia?: () => { matches: boolean } } }).window;
+  page.matchMedia = () => ({ matches: phone });
+  try {
+    fn();
+  } finally {
+    delete page.matchMedia;
+  }
+}
+
+describe("the phone layout's screens (docs/lan-access-plan.md)", () => {
+  const open = { openTaskId: "t1", sessionTab: "diff" as const, phoneTab: "tasks" as const, myWorkOpen: false, inspecting: false, inspector: null };
+  const goes: Array<[string, () => void, Partial<ReturnType<typeof useAria.getState>>]> = [
+    ["a view", () => useAria.getState().setView("customize"), { phoneTab: null }],
+    ["a tab of the bar", () => useAria.getState().setPhoneTab("more"), { phoneTab: "more" }],
+    ["a card in the chat", () => useAria.getState().focusCard("c1"), { phoneTab: null }],
+    ["a page of Customize", () => useAria.getState().setCustomizePage("models"), { phoneTab: null }],
+    ["Search", () => useAria.getState().openSearch(), { phoneTab: null }],
+    ["Automations", () => useAria.getState().openAutomations(), { phoneTab: null }],
+    ["words for the chat", () => useAria.getState().setPrefill("About Moonrise: "), { phoneTab: null }],
+  ];
+  beforeEach(() => {
+    api.setUiState = async () => {};
+    useAria.setState({ ...open, ui: { sidebarCollapsed: false, view: "chat" }, prefill: null, focus: null });
+  });
+
+  it.each(goes)("on a phone, %s takes the place of the session that's open", (_name, go, after) => {
+    sized(true, go);
+    expect(useAria.getState()).toMatchObject({ openTaskId: null, ...after });
+  });
+
+  it.each(goes.filter(([name]) => name !== "a tab of the bar"))("in the window, the session stays open next to %s", (_name, go) => {
+    sized(false, go);
+    expect(useAria.getState().openTaskId).toBe("t1");
+  });
+
+  it("a session opens over the screen you were on, and closing it goes back there", () => {
+    useAria.setState({ openTaskId: null, phoneTab: "work" });
+    sized(true, () => {
+      useAria.getState().openTask("t2");
+      expect(useAria.getState()).toMatchObject({ openTaskId: "t2", phoneTab: "work" });
+      useAria.getState().closeTask();
+    });
+    expect(useAria.getState()).toMatchObject({ openTaskId: null, phoneTab: "work" });
+  });
+});
+
 describe("renderer store", () => {
   it("keeps events that arrive while the snapshot is on its way instead of letting the snapshot overwrite them", async () => {
     const loading = useAria.getState().load();

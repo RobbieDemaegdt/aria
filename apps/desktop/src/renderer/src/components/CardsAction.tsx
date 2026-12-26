@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useAria } from "../store";
 import { openPage } from "../openPage";
 import { Button, Shell, ShortId, visibleJsonText } from "./CardParts";
+import { FullScreen, ReadFirstButton, useReadFirst } from "./PhoneParts";
 import { Markdown } from "./Markdown";
 
 /** Decodes any top-level `*Json` string fields (such as a `tasksJson` argument) for readable inspection on the card. */
@@ -58,6 +59,7 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
   const [tickedForJson, setTickedForJson] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
 
   if (p.argsJson !== lastSyncedJson) {
     setLastSyncedJson(p.argsJson);
@@ -101,6 +103,46 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
     setError(await cancelAction(card.id));
     setBusy(false);
   };
+
+  // On a phone, long arguments are read on a screen of their own, and sent from there: what it shows is what's sent.
+  const readFirst = useReadFirst(draftJson) && actionable && !editing;
+  const confirmTick = needsTick && actionable && (
+      <label className="mt-2 flex items-center gap-1.5 text-xs text-warn">
+        <input
+          type="checkbox"
+          data-testid="action-confirm-tick"
+          checked={ticked}
+          onChange={(e) => setTickedForJson(e.target.checked ? activeJson : null)}
+        />
+        I confirm this permanent action and the exact arguments above
+      </label>
+  );
+  const decide = actionable && (
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:flex-col phone:gap-2">
+        <Button
+          testId="action-send"
+          primary
+          disabled={busy || (needsTick && !ticked)}
+          onClick={() => void submit()}
+        >
+          {busy ? "Running…" : p.status === "failed" ? "Try again" : p.cls === "destructive" ? "Confirm and run" : "Send"}
+        </Button>
+        <Button
+          testId="action-edit"
+          disabled={busy}
+          onClick={() => {
+            if (!editing) setDraftJson(p.argsJson);
+            setEditing(!editing);
+            setReading(false);
+          }}
+        >
+          {editing ? "Done editing" : "Edit"}
+        </Button>
+        <Button testId="action-cancel" disabled={busy} onClick={() => void cancel()}>
+          Cancel
+        </Button>
+      </div>
+  );
 
   return (
     <Shell
@@ -158,22 +200,12 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
             className="mt-0.5 w-full rounded border border-line bg-canvas px-2 py-1 font-mono text-xs outline-none focus:border-accent"
           />
         ) : (
-          <pre className="mt-0.5 max-h-60 overflow-auto whitespace-pre-wrap rounded bg-canvas px-2 py-1 font-mono text-xs" data-testid="action-args">
-            {visibleJsonText(p.argsJson)}
+          <pre className={`mt-0.5 whitespace-pre-wrap rounded bg-canvas px-2 py-1 font-mono text-xs phone:wrap-anywhere ${readFirst ? "" : "max-h-60 overflow-auto"}`} data-testid="action-args">
+            {readFirst ? <span className="line-clamp-6">{visibleJsonText(draftJson)}</span> : visibleJsonText(p.argsJson)}
           </pre>
         )}
       </div>
-      {needsTick && actionable && (
-        <label className="mt-2 flex items-center gap-1.5 text-xs text-warn">
-          <input
-            type="checkbox"
-            data-testid="action-confirm-tick"
-            checked={ticked}
-            onChange={(e) => setTickedForJson(e.target.checked ? activeJson : null)}
-          />
-          I confirm this permanent action and the exact arguments above
-        </label>
-      )}
+      {!readFirst && confirmTick}
       {p.result !== undefined && (
         <div className="mt-2">
           <div className="text-[11px] text-ok">Server response</div>
@@ -187,30 +219,24 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
           {error ?? p.error}
         </pre>
       )}
-      {actionable && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          <Button
-            testId="action-send"
-            primary
-            disabled={busy || (needsTick && !ticked)}
-            onClick={() => void submit()}
-          >
-            {busy ? "Running…" : p.status === "failed" ? "Try again" : p.cls === "destructive" ? "Confirm and run" : "Send"}
-          </Button>
-          <Button
-            testId="action-edit"
-            disabled={busy}
-            onClick={() => {
-              if (!editing) setDraftJson(p.argsJson);
-              setEditing(!editing);
-            }}
-          >
-            {editing ? "Done editing" : "Edit"}
-          </Button>
-          <Button testId="action-cancel" disabled={busy} onClick={() => void cancel()}>
-            Cancel
-          </Button>
-        </div>
+      {readFirst ? <ReadFirstButton testId="action-read" onClick={() => setReading(true)} /> : decide}
+      {readFirst && reading && (
+        <FullScreen
+          testId="action-screen"
+          title={p.title}
+          onClose={() => setReading(false)}
+          footer={
+            <>
+              {confirmTick}
+              {decide}
+            </>
+          }
+        >
+          <div className="text-xs text-muted">Exact payload sent to {p.wireName}</div>
+          <pre className="mt-1 whitespace-pre-wrap wrap-anywhere rounded bg-panel px-3 py-2 font-mono text-xs" data-testid="action-screen-args">
+            {visibleJsonText(draftJson)}
+          </pre>
+        </FullScreen>
       )}
     </Shell>
   );
@@ -376,7 +402,7 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
           {p.ref}
         </span>
         {actionable && availableAccounts.length > 1 && !p.accountPrompt ? (
-          <label className="inline-flex items-center gap-1.5" data-testid="workflow-dispatch-account-picker">
+          <label className="inline-flex items-center gap-1.5 phone:gap-2" data-testid="workflow-dispatch-account-picker">
             <span>as</span>
             <select
               data-testid="workflow-dispatch-account-select"
@@ -421,7 +447,7 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
               Always use the selected account for {p.repoName}
             </label>
           )}
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 phone:gap-2">
             {p.accountPrompt.candidates.map((candidate) => (
               <Button
                 key={candidate}
@@ -500,7 +526,7 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
           {error ?? p.error}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {actionable && (
           <>
             <Button

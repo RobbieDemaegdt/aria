@@ -7,12 +7,14 @@ import { Inspector } from "./components/Inspector";
 import { MyWork } from "./components/MyWork";
 import { NewSessionDialog } from "./components/NewSessionDialog";
 import { OnboardingModal, OnboardingTour, WhatsNewModal } from "./components/Onboarding";
+import { PhoneApp } from "./components/Phone";
 import { QuickPromptBar } from "./components/QuickPromptBar";
 import { SearchView } from "./components/SearchView";
 import { SessionView } from "./components/SessionView";
 import { Sidebar } from "./components/Sidebar";
 import { TimeView } from "./components/TimeView";
 import { UpdateBar } from "./components/UpdateBar";
+import { usePhone } from "./phone";
 import { sidebarPanel, toggleSidebar } from "./sidebar";
 import { useAria } from "./store";
 
@@ -77,6 +79,7 @@ export function App() {
   const load = useAria((s) => s.load);
   const setSidebarCollapsed = useAria((s) => s.setSidebarCollapsed);
   const restored = useRef(false);
+  const phone = usePhone();
 
   useEffect(() => {
     void load();
@@ -141,6 +144,23 @@ export function App() {
   }, []);
 
   if (!loaded) return <div className="flex h-full items-center justify-center text-muted">Starting ARIA…</div>;
+
+  if (phone) {
+    return (
+      <>
+        <PhoneApp
+          boundary={(key, back, screen) => (
+            <ViewErrorBoundary key={key} resetKey={key} onBack={back}>
+              {screen}
+            </ViewErrorBoundary>
+          )}
+        />
+        <NewSessionDialog />
+        <OnboardingModal />
+        <WhatsNewModal />
+      </>
+    );
+  }
 
   return (
     <>

@@ -1,8 +1,9 @@
 import type { Task, TimelineItem, Watch } from "@aria/protocol";
-import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Command, CornerDownRight, Info, Layers, LoaderCircle, Mic, MicOff, Pencil, Reply, ScanSearch, SendHorizontal, Settings, Star, Terminal, Trash, TriangleAlert, X } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Command, CornerDownRight, Info, Layers, LoaderCircle, Mic, MicOff, MoreVertical, Pencil, Reply, ScanSearch, SendHorizontal, Settings, Star, Terminal, Trash, TriangleAlert, X } from "lucide-react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFollow } from "../follow";
 import { dayLabel, fullDateTime, sameCalendarDay, turnTime } from "../inspector";
+import { isPhone, usePhone } from "../phone";
 import { watchChips } from "../rows";
 import { SidebarToggle } from "../sidebar";
 import { useHasTracker, useAria, useTracker } from "../store";
@@ -14,18 +15,208 @@ import { AttachmentButton, AttachmentGallery, AttachmentStrip, toWireAttachments
 import { SaveMemory } from "./Flow";
 import { Markdown } from "./Markdown";
 import { WatchIcon } from "./MyWork";
+import { FullScreen } from "./PhoneParts";
 import { CopilotErrorTroubleshooter, WelcomeSetupBanner } from "./Onboarding";
 import { mentionCandidates, slashCandidates, type SlashSpec } from "./QuickPromptBar";
 import { byAttention, isActive, needsYou, StateIcon } from "./tasks";
 
-/** ARIA's state and model. Clicking the model pill opens a dropdown to switch the ARIA chat model or default worker profile, or edit profiles with the pencil icon. */
-function StatusPill() {
+/** ARIA's chat model and effort, and your task profiles: in the header's dropdown, and in the phone's menu. */
+function ModelMenu({ close }: { close: () => void }) {
   const status = useAria((s) => s.status);
   const models = useAria((s) => s.models);
   const profiles = useAria((s) => s.profiles);
   const saveConductorModel = useAria((s) => s.saveConductorModel);
   const setDefaultProfile = useAria((s) => s.setDefaultProfile);
   const setCustomizePage = useAria((s) => s.setCustomizePage);
+  const enabledModels = models.filter((m) => m.enabled);
+  const activeModelObj = enabledModels.find((m) => m.id === status.model);
+  return (
+    <>
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">ARIA chat model</div>
+        <div className="flex items-center gap-1.5">
+          <select
+            data-testid="header-conductor-model"
+            aria-label="ARIA chat model"
+            value={status.model ?? ""}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              const nextModel = enabledModels.find((m) => m.id === nextId);
+              const nextEffort = nextModel?.efforts.includes(status.reasoningEffort ?? "")
+                ? status.reasoningEffort
+                : nextModel?.efforts.find((ef) => ef !== "none");
+              void saveConductorModel(nextId, nextEffort);
+            }}
+            className="min-w-0 flex-1 rounded border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
+          >
+            {!enabledModels.some((m) => m.id === status.model) && status.model && (
+              <option value={status.model}>{status.model}</option>
+            )}
+            {enabledModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          {activeModelObj && activeModelObj.efforts.length > 0 && (
+            <select
+              data-testid="header-conductor-effort"
+              aria-label="ARIA reasoning effort"
+              value={status.reasoningEffort ?? ""}
+              onChange={(e) => {
+                if (status.model) void saveConductorModel(status.model, e.target.value || undefined);
+              }}
+              className="w-24 rounded border border-line bg-canvas px-1.5 py-1 text-xs outline-none focus:border-accent"
+            >
+              {activeModelObj.efforts.map((ef) => (
+                <option key={ef} value={ef}>
+                  {ef}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      </div>
+
+      {profiles.length > 0 && (
+        <div className="space-y-1 border-t border-line pt-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Task profiles</div>
+          <div className="max-h-48 space-y-1 overflow-y-auto phone:max-h-none">
+            {profiles.map((p) => (
+              <div
+                key={p.id}
+                data-testid="header-profile-row"
+                data-profile={p.name}
+                className={`flex items-center gap-1.5 rounded px-2 py-1 ${
+                  p.isDefault ? "bg-accent/10 text-fg" : "hover:bg-raised"
+                }`}
+              >
+                <button
+                  type="button"
+                  data-testid="header-profile-select"
+                  onClick={() => {
+                    if (!p.isDefault) void setDefaultProfile(p.id);
+                    void saveConductorModel(p.model, p.reasoningEffort);
+                    close();
+                  }}
+                  title={`Use ${p.name} (${p.model}${p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""})`}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                >
+                  <Star className={`h-3.5 w-3.5 shrink-0 ${p.isDefault ? "fill-current text-warn" : "text-muted"}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium">
+                      {p.name}
+                      {p.isDefault && <span className="ml-1.5 text-[10px] font-normal text-muted">default</span>}
+                    </div>
+                    <div className="truncate text-[11px] text-muted">
+                      {p.model}
+                      {p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="header-profile-edit"
+                  title={`Edit ${p.name} profile`}
+                  aria-label={`Edit ${p.name} profile`}
+                  onClick={() => {
+                    close();
+                    setCustomizePage("models", p.id);
+                  }}
+                  className="shrink-0 rounded p-1 text-muted hover:bg-canvas hover:text-fg"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="border-t border-line pt-2">
+        <button
+          type="button"
+          data-testid="header-open-models-config"
+          onClick={() => {
+            close();
+            setCustomizePage("models", null);
+          }}
+          className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-muted hover:bg-raised hover:text-fg"
+        >
+          <Settings className="h-3.5 w-3.5" />
+          <span>Configure models &amp; profiles…</span>
+        </button>
+      </div>
+    </>
+  );
+}
+
+const STATE_DOT = { starting: "bg-warn", ready: "bg-ok", busy: "bg-accent", error: "bg-bad" } as const;
+
+/**
+ * The chat header's buttons on a phone, in one menu: what ARIA is doing and its model, Focus mode, Compact and Inspect. The dot
+ * on the button is ARIA's state.
+ */
+function PhoneChatMenu({ compact, setCompact, superseded }: { compact: boolean; setCompact: (on: boolean) => void; superseded: number }) {
+  const status = useAria((s) => s.status);
+  const focusMode = useAria((s) => s.attention.focusMode);
+  const setAttention = useAria((s) => s.setAttention);
+  const openInspector = useAria((s) => s.openInspector);
+  const [open, setOpen] = useState(false);
+  const label = { starting: status.detail ?? "Starting", ready: "Ready", busy: "Working", error: "Not connected" }[status.state];
+  const row = "flex w-full items-center gap-3 py-2 text-left text-sm";
+  const toggle = (testId: string, icon: ReactNode, title: string, what: string, on: boolean, set: (on: boolean) => void) => (
+    <label className={row}>
+      {icon}
+      <span className="min-w-0 flex-1">
+        <span className="block">{title}</span>
+        <span className="block text-xs text-muted">{what}</span>
+      </span>
+      <input type="checkbox" data-testid={testId} checked={on} onChange={(e) => set(e.target.checked)} />
+    </label>
+  );
+  return (
+    <>
+      <button type="button" data-testid="phone-chat-menu" aria-label={`Menu (ARIA: ${label})`} aria-haspopup="dialog" onClick={() => setOpen(true)} className="relative -mr-2 inline-flex items-center justify-center rounded-lg text-muted active:bg-raised">
+        <MoreVertical className="h-5 w-5" />
+        <span data-testid="status" data-state={status.state} className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ${STATE_DOT[status.state]}`} />
+      </button>
+      {open && (
+        <FullScreen testId="phone-chat-menu-screen" title="ARIA" onClose={() => setOpen(false)}>
+          <div className="mb-3 flex items-center gap-2 text-sm text-muted">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${STATE_DOT[status.state]}`} /> {label}
+          </div>
+          <div className="space-y-3 text-sm">
+            <ModelMenu close={() => setOpen(false)} />
+          </div>
+          <div className="mt-3 divide-y divide-line border-t border-line">
+            {toggle("focus-mode", <BellOff className="h-5 w-5 shrink-0 text-muted" />, "Focus mode", "Only questions, approvals, plans, budget pauses and failures notify you", focusMode, (on) => void setAttention({ focusMode: on }))}
+            {superseded > 0 && toggle("chat-compact-sessions", <Layers className="h-5 w-5 shrink-0 text-muted" />, "Compact", `Hide ${superseded} older resolved updates`, compact, setCompact)}
+            <button
+              type="button"
+              data-testid="inspect-aria"
+              className={row}
+              onClick={() => {
+                setOpen(false);
+                openInspector();
+              }}
+            >
+              <ScanSearch className="h-5 w-5 shrink-0 text-muted" />
+              <span className="min-w-0 flex-1">
+                <span className="block">Inspect</span>
+                <span className="block text-xs text-muted">What ARIA was sent with each message, and what it did</span>
+              </span>
+            </button>
+          </div>
+        </FullScreen>
+      )}
+    </>
+  );
+}
+
+/** ARIA's state and model. Clicking the model pill opens a dropdown to switch the ARIA chat model or default worker profile, or edit profiles with the pencil icon. */
+function StatusPill() {
+  const status = useAria((s) => s.status);
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -45,11 +236,9 @@ function StatusPill() {
     };
   }, [open]);
 
-  const dot = { starting: "bg-warn", ready: "bg-ok", busy: "bg-accent", error: "bg-bad" }[status.state];
+  const dot = STATE_DOT[status.state];
   const label = { starting: status.detail ?? "Starting", ready: "Ready", busy: "Working", error: "Not connected" }[status.state];
   const model = status.model ? `${status.model}${status.reasoningEffort ? ` · ${status.reasoningEffort}` : ""}` : undefined;
-  const enabledModels = models.filter((m) => m.enabled);
-  const activeModelObj = enabledModels.find((m) => m.id === status.model);
 
   return (
     <div ref={menuRef} className="relative flex min-w-0 items-center gap-2 text-xs text-muted" data-testid="status" data-state={status.state} title={model ? `${label} · ${model}` : label}>
@@ -75,121 +264,7 @@ function StatusPill() {
           data-testid="status-model-menu"
           className="absolute right-0 top-full z-40 mt-1.5 w-72 space-y-2.5 rounded-lg border border-line bg-panel p-3 text-xs text-fg shadow-xl"
         >
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">ARIA chat model</div>
-            <div className="flex items-center gap-1.5">
-              <select
-                data-testid="header-conductor-model"
-                aria-label="ARIA chat model"
-                value={status.model ?? ""}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  const nextModel = enabledModels.find((m) => m.id === nextId);
-                  const nextEffort = nextModel?.efforts.includes(status.reasoningEffort ?? "")
-                    ? status.reasoningEffort
-                    : nextModel?.efforts.find((ef) => ef !== "none");
-                  void saveConductorModel(nextId, nextEffort);
-                }}
-                className="min-w-0 flex-1 rounded border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
-              >
-                {!enabledModels.some((m) => m.id === status.model) && status.model && (
-                  <option value={status.model}>{status.model}</option>
-                )}
-                {enabledModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              {activeModelObj && activeModelObj.efforts.length > 0 && (
-                <select
-                  data-testid="header-conductor-effort"
-                  aria-label="ARIA reasoning effort"
-                  value={status.reasoningEffort ?? ""}
-                  onChange={(e) => {
-                    if (status.model) void saveConductorModel(status.model, e.target.value || undefined);
-                  }}
-                  className="w-24 rounded border border-line bg-canvas px-1.5 py-1 text-xs outline-none focus:border-accent"
-                >
-                  {activeModelObj.efforts.map((ef) => (
-                    <option key={ef} value={ef}>
-                      {ef}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
-
-          {profiles.length > 0 && (
-            <div className="space-y-1 border-t border-line pt-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Task profiles</div>
-              <div className="max-h-48 space-y-1 overflow-y-auto">
-                {profiles.map((p) => (
-                  <div
-                    key={p.id}
-                    data-testid="header-profile-row"
-                    data-profile={p.name}
-                    className={`flex items-center gap-1.5 rounded px-2 py-1 ${
-                      p.isDefault ? "bg-accent/10 text-fg" : "hover:bg-raised"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      data-testid="header-profile-select"
-                      onClick={() => {
-                        if (!p.isDefault) void setDefaultProfile(p.id);
-                        void saveConductorModel(p.model, p.reasoningEffort);
-                        setOpen(false);
-                      }}
-                      title={`Use ${p.name} (${p.model}${p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""})`}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                    >
-                      <Star className={`h-3.5 w-3.5 shrink-0 ${p.isDefault ? "fill-current text-warn" : "text-muted"}`} />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium">
-                          {p.name}
-                          {p.isDefault && <span className="ml-1.5 text-[10px] font-normal text-muted">default</span>}
-                        </div>
-                        <div className="truncate text-[11px] text-muted">
-                          {p.model}
-                          {p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""}
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="header-profile-edit"
-                      title={`Edit ${p.name} profile`}
-                      aria-label={`Edit ${p.name} profile`}
-                      onClick={() => {
-                        setOpen(false);
-                        setCustomizePage("models", p.id);
-                      }}
-                      className="shrink-0 rounded p-1 text-muted hover:bg-canvas hover:text-fg"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="border-t border-line pt-2">
-            <button
-              type="button"
-              data-testid="header-open-models-config"
-              onClick={() => {
-                setOpen(false);
-                setCustomizePage("models", null);
-              }}
-              className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-muted hover:bg-raised hover:text-fg"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              <span>Configure models &amp; profiles…</span>
-            </button>
-          </div>
+          <ModelMenu close={() => setOpen(false)} />
         </div>
       )}
     </div>
@@ -301,7 +376,7 @@ const Item = memo(function Item({ item }: { item: TimelineItem; day: string }) {
             aria-label="Clear notice from chat"
             title="Clear notice from chat"
             onClick={() => void dismissCard(item.id)}
-            className="-mr-1 shrink-0 rounded p-0.5 text-muted opacity-0 transition-opacity hover:bg-raised hover:text-fg focus-visible:opacity-100 group-focus-within/notice:opacity-100 group-hover/notice:opacity-100"
+            className="-mr-1 shrink-0 rounded p-0.5 text-muted opacity-0 transition-opacity hover:bg-raised hover:text-fg focus-visible:opacity-100 group-focus-within/notice:opacity-100 group-hover/notice:opacity-100 phone:opacity-100"
           >
             <X className="h-3 w-3" />
           </button>
@@ -508,6 +583,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const [mentionsClosedFor, setMentionsClosedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const phone = usePhone();
   const attachments = useAttachments();
   const hasAttachments = attachments.items.length > 0;
   const isSlash = !replyTo && !hasAttachments && text.trimStart().startsWith("/");
@@ -535,11 +611,12 @@ function Composer({ onSent }: { onSent?: () => void }) {
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
-  }, [text]);
+    el.style.height = `${Math.min(el.scrollHeight, phone ? window.innerHeight / 3 : 192)}px`;
+  }, [text, phone]);
 
+  // Not on a phone, where the focus brings the keyboard up.
   useEffect(() => {
-    if (!disabled) input.current?.focus();
+    if (!disabled && !isPhone()) input.current?.focus();
   }, [disabled]);
 
   const submit = async () => {
@@ -585,7 +662,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
   });
 
   return (
-    <div className="border-t border-line px-4 py-3">
+    <div className="border-t border-line px-4 py-3 phone:px-2 phone:py-2">
       <div className="mx-auto max-w-3xl">
         {actionError && <div className="mb-2 text-xs text-bad" data-testid="action-error">{actionError}</div>}
         {ptt.pttError && <div className="mb-2 text-xs text-bad" data-testid="composer-ptt-error">{ptt.pttError}</div>}
@@ -597,7 +674,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
                 Replying to <span className="font-semibold">{replyTo.title}</span>
                 {replyTo.question ? " · " + replyTo.question.shortId : ""}
               </span>
-              <span className="shrink-0 text-[11px] font-medium text-accent">(direct message · bypasses ARIA)</span>
+              <span className="shrink-0 text-[11px] font-medium text-accent phone:hidden">(direct message · bypasses ARIA)</span>
             </div>
             <button data-testid="reply-clear" aria-label="Stop replying" title="Stop replying (Esc)" onClick={() => setReplyTo(null)} className="shrink-0 rounded p-0.5 text-muted hover:bg-raised hover:text-fg">
               <X className="h-3.5 w-3.5" />
@@ -664,7 +741,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
         ) : null}
         <div
           {...attachments.dragProps}
-          className={`flex items-end gap-2 rounded-xl border bg-panel px-3 py-2 transition-colors focus-within:border-accent ${
+          className={`flex items-end gap-2 rounded-xl border bg-panel px-3 py-2 transition-colors focus-within:border-accent phone:gap-1 phone:px-1 phone:py-0.5 ${
             attachments.dragging
               ? "border-accent bg-accent/10 ring-2 ring-accent/40"
               : replyTo
@@ -693,7 +770,9 @@ function Composer({ onSent }: { onSent?: () => void }) {
                   ? status.state === "error"
                     ? "ARIA isn't connected"
                     : "ARIA is starting…"
-                  : "Ask ARIA anything, @task to message a task, or / for commands…"
+                  : phone
+                    ? "Message ARIA…"
+                    : "Ask ARIA anything, @task to message a task, or / for commands…"
             }
             onChange={(e) => {
               setText(e.target.value);
@@ -745,12 +824,13 @@ function Composer({ onSent }: { onSent?: () => void }) {
                 setReplyTo(null);
                 return;
               }
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              // A phone's Enter starts a new line: its keyboard has no Shift+Enter.
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !phone) {
                 e.preventDefault();
                 void submit();
               }
             }}
-            className="max-h-48 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-muted disabled:opacity-60"
+            className="max-h-48 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none phone:max-h-[33dvh] phone:py-2.5 placeholder:text-muted disabled:opacity-60"
           />
           <button
             type="button"
@@ -768,7 +848,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
                   : "Push to talk (hold or click, or Ctrl+Shift+Space)"
             }
             aria-label={ptt.recording ? "Stop recording and transcribe" : "Push to talk"}
-            className={`flex items-center gap-1 rounded-lg p-1.5 text-xs ${
+            className={`flex items-center justify-center gap-1 rounded-lg p-1.5 text-xs ${
               ptt.recording
                 ? "animate-pulse bg-bad/20 text-bad"
                 : ptt.transcribing
@@ -795,14 +875,14 @@ function Composer({ onSent }: { onSent?: () => void }) {
             className={
               replyTo
                 ? "flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-white hover:bg-accent/90 disabled:opacity-50"
-                : "rounded-lg p-1.5 text-accent hover:bg-accent/15 disabled:text-muted disabled:hover:bg-transparent"
+                : "inline-flex items-center justify-center rounded-lg p-1.5 text-accent hover:bg-accent/15 disabled:text-muted disabled:hover:bg-transparent"
             }
           >
-            {replyTo && <span className="max-w-[160px] truncate text-xs font-medium">Send to {replyTo.title}</span>}
+            {replyTo && !phone && <span className="max-w-[160px] truncate text-xs font-medium">Send to {replyTo.title}</span>}
             <SendHorizontal className="h-4 w-4 shrink-0" />
           </button>
         </div>
-        <div className="mt-1.5 text-[11px] text-muted">
+        <div className="mt-1.5 text-[11px] text-muted phone:hidden">
           {replyTo
             ? "Enter to send it to the task · Shift+Enter for a new line · Esc to stop replying"
             : "Enter to send · Shift+Enter for a new line · @ to message a task · / for commands · Ctrl+Space quick prompt · Ctrl+Shift+Space voice"}
@@ -871,6 +951,11 @@ export function Chat() {
   const [stuck, setStuck] = useState(true);
   const [compactSessions, setCompactSessions] = useState(false);
   const [expandedSuperseded, setExpandedSuperseded] = useState(false);
+  const compact = (on: boolean) => {
+    setCompactSessions(on);
+    setExpandedSuperseded(false);
+  };
+  const phone = usePhone();
   const focusCard = useAria((s) => s.focusCard);
   const openTask = useAria((s) => s.openTask);
   const waiting = useMemo(() => needsYouTargets(timeline, tasks, needsYou), [timeline, tasks]);
@@ -937,7 +1022,7 @@ export function Chat() {
   return (
     <div className="flex h-full flex-col">
       {/* A container: when the chat is narrow (a session or the inspector open), Focus and Inspect show only their icons. */}
-      <header className="@container flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line px-4">
+      <header className="@container flex h-12 phone:h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-4">
         <div className="flex shrink-0 items-center gap-2">
           <SidebarToggle />
           <div className="font-semibold">ARIA</div>
@@ -947,71 +1032,72 @@ export function Chat() {
               data-testid="needs-you"
               onClick={jumpToNext}
               title={waiting.targets.length > 1 ? `Go to the next of ${waiting.targets.length} things that wait for you` : "Go to what waits for you"}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-bad/20 px-2 py-0.5 text-xs text-bad hover:bg-bad/30 focus-visible:outline focus-visible:outline-1 focus-visible:outline-bad"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-bad/20 px-2 py-0.5 text-xs text-bad phone:px-3.5 phone:text-sm hover:bg-bad/30 focus-visible:outline focus-visible:outline-1 focus-visible:outline-bad"
             >
               {waiting.count} need{waiting.count === 1 ? "s" : ""} you
               <ArrowDown className="h-3 w-3" aria-hidden="true" />
             </button>
           )}
         </div>
-        <div className="flex min-w-0 items-center gap-3 @max-xl:gap-2">
-          {supersededIds.size > 0 && (
+        {phone ? (
+          <PhoneChatMenu compact={compactSessions} setCompact={compact} superseded={supersededIds.size} />
+        ) : (
+          <div className="flex min-w-0 items-center gap-3 @max-xl:gap-2">
+            {supersededIds.size > 0 && (
+              <button
+                type="button"
+                data-testid="chat-compact-sessions"
+                aria-pressed={compactSessions}
+                onClick={() => compact(!compactSessions)}
+                title={
+                  compactSessions
+                    ? `Showing compact view (${supersededIds.size} older session update${supersededIds.size === 1 ? "" : "s"} hidden). Click to show all.`
+                    : `Hide ${supersededIds.size} older resolved session update${supersededIds.size === 1 ? "" : "s"} and repeated info messages`
+                }
+                className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs hover:text-fg ${
+                  compactSessions ? "border-accent text-accent" : "border-line text-muted"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span className="@max-xl:sr-only">Compact</span>
+                <span className="rounded bg-raised px-1 font-mono text-[10px]">{supersededIds.size}</span>
+              </button>
+            )}
             <button
               type="button"
-              data-testid="chat-compact-sessions"
-              aria-pressed={compactSessions}
-              onClick={() => {
-                setCompactSessions((v) => !v);
-                setExpandedSuperseded(false);
-              }}
-              title={
-                compactSessions
-                  ? `Showing compact view (${supersededIds.size} older session update${supersededIds.size === 1 ? "" : "s"} hidden). Click to show all.`
-                  : `Hide ${supersededIds.size} older resolved session update${supersededIds.size === 1 ? "" : "s"} and repeated info messages`
-              }
-              className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs hover:text-fg ${
-                compactSessions ? "border-accent text-accent" : "border-line text-muted"
-              }`}
+              data-testid="open-quick-prompt"
+              onClick={openQuickPrompt}
+              title="Quick prompt bar (Ctrl+Space)"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-line px-1.5 py-0.5 text-xs text-muted hover:text-fg"
             >
-              <Layers className="h-3.5 w-3.5" />
-              <span className="@max-xl:sr-only">Compact</span>
-              <span className="rounded bg-raised px-1 font-mono text-[10px]">{supersededIds.size}</span>
+              <Command className="h-3.5 w-3.5" />
+              <span className="@max-xl:sr-only">Quick prompt</span>
             </button>
-          )}
-          <button
-            type="button"
-            data-testid="open-quick-prompt"
-            onClick={openQuickPrompt}
-            title="Quick prompt bar (Ctrl+Space)"
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-line px-1.5 py-0.5 text-xs text-muted hover:text-fg"
-          >
-            <Command className="h-3.5 w-3.5" />
-            <span className="@max-xl:sr-only">Quick prompt</span>
-          </button>
-          <button
-            data-testid="focus-mode"
-            aria-pressed={focusMode}
-            onClick={() => void setAttention({ focusMode: !focusMode })}
-            title={focusMode ? "Focus mode is on: only questions, approvals, plans, budget pauses and failures pop up while you're away. Click to turn it off." : "Focus mode: only questions, approvals, plans, budget pauses and failures pop up while you're away"}
-            className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs hover:text-fg ${focusMode ? "border-accent text-accent" : "border-line text-muted"}`}
-          >
-            {focusMode ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
-            <span className="@max-xl:sr-only">Focus</span>
-          </button>
-          {/* Not a switch: while the inspector is open, it takes the focus there (it doesn't close it). */}
-          <button
-            data-testid="inspect-aria"
-            onClick={() => openInspector()}
-            title={inspecting ? "Inspect: the inspector is open; this moves the focus into it" : "Inspect: what ARIA was sent with each message, and what it did"}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-line px-1.5 py-0.5 text-xs text-muted hover:text-fg"
-          >
-            <ScanSearch className="h-3.5 w-3.5" />
-            <span className="@max-xl:sr-only">Inspect</span>
-          </button>
-          <StatusPill />
-        </div>
+            <button
+              data-testid="focus-mode"
+              aria-pressed={focusMode}
+              onClick={() => void setAttention({ focusMode: !focusMode })}
+              title={focusMode ? "Focus mode is on: only questions, approvals, plans, budget pauses and failures pop up while you're away. Click to turn it off." : "Focus mode: only questions, approvals, plans, budget pauses and failures pop up while you're away"}
+              className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs hover:text-fg ${focusMode ? "border-accent text-accent" : "border-line text-muted"}`}
+            >
+              {focusMode ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+              <span className="@max-xl:sr-only">Focus</span>
+            </button>
+            {/* Not a switch: while the inspector is open, it takes the focus there (it doesn't close it). */}
+            <button
+              data-testid="inspect-aria"
+              onClick={() => openInspector()}
+              title={inspecting ? "Inspect: the inspector is open; this moves the focus into it" : "Inspect: what ARIA was sent with each message, and what it did"}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-line px-1.5 py-0.5 text-xs text-muted hover:text-fg"
+            >
+              <ScanSearch className="h-3.5 w-3.5" />
+              <span className="@max-xl:sr-only">Inspect</span>
+            </button>
+            <StatusPill />
+          </div>
+        )}
       </header>
-      {sidebarCollapsed && <LiveStrip />}
+      {sidebarCollapsed && !phone && <LiveStrip />}
       <div
         ref={scroller}
         className="flex-1 overflow-y-auto"
@@ -1021,7 +1107,7 @@ export function Chat() {
           setStuck(follow.stick);
         }}
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4" data-testid="timeline">
+        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4 phone:px-3" data-testid="timeline">
           {timeline.length === 0 && ready && <EmptyState />}
           {compactSessions && supersededIds.size > 0 && (
             <div
@@ -1074,15 +1160,15 @@ export function Chat() {
       </div>
       {!stuck && timeline.length > 0 && (
         <div className="pointer-events-none relative">
-          <div className="absolute bottom-2 left-1/2 -translate-x-1/2">
+          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 phone:left-auto phone:right-3 phone:translate-x-0">
             <button
               type="button"
               data-testid="jump-to-bottom"
               onClick={scrollToBottom}
-              className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-line bg-raised px-3 py-1 text-xs text-fg shadow-md hover:border-accent"
+              className="pointer-events-auto inline-flex items-center justify-center gap-1 rounded-full border border-line bg-raised px-3 py-1 text-xs text-fg shadow-md hover:border-accent"
             >
-              <ArrowDown className="h-3.5 w-3.5 text-accent" />
-              Jump to bottom
+              <ArrowDown className="h-3.5 w-3.5 text-accent phone:h-5 phone:w-5" />
+              <span className="phone:sr-only">Jump to bottom</span>
             </button>
           </div>
         </div>
