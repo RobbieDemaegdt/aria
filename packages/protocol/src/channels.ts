@@ -173,3 +173,8 @@ export const CHANNELS = {
   openLogsFolder: "aria:open-logs-folder",
   event: "aria:event",
 } as const;
+
+/** What a client can ask of ARIA: every channel but the one its events go out on. */
+export type ActionName = Exclude<keyof typeof CHANNELS, "event">;
+
+export const ACTION_NAMES = Object.keys(CHANNELS).filter((name): name is ActionName => name !== "event");

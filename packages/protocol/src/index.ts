@@ -3387,7 +3387,7 @@ export const ReminderIdInput = z.object({ reminderId: itemId });
 
 // ── IPC channels and the API the preload script exposes as `window.aria` ─────────────────────────────────────
 
-export { CHANNELS } from "./channels.ts";
+export { ACTION_NAMES, CHANNELS, type ActionName } from "./channels.ts";
 
 export interface AriaApi {
   /** Everything the window shows, including the model catalog. Later changes arrive as events (`onEvent`). */

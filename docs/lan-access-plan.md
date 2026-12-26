@@ -1,7 +1,8 @@
 # Plan: ARIA from any device on your network
 
-> Status: proposal · 2026-12-26. Nothing is built. Decided so far: the phone comes first, and it's an Android. The other [open decisions](#open-decisions) come
-> before the server is built; the choices made then get rows in [the decisions log](../PLAN.md#03-decisions-log), from D99 on.
+> Status: Phase A built · 2026-12-26 (D99 in [the decisions log](../PLAN.md#03-decisions-log)); nothing listens on the network yet.
+> Decided so far: the phone comes first, and it's an Android. The other [open decisions](#open-decisions) come before the server is
+> built.
 
 **In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser
 after you pair it once with a QR code. It shows the same chat, cards, sessions and settings, live, and what you click there counts as your
@@ -33,7 +34,7 @@ Most of what this needs is there already:
   [protocol](../packages/protocol/src/index.ts). It gets one snapshot (`getState`) and then `EngineEvent`s. All of it is plain JSON.
 - **Inputs are checked with zod** in the main process, so a second caller gets the same checks.
 - **Of the 171 IPC handlers, 160 call only the engine.** The other 11 open a dialog, the clipboard, a folder, a terminal or a browser on the
-  PC ([index.ts](../apps/desktop/src/main/index.ts), `registerIpc`).
+  PC ([pc-shell.ts](../apps/desktop/src/main/pc-shell.ts)).
 
 **Tried on 2026-12-26:** a throwaway host, with Electron stubbed out, served the built window to a browser, with every call and event over
 HTTP, on the scripted runtime. The window, the preload and the engine ran unchanged: tasks started, and their cards arrived live. It ran
@@ -68,10 +69,10 @@ What's in the way:
 
 ### One handler table
 
-`registerIpc` becomes a table: action name → input schema, handler and access level. IPC and the LAN server both read it, so an action
-can't exist in one and be forgotten in the other. The table's type demands an access level for every action: a new one without it
-doesn't compile. The mapping from `AriaApi`'s arguments to one input object, now in the
-[preload](../apps/desktop/src/preload/index.ts), moves to `packages/protocol`, for the preload and the web client alike.
+Built in Phase A: [actions.ts](../packages/core/src/api/actions.ts) has every action with its input's schema, what it does and its access
+level. IPC reads it, and the LAN server will too, so an action can't exist in one and be forgotten in the other. The table's type asks for
+every action, a level, and an answer that fits `AriaApi`: a new action without them doesn't compile. The mapping from `AriaApi`'s arguments
+to one input object is in [client.ts](../packages/protocol/src/client.ts), for the preload and the web client alike.
 
 ### The connection
 
@@ -268,11 +269,14 @@ These answers can change the design, so they come first. Your own phone is the o
 
 ### Phase A: One handler table (S)
 
-- `registerIpc` becomes the table, and the PC's screen goes behind a small `Shell` interface.
-- The argument mapping moves to `packages/protocol`.
-- Every action gets its level. Nothing changes for you.
+Built · 2026-12-26:
 
-**Done when** all existing tests and `ui-*` specs pass unchanged.
+- `registerIpc` reads [the table](#one-handler-table), and the PC's screen is behind a small `Shell` interface
+  ([pc-shell.ts](../apps/desktop/src/main/pc-shell.ts)).
+- The argument mapping is in `packages/protocol`.
+- Every action has its level. Nothing changed for you: the window may still ask for all of them.
+- [api-actions.test.ts](../packages/core/test/api-actions.test.ts) writes out which actions are sensitive, only read, or need the PC's
+  screen, so a changed level shows up in review.
 
 ### Phase B: The phone layout, for everyday use (M)
 

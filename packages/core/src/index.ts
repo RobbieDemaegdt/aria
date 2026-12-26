@@ -1,3 +1,4 @@
+export { ariaActions, type Action, type ActionLevel, type ActionTable, type Shell } from "./api/actions.ts";
 export { AriaEngine, DEFAULT_CONDUCTOR_SESSION_ID, type EngineOptions } from "./engine.ts";
 export {
   appendAttachmentNote,
