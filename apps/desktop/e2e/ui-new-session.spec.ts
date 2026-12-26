@@ -87,6 +87,17 @@ test("the New session page: a draft that stays, the chat's unsent message, and S
   await page.keyboard.press("Escape");
   await expect(form).toBeVisible();
   await page.getByTestId("new-session-mode").selectOption("interactive");
+  // The model and effort come from the profile, until you pick others for this session.
+  const model = page.getByTestId("new-session-model");
+  const effort = page.getByTestId("new-session-effort");
+  await expect(model).toHaveValue("fake-light");
+  await model.selectOption("fake-strong");
+  await effort.selectOption("xhigh");
+  await page.getByTestId("new-session-model-reset").click();
+  await expect(model).toHaveValue("fake-light");
+  await expect(effort).toHaveValue("medium");
+  await model.selectOption("fake-strong");
+  await effort.selectOption("xhigh");
   await page.getByTestId("new-session-more").click();
   await page.getByTestId("new-session-title").fill("Write the docs");
   await page.getByTestId("new-session-file-input").fill(path.join(repo, "README.md"));
@@ -101,6 +112,7 @@ test("the New session page: a draft that stays, the chat's unsent message, and S
   await page.getByTestId("nav-new-session").click();
   await expect(brief).toHaveValue("Docs task: write the docs\nand link them");
   await expect(page.getByTestId("new-session-mode")).toHaveValue("interactive");
+  await expect(model).toHaveValue("fake-strong");
   await expect(page.getByTestId("new-session-file-list")).toContainText("README.md");
 
   // Next to the chat it's the same page; going to the chat from the sidebar doesn't close it.
@@ -124,6 +136,8 @@ test("the New session page: a draft that stays, the chat's unsent message, and S
   await expect(view.getByTestId("session-title")).toContainText("Write the docs");
   await expect(view.getByTestId("session-files-badge")).toContainText("1 file");
   await expect(composer).toHaveCount(0);
+  await expect(view.getByTestId("task-model")).toHaveValue("fake-strong");
+  await expect(view.getByTestId("task-effort")).toHaveValue("xhigh");
   await page.screenshot({ path: path.join(shots, "new-session-started.png") });
 
   // The next one starts empty, and ✕ goes back to the session you had open, with what you hadn't sent it.
@@ -134,6 +148,17 @@ test("the New session page: a draft that stays, the chat's unsent message, and S
   await page.getByTestId("new-session-close").click();
   await expect(view.getByTestId("session-title")).toContainText("Write the docs");
   await expect(view.getByTestId("session-composer")).toHaveValue("One more thing");
+
+  // Rerun with… starts from the model it ran on; another profile brings its own.
+  await view.getByTestId("session-rerun").click();
+  await expect(page.getByTestId("new-session-heading")).toContainText("Rerun “Write the docs”");
+  await expect(model).toHaveValue("fake-strong");
+  await expect(effort).toHaveValue("xhigh");
+  const profile = page.getByTestId("new-session-profile");
+  await profile.selectOption((await profile.locator("option", { hasText: "Quick ·" }).getAttribute("value"))!);
+  await expect(model).toHaveValue("fake-light");
+  await expect(effort).toHaveValue("low");
+  await page.getByTestId("new-session-close").click();
 
   // The + next to CHATS: a chat has no branch and runs here.
   await page.getByTestId("add-chat").click();

@@ -2695,7 +2695,11 @@ export const StartTaskInput = z
     brief: z.string().trim().max(20_000),
     title: z.string().trim().min(1).max(120).optional(),
     profileId: z.string().min(1).max(100).optional(),
-    agent: z.string().trim().min(1).max(200).optional(),
+    /** For this session only, over the profile's (D106). */
+    model: modelId.optional(),
+    reasoningEffort: effort.optional(),
+    /** Unset: the profile's. null: the default coding agent. */
+    agent: z.string().trim().min(1).max(200).nullable().optional(),
     mode: taskMode.optional(),
     baseBranch: baseRef.optional(),
     trackerTaskId: z.string().trim().max(300).optional(),

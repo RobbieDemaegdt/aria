@@ -59,7 +59,7 @@ import { commandParts, insideWorktree } from "./policy.ts";
 import { profileModelProblem } from "./profiles.ts";
 import { fetchRef, isRefLike, resolveStart, type RefFetchOptions, type StartPoint } from "./refs.ts";
 import { hostName, refusedHost, workerTools } from "./worker-tools.ts";
-import { isIntegratorRefusal, modelName } from "../runtime/models.ts";
+import { checkedModel, isIntegratorRefusal, modelName } from "../runtime/models.ts";
 import type {
   AgentRuntime,
   AnyAriaTool,
@@ -306,7 +306,8 @@ export interface StartTaskOptions {
   title?: string;
   profile: Profile;
   profileNote?: string;
-  agent?: string;
+  /** Unset: the profile's. null: the default coding agent, also when the profile has another one. */
+  agent?: string | null;
   mode?: TaskMode;
   baseBranch?: string;
   /** Optional tracker task ID or task URL linked to this task (Phase 5B, PLAN.md §4.14). */
@@ -881,7 +882,7 @@ export class TaskManager {
       trackerId = trackerTaskId ? this.deps.tracker().id : undefined;
     }
     const now = Date.now();
-    const agent = options.agent?.trim() || profile.agent?.trim() || from?.agent;
+    const agent = options.agent === null ? undefined : options.agent?.trim() || profile.agent?.trim() || from?.agent;
     const attachmentPaths = (options.attachments ?? []).map((a) => a.path);
     const resolvedAllowedPaths = sanitizeAllowedPaths([...(options.allowedPaths ?? []), ...attachmentPaths, ...(from?.allowedPaths ?? [])]);
     const record: TaskRecord = {
@@ -2487,11 +2488,7 @@ export class TaskManager {
   }
 
   async setModel(id: string, model: string, reasoningEffort?: string): Promise<void> {
-    const option = this.deps.models().find((m) => m.id === model);
-    if (!option || !option.enabled) throw new Error(`${model} isn't an available model.`);
-    let effort = reasoningEffort;
-    if (option.efforts.length === 0) effort = undefined;
-    else if (!effort || !option.efforts.includes(effort)) throw new Error(`${option.name} supports these effort levels: ${option.efforts.join(", ")}.`);
+    const effort = checkedModel(this.deps.models(), model, reasoningEffort).reasoningEffort;
     const live = this.liveOf(id);
     if (live.handle) {
       live.switchingTo = model;

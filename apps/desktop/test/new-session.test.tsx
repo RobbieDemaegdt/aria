@@ -1,4 +1,4 @@
-import type { AriaApi, Profile, Project, Task } from "@aria/protocol";
+import type { AriaApi, ModelOption, Profile, Project, Task } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,7 +17,7 @@ vi.mock("zustand", async (importOriginal) => {
 
 import { NewSessionPage } from "../src/renderer/src/components/NewSessionPage";
 import { SessionView } from "../src/renderer/src/components/SessionView";
-import { EMPTY_DRAFT, rerunDraft, resolveDraft, startInput, withProject } from "../src/renderer/src/newSession";
+import { EMPTY_DRAFT, rerunDraft, resolveDraft, startInput, withProfile, withProject } from "../src/renderer/src/newSession";
 import { useAria } from "../src/renderer/src/store";
 
 type StartInput = Parameters<AriaApi["startTask"]>[0];
@@ -33,8 +33,16 @@ const api: Partial<AriaApi> = {
 (globalThis as { window?: unknown }).window = { aria: api };
 
 const project = (id: number, name: string, over: Partial<Project> = {}): Project => ({ id, name, path: `C:\\${name}`, addedVia: "scan", pinned: false, hidden: false, ...over });
-const fast: Profile = { id: "p1", name: "Fast", model: "claude-haiku-5.5", mode: "autopilot", isDefault: true };
-const deep: Profile = { id: "p2", name: "Deep", model: "claude-opus", mode: "plan", agent: "reviewer", isDefault: false };
+const fast: Profile = { id: "p1", name: "Fast", model: "haiku", reasoningEffort: "low", mode: "autopilot", isDefault: true };
+const deep: Profile = { id: "p2", name: "Deep", model: "opus", reasoningEffort: "high", mode: "plan", agent: "reviewer", isDefault: false };
+const model = (id: string, efforts: string[], over: Partial<ModelOption> = {}): ModelOption => ({ id, name: id.toUpperCase(), efforts, enabled: true, ...over });
+const models = [
+  model("haiku", ["low", "medium"]),
+  model("opus", ["none", "medium", "high"]),
+  model("plain", []),
+  model("off", ["low"], { enabled: false }),
+  model("chat-only", ["low"], { kinds: ["conductor"] }),
+];
 const task = (id: string, over: Partial<Task> = {}): Task => ({
   id,
   slug: id,
@@ -45,7 +53,8 @@ const task = (id: string, over: Partial<Task> = {}): Task => ({
   repoPath: "C:\\Alpha",
   profileId: "p2",
   profileName: "Deep",
-  model: "claude-opus",
+  model: "opus",
+  reasoningEffort: "high",
   mode: "interactive",
   state: "done",
   costCredits: 0,
@@ -64,6 +73,7 @@ beforeEach(() => {
   useAria.setState({
     projects: [notes, alpha],
     profiles: [fast, deep],
+    models,
     integrations: { servers: [], tools: [], runtimeUp: true, refreshing: false },
     tasks: [task("t1"), task("t2")],
     newSessionPage: null,
@@ -80,7 +90,7 @@ beforeEach(() => {
 });
 
 describe("what a draft comes down to", () => {
-  const resolve = (over: Partial<typeof EMPTY_DRAFT>) => resolveDraft({ ...EMPTY_DRAFT, ...over }, [notes, alpha], [fast, deep]);
+  const resolve = (over: Partial<typeof EMPTY_DRAFT>) => resolveDraft({ ...EMPTY_DRAFT, ...over }, { projects: [notes, alpha], profiles: [fast, deep], models });
 
   it("follows the project and the profile until you pick something yourself", () => {
     expect(resolve({})).toMatchObject({ projectId: 1, isGit: true, mode: "autopilot", agent: "", where: "local" });
@@ -104,12 +114,13 @@ describe("what a draft comes down to", () => {
   });
 
   it("sends only what counts for that project, without a file's thumbnail", () => {
-    const context = { projects: [notes, alpha], profiles: [fast, deep], hasTracker: false };
+    const context = { projects: [notes, alpha], profiles: [fast, deep], models, hasTracker: false };
     const file = { id: "a", kind: "image" as const, name: "a.png", path: "C:\\a.png", previewDataUrl: "data:image/png;base64,AA" };
     expect(startInput({ ...EMPTY_DRAFT, projectId: 2, brief: " Sort them ", base: "next", trackerTask: "ACME-1", title: " " }, [file], context)).toEqual({
       repoId: 2,
       brief: "Sort them",
       profileId: "p1",
+      agent: null,
       mode: "autopilot",
       where: "local",
       files: ["C:\\a.png"],
@@ -124,19 +135,58 @@ describe("what a draft comes down to", () => {
     });
   });
 
+  it("follows the profile's model and effort until you pick one, for this session only", () => {
+    expect(resolve({})).toMatchObject({ model: "haiku", effort: "low", ownModel: false });
+    expect(resolve({}).offered.map((m) => m.id)).toEqual(["haiku", "opus", "plain"]);
+    // The profile's effort when the model has it, else its lowest real one; a model without efforts has none.
+    expect(resolve({ profileId: "p2", model: "haiku" })).toMatchObject({ model: "haiku", effort: "low", ownModel: true });
+    expect(resolve({ model: "opus" })).toMatchObject({ model: "opus", effort: "medium", ownModel: true });
+    expect(resolve({ model: "opus", effort: "high" })).toMatchObject({ effort: "high" });
+    expect(resolve({ model: "plain", effort: "high" })).toMatchObject({ model: "plain", effort: "", efforts: [] });
+    expect(resolve({ effort: "medium" })).toMatchObject({ model: "haiku", effort: "medium", ownModel: true });
+    // Picking what the profile has anyway isn't a pick of your own.
+    expect(resolve({ model: "haiku", effort: "low" }).ownModel).toBe(false);
+    // One a task can't run on, or not anymore: the profile's.
+    for (const gone of ["off", "chat-only", "gone"]) expect(resolve({ model: gone })).toMatchObject({ model: "haiku", effort: "low", ownModel: false });
+  });
+
+  it("brings another profile's model, effort and mode along, and keeps the agent you picked", () => {
+    const draft = { ...EMPTY_DRAFT, model: "opus", effort: "medium", mode: "interactive" as const, agent: "explore" };
+    expect(resolve(withProfile(draft, "p2"))).toMatchObject({ model: "opus", effort: "high", ownModel: false, mode: "plan", agent: "explore" });
+  });
+
+  it("sends a model only when it isn't the profile's, and always the agent the page shows", () => {
+    const send = (over: Partial<typeof EMPTY_DRAFT>) => startInput({ ...EMPTY_DRAFT, brief: "Go", ...over }, [], { projects: [alpha], profiles: [fast, deep], models, hasTracker: false });
+    expect(send({})).not.toHaveProperty("model");
+    expect(send({})).not.toHaveProperty("reasoningEffort");
+    expect(send({ model: "opus", effort: "high" })).toMatchObject({ model: "opus", reasoningEffort: "high" });
+    expect(send({ model: "plain" })).toMatchObject({ model: "plain" });
+    expect(send({ model: "plain" })).not.toHaveProperty("reasoningEffort");
+    expect(send({ profileId: "p2" }).agent).toBe("reviewer");
+    // Default coding agent, over the profile's own.
+    expect(send({ profileId: "p2", agent: "" }).agent).toBeNull();
+  });
+
   it("fills a rerun in from its task", () => {
     expect(rerunDraft(task("t1", { baseBranch: "next", extraContext: "Specs", trackerTaskId: "9", remote: true }), [fast, deep])).toMatchObject({
       rerunTaskId: "t1",
       projectId: 1,
       brief: "Implement feature",
       profileId: "p2",
-      agent: null,
+      model: "opus",
+      effort: "high",
+      // Its profile has an agent, and it ran without one.
+      agent: "",
       mode: "interactive",
       base: "next",
       extraContext: "Specs",
       trackerTask: "9",
       remote: true,
     });
+    // A model it was switched to is still there, also when its profile is gone.
+    const context = { projects: [alpha], profiles: [fast], models };
+    expect(resolveDraft(rerunDraft(task("t1", { model: "opus", reasoningEffort: "medium" }), [fast]), context)).toMatchObject({ model: "opus", effort: "medium", ownModel: true });
+    expect(resolveDraft(rerunDraft(task("t1", { model: "gone" }), [fast]), context)).toMatchObject({ model: "haiku", ownModel: false });
   });
 });
 
@@ -310,6 +360,20 @@ describe("what the New session page shows", () => {
     expect(html()).toContain("New chat");
   });
 
+  it("offers the models a task can run on, marks your own pick, and says when the profile's isn't available", () => {
+    state().openNewSession(1);
+    const options = (testId: string) => [...(new RegExp(`data-testid="new-session-${testId}".*?</select>`).exec(html())?.[0] ?? "").matchAll(/<option[^>]*>(.*?)<\/option>/g)].map((m) => m[1]!.replaceAll("<!-- -->", ""));
+    expect(options("model")).toEqual(["HAIKU", "OPUS", "PLAIN"]);
+    expect(options("effort")).toEqual(["low", "medium"]);
+    expect(html()).not.toContain("new-session-model-reset");
+    state().editNewSession("draft", { model: "plain" });
+    expect(html()).toContain("new-session-model-reset");
+    expect(html()).not.toContain('data-testid="new-session-effort"');
+    useAria.setState({ profiles: [{ ...fast, model: "off" }] });
+    state().editNewSession("draft", { model: null });
+    expect(options("model")).toEqual(["OFF (not available)", "HAIKU", "OPUS", "PLAIN"]);
+  });
+
   it("names what's set under More options while that's closed", () => {
     state().openNewSession(1);
     expect(html()).not.toContain('data-testid="new-session-set"');
@@ -318,6 +382,8 @@ describe("what the New session page shows", () => {
     const closed = html();
     for (const text of ["Agent: reviewer", "Title: Toggle", "Extra context: Specs", "Shared to GitHub"]) expect(closed).toContain(text);
     expect(closed).not.toContain('data-testid="new-session-options"');
+    state().editNewSession("draft", { agent: "" });
+    expect(html()).toContain("Agent: default");
     state().editNewSession("draft", { more: true });
     const open = html();
     expect(open).not.toContain('data-testid="new-session-set"');

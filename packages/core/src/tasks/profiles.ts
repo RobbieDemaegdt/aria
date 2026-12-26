@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Profile, ProfilePolicy, TaskMode } from "@aria/protocol";
-import { cheapestUsable, effortFor, modelName, usable, usableByPrice } from "../runtime/models.ts";
+import { cheapestUsable, checkedModel, effortFor, modelName, usable, usableByPrice } from "../runtime/models.ts";
 import type { RuntimeModel } from "../runtime/types.ts";
 import type { Store, StoredProfile } from "../store/store.ts";
 
@@ -581,11 +581,7 @@ export class Profiles {
 
   /** Creates or updates a profile after checking its model and effort against the catalog. */
   save(input: ProfileInput): Profile {
-    const model = this.deps.models().find((m) => m.id === input.model);
-    if (!model || !model.enabled) throw new Error(`${input.model} isn't an available model.`);
-    let effort = input.reasoningEffort;
-    if (model.efforts.length === 0) effort = undefined;
-    else if (!effort || !model.efforts.includes(effort)) throw new Error(`${model.name} supports these effort levels: ${model.efforts.join(", ")}.`);
+    const picked = checkedModel(this.deps.models(), input.model, input.reasoningEffort);
     const db = this.deps.db();
     const existing = input.id ? db.listProfiles().find((p) => p.id === input.id) : undefined;
     if (input.id && !existing) throw new Error("That profile doesn't exist anymore.");
@@ -594,8 +590,7 @@ export class Profiles {
       id: existing?.id ?? randomUUID(),
       name: input.name.trim(),
       ...(input.description?.trim() ? { description: input.description.trim() } : {}),
-      model: model.id,
-      ...(effort ? { reasoningEffort: effort } : {}),
+      ...picked,
       ...(agent ? { agent } : {}),
       mode: input.mode,
       ...(input.instructions?.trim() ? { instructions: input.instructions.trim() } : {}),
@@ -632,6 +627,18 @@ export class Profiles {
   /** Smart-matches a profile from the user's message against the current profiles and model catalog. */
   match(text: string): Profile | undefined {
     return matchProfile(text, this.list(), this.deps.models());
+  }
+
+  /**
+   * The profile on a model and effort you picked for one session (D106): the saved profile stays as it is. So a profile
+   * whose own model isn't available can still start on another one.
+   */
+  onModel(profile: Profile, picked: { model?: string | undefined; reasoningEffort?: string | undefined }): { profile: Profile; note?: string } {
+    if (picked.model === undefined && picked.reasoningEffort === undefined) return { profile };
+    const { reasoningEffort: own, ...rest } = profile;
+    const next = checkedModel(this.deps.models(), picked.model ?? profile.model, picked.reasoningEffort);
+    if (next.model === profile.model && next.reasoningEffort === own) return { profile };
+    return { profile: { ...rest, ...next }, note: `You picked ${modelName(next.model, this.deps.models())}${next.reasoningEffort ? ` · ${next.reasoningEffort}` : ""} for this session.` };
   }
 
   /**

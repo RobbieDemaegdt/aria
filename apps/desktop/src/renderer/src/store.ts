@@ -1619,14 +1619,14 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     async startNewSession(kind) {
-      const { projects, profiles, loaded, tracker } = get();
+      const { projects, profiles, models, loaded, tracker } = get();
       const draft = get().newSessions[kind];
       const files = get().stagedFiles[FILES_KEY[kind]] ?? [];
-      if (!canStart(draft, files.length, projects, profiles)) return;
+      if (!canStart(draft, files.length, { projects, profiles, models })) return;
       get().editNewSession(kind, { starting: true, error: null });
       let task: Task;
       try {
-        task = await window.aria.startTask(startInput(draft, files, { projects, profiles, hasTracker: !loaded || tracker !== undefined }));
+        task = await window.aria.startTask(startInput(draft, files, { projects, profiles, models, hasTracker: !loaded || tracker !== undefined }));
       } catch (error) {
         get().editNewSession(kind, { starting: false, error: errorText(error) });
         // You're somewhere else by now: say what it is about, where you are.

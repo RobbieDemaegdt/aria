@@ -1,7 +1,7 @@
 # Plan: New session opens a blank session page
 
-> Status: phase 1 built · 2026-12-26, on top of `preview` (0.6.0-beta.9), D106 in [the decisions log](../PLAN.md#03-decisions-log). Phases 2 and 3
-> are planned. Still to do for phase 1 before a tag: the checks by hand on Windows, below.
+> Status: phases 1 and 2 built · 2026-12-26, on top of `preview` (0.6.0-beta.9), D106 in [the decisions log](../PLAN.md#03-decisions-log). Phase 3
+> is planned. Still to do before a tag: the checks by hand on Windows, below.
 
 ## What you asked for
 
@@ -51,7 +51,7 @@ This describes ARIA before phase 1:
 | --- | --- |
 | Project, branch to start from, where it runs | First row. For Chats and folder projects only the project shows. |
 | Profile, mode | Second row |
-| **Model and effort (new, phase 2)** | Second row. They follow the profile until you change them, and count for this session only. |
+| **Model and effort (new)** | Second row. They follow the profile until you change them, and count for this session only. Another profile brings its own again. Its budget and instructions stay. |
 | Agent, title, extra context, file by path, task tracker task, share to GitHub web & mobile | **More options** |
 | Attach files | In the box: the button, paste, or drop anywhere on the page |
 
@@ -104,12 +104,15 @@ that came back was drawn several times too tall.
 | `App.tsx`, `Sidebar.tsx` | The fourth mode, Escape without its exception for the popup, and **+ New session** shown as selected. Phase 3: Ctrl+N and the dot. |
 | `AttachmentStrip.tsx` | `useAttachments` can keep its files in the store |
 | `Chat.tsx`, `SessionView.tsx` | Unsent text and files are kept |
-| `StartTaskInput`, [start.ts](../packages/core/src/tasks/start.ts) (phase 2) | Optional `model` and `reasoningEffort`, checked as a running session's switch is (`setModel`) and put over the profile's before the task starts. So a profile whose own model isn't available can still start on another one. |
+| `StartTaskInput`, [start.ts](../packages/core/src/tasks/start.ts), [profiles.ts](../packages/core/src/tasks/profiles.ts) (phase 2) | Optional `model` and `reasoningEffort`, put over the profile's before the task starts (`Profiles.onModel`). So a profile whose own model isn't available can still start on another one. One check, `checkedModel`, for these, a saved profile and a running session's switch. The session notes what you picked. |
+| The same (phase 2) | `agent: null` is the default coding agent. Picked over a profile's own agent it was ignored: the profile's ran. The Start of a task ARIA proposes had the same fault. |
 
 Nothing changes in how a task runs: the worktree, sandbox, permissions, budget and card in the chat stay the same, and ARIA still isn't
 involved (no Conductor cost). There is no change to the database.
 
 ## Phases
+
+Phases 1 and 2 are built.
 
 | Phase | What | Size |
 | --- | --- | --- |
@@ -130,8 +133,9 @@ ARIA keeps the popup until the release.
   the page is the session. The chat's unsent text survives, and neither the sidebar nor a text box changes size. The specs that start a
   session kept working on the same test ids; `ui-phase6c`, `ui-phase6d`, `ui-actions` and `ui-tracker` open More options first, and
   `ui-phase6c` clicks *Show the chat* to see a card after Start.
-- **Core** (phase 2). A model and effort for one task go over the profile's, and the profile doesn't change. A model or effort that isn't
-  available is refused. A profile on a model that isn't available starts with another one.
+- **Core** ([model-pick.test.ts](../packages/core/test/model-pick.test.ts)). A model and effort for one task go over the profile's, and the
+  profile doesn't change. A model or effort that isn't available is refused. A profile on a model that isn't available starts with another
+  one. The default coding agent, picked over a profile's own, holds: for a session, a rerun and a proposal.
 - **By hand on Windows.** Both widths, the smallest window (760 px), paste and drop of an image, and Ctrl+N (phase 3).
 
 ## Your call

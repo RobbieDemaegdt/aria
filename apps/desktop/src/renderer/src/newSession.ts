@@ -1,6 +1,7 @@
-import type { Profile, Project, ResolvedAttachment, StartTaskInput, Task, TaskLocation, TaskMode } from "@aria/protocol";
+import type { ModelOption, Profile, Project, ResolvedAttachment, StartTaskInput, Task, TaskLocation, TaskMode } from "@aria/protocol";
 import type { z } from "zod";
 import { toWireAttachments } from "./attachments";
+import { offeredTo } from "./models";
 
 /** Which New session page is open: yours (+ New session), or the one of "Rerun with…". Each keeps its own draft. */
 export type NewSessionKind = "draft" | "rerun";
@@ -20,6 +21,9 @@ export interface SessionDraft {
   title: string;
   extraContext: string;
   profileId: string | null;
+  /** For this session only; null: the profile's. */
+  model: string | null;
+  effort: string | null;
   /** null: the profile's. "" is your pick of the default coding agent. */
   agent: string | null;
   mode: TaskMode | null;
@@ -42,6 +46,8 @@ export const EMPTY_DRAFT: SessionDraft = {
   title: "",
   extraContext: "",
   profileId: null,
+  model: null,
+  effort: null,
   agent: null,
   mode: null,
   base: "",
@@ -53,8 +59,19 @@ export const EMPTY_DRAFT: SessionDraft = {
   error: null,
 };
 
-/** The draft of "Rerun with…": everything the finished task had. */
+/** What a draft is read against: all of it is in the store. */
+export interface DraftContext {
+  projects: readonly Project[];
+  profiles: readonly Profile[];
+  models: readonly ModelOption[];
+}
+
+const profileOf = (draft: Pick<SessionDraft, "profileId">, profiles: readonly Profile[]): Profile | undefined =>
+  profiles.find((p) => p.id === draft.profileId) ?? profiles.find((p) => p.isDefault) ?? profiles[0];
+
+/** The draft of "Rerun with…": everything the finished task had, also a model or agent its profile doesn't have. */
 export function rerunDraft(source: Task, profiles: readonly Profile[]): SessionDraft {
+  const profileId = profiles.find((p) => p.id === source.profileId)?.id ?? null;
   return {
     ...EMPTY_DRAFT,
     rerunTaskId: source.id,
@@ -62,8 +79,10 @@ export function rerunDraft(source: Task, profiles: readonly Profile[]): SessionD
     brief: source.brief,
     title: source.title,
     extraContext: source.extraContext ?? "",
-    profileId: profiles.find((p) => p.id === source.profileId)?.id ?? null,
-    agent: source.agent ?? null,
+    profileId,
+    model: source.model,
+    effort: source.reasoningEffort ?? null,
+    agent: source.agent ?? (profileOf({ profileId }, profiles)?.agent ? "" : null),
     mode: source.mode,
     base: source.baseBranch ?? "",
     trackerTask: source.trackerTaskId ?? "",
@@ -83,8 +102,26 @@ export function withProject(draft: SessionDraft, projectId: number): SessionDraf
   return { ...draft, projectId, base: "", ...(projectId === 0 ? { mode: null } : {}) };
 }
 
+/** The draft with another profile picked: that brings its own model, effort and mode. An agent you picked stays. */
+export const withProfile = (draft: SessionDraft, profileId: string): SessionDraft => ({ ...draft, profileId, model: null, effort: null, mode: null });
+
+/** The model and effort it runs on: yours while a task can run on that model, else the profile's. */
+function resolveModel(draft: SessionDraft, profile: Profile | undefined, models: readonly ModelOption[]) {
+  const offered = models.filter((m) => m.enabled && offeredTo(m, "worker"));
+  const model = draft.model !== null && offered.some((m) => m.id === draft.model) ? draft.model : (profile?.model ?? "");
+  const efforts = models.find((m) => m.id === model)?.efforts ?? [];
+  const own = profile?.reasoningEffort ?? "";
+  const effort =
+    draft.effort !== null && efforts.includes(draft.effort)
+      ? draft.effort
+      : model === profile?.model || efforts.includes(own)
+        ? own
+        : (efforts.find((e) => e !== "none") ?? efforts[0] ?? "");
+  return { offered, model, efforts, effort, ownModel: profile !== undefined && (model !== profile.model || effort !== own) };
+}
+
 /** What the draft comes down to with these projects and profiles: what the page shows, and what Start sends. */
-export function resolveDraft(draft: SessionDraft, projects: readonly Project[], profiles: readonly Profile[]) {
+export function resolveDraft(draft: SessionDraft, { projects, profiles, models }: DraftContext) {
   const visible = startableProjects(projects);
   const projectId = draft.projectId ?? visible[0]?.id ?? 0;
   const isChat = projectId === 0;
@@ -92,7 +129,7 @@ export function resolveDraft(draft: SessionDraft, projects: readonly Project[], 
   const isFolder = project?.kind === "folder";
   const isGit = Boolean(project) && !isFolder;
   const canRunInCloud = Boolean(isGit && project?.owner && project.repo && (!project.host || project.host === "github.com"));
-  const profile = profiles.find((p) => p.id === draft.profileId) ?? profiles.find((p) => p.isDefault) ?? profiles[0];
+  const profile = profileOf(draft, profiles);
   const where: TaskLocation = draft.where === "cloud" && canRunInCloud ? "cloud" : "local";
   return {
     projects: visible,
@@ -107,13 +144,14 @@ export function resolveDraft(draft: SessionDraft, projects: readonly Project[], 
     mode: draft.mode ?? (isChat ? "interactive" : (profile?.mode ?? "autopilot")),
     agent: draft.agent ?? profile?.agent ?? "",
     remote: where === "local" && draft.remote,
+    ...resolveModel(draft, profile, models),
   };
 }
 
 /** Whether there is something to start, apart from files still on their way. */
-export function canStart(draft: SessionDraft, files: number, projects: readonly Project[], profiles: readonly Profile[]): boolean {
-  const { isChat, project } = resolveDraft(draft, projects, profiles);
-  return !draft.starting && profiles.length > 0 && (isChat || Boolean(project)) && (draft.brief.trim() !== "" || files > 0);
+export function canStart(draft: SessionDraft, files: number, context: DraftContext): boolean {
+  const { isChat, project, profile } = resolveDraft(draft, context);
+  return !draft.starting && profile !== undefined && (isChat || Boolean(project)) && (draft.brief.trim() !== "" || files > 0);
 }
 
 /** Whether Clear has anything to clear. */
@@ -124,9 +162,9 @@ export const hasContent = (draft: SessionDraft, files: number): boolean =>
 export function startInput(
   draft: SessionDraft,
   files: readonly ResolvedAttachment[],
-  context: { projects: readonly Project[]; profiles: readonly Profile[]; hasTracker: boolean },
+  context: DraftContext & { hasTracker: boolean },
 ): z.infer<typeof StartTaskInput> {
-  const r = resolveDraft(draft, context.projects, context.profiles);
+  const r = resolveDraft(draft, context);
   const title = draft.title.trim();
   const base = draft.base.trim();
   const trackerTaskId = draft.trackerTask.trim();
@@ -136,7 +174,9 @@ export function startInput(
     brief: draft.brief.trim(),
     ...(title ? { title } : {}),
     ...(r.profile ? { profileId: r.profile.id } : {}),
-    ...(r.agent.trim() ? { agent: r.agent.trim() } : {}),
+    ...(r.ownModel ? { model: r.model, ...(r.effort ? { reasoningEffort: r.effort } : {}) } : {}),
+    // Always said, as the page shows it: left out, the engine takes the profile's, or the one of the task it reruns.
+    agent: r.agent.trim() || null,
     mode: r.mode,
     ...(r.isGit && base ? { baseBranch: base } : {}),
     ...(context.hasTracker && trackerTaskId ? { trackerTaskId } : {}),

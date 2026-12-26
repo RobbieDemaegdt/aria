@@ -38,6 +38,18 @@ export function effortFor(model: RuntimeModel, prefer: readonly string[], fallba
   return prefer.find((e) => real.includes(e)) ?? (fallback === "low" ? real[0] : real.at(-1)) ?? model.efforts[0];
 }
 
+/**
+ * A model and effort you picked, checked in ARIA's own code (a profile's, a running session's switch, one session's own):
+ * throws when a session can't run on them. The effort is left out for a model without an effort setting.
+ */
+export function checkedModel(models: readonly RuntimeModel[], id: string, effort: string | undefined): { model: string; reasoningEffort?: string } {
+  const model = models.find((m) => m.id === id);
+  if (!model || !usable(model)) throw new Error(`${id} isn't an available model.`);
+  if (model.efforts.length === 0) return { model: model.id };
+  if (!effort || !model.efforts.includes(effort)) throw new Error(`${model.name} supports these effort levels: ${model.efforts.join(", ")}.`);
+  return { model: model.id, reasoningEffort: effort };
+}
+
 /** Copilot's refusal of a model it doesn't offer to apps on the Copilot SDK ("400 The requested model is not available for integrator "copilot-sdk""). */
 export const isIntegratorRefusal = (text: string): boolean => /not available for integrator/i.test(text);
 

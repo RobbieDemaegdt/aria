@@ -1,14 +1,17 @@
 import type { TaskLocation, TaskMode } from "@aria/protocol";
 import { ChevronDown, ChevronRight, Maximize2, Minimize2, Paperclip, Plus, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
-import { canStart, FILES_KEY, hasContent, resolveDraft, withProject, type NewSessionKind, type SessionDraft } from "../newSession";
+import { canStart, FILES_KEY, hasContent, resolveDraft, withProfile, withProject, type NewSessionKind, type SessionDraft } from "../newSession";
 import { selectAgents, useAria, useHasTracker, useTracker } from "../store";
 import { trackerLabel, trackerTaskRefPlaceholder } from "../tracker";
 import { AgentSelectOptions } from "./AgentOptions";
 import { AttachmentStrip, useAttachments } from "./AttachmentStrip";
 
 const field = "w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-60";
-const chip = "max-w-[18rem] truncate rounded-md border border-line bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-accent/60 focus:border-accent disabled:opacity-60";
+const chipBase = "max-w-[18rem] truncate rounded-md border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-accent/60 focus:border-accent disabled:opacity-60";
+const chip = `${chipBase} border-line`;
+/** Your own pick over the profile's. */
+const ownChip = `${chipBase} border-accent/60`;
 
 /**
  * A session you haven't started yet (docs/new-session-page-plan.md): it opens where sessions open, and Start turns it into
@@ -26,6 +29,7 @@ function Page({ kind }: { kind: NewSessionKind }) {
   const draft = useAria((s) => s.newSessions[kind]);
   const projects = useAria((s) => s.projects);
   const profiles = useAria((s) => s.profiles);
+  const models = useAria((s) => s.models);
   const sourceTitle = useAria((s) => s.tasks.find((t) => t.id === draft.rerunTaskId)?.title);
   const full = useAria((s) => s.sessionFull);
   const setFull = useAria((s) => s.setSessionFull);
@@ -38,8 +42,9 @@ function Page({ kind }: { kind: NewSessionKind }) {
 
   const files = attachments.items.length;
   const { starting } = draft;
-  const { isChat, isFolder, isGit, canRunInCloud, project, projectId, profile, where, mode, projects: visible } = resolveDraft(draft, projects, profiles);
-  const ready = canStart(draft, files, projects, profiles) && !attachments.busy;
+  const context = { projects, profiles, models };
+  const { isChat, isFolder, isGit, canRunInCloud, project, projectId, profile, where, mode, projects: visible, offered, model, efforts, effort, ownModel } = resolveDraft(draft, context);
+  const ready = canStart(draft, files, context) && !attachments.busy;
   const edit = (patch: Partial<SessionDraft>) => editNewSession(kind, patch);
   const submit = () => {
     if (ready) void start(kind);
@@ -187,17 +192,50 @@ function Page({ kind }: { kind: NewSessionKind }) {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {/* Another profile brings its own mode. */}
-              <select aria-label="Profile" data-testid="new-session-profile" className={chip} value={profile?.id ?? ""} title={profile?.description} onChange={(e) => edit({ profileId: e.target.value, mode: null })}>
+              <select aria-label="Profile" data-testid="new-session-profile" className={chip} value={profile?.id ?? ""} title={profile?.description} onChange={(e) => editNewSession(kind, (d) => withProfile(d, e.target.value))}>
                 {profiles.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} · {p.model}
-                    {p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""}
+                    {p.name}
                     {p.agent ? ` · ${p.agent}` : ""}
                     {p.budgetCredits ? ` · pauses at ${p.budgetCredits} credits` : " · no budget"}
                   </option>
                 ))}
               </select>
+              <select
+                aria-label="Model"
+                data-testid="new-session-model"
+                className={ownModel ? ownChip : chip}
+                value={model}
+                title={ownModel ? "For this session only" : "From the profile: another one counts for this session only"}
+                onChange={(e) => edit({ model: e.target.value })}
+              >
+                {!offered.some((m) => m.id === model) && (
+                  <option value={model}>
+                    {models.find((m) => m.id === model)?.name ?? model}
+                    {offered.length > 0 ? " (not available)" : ""}
+                  </option>
+                )}
+                {offered.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+              {efforts.length > 0 && (
+                <select aria-label="Reasoning effort" data-testid="new-session-effort" className={ownModel ? ownChip : chip} value={effort} onChange={(e) => edit({ effort: e.target.value })}>
+                  {!efforts.includes(effort) && <option value={effort}>{effort || "default effort"}</option>}
+                  {efforts.map((e) => (
+                    <option key={e} value={e}>
+                      {e}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {ownModel && (
+                <button type="button" data-testid="new-session-model-reset" onClick={() => edit({ model: null, effort: null })} className="text-xs text-accent hover:underline">
+                  Use the profile&apos;s
+                </button>
+              )}
               <select aria-label="Mode" data-testid="new-session-mode" className={chip} value={mode} onChange={(e) => edit({ mode: e.target.value as TaskMode })}>
                 <option value="autopilot">Autopilot: works until it&apos;s done</option>
                 <option value="interactive">Interactive: stops after each reply</option>
@@ -226,6 +264,7 @@ function MoreOptions({ kind, addPaths, onPaste }: { kind: NewSessionKind; addPat
   const draft = useAria((s) => s.newSessions[kind]);
   const projects = useAria((s) => s.projects);
   const profiles = useAria((s) => s.profiles);
+  const models = useAria((s) => s.models);
   const allAgents = useAria(selectAgents);
   const editNewSession = useAria((s) => s.editNewSession);
   const refreshing = useAria((s) => s.integrations.refreshing);
@@ -235,7 +274,7 @@ function MoreOptions({ kind, addPaths, onPaste }: { kind: NewSessionKind; addPat
   const [agentFilter, setAgentFilter] = useState("");
   const [path, setPath] = useState("");
   const edit = (patch: Partial<SessionDraft>) => editNewSession(kind, patch);
-  const { agent, profile, where, remote } = resolveDraft(draft, projects, profiles);
+  const { agent, profile, where, remote } = resolveDraft(draft, { projects, profiles, models });
   const agents = allAgents.filter((a) => a.userInvocable !== false);
   const selectedAgent = agents.find((a) => a.id === agent || a.name === agent);
   const addPath = () => {
@@ -244,7 +283,8 @@ function MoreOptions({ kind, addPaths, onPaste }: { kind: NewSessionKind; addPat
     setPath("");
   };
   const set: Array<[name: string, value: string]> = [
-    ...(agent ? [["Agent", agent] as [string, string]] : []),
+    // Also the default one, when that's your pick over the profile's.
+    ...(agent || profile?.agent ? [["Agent", agent || "default"] as [string, string]] : []),
     ...(draft.title.trim() ? [["Title", draft.title.trim()] as [string, string]] : []),
     ...(draft.extraContext.trim() ? [["Extra context", draft.extraContext.trim()] as [string, string]] : []),
     ...(hasTracker && draft.trackerTask.trim() ? [[`${trackerLabel(tracker)} task`, draft.trackerTask.trim()] as [string, string]] : []),
