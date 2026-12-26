@@ -140,6 +140,9 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
       const selected = (kind: string) => html.match(new RegExp(`data-testid="native-runtime-${kind}".*?<option value="(\\w+)" selected=""`))?.[1];
       expect(selected("utility")).toBe("native");
       expect(selected("drafter")).toBe("copilot");
+      // The kinds differ, so the toggle for everything has neither engine on.
+      expect(html).not.toMatch(/aria-pressed="true"[^>]*>(GitHub Copilot|Claude)/);
+      expect(html).toContain("Mixed: the ones below are on different engines.");
       expect(html).toContain("Claude (ARIA&#x27;s own)");
       expect(html).toContain("GitHub Copilot");
       expect(html).toContain('data-testid="native-runtime-drafter-note"');

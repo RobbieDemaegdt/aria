@@ -125,6 +125,21 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
   await runtimeSection.screenshot({ path: path.join(shots, "ui-native-runtime-1-preview.png") });
 
+  // One toggle moves every kind, and shows when they differ.
+  const all = { copilot: page.getByTestId("native-runtime-all-copilot"), native: page.getByTestId("native-runtime-all-native") };
+  const kinds = ["utility", "drafter", "timekeeper", "conductor"];
+  await expect(page.getByTestId("native-runtime-all-note")).toContainText("Mixed");
+  await all.native.click();
+  for (const kind of kinds) await expect(page.getByTestId(`native-runtime-${kind}`)).toHaveValue("native");
+  await expect(all.native).toHaveAttribute("aria-pressed", "true");
+  await runtimeSection.screenshot({ path: path.join(shots, "ui-native-runtime-3-all.png") });
+  await all.copilot.click();
+  for (const kind of kinds) await expect(page.getByTestId(`native-runtime-${kind}`)).toHaveValue("copilot");
+  await expect(all.copilot).toHaveAttribute("aria-pressed", "true");
+  // Back to the Utility summaries only, for the restart below.
+  await page.getByTestId("native-runtime-utility").selectOption("native");
+  await expect(all.copilot).toHaveAttribute("aria-pressed", "false");
+
   // The search finds it here.
   await page.getByTestId("settings-search").fill("anthropic");
   await expect(page.getByTestId("settings-result").first()).toContainText("ARIA's own runtime (preview)");

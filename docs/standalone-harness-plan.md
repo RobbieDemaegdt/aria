@@ -317,6 +317,7 @@ packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its 
   (since Phase 3), on Copilot's runtime or on ARIA's own (Anthropic). The section says that its calls go to your own Anthropic account and count in AI credits. For
   Timesheet drafts it names the servers ARIA can't reach itself, which keep the drafts on Copilot's runtime; it's told again
   when an integration changes, such as ARIA's own sign-in.
+- An *Everything* toggle above them moves every kind in one change; when the kinds differ, neither side is on.
 - The chat's header names the engine ARIA's conversation runs on, and its menu has that kind's dropdown too, with a line
   saying that switching starts a fresh conversation.
 - A field for the Anthropic API key ARIA's own signs in with, kept in the OS keychain (`anthropicApiKey`, next to the voice

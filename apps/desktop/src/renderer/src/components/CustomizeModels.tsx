@@ -199,8 +199,11 @@ const NATIVE_KIND_LABELS: Record<NativeRuntimeKind, { title: string; detail: str
 function NativeRuntimeSlot() {
   const state = useAria((s) => s.nativeRuntime);
   const setKind = useAria((s) => s.setNativeRuntimeKind);
-  const [busy, setBusy] = useState<NativeRuntimeKind | null>(null);
+  const setAll = useAria((s) => s.setAllNativeRuntimeKinds);
+  const [busy, setBusy] = useState<NativeRuntimeKind | "all" | null>(null);
   const locked = !state.available || state.fromEnvironment;
+  // The engine every kind is on, or none of them when they differ.
+  const everyKind = state.kinds.every((k) => k.runtime === state.kinds[0]?.runtime) ? state.kinds[0]?.runtime : undefined;
   return (
     <SettingsSection id="native-runtime" testId="native-runtime" className="space-y-4">
       <div>
@@ -228,6 +231,37 @@ function NativeRuntimeSlot() {
           ARIA's own runtime isn't there to switch to yet.
         </div>
       )}
+
+      <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium">Everything</div>
+          <div className="text-xs text-muted" data-testid="native-runtime-all-note">
+            {everyKind ? "All of the below." : "Mixed: the ones below are on different engines."}
+          </div>
+        </div>
+        <div role="group" aria-label="Engine for everything" className="inline-flex shrink-0 rounded border border-line bg-canvas p-0.5 text-xs">
+          {(["copilot", "native"] as const).map((runtime) => (
+            <button
+              key={runtime}
+              type="button"
+              data-testid={`native-runtime-all-${runtime}`}
+              aria-pressed={everyKind === runtime}
+              disabled={locked || busy !== null}
+              onClick={async () => {
+                setBusy("all");
+                try {
+                  await setAll(runtime === "native");
+                } finally {
+                  setBusy(null);
+                }
+              }}
+              className={`rounded px-2 py-0.5 disabled:opacity-60 ${everyKind === runtime ? "bg-accent text-white" : "text-muted hover:text-fg"}`}
+            >
+              {ENGINE_LABELS[runtime]}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <ul className="space-y-3">
         {state.kinds.map((k) => {
