@@ -26,7 +26,7 @@ async function launch(): Promise<Page> {
   return page;
 }
 
-/** Starts a task yourself through the New session dialog, then closes the session view it opens. */
+/** Starts a task yourself on the New session page, then closes the session view it opens. */
 async function newSession(page: Page, brief: string, profile?: string): Promise<void> {
   await page.getByTestId("nav-new-session").click();
   const dialog = page.getByTestId("new-session");
@@ -78,7 +78,7 @@ test("task cards: question, budget, failure, restart, discard; session view; pro
   await expect(project).toBeVisible();
   const view = page.getByTestId("session-view");
 
-  // The New session dialog is modal and Escape cancels it.
+  // The New session page takes the focus, and Escape leaves it.
   await page.getByTestId("nav-new-session").click();
   await expect(page.getByTestId("new-session-brief")).toBeFocused();
   await page.keyboard.press("Escape");

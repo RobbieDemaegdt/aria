@@ -1,7 +1,7 @@
 /**
  * What the app is called, as a start shows it. Two things, in one run of the app (the scripted runtime: no model calls, no credits):
  *
- *  1. The window never says the old name. Every view (the chat, My work, Automations, Time, Search, the New session dialog and each
+ *  1. The window never says the old name. Every view (the chat, My work, Automations, Time, Search, the New session page and each
  *     Customize page) is read for its text, the text boxes' contents, the tooltips and labels, the window's title and the names of
  *     every file the app made in its own folder, and none may hold the old name; the product's own name must be there.
  *  2. A fresh start writes only to the product's own folder under the app-data folder, and leaves its neighbours alone. The app is
@@ -114,7 +114,7 @@ test("the window says the product's name and never the old one, in every view", 
     await check(view);
   }
 
-  // The New session dialog, then each Customize page (the Prompts page shows the system prompt in a text box).
+  // The New session page, then each Customize page (the Prompts page shows the system prompt in a text box).
   await page.getByTestId("nav-new-session").click();
   await expect(page.getByTestId("new-session")).toBeVisible();
   await check("New session");

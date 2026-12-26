@@ -98,10 +98,13 @@ test("Voice spoken announcements and Push-to-talk in chat and Quick prompt bar",
   // 2. Start a task and verify ARIA speaks a short announcement when it finishes
   await page.getByTestId("nav-aria").click();
   await page.getByTestId("nav-new-session").click();
+  await page.getByTestId("new-session-more").click();
   await page.getByTestId("new-session-title").fill("Preview task");
   await page.getByTestId("new-session-brief").fill("Preview task: build HTML preview dashboard");
   await page.getByTestId("new-session-start").click();
 
+  // The session has the page's full width: the chat comes next to it on a click.
+  await page.getByTestId("session-view").getByRole("button", { name: "Show the chat" }).click();
   await expect(page.getByTestId("card-done")).toBeVisible({ timeout: 30_000 });
 
   await expect

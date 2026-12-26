@@ -1,7 +1,10 @@
 import type { AttachmentItem, AttachmentKind, ResolvedAttachment, TranscriptAttachment } from "@aria/protocol";
 import { AlertCircle, FileText, Folder, Image as ImageIcon, LoaderCircle, Paperclip, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorText } from "../store";
+import { fallbackResolvePath, pathKey, toWireAttachments } from "../attachments";
+import { errorText, useAria } from "../store";
+
+export { toWireAttachments };
 
 /**
  * Rich-text editors (Word, Excel, Teams, Outlook) place both `text/plain` and an in-memory `image/png` rendering of
@@ -54,11 +57,6 @@ export function parseFileUriList(uriList: string): string[] {
   return [...new Set(results)];
 }
 
-/** Strips renderer-only `previewDataUrl` before sending attachments across IPC. */
-export function toWireAttachments(items: readonly ResolvedAttachment[]): AttachmentItem[] {
-  return items.map(({ previewDataUrl: _preview, ...wire }) => wire);
-}
-
 export function formatAttachmentSize(bytes?: number): string | null {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return null;
   if (bytes < 1024) return `${bytes} B`;
@@ -74,26 +72,6 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
   return btoa(binary);
-}
-
-let fallbackCounter = 0;
-
-function fallbackResolvePath(filePath: string): ResolvedAttachment {
-  const clean = filePath.replace(/[\\/]+$/, "");
-  const parts = clean.split(/[\\/]/);
-  const name = parts[parts.length - 1] || filePath;
-  const lower = name.toLowerCase();
-  const isImage = /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(lower);
-  return {
-    id: `att-local-${++fallbackCounter}`,
-    kind: isImage ? "image" : "file",
-    name,
-    path: filePath,
-  };
-}
-
-function pathKey(filePath: string): string {
-  return /^[a-zA-Z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\") ? filePath.toLowerCase() : filePath;
 }
 
 function mergeResolvedAttachments(
@@ -150,23 +128,22 @@ export interface UseAttachmentsResult {
   restore: (previous: ResolvedAttachment[]) => void;
 }
 
-export function seedAttachmentsFromPaths(paths: readonly string[]): ResolvedAttachment[] {
-  const seen = new Set<string>();
-  const seeded: ResolvedAttachment[] = [];
-  for (const raw of paths) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const key = pathKey(trimmed);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    seeded.push(fallbackResolvePath(trimmed));
-  }
-  return seeded;
-}
+const NO_ITEMS: ResolvedAttachment[] = [];
 
-export function useAttachments(initialItems?: ResolvedAttachment[] | (() => ResolvedAttachment[])): UseAttachmentsResult {
-  const [items, setItems] = useState<ResolvedAttachment[]>(() =>
-    typeof initialItems === "function" ? initialItems() : (initialItems ?? []),
+/**
+ * The files staged for a message. With `keptAs` they live in the store under that name, so they're still there when you
+ * come back to a composer that wasn't drawn for a while (a file on its way then arrives there too).
+ */
+export function useAttachments(keptAs?: string): UseAttachmentsResult {
+  const [own, setOwn] = useState<ResolvedAttachment[]>(NO_ITEMS);
+  const kept = useAria((s) => (keptAs ? s.stagedFiles[keptAs] : undefined));
+  const items = keptAs ? (kept ?? NO_ITEMS) : own;
+  const setItems = useCallback(
+    (update: ResolvedAttachment[] | ((current: ResolvedAttachment[]) => ResolvedAttachment[])) => {
+      if (keptAs) useAria.getState().setStagedFiles(keptAs, update);
+      else setOwn(update);
+    },
+    [keptAs],
   );
   const [busyCount, setBusyCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -224,7 +201,7 @@ export function useAttachments(initialItems?: ResolvedAttachment[] | (() => Reso
         setItems((prev) => mergeResolvedAttachments(prev, resolved));
       });
     },
-    [resolvePaths, withBusy],
+    [resolvePaths, setItems, withBusy],
   );
 
   const replacePaths = useCallback(
@@ -239,7 +216,7 @@ export function useAttachments(initialItems?: ResolvedAttachment[] | (() => Reso
         setItems(resolved);
       });
     },
-    [resolvePaths, withBusy],
+    [resolvePaths, setItems, withBusy],
   );
 
   const pickFiles = useCallback(async () => {
@@ -251,7 +228,7 @@ export function useAttachments(initialItems?: ResolvedAttachment[] | (() => Reso
       const resolved = await resolvePaths(chosen);
       setItems((prev) => mergeResolvedAttachments(prev, resolved));
     });
-  }, [resolvePaths, withBusy]);
+  }, [resolvePaths, setItems, withBusy]);
 
   const onPaste = useCallback(
     (e: React.ClipboardEvent) => {
@@ -311,7 +288,7 @@ export function useAttachments(initialItems?: ResolvedAttachment[] | (() => Reso
         });
       }
     },
-    [persistMemoryFiles, resolvePaths, withBusy],
+    [persistMemoryFiles, resolvePaths, setItems, withBusy],
   );
 
   const hasDraggedFiles = (dt: DataTransfer | null | undefined): boolean => {
@@ -374,17 +351,17 @@ export function useAttachments(initialItems?: ResolvedAttachment[] | (() => Reso
         setItems((prev) => mergeResolvedAttachments(prev, [...resolvedDisk, ...savedMemory]));
       });
     },
-    [persistMemoryFiles, resolvePaths, withBusy],
+    [persistMemoryFiles, resolvePaths, setItems, withBusy],
   );
 
   const remove = useCallback((id: string) => {
     setItems((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+  }, [setItems]);
 
   const clear = useCallback(() => {
     setItems([]);
     setError(null);
-  }, []);
+  }, [setItems]);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -393,12 +370,12 @@ export function useAttachments(initialItems?: ResolvedAttachment[] | (() => Reso
     setItems([]);
     setError(null);
     return current;
-  }, []);
+  }, [setItems]);
 
   const restore = useCallback((previous: ResolvedAttachment[]) => {
     if (previous.length === 0) return;
     setItems((current) => mergeResolvedAttachments(previous, current));
-  }, []);
+  }, [setItems]);
 
   const wireItems = useMemo(() => toWireAttachments(items), [items]);
 

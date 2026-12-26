@@ -1,6 +1,7 @@
 # Plan: New session opens a blank session page
 
-> Status: planned · 2026-12-26, on top of `preview` (0.6.0-beta.9). Takes the next free decision number when it's built (D106 today).
+> Status: phase 1 built · 2026-12-26, on top of `preview` (0.6.0-beta.9), D106 in [the decisions log](../PLAN.md#03-decisions-log). Phases 2 and 3
+> are planned. Still to do for phase 1 before a tag: the checks by hand on Windows, below.
 
 ## What you asked for
 
@@ -9,7 +10,7 @@ right there, and the same page becomes the session. ARIA should work that way to
 
 ## What's wrong with the popup
 
-All of it is in [NewSessionDialog.tsx](../apps/desktop/src/renderer/src/components/NewSessionDialog.tsx):
+This describes ARIA before phase 1:
 
 1. **It blocks the window.** While it's open you can't look at the chat, another session or a diff to write your brief from.
 2. **It forgets.** Escape, Cancel or a click next to it throws away everything you typed.
@@ -40,7 +41,7 @@ All of it is in [NewSessionDialog.tsx](../apps/desktop/src/renderer/src/componen
 - **It becomes the session.** Start turns the page into that session, in the same place and at the same width. *Show the chat* puts the chat
   next to it, as in every session.
 - **Your draft stays.** Open something else and come back: the text, files and settings are still there. A dot on **+ New session** says
-  there is a draft. **Clear** empties it. A restart of ARIA loses it.
+  there is a draft (phase 3). **Clear** empties it. A restart of ARIA loses it.
 - **Enter starts it**, Shift+Enter makes a new line, as in the chat and in a session.
 - **Escape or ✕** takes you back to what you had open. As everywhere in ARIA, Escape does nothing while the box you're in has text.
 
@@ -50,7 +51,7 @@ All of it is in [NewSessionDialog.tsx](../apps/desktop/src/renderer/src/componen
 | --- | --- |
 | Project, branch to start from, where it runs | First row. For Chats and folder projects only the project shows. |
 | Profile, mode | Second row |
-| **Model and effort (new)** | Second row. They follow the profile until you change them, and count for this session only. |
+| **Model and effort (new, phase 2)** | Second row. They follow the profile until you change them, and count for this session only. |
 | Agent, title, extra context, file by path, task tracker task, share to GitHub web & mobile | **More options** |
 | Attach files | In the box: the button, paste, or drop anywhere on the page |
 
@@ -61,7 +62,7 @@ that comes with the profile. More options is open from the start when you come i
 
 | From | The page starts with |
 | --- | --- |
-| **+ New session**, and **Ctrl+N** (new) | The project of the session you have open, else the one you last started a session in, else the first |
+| **+ New session**, and **Ctrl+N** (phase 3) | The first project. From phase 3: that of the session you have open, else the one you last started a session in, else the first. |
 | **+** on a project, or New session in Search | That project |
 | **+** next to CHATS | Chats, titled "New chat" |
 | Start session on an agent (Customize › Plugins & skills) | That agent |
@@ -79,28 +80,31 @@ The pane shows a task, the inspector or My work. It gets a fourth mode, the new 
 Not chosen: a view of its own in the middle column, next to Customize and Time. Sessions live in the pane, so Start would jump from one
 column to another. That view is also saved, so ARIA would reopen on an empty page.
 
-### Three things the popup hid
+### What the popup hid
 
 The popup sat on top of everything, so nothing under it changed. A page replaces what was there:
 
 1. **The chat's unsent message would be lost.** At full width the chat isn't drawn, and its composer keeps its text and files only while it is
-   ([Chat.tsx](../apps/desktop/src/renderer/src/components/Chat.tsx)). That happens today with *Full width* too. Both move to the store. A
-   session's composer already keeps its text, but not its files: those are kept as well.
+   ([Chat.tsx](../apps/desktop/src/renderer/src/components/Chat.tsx)). That happened with *Full width* too. Both are kept now. A session's
+   composer already kept its text, but not its files: those are kept as well.
 2. **You can walk away while it starts.** Start may fetch a branch first, which takes seconds. The session then opens only if you're still on
    the page. "Starting" is kept in the store, so coming back can't start it twice.
 3. **The width would leak.** The pane remembers full width until you close it. Leaving the page without starting puts back the width you had.
+
+Two more showed up in the first screenshots, both also there for a session at full width: the sidebar grew from 260 to 405 px, and a text box
+that came back was drawn several times too tall.
 
 ### Changes by file
 
 | File | Change |
 | --- | --- |
-| `store.ts` | `newSession` becomes the draft itself (text, files, settings, starting), next to whether its page is open. What opens the pane goes through one function, so two modes can't be on at once. Removing the draft's project resets the project and keeps the text. |
-| `NewSessionPage.tsx` | New, from `NewSessionDialog.tsx`, which goes. It reads and writes the store's draft and has no copy of its own. The settings stay native dropdowns: the keyboard works, and so do the tests. |
-| `App.tsx` | The fourth mode, Ctrl+N, and Escape without its exception for the popup |
+| [newSession.ts](../apps/desktop/src/renderer/src/newSession.ts) | New: the draft, what it comes down to with your projects and profiles, and what Start sends. Pure, so the tests hold it. |
+| [store.ts](../apps/desktop/src/renderer/src/store.ts) | The two drafts (yours and a rerun's), which page is open and what was open before it. Everything that opens the pane leaves the page first, so two modes can't be on at once. Removing the draft's project resets the project and keeps the text. |
+| [NewSessionPage.tsx](../apps/desktop/src/renderer/src/components/NewSessionPage.tsx) | New, in place of `NewSessionDialog.tsx`. It has no copy of the draft. The settings stay native dropdowns: the keyboard works, and so do the tests. |
+| `App.tsx`, `Sidebar.tsx` | The fourth mode, Escape without its exception for the popup, and **+ New session** shown as selected. Phase 3: Ctrl+N and the dot. |
 | `AttachmentStrip.tsx` | `useAttachments` can keep its files in the store |
 | `Chat.tsx`, `SessionView.tsx` | Unsent text and files are kept |
-| `Sidebar.tsx` | The dot, and **+ New session** shown as selected |
-| `StartTaskInput`, [start.ts](../packages/core/src/tasks/start.ts) | Optional `model` and `reasoningEffort`, checked as a running session's switch is (`setModel`) and put over the profile's before the task starts. So a profile whose own model isn't available can still start on another one. |
+| `StartTaskInput`, [start.ts](../packages/core/src/tasks/start.ts) (phase 2) | Optional `model` and `reasoningEffort`, checked as a running session's switch is (`setModel`) and put over the profile's before the task starts. So a profile whose own model isn't available can still start on another one. |
 
 Nothing changes in how a task runs: the worktree, sandbox, permissions, budget and card in the chat stay the same, and ARIA still isn't
 involved (no Conductor cost). There is no change to the database.
@@ -118,23 +122,23 @@ ARIA keeps the popup until the release.
 
 ## Tests
 
-- **Unit.** The draft survives opening a session, My work and the inspector. A **+** keeps the text; a rerun leaves the draft alone. One pane
-  mode at a time. A failed start keeps everything. Leaving while it starts doesn't open the session, and a second Start does nothing. Leaving
-  restores the width. The chat's unsent text and files survive full width. A setting that isn't at its default shows as a chip.
-- **Core.** A model and effort for one task go over the profile's, and the profile doesn't change. A model or effort that isn't available is
-  refused. A profile on a model that isn't available starts with another one.
-- **Scripted UI.** A new `ui-new-session.spec.ts`: write, leave, come back, start, and the page is the session. The specs that start a session
-  keep working on the same test ids. Four need a change: `ui-phase6c`, `ui-phase6d`, `ui-actions` and `ui-tracker` open More options first
-  for the title or the tracker task. `ui-cards` says the dialog is modal, which is no longer so.
-- **By hand on Windows.** Both widths, the smallest window (760 px), paste and drop of an image, and Ctrl+N.
-
-[PLAN.md](../PLAN.md) §5.2 and §5.3 change with phase 1, with a row in the decisions log.
+- **Unit** ([new-session.test.tsx](../apps/desktop/test/new-session.test.tsx)). The draft survives opening a session, My work and the
+  inspector. A **+** keeps the text; a rerun leaves the draft alone. One pane mode at a time. A failed start keeps everything. Leaving while
+  it starts doesn't open the session, and a second Start does nothing. Leaving restores the width. A setting that isn't at its default shows
+  as a chip.
+- **Scripted UI** ([ui-new-session.spec.ts](../apps/desktop/e2e/ui-new-session.spec.ts)). Write, leave, come back, a start that fails, start, and
+  the page is the session. The chat's unsent text survives, and neither the sidebar nor a text box changes size. The specs that start a
+  session kept working on the same test ids; `ui-phase6c`, `ui-phase6d`, `ui-actions` and `ui-tracker` open More options first, and
+  `ui-phase6c` clicks *Show the chat* to see a card after Start.
+- **Core** (phase 2). A model and effort for one task go over the profile's, and the profile doesn't change. A model or effort that isn't
+  available is refused. A profile on a model that isn't available starts with another one.
+- **By hand on Windows.** Both widths, the smallest window (760 px), paste and drop of an image, and Ctrl+N (phase 3).
 
 ## Your call
 
-The plan goes with the first answer of each. None of them holds up phase 1's start.
+Phase 1 is built with the first answer of each. You can still change any of them.
 
-| # | Question | Plan | Instead |
+| # | Question | Built | Instead |
 | --- | --- | --- | --- |
 | 1 | After Start, does the session stay at full width? | Yes, like the tools you compared with | It moves next to the chat, as today |
 | 2 | Does Enter start it? | Yes. It's quick, but a slip starts a session that costs credits. | Ctrl+Enter starts, Enter makes a new line |

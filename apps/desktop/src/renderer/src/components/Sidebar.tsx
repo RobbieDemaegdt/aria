@@ -694,6 +694,7 @@ export function Sidebar() {
   const createProject = useAria((s) => s.createProject);
   const cloneProject = useAria((s) => s.cloneProject);
   const openNewSession = useAria((s) => s.openNewSession);
+  const newSessionOpen = useAria((s) => s.newSessionPage?.kind === "draft");
   const myWorkOpen = useAria((s) => s.myWorkOpen);
   const openMyWork = useAria((s) => s.openMyWork);
   const [menu, setMenu] = useState(false);
@@ -712,7 +713,7 @@ export function Sidebar() {
   return (
     <nav className="flex h-full flex-col border-r border-line bg-panel" data-testid="sidebar" hidden={ui.sidebarCollapsed}>
       <div className="space-y-0.5 p-2">
-        <NavButton icon={Plus} label="New session" onClick={() => openNewSession()} testId="nav-new-session" />
+        <NavButton icon={Plus} label="New session" active={newSessionOpen} onClick={() => openNewSession()} testId="nav-new-session" />
         <AriaRow />
         {/* No count (D40): My work searches only while it's open. */}
         <NavButton icon={Briefcase} label="My work" active={myWorkOpen} onClick={() => openMyWork()} testId="nav-my-work" />

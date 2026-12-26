@@ -1083,15 +1083,10 @@ function BudgetBar({
 
 const sessionDrafts = new Map<string, string>();
 
+/** Keyed by its task where it's drawn, so switching sessions starts from that session's own draft and files. */
 function SessionFooter({ task }: { task: Task }) {
   const [draft, setDraftState] = useState(() => sessionDrafts.get(task.id) ?? "");
-  const attachments = useAttachments();
-  useEffect(() => {
-    setDraftState(sessionDrafts.get(task.id) ?? "");
-    attachments.clear();
-    // Reset draft and staged attachments when switching between tasks.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task.id]);
+  const attachments = useAttachments(`session:${task.id}`);
   const setDraft = (update: (current: string) => string) => {
     setDraftState((current) => {
       const next = update(current);

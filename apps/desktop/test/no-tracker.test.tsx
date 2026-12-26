@@ -23,7 +23,7 @@ vi.mock("zustand", async (importOriginal) => {
 import { Card } from "../src/renderer/src/components/Cards";
 import { Chat } from "../src/renderer/src/components/Chat";
 import { MyWork } from "../src/renderer/src/components/MyWork";
-import { NewSessionDialog } from "../src/renderer/src/components/NewSessionDialog";
+import { NewSessionPage } from "../src/renderer/src/components/NewSessionPage";
 import { OnboardingModal, OnboardingTour, tourStops } from "../src/renderer/src/components/Onboarding";
 import { SessionView } from "../src/renderer/src/components/SessionView";
 import { TimeView } from "../src/renderer/src/components/TimeView";
@@ -169,7 +169,7 @@ describe("with no task tracker: the places that name a task", () => {
       timeline: [],
       streaming: [],
       openTaskId: null,
-      newSession: null,
+      newSessionPage: null,
       projects: [{ id: 1, name: "Demo", path: "C:\\Demo", addedVia: "scan", pinned: false, hidden: false }],
       profiles: [{ id: "p1", name: "Fast", model: "claude-haiku", mode: "autopilot", isDefault: true }],
       integrations: { servers: [], tools: [], runtimeUp: true, refreshing: false },
@@ -201,11 +201,13 @@ describe("with no task tracker: the places that name a task", () => {
     expect(renderToStaticMarkup(<SessionView />)).not.toContain("session-tracker");
   });
 
-  it("leaves the tracker field off the new session dialog", () => {
-    useAria.setState({ newSession: { projectId: 1 }, ...WITH });
-    expect(renderToStaticMarkup(<NewSessionDialog />)).toContain('data-testid="new-session-tracker"');
+  it("leaves the tracker field off the New session page", () => {
+    useAria.setState(WITH);
+    useAria.getState().openNewSession(1);
+    useAria.getState().editNewSession("draft", { more: true });
+    expect(renderToStaticMarkup(<NewSessionPage />)).toContain('data-testid="new-session-tracker"');
     useAria.setState(NONE);
-    const html = renderToStaticMarkup(<NewSessionDialog />);
+    const html = renderToStaticMarkup(<NewSessionPage />);
     expect(html).toContain('data-testid="new-session-brief"');
     expect(html).not.toContain("new-session-tracker");
   });
