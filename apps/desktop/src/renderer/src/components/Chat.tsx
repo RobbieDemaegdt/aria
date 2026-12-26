@@ -528,6 +528,9 @@ function EmptyState() {
   );
 }
 
+/** What you typed and haven't sent. Kept here because the chat isn't drawn while the session pane has the full width. */
+let chatDraft = "";
+
 function Composer({ onSent }: { onSent?: () => void }) {
   const status = useAria((s) => s.status);
   const send = useAria((s) => s.send);
@@ -540,13 +543,18 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const composerFocus = useAria((s) => s.composerFocus);
   const tasks = useAria((s) => s.tasks);
   const tracker = useTracker();
-  const [text, setText] = useState("");
+  const [text, setShownText] = useState(chatDraft);
+  // `chatDraft` first: a failed send puts your words back also when the chat isn't drawn anymore.
+  const setText = useCallback((update: string | ((current: string) => string)) => {
+    chatDraft = typeof update === "function" ? update(chatDraft) : update;
+    setShownText(chatDraft);
+  }, []);
   const [picked, setPicked] = useState(0);
   // Escape closes the @mention or /slash list for what's typed so far; typing on opens it again.
   const [mentionsClosedFor, setMentionsClosedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  const attachments = useAttachments();
+  const attachments = useAttachments("chat");
   const hasAttachments = attachments.items.length > 0;
   const isSlash = !replyTo && !hasAttachments && text.trimStart().startsWith("/");
   // A reply goes straight to its task, and deterministic /slash commands run in plain code, so both work while ARIA itself isn't ready.
@@ -559,7 +567,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
     setText((current) => prefilledText(tracker, current, prefill));
     setPrefill(null);
     input.current?.focus();
-  }, [prefill, setPrefill, tracker]);
+  }, [prefill, setPrefill, setText, tracker]);
 
   useEffect(() => {
     if (composerFocus > 0) input.current?.focus();
@@ -568,13 +576,6 @@ function Composer({ onSent }: { onSent?: () => void }) {
   useEffect(() => {
     setPicked(0);
   }, [mentions.length, slashes.length]);
-
-  useEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
-  }, [text]);
 
   useEffect(() => {
     if (!disabled) input.current?.focus();
@@ -788,7 +789,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
                 void submit();
               }
             }}
-            className="max-h-48 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-muted disabled:opacity-60"
+            className="field-sizing-content max-h-48 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none placeholder:text-muted disabled:opacity-60"
           />
           <button
             type="button"

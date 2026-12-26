@@ -5,7 +5,7 @@ import { Chat } from "./components/Chat";
 import { Customize } from "./components/Customize";
 import { Inspector } from "./components/Inspector";
 import { MyWork } from "./components/MyWork";
-import { NewSessionDialog } from "./components/NewSessionDialog";
+import { NewSessionPage } from "./components/NewSessionPage";
 import { OnboardingModal, OnboardingTour, WhatsNewModal } from "./components/Onboarding";
 import { QuickPromptBar } from "./components/QuickPromptBar";
 import { SearchView } from "./components/SearchView";
@@ -71,9 +71,10 @@ export function App() {
   const openTaskId = useAria((s) => s.openTaskId);
   const inspecting = useAria((s) => s.inspecting);
   const myWorkOpen = useAria((s) => s.myWorkOpen);
+  const newSessionOpen = useAria((s) => s.newSessionPage !== null);
   const sessionFull = useAria((s) => s.sessionFull);
-  // The session pane shows a task, ARIA's inspector, or My work (PLAN.md §5.2).
-  const sessionOpen = openTaskId !== null || inspecting || myWorkOpen;
+  // The session pane shows a task, a session you haven't started yet, ARIA's inspector, or My work (PLAN.md §5.2).
+  const sessionOpen = openTaskId !== null || newSessionOpen || inspecting || myWorkOpen;
   const load = useAria((s) => s.load);
   const setSidebarCollapsed = useAria((s) => s.setSidebarCollapsed);
   const restored = useRef(false);
@@ -101,12 +102,21 @@ export function App() {
         useAria.getState().openSearch();
         return;
       }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        const state = useAria.getState();
+        // Not behind something that covers the window: you wouldn't see it.
+        if (e.repeat || state.tourActive || state.onboardingModalOpen || state.whatsNewModalOpen || document.querySelector("dialog[open]")) return;
+        state.closeQuickPrompt();
+        state.openNewSession();
+        return;
+      }
       if (e.ctrlKey && !e.shiftKey && (e.code === "Space" || e.key === " ")) {
         e.preventDefault();
         useAria.getState().toggleQuickPrompt();
         return;
       }
-      // Escape closes the session view, unless a dialog is open or it would throw away something you're typing.
+      // Escape closes the session view, unless it would throw away something you're typing.
       if (e.key === "Escape" && !e.defaultPrevented) {
         const state = useAria.getState();
         if (state.quickPromptOpen) {
@@ -125,11 +135,12 @@ export function App() {
           state.closeWhatsNewModal();
           return;
         }
-        if (state.newSession) return;
         const target = e.target;
         if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target.value.trim()) return;
         if (target instanceof HTMLElement && target.isContentEditable) return;
-        if (state.openTaskId || state.inspecting || state.myWorkOpen) {
+        if (state.newSessionPage) {
+          state.closeNewSession();
+        } else if (state.openTaskId || state.inspecting || state.myWorkOpen) {
           state.closeTask();
         } else if (state.ui.view === "search" && !state.searchQuery.trim()) {
           state.setView("chat");
@@ -182,18 +193,18 @@ export function App() {
           )}
           {sessionOpen && !sessionFull && <Separator className="w-px bg-line transition-colors hover:bg-accent data-[resize-handle-active]:bg-accent" />}
           {sessionOpen && (
-            <Panel id="session" defaultSize={560} minSize={380}>
+            // At full width it takes what the sidebar leaves: with a size of its own, both would be scaled up to fill the window.
+            <Panel id="session" {...(sessionFull ? {} : { defaultSize: 560 })} minSize={380}>
               <ViewErrorBoundary
-                resetKey={`${inspecting}:${myWorkOpen}:${openTaskId ?? ""}`}
+                resetKey={`${newSessionOpen}:${inspecting}:${myWorkOpen}:${openTaskId ?? ""}`}
                 onBack={() => useAria.getState().closeTask()}
               >
-                {inspecting ? <Inspector /> : myWorkOpen ? <MyWork /> : <SessionView />}
+                {newSessionOpen ? <NewSessionPage /> : inspecting ? <Inspector /> : myWorkOpen ? <MyWork /> : <SessionView />}
               </ViewErrorBoundary>
             </Panel>
           )}
         </Group>
       </div>
-      <NewSessionDialog />
       <QuickPromptBar />
       <OnboardingModal />
       <WhatsNewModal />

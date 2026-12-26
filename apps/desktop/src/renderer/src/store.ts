@@ -55,6 +55,7 @@ import type {
   TryFilterResult,
   TryFilterRulesInput,
   SearchResults,
+  ResolvedAttachment,
   SearchScope,
   SetActiveTrackerInput,
   SetBudgetSettingsInput,
@@ -64,7 +65,6 @@ import type {
   SetSandboxRolloutInput,
   SetTimekeeperSettingsInput,
   SetUtilitySettingsInput,
-  StartTaskInput,
   Task,
   TelegramRelayStatus,
   TimelineItem,
@@ -97,6 +97,8 @@ import { create } from "zustand";
 import { speakAnnouncement } from "./voice";
 import type { SettingTarget } from "./settingsIndex";
 import { watchTarget } from "./rows";
+import { pathKey, seedAttachmentsFromPaths } from "./attachments";
+import { canStart, EMPTY_DRAFT, FILES_KEY, hasContent, rerunDraft, startInput, suggestedProject, withProject, type NewSessionKind, type SessionDraft } from "./newSession";
 import { isActive } from "./components/tasks";
 
 export type SessionTab = "transcript" | "plan" | "diff";
@@ -107,6 +109,15 @@ export interface ReplyTarget {
   title: string;
   /** The question it answers (its short id shows on the badge). */
   question?: { id: string; shortId: string };
+}
+
+/** What the session pane shows, to go back to it. */
+interface PaneState {
+  taskId: string | null;
+  tab: SessionTab;
+  inspecting: boolean;
+  myWork: boolean;
+  full: boolean;
 }
 
 /** What the inspector shows of ARIA's own session (PLAN.md §5.3). */
@@ -358,8 +369,12 @@ interface AriaStore {
   /** Spotlight-style Quick prompt bar (Phase 6C, PLAN.md §4.1, §5.5). */
   quickPromptOpen: boolean;
   quickPromptFocus: number;
-  /** The New session dialog, optionally for one project, preselected agent, or rerunning a finished task ("Rerun with…", Phase 6C). */
-  newSession: { projectId?: number; rerunTaskId?: string; agent?: string; extraContext?: string; files?: string[] } | null;
+  /** The New session page, in the session pane (its fourth mode), and what you had open before it. */
+  newSessionPage: { kind: NewSessionKind; back: PaneState } | null;
+  /** What's filled in on each New session page. It stays when you open something else; a restart loses it. */
+  newSessions: Record<NewSessionKind, SessionDraft>;
+  /** Files staged in a composer that keeps them while it isn't drawn (`useAttachments`), by its name. */
+  stagedFiles: Record<string, ResolvedAttachment[]>;
   replyTo: ReplyTarget | null;
   /** Bumped to put the focus in the chat's composer (Reply on a card). */
   composerFocus: number;
@@ -403,6 +418,7 @@ interface AriaStore {
   openQuickPrompt(): void;
   closeQuickPrompt(): void;
   toggleQuickPrompt(): void;
+  /** "Rerun with…": a New session page of its own, filled in from the finished task (Phase 6C). */
   openRerunTask(taskId: string): void;
   /** `reload`: read the session again; otherwise more of what the engine holds ("Show more"). */
   loadInspector(options: { turns?: number; reload: boolean }): Promise<void>;
@@ -416,11 +432,17 @@ interface AriaStore {
   loadEarlierSteps(taskId: string): Promise<boolean>;
   focusCard(cardId: string | undefined, taskId?: string): void;
   clearFocus(): void;
-  openNewSession(projectId?: number, agent?: string, extraContext?: string, files?: string[]): void;
+  /** Opens the New session page. A draft that's there keeps its text: only the project or agent you came with changes. */
+  openNewSession(projectId?: number, agent?: string): void;
+  /** Leaves the New session page for what you had open before it. The draft stays. */
   closeNewSession(): void;
-  pickFiles(): Promise<string[]>;
+  editNewSession(kind: NewSessionKind, patch: Partial<SessionDraft> | ((draft: SessionDraft) => SessionDraft)): void;
+  /** Empties a page; a rerun's goes back to what the finished task had. */
+  clearNewSession(kind: NewSessionKind): void;
+  /** Starts the page's session, and opens it if you're still on that page by then. */
+  startNewSession(kind: NewSessionKind): Promise<void>;
+  setStagedFiles(key: string, update: ResolvedAttachment[] | ((current: ResolvedAttachment[]) => ResolvedAttachment[])): void;
 
-  startTask(input: z.infer<typeof StartTaskInput>): Promise<Task | null>;
   messageTask(taskId: string, text: string, steer: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
   answerQuestion(taskId: string, questionId: string, answer: string, wasFreeform: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
   cancelTask(taskId: string): Promise<boolean>;
@@ -821,6 +843,47 @@ export const useAria = create<AriaStore>((set, get) => {
       // It only lets go of the inspector's copy, and the next read replaces it anyway.
     });
   }
+  /** Leaves the New session page. It opened at full width: the pane gets back the width it had, unless you made it smaller since. */
+  function leaveNewSession(): void {
+    const page = get().newSessionPage;
+    if (page) set({ newSessionPage: null, sessionFull: get().sessionFull && page.back.full });
+  }
+  /** Before the pane shows something else: only one of its modes is on at a time. */
+  function leavePane(): void {
+    closeInspector();
+    leaveNewSession();
+  }
+  /** The task "Rerun with…" was about, or its project, is gone. One that's starting already has all it needs. */
+  function dropRerun(): void {
+    if (get().newSessions.rerun.starting) return;
+    if (get().newSessionPage?.kind === "rerun") get().closeNewSession();
+    get().editNewSession("rerun", () => EMPTY_DRAFT);
+    get().setStagedFiles(FILES_KEY.rerun, []);
+  }
+  /** Fills the rerun page in from its finished task. */
+  function fillRerun(source: Task): void {
+    const seeded = seedAttachmentsFromPaths(source.files ?? []);
+    get().editNewSession("rerun", () => rerunDraft(source, get().profiles));
+    get().setStagedFiles(FILES_KEY.rerun, seeded);
+    if (!seeded.length || !window.aria.resolveFilePaths) return;
+    // Their kind and thumbnails follow, for those you haven't taken out meanwhile.
+    void window.aria.resolveFilePaths({ paths: seeded.map((f) => f.path) }).then(
+      (resolved) => {
+        const byPath = new Map(resolved.map((f) => [pathKey(f.path), f]));
+        get().setStagedFiles(FILES_KEY.rerun, (current) => current.map((f) => (seeded.includes(f) ? (byPath.get(pathKey(f.path)) ?? f) : f)));
+      },
+      () => {
+        // They keep the names from their paths, and Start sends those as well.
+      },
+    );
+  }
+  /** Puts the New session page in the pane, at full width. */
+  function showNewSession(kind: NewSessionKind): void {
+    const { newSessionPage: page, openTaskId, sessionTab, inspecting, myWorkOpen, sessionFull } = get();
+    const back = page?.back ?? { taskId: openTaskId, tab: sessionTab, inspecting, myWork: myWorkOpen, full: sessionFull };
+    closeInspector();
+    set({ ...forget(get(), openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: false, transcriptFocus: null, newSessionPage: { kind, back }, sessionFull: true, actionError: null });
+  }
   /**
    * Adds the chunks collected since the last frame in one update. Chunks of a message that's already final (e.g.
    * replayed after the snapshot) change nothing. Called first by anything that changes the timeline or what's
@@ -915,7 +978,9 @@ export const useAria = create<AriaStore>((set, get) => {
     searchFocus: 0,
     quickPromptOpen: false,
     quickPromptFocus: 0,
-    newSession: null,
+    newSessionPage: null,
+    newSessions: { draft: EMPTY_DRAFT, rerun: EMPTY_DRAFT },
+    stagedFiles: {},
     replyTo: null,
     composerFocus: 0,
 
@@ -1019,7 +1084,9 @@ export const useAria = create<AriaStore>((set, get) => {
             ...forget(get(), event.taskId),
             ...(get().openTaskId === event.taskId ? { openTaskId: null, sessionFull: false, grantsOpenFor: null } : {}),
             ...(get().replyTo?.taskId === event.taskId ? { replyTo: null } : {}),
+            stagedFiles: without(get().stagedFiles, `session:${event.taskId}`),
           });
+          if (get().newSessions.rerun.rerunTaskId === event.taskId) dropRerun();
           break;
         }
         case "profiles":
@@ -1208,11 +1275,10 @@ export const useAria = create<AriaStore>((set, get) => {
     async removeProject(repoId) {
       try {
         const projects = await window.aria.removeProject({ repoId });
-        set({
-          projects,
-          ...(get().searchRepoId === repoId ? { searchRepoId: null } : {}),
-          ...(get().newSession?.projectId === repoId ? { newSession: null } : {}),
-        });
+        set({ projects, ...(get().searchRepoId === repoId ? { searchRepoId: null } : {}) });
+        // What you wrote stays; it only needs another project. A rerun can't go to another one.
+        if (get().newSessions.draft.projectId === repoId) get().editNewSession("draft", { projectId: null, base: "" });
+        if (get().newSessions.rerun.projectId === repoId) dropRerun();
         return null;
       } catch (error) {
         return errorText(error);
@@ -1285,7 +1351,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     openTask(taskId, tab = "transcript", entryId) {
-      closeInspector();
+      leavePane();
       const previous = get().openTaskId;
       // A step that's loaded already (or the brief) needs no page of its own: the newest page is read again, and joins
       // what's there.
@@ -1312,7 +1378,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     continueTask(taskId) {
-      closeInspector();
+      leavePane();
       const previous = get().openTaskId;
       set({
         ...(previous !== taskId ? forget(get(), previous) : {}),
@@ -1331,7 +1397,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     closeTask() {
-      closeInspector();
+      leavePane();
       set({ ...forget(get(), get().openTaskId), openTaskId: null, sessionFull: false, composeFor: null, grantsOpenFor: null, myWorkOpen: false, myWorkFocus: null, transcriptFocus: null });
     },
 
@@ -1342,6 +1408,7 @@ export const useAria = create<AriaStore>((set, get) => {
         set({ inspectorFocus: get().inspectorFocus + 1 });
         return;
       }
+      leaveNewSession();
       const turns = targetEntryId ? CONDUCTOR_TRANSCRIPT_MAX_TURNS : INSPECTOR_TURNS;
       set({
         ...forget(get(), get().openTaskId),
@@ -1506,39 +1573,83 @@ export const useAria = create<AriaStore>((set, get) => {
       set({ focus: null });
     },
 
-    openNewSession(projectId, agent, extraContext, files) {
-      set({
-        newSession: {
-          ...(projectId !== undefined ? { projectId } : {}),
-          ...(agent ? { agent } : {}),
-          ...(extraContext ? { extraContext } : {}),
-          ...(files?.length ? { files } : {}),
-        },
-        actionError: null,
+    openNewSession(projectId, agent) {
+      const { newSessionPage: page, projects, tasks, openTaskId, stagedFiles } = get();
+      get().editNewSession("draft", (draft) => {
+        if (draft.starting) return draft;
+        // An empty page starts where you are; one you wrote on, or have in front of you, keeps its project.
+        const empty = page?.kind !== "draft" && !hasContent(draft, stagedFiles[FILES_KEY.draft]?.length ?? 0);
+        const next =
+          projectId !== undefined ? withProject(draft, projectId) : empty ? { ...draft, projectId: suggestedProject(projects, tasks, page ? page.back.taskId : openTaskId) } : draft;
+        return agent ? { ...next, agent, more: true } : next;
       });
+      showNewSession("draft");
     },
 
     openRerunTask(taskId) {
       const source = get().tasks.find((t) => t.id === taskId);
       if (!source) return;
-      set({
-        newSession: {
-          projectId: source.repoId,
-          rerunTaskId: source.id,
-          ...(source.extraContext ? { extraContext: source.extraContext } : {}),
-          ...(source.files?.length ? { files: source.files } : {}),
-        },
-        actionError: null,
-      });
+      // What you changed for this task already is still there; another task's starts over.
+      const { rerun } = get().newSessions;
+      if (rerun.rerunTaskId !== taskId && !rerun.starting) fillRerun(source);
+      showNewSession("rerun");
     },
 
     closeNewSession() {
-      set({ newSession: null });
+      const page = get().newSessionPage;
+      if (!page) return;
+      const { taskId, tab, inspecting, myWork } = page.back;
+      if (taskId && get().tasks.some((t) => t.id === taskId)) get().openTask(taskId, tab);
+      else if (inspecting) get().openInspector();
+      else if (myWork) get().openMyWork();
+      else get().closeTask();
     },
 
-    async pickFiles() {
-      if (typeof window === "undefined" || !window.aria?.pickFiles) return [];
-      return attempt(() => window.aria.pickFiles!(), []);
+    editNewSession(kind, patch) {
+      const { newSessions } = get();
+      const draft = newSessions[kind];
+      set({ newSessions: { ...newSessions, [kind]: typeof patch === "function" ? patch(draft) : { ...draft, ...patch } } });
+    },
+
+    clearNewSession(kind) {
+      const draft = get().newSessions[kind];
+      const source = get().tasks.find((t) => t.id === draft.rerunTaskId);
+      if (source) {
+        fillRerun(source);
+        return;
+      }
+      get().editNewSession(kind, { ...EMPTY_DRAFT, projectId: draft.projectId });
+      get().setStagedFiles(FILES_KEY[kind], []);
+    },
+
+    async startNewSession(kind) {
+      const { projects, profiles, models, loaded, tracker } = get();
+      const draft = get().newSessions[kind];
+      const files = get().stagedFiles[FILES_KEY[kind]] ?? [];
+      if (!canStart(draft, files.length, { projects, profiles, models })) return;
+      get().editNewSession(kind, { starting: true, error: null });
+      let task: Task;
+      try {
+        task = await window.aria.startTask(startInput(draft, files, { projects, profiles, models, hasTracker: !loaded || tracker !== undefined }));
+      } catch (error) {
+        get().editNewSession(kind, { starting: false, error: errorText(error) });
+        // You're somewhere else by now: say what it is about, where you are.
+        if (get().newSessionPage?.kind !== kind) set({ actionError: `The new session didn't start: ${errorText(error)}` });
+        return;
+      }
+      get().editNewSession(kind, () => EMPTY_DRAFT);
+      get().setStagedFiles(FILES_KEY[kind], []);
+      if (get().newSessionPage?.kind !== kind) return;
+      // The page becomes the session: same place, same width.
+      const full = get().sessionFull;
+      get().openTask(task.id);
+      set({ sessionFull: full });
+    },
+
+    setStagedFiles(key, update) {
+      const { stagedFiles } = get();
+      const next = typeof update === "function" ? update(stagedFiles[key] ?? []) : update;
+      set({ stagedFiles: next.length ? { ...stagedFiles, [key]: next } : without(stagedFiles, key) });
     },
 
     openQuickPrompt() {
@@ -1554,9 +1665,6 @@ export const useAria = create<AriaStore>((set, get) => {
       else get().openQuickPrompt();
     },
 
-    async startTask(input) {
-      return attempt(() => window.aria.startTask(input), null);
-    },
     async messageTask(taskId, text, steer, attachments) {
       const sent = await ok(() =>
         window.aria.messageTask({ taskId, text, steer, ...(attachments?.length ? { attachments } : {}) }),
@@ -2285,7 +2393,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     openMyWork(focus) {
-      closeInspector();
+      leavePane();
       set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
     },
 

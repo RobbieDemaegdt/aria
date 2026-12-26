@@ -205,6 +205,37 @@ describe("the engine with a model Copilot refuses", () => {
     expect(after.getState().profiles.find((p) => p.name === "Quick")?.model).toBe(REFUSED);
   });
 
+  it("starts one session on a model and effort you picked, over the profile's, which stays as it is (D106)", async () => {
+    const { runtime, make } = setup();
+    const engine = make();
+    await engine.start();
+    // Quick on a model that isn't available: another one can still run its tasks.
+    const quick = engine.getState().profiles.find((p) => p.name === "Quick")!;
+    await engine.saveProfile({ id: quick.id, name: "Quick", model: "gpt-6-luna", reasoningEffort: "low", mode: "autopilot", budgetCredits: 7 });
+    runtime.models = catalog.map((m) => (m.id === "gpt-6-luna" ? { ...m, enabled: false } : { ...m }));
+    await engine.stop();
+    const after = make();
+    await after.start();
+    const start = (over: Partial<Parameters<AriaEngine["startTask"]>[0]>) => after.startTask({ repoId: repoId(after), brief: "Fix a typo in the README", profileId: quick.id, ...over });
+    await expect(start({})).rejects.toThrow(/isn't available to ARIA/);
+
+    const task = await start({ model: "mai-code-2", reasoningEffort: "high" });
+    expect(task).toMatchObject({ profileName: "Quick", model: "mai-code-2", reasoningEffort: "high", budgetCredits: 7, profileNote: "You picked MAI Code 2 · high for this session." });
+    await until(() => runtime.workers.has(`aria-task-${task.id}`));
+    expect(runtime.workers.get(`aria-task-${task.id}`)?.config).toMatchObject({ model: "mai-code-2", reasoningEffort: "high" });
+    expect(after.getState().profiles.find((p) => p.name === "Quick")).toMatchObject({ model: "gpt-6-luna", reasoningEffort: "low" });
+
+    // Checked as a running session's switch is.
+    await expect(start({ model: REFUSED, reasoningEffort: "low" })).rejects.toThrow(/isn't an available model/);
+    await expect(start({ model: "mai-code-2", reasoningEffort: "max" })).rejects.toThrow("MAI Code 2 supports these effort levels: low, medium, high.");
+    // What the profile has anyway isn't noted as a pick.
+    const usual = after.getState().profiles.find((p) => p.isDefault)!;
+    const plain = await start({ profileId: usual.id, model: usual.model, reasoningEffort: usual.reasoningEffort });
+    expect(plain.profileNote).toBeUndefined();
+    // Only another effort, on the profile's own model.
+    expect(await start({ profileId: usual.id, reasoningEffort: "xhigh" })).toMatchObject({ model: usual.model, reasoningEffort: "xhigh" });
+  });
+
   it("says nothing at startup when every profile's model is available", async () => {
     const { make } = setup();
     const engine = make();

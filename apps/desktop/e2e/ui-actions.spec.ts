@@ -116,11 +116,12 @@ test("Action-request cards: propose, edit JSON, exact-payload Send, and destruct
   await expect(removeCard.getByTestId("action-args")).toContainText('"sprintId": "441"');
   await expect(removeCard.getByTestId("action-args")).toContainText('"confirm": true');
 
-  // 3. Phase 5B: start a session with an Acme task URL in the New session dialog, verify badge on card & session view, and change it inline
+  // 3. Phase 5B: start a session with an Acme task URL on the New session page, verify badge on card & session view, and change it inline
   await page.getByTestId("nav-new-session").click();
   const dialog = page.getByTestId("new-session");
   await expect(dialog).toBeVisible();
   await dialog.getByTestId("new-session-brief").fill("Docs task: write the docs");
+  await dialog.getByTestId("new-session-more").click();
   await dialog.getByTestId("new-session-tracker").fill(`${ACME_BROWSE}/ACME-123`);
   await dialog.getByTestId("new-session-start").click();
   await expect(dialog).toBeHidden();
