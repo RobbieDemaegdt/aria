@@ -1,7 +1,7 @@
 import type { ModelOption, NativeRuntimeKind, Profile, ProfilePolicy, TaskMode, TimesheetRounding } from "@aria/protocol";
 import { Pencil, Plus, Star, Trash } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { offeredTo } from "../models";
+import { ENGINE_LABELS, offeredTo } from "../models";
 import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
 import { SettingsSection } from "./Settings";
@@ -232,7 +232,6 @@ function NativeRuntimeSlot() {
       <ul className="space-y-3">
         {state.kinds.map((k) => {
           const label = NATIVE_KIND_LABELS[k.kind];
-          const native = k.runtime === "native";
           return (
             <li key={k.kind} className="space-y-1" data-testid={`native-runtime-kind-${k.kind}`}>
               <div className="flex items-start justify-between gap-3">
@@ -240,23 +239,24 @@ function NativeRuntimeSlot() {
                   <div className="text-sm">{label.title}</div>
                   <div className="text-xs text-muted">{label.detail}</div>
                 </div>
-                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-fg">
-                  <input
-                    type="checkbox"
-                    data-testid={`native-runtime-${k.kind}`}
-                    checked={native}
-                    disabled={locked || busy !== null}
-                    onChange={async (e) => {
-                      setBusy(k.kind);
-                      try {
-                        await setKind(k.kind, e.target.checked);
-                      } finally {
-                        setBusy(null);
-                      }
-                    }}
-                  />
-                  <span data-testid={`native-runtime-${k.kind}-where`}>{native ? "ARIA's own (Anthropic)" : "Copilot's runtime"}</span>
-                </label>
+                <select
+                  data-testid={`native-runtime-${k.kind}`}
+                  aria-label={`Engine for ${label.title}`}
+                  value={k.runtime}
+                  disabled={locked || busy !== null}
+                  onChange={async (e) => {
+                    setBusy(k.kind);
+                    try {
+                      await setKind(k.kind, e.target.value === "native");
+                    } finally {
+                      setBusy(null);
+                    }
+                  }}
+                  className="w-44 shrink-0 rounded border border-line bg-canvas px-2 py-1 text-xs text-fg outline-none focus:border-accent disabled:opacity-60"
+                >
+                  <option value="copilot">{ENGINE_LABELS.copilot}</option>
+                  <option value="native">{ENGINE_LABELS.native}</option>
+                </select>
               </div>
               {k.note && (
                 <div className="text-xs text-warn" data-testid={`native-runtime-${k.kind}-note`}>
