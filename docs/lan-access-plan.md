@@ -1,20 +1,22 @@
 # Plan: ARIA from any device on your network
 
-> Status: proposal · 2026-12-26. Nothing is decided or built. The [open decisions](#open-decisions) come first; the choices made then get
-> rows in [the decisions log](../PLAN.md#03-decisions-log), from D99 on.
+> Status: proposal · 2026-12-26. Nothing is built. Decided so far: the phone comes first. The other [open decisions](#open-decisions) come
+> before the server is built; the choices made then get rows in [the decisions log](../PLAN.md#03-decisions-log), from D99 on.
 
 **In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser
 after you pair it once with a QR code. It shows the same chat, cards, sessions and settings, live, and what you click there counts as your
-click. The engine and the window stay as they are: the web client takes the place of the Electron preload. The work is in three things:
-making it safe, making the PC-only actions work from elsewhere, and making the layout fit a phone.
+click. Engine and screens are the same code as on the PC: the web client only takes the place of the Electron preload. **The phone comes
+first**: it's the device this is for, so its layout is built before the server opens to the network. The rest of the work is making it
+safe, and making the PC-only actions work from elsewhere.
 
 ## What you get
 
 1. In **Customize › General › Devices** you turn on **Use ARIA from other devices on this network**. The page shows the address, such as
    `https://my-pc.local:47800`, and **Add a device**.
 2. **Add a device** shows a QR code. You scan it with the phone, both screens show the same 4 digits, and you click **Allow** on the PC.
-3. The phone shows ARIA. You chat, start tasks, answer questions, approve or reject, read transcripts and diffs, submit the timesheet and
-   change settings. The PC's window follows along, and the other way round.
+3. The phone shows ARIA in a [layout made for it](#on-a-phone): one screen at a time, with the navigation under your thumb. You chat, start
+   tasks, answer questions, approve or reject, read transcripts and diffs, submit the timesheet and change settings. The PC's window
+   follows along, and the other way round.
 4. A message or approval made elsewhere says so (*from iPhone*), as a Telegram message does today.
 5. The Devices page lists every device with when it was last seen. **Remove** ends its access at once.
 
@@ -33,6 +35,11 @@ Most of what this needs is there already:
 - **Of the 171 IPC handlers, 160 call only the engine.** The other 11 open a dialog, the clipboard, a folder, a terminal or a browser on the
   PC ([index.ts](../apps/desktop/src/main/index.ts), `registerIpc`).
 
+**Tried on 2026-12-26:** a throwaway host, with Electron stubbed out, served the built window to a browser, with every call and event over
+HTTP, on the scripted runtime. The window, the preload and the engine ran unchanged: tasks started, and their cards arrived live. It ran
+on one machine, with an emulated phone, and without any of the security below. So the approach works; the network, real phones and
+certificates are for the spike.
+
 What's in the way:
 
 | Assumption today | Why it breaks | Fix |
@@ -43,7 +50,7 @@ What's in the way:
 | One saved UI state (`ui`: view, sidebar, Customize page) | The phone would change what the PC opens with | The web client keeps its own |
 | One open inspector ([inspector.ts](../packages/core/src/conductor/inspector.ts)) | Closing it on the phone stops it on the PC | Count who has it open |
 | You're "there" when the PC's window has the focus (D25) | Your phone gets pushes for a card you're looking at | A device that shows ARIA counts too |
-| At least 760 px wide; panes of at least 380 px | Doesn't fit a phone | [Phase D](#phase-d-a-layout-for-phones-m) |
+| At least 760 px wide; panes of at least 380 px | On a phone the navigation can't be reached | [A layout for phones](#on-a-phone) |
 
 ## Design
 
@@ -159,22 +166,100 @@ shows the real card with its exact content, so its click counts. Telegram stays 
 | Open in VS Code, open the logs or trackers folder | Opens on the PC, and the button says so |
 | Open a terminal to sign in to Copilot or GitHub CLI | Off, with the reason: it needs the PC's keyboard |
 
+### On a phone
+
+**What today's window does at 360 × 740** (measured in the try-out above, with touch):
+
+| What | Measured |
+|---|---|
+| Navigation | The sidebar gets **0 px, and its button does nothing**: no New session, My work, Time or Customize |
+| Open a session | Chat and session get 179 px each, side by side. Neither can be read |
+| Message box | With its keyboard hints, 261 of 740 px, before the phone's keyboard opens |
+| Buttons | Nearly all are smaller than 44 px, a comfortable size for a finger. *Approve once* and *Approve for this task* sit close together |
+| Text fields | All smaller than 16 px, so an iPhone zooms in at every tap |
+| Hover | Some buttons only appear under a mouse, and explanations in tooltips can't be reached |
+| Time, Automations, Customize | They open, but squeezed: seven day columns of 43 px, text in columns of 90 px, a three-row menu above every settings page |
+
+**The layout.** One screen at a time, instead of panes:
+
+```
+┌──────────────────────────┐   ┌──────────────────────────┐   ┌──────────────────────────┐
+│ ARIA     3 need you  ... │   │ < Dark mode    Needs you │   │ < Permission         P-1 │
+├──────────────────────────┤   ├──────────────────────────┤   ├──────────────────────────┤
+│                          │   │ Transcript Diff Details  │   │ Pad the version numbers  │
+│                          │   ├──────────────────────────┤   │                          │
+│   the chat and           │   │                          │   │ npm install left-pad     │
+│   its cards              │   │   the session            │   │ (the full command)       │
+│                          │   │                          │   │                          │
+│                          │   │                          │   ├──────────────────────────┤
+├──────────────────────────┤   │                          │   │ [     Approve once     ] │
+│ + Message ARIA  mic send │   │                          │   │ [  Approve for task    ] │
+├──────────────────────────┤   ├──────────────────────────┤   │                          │
+│ Chat Tasks Work Time ... │   │ + Ask for more      send │   │ [       Reject         ] │
+└──────────────────────────┘   └──────────────────────────┘   └──────────────────────────┘
+ Chat, with the bar             A session, over the chat       An approval, in full
+```
+
+- **When.** Under 700 px wide, and for a phone on its side. ARIA's own window can't be made that narrow (its minimum is 760 px), so the
+  desktop doesn't change.
+- **One app, not two.** The screens use the same components and store as the window. Only the frame around them differs, so a new card or
+  setting works on the phone too.
+
+| Screen | On a phone |
+|---|---|
+| **Navigation** | A bar at the bottom: **Chat**, **Tasks**, **Work**, **Time** and **More** (Automations, Customize, Search, Inspect). A red count on Chat says how many things need you. The bar hides while you type |
+| **Chat** | The whole width. *Needs you* in the header jumps to the next one. Focus mode and the model's status move into ⋯ |
+| **Message box** | One line that grows as you type, up to a third of the screen. No keyboard hints. Enter starts a new line; the button sends. ＋ offers the camera, photos and files. A draft survives a lost connection or a closed tab |
+| **Cards** | Full titles over two lines. The main button takes the whole width; the others sit below it with room between. A long command or a list of arguments opens as its own screen, so you read all of it before you approve |
+| **Tasks** | What the sidebar shows: what needs you first, then projects with their sessions. **＋ New** starts a session, in a full-screen form |
+| **Session** | A full screen with Transcript, Diff and Details. Model, agent, branch and credits move to Details, which leaves the top for the transcript. It scrolls to the newest step |
+| **Diff** | One file at a time from a list, one column, long lines wrapped. Swipe or tap for the next file |
+| **My work** | One list with filters on top. A row opens on GitHub in the phone's browser |
+| **Time** | One day at a time, with a week strip to pick it. An entry opens as a form. Submit stays in reach at the bottom |
+| **Automations, Search** | One column, with text above its buttons |
+| **Customize** | A list of pages; a page opens on its own with a way back. The search stays on top. What only makes sense on the PC, such as the hotkey, says so |
+| **Dialogs** | Full-screen, or a sheet from the bottom for a short choice |
+
+**Made for touch:**
+
+- Every button has a touch area of at least 44 × 44 px and at least 8 px from its neighbour. Reject is set
+  apart from the approve buttons.
+- Text fields are at least 16 px, with the right keyboard (numbers for a PIN, dates for a day).
+- Nothing depends on hover: those buttons are always there, or in a ⋯ menu that also replaces the right-click menus. Tooltips that explain
+  something become visible text or an ⓘ.
+- The phone's **back** gesture closes what's on top: a full-screen form, a session, then back to the chat. It never leaves ARIA by accident.
+- The message box stays above the keyboard, and the notch and the home bar are left free.
+- Holding the microphone button to talk works with touch, and so does tapping it once to start and once to stop.
+
+**Made for a phone's connection:**
+
+- **Quick to open.** The app is about 540 KB to download, compressed, and then kept on the phone. The colouring for a programming language
+  loads when it's first shown. The chat starts with the latest 50 items and loads older ones as you scroll, instead of up to 1,000 at
+  once.
+- **Honest about being offline.** Phones cut connections as soon as the screen locks. On return, ARIA catches up on its own. Until then the
+  last state stays readable, a bar says *Reconnecting…*, and approvals and other buttons are off, since a card may have changed
+  meanwhile. A chat message you sent waits, and goes out once.
+
 ## Phases
 
 Each phase ends with something that works, and goes to ARIA Preview first. Sizes are on the scale of [the roadmap](../PLAN.md#10-roadmap).
+The phone layout comes before the server on purpose: it depends only on the width, so it can be built and tested without one, and the first
+time you open ARIA on your phone it fits.
 
 ### Phase 0: Spike (S)
 
-These answers can change the design, so they come first:
+These answers can change the design, so they come first. Your own phone is the one that counts:
 
-1. **Certificates.** Make the restricted authority and install it on an iPhone, an Android phone and a Windows laptop. Does each accept it,
-   and what works with only a click through the warning: the stream, the microphone, uploads? Node can't create certificates itself, so this
-   also tries the library (`@peculiar/x509`, MIT).
-2. **The name.** Does `<pc-name>.local` resolve on each device without help from ARIA? If not, the address is the PC's IP. When that
-   changes, the device has to pair again, unless the router keeps it fixed.
-3. **The firewall.** What does Windows ask for a per-user install, and what does it leave behind when you click Cancel?
-4. **From a sandboxed task**, in Workspace and Strict: can it reach the port? The plan assumes yes for Workspace.
-5. **Packaging.** Does the server read the web client from inside the installed app's archive?
+1. **Certificates.** Make the restricted authority and install it on your phone, and on a Windows laptop. Does each accept it, and what
+   works with only a click through the warning: the stream, the microphone, uploads? Node can't create certificates itself, so this also
+   tries the library (`@peculiar/x509`, MIT).
+2. **The name.** Does `<pc-name>.local` resolve on the phone without help from ARIA? If not, the address is the PC's IP. When that changes,
+   the phone has to pair again, unless the router keeps it fixed.
+3. **The phone itself.** How does the stream behave when the screen locks for a minute and for an hour? Does the message box stay above the
+   keyboard?
+4. **The firewall.** What does Windows ask for a per-user install, and what does it leave behind when you click Cancel?
+5. **From a sandboxed task**, in Workspace and Strict: can it reach the port? The plan assumes yes for Workspace.
+6. **Packaging.** Does the server read the web client from inside the installed app's archive?
 
 **Done when** each has an answer in [spike-notes.md](spike-notes.md) and this plan is corrected.
 
@@ -186,49 +271,58 @@ These answers can change the design, so they come first:
 
 **Done when** all existing tests and `ui-*` specs pass unchanged.
 
-### Phase B: Server, pairing and devices (M)
+### Phase B: The phone layout, for everyday use (M)
+
+What you do most from a phone, from [On a phone](#on-a-phone):
+
+- The frame: one screen at a time, the bottom bar, More, and the back gesture. In [App.tsx](../apps/desktop/src/renderer/src/App.tsx) it takes
+  the place of the resizable panes, which stay for the desktop.
+- Chat, the message box and **every card**: questions, permissions, plans, actions, pull requests, done, failed.
+- Tasks, New session and the session screen with its transcript and diff.
+- The touch rules, as shared styles and components, so later screens get them without extra work.
+- Tested with a second, narrow test window on the scripted runtime. No server yet.
+
+**Done when** at 360 × 740, with touch only, you can start a task, answer its question, approve its command, read its diff and open its pull
+request; [the phone checks](#testing) pass on these screens; and the desktop's screenshots haven't changed.
+
+### Phase C: Server, pairing and devices (M)
 
 - `packages/core/src/lan/`: the server, the stream, pairing, tokens, certificates and the access check.
 - A `lan_devices` table, as the next append-only migration.
-- The web client: a second entry of the renderer build that sets `window.aria` and starts the same `App`, plus a pairing screen and a bar
-  that says *Reconnecting to your PC…*.
+- The web client: a second entry of the renderer build that sets `window.aria` and starts the same `App`, plus a pairing screen made for the
+  phone, and the *Reconnecting…* bar.
+- The connection as described under [On a phone](#on-a-phone): catching up, drafts, waiting messages, and a short first load (a new call
+  gets older chat items).
+- Attaching photos and files, since `/api/upload` is small and a phone is where the camera is.
 - Customize › General › Devices: the switch, the PIN, Add a device, the list, and a **Check** that tests the port, the firewall and the
   network's type and says what to do. **Allow in Windows Firewall** adds the rule through Windows' own administrator question.
+- UI state per device and presence from devices, so the phone doesn't move the PC's window or get pushes for what it shows.
+- Until Phase D, sensitive actions are refused from devices, and the screens Phase B left out open squeezed, as measured above.
 - ARIA Preview gets its own port (47801), so both can run side by side.
 
-**Done when** a laptop's browser pairs, uses the chat, answers a card and follows a task live; an unpaired one gets nothing; and Remove
-cuts it off at once.
+**Done when** your phone pairs by QR code and does everything Phase B lists on the real ARIA, over Wi-Fi; an unpaired device gets nothing;
+and Remove cuts it off at once.
 
-### Phase C: Everything works from there (M)
+### Phase D: Everything else, from the phone (M)
 
-- The 11 actions of the table above, and `/api/upload`.
-- UI state per device, the inspector counted per viewer, presence from devices.
-- The PIN question for sensitive changes.
+- The other screens in the phone layout: My work, Time, Automations, Search, Inspect and every Customize page.
+- The rest of the 11 actions of the table above.
+- The PIN question, which opens the sensitive actions.
+- The inspector counted per viewer.
 - *From iPhone* on messages and decisions, and a line in ARIA's log for every action from a device (its name and the action, not the content).
 - When two devices answer the same card, the second one sees who answered instead of an error.
+- Voice with the phone's microphone and the PC's transcription. Spoken announcements are set per device.
 - **Keep this PC awake while this is on** (off by default). A sleeping PC can't answer.
 
-**Done when** a test goes through every action of the table from a second client and each works, asks for the PIN, or says why not.
-
-### Phase D: A layout for phones (M)
-
-- **Under 700 px: one pane at a time.** A bar at the bottom has Chat, Tasks, My work, Time and More. A session or a diff opens on top, and the
-  phone's back gesture closes it.
-- **Touch.** Buttons that only show on hover (Sidebar, cards, chat) stay visible, and the sidebar's right-click menus get a button. Targets
-  are at least 44 px.
-- **Phone details.** The composer stays above the keyboard, text fields are 16 px so iOS doesn't zoom, notches are respected, and wide
-  tables and diffs scroll inside their card.
-- **Cards first.** Question, permission, plan and action cards must be fully readable and usable at 360 px, arguments included.
-- **Voice** uses the phone's microphone and the PC's transcription. Spoken announcements are set per device.
-
-**Done when** the main flows work at 360 × 740 with touch, and the desktop's screenshots haven't changed.
+**Done when** a test goes through every action of the table from a second client and each works, asks for the PIN, or says why not; and the
+phone checks pass on **every** screen.
 
 ### Phase E: Like an app, and pushes that open the card (S)
 
-- **Add to Home Screen**, with ARIA's icon and its own window, where the certificate is installed. On an iPhone the home screen app pairs
+- **Add to Home Screen**, with ARIA's icon and no browser bars, where the certificate is installed. On an iPhone the home screen app pairs
   separately from Safari. It's also the better choice there: Safari can clear a site's storage after 7 days without a visit.
-- **ntfy and Pushover messages open the card.** They already reach your phone (D73); now they can carry the link. Optional, because the
-  PC's name then goes through that service.
+- **ntfy and Pushover messages open the card.** They already reach your phone (D73); now a tap opens the question or approval itself.
+  Optional, because the PC's name then goes through that service.
 - No web push of ARIA's own: it always goes through Google's or Apple's servers, and ntfy, Pushover and Telegram already cover it.
 
 ### Phase F: Review and release (S)
@@ -246,8 +340,11 @@ cuts it off at once.
 | Requests | Wrong `Host`, public address, oversized body, broken JSON, unknown action, paths that leave the web client's folder |
 | Connection | Lost in the middle of a call, missed events, too long away, a slow reader, an answer ahead of its events |
 | The window's tests | The store's tests also run against the web client |
-| Whole app | New `ui-lan` specs: the scripted runtime, the real app and a second browser at laptop and phone size, on 127.0.0.1 |
-| By hand | iPhone (Safari and home screen), Android (Chrome), a laptop, on Wi-Fi: phone locked for an hour, PC asleep, router restarted |
+| **Phone checks** | On every screen and card, at 360 × 740, 390 × 844 and on its side: nothing outside the screen, no sideways scrolling of the page, touch areas of at least 44 px, fields of at least 16 px, no button that needs hover. The test goes through the list of screens, so a new one is covered by itself |
+| Phone flows | Phase B's flows with touch only, in Chromium (Android) and WebKit (iPhone) |
+| The desktop | Its screenshots before and after the phone layout are the same |
+| Whole app | New `ui-lan` specs: the scripted runtime, the real app and a second browser at phone and laptop size, on 127.0.0.1 |
+| By hand | Your phone first (browser and home screen), then the other kind and a laptop, on Wi-Fi: one-handed use, the keyboard, phone locked for an hour, PC asleep, router restarted |
 
 These stay within the rule that tests never reach the network: loopback is allowed.
 
@@ -259,7 +356,10 @@ These stay within the rule that tests never reach the network: loopback is allow
 - **On a company network, colleagues share it.** They can reach the pairing page, though nothing more. Company rules may forbid a server on a
   work PC at all.
 - **A new way in** for every future action. The table's required access level and the test over the whole table guard that.
-- **A second screen size to keep working.** Phase D's specs run at both sizes.
+- **A second layout to keep working.** Sharing the components keeps it small, and the phone checks fail when a new screen or card doesn't
+  fit.
+- **An emulated phone isn't a phone.** Keyboards, Safari and locked screens behave differently on real ones, so each phase from C on is
+  also tried on yours.
 
 ## Not in this plan
 
@@ -275,9 +375,10 @@ These stay within the rule that tests never reach the network: loopback is allow
    phone left unlocked can turn the sandbox off) or no sensitive changes at all (safer, but not the full control you asked for).
 2. **HTTPS with ARIA's own certificate?** *Recommended:* yes. Plain HTTP saves the certificate step, but shows the token to the network and
    rules out voice and Add to Home Screen.
-3. **Phone or laptop first?** *Recommended:* the order above, where a laptop or tablet is fully usable after Phase C and a phone after D. If
-   it's mainly for the phone, the cards and the chat of Phase D can come before the rest of C.
-4. **Which phones do you have?** The spike and the checks by hand need at least one of each kind you want to use.
+3. **Is your phone an iPhone or an Android?** The plan covers both. It decides which one the spike and the checks by hand start with; the
+   iPhone has the stricter rules for certificates and storage.
+
+Decided: **the phone comes first** (2026-12-26). The layout is Phase B, and a laptop or tablet uses the desktop's layout.
 
 ## Sizes
 
@@ -285,8 +386,8 @@ These stay within the rule that tests never reach the network: loopback is allow
 |---|---|---|
 | 0. Spike | S | Answers |
 | A. One handler table | S | None visible; safe to ship |
-| B. Server, pairing and devices | M | ARIA in a laptop's browser |
-| C. Everything works from there | M | Full control from a laptop or tablet |
-| D. A layout for phones | M | Full control from a phone |
+| B. The phone layout, for everyday use | M | None on the network yet; tested at phone size |
+| C. Server, pairing and devices | M | **Your phone: chat, tasks, answers, approvals, diffs** |
+| D. Everything else, from the phone | M | Full control from the phone, a tablet or a laptop |
 | E. Like an app | S | An icon on the phone, pushes that open the card |
 | F. Review and release | S | A stable release |
