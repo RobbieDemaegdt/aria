@@ -6,8 +6,9 @@
  * room (`context.ts`), the log is written again, shorter: the steps, and the conversation as it is now.
  */
 import type { TranscriptEntry } from "@aria/protocol";
-import type { HistoryChange } from "./loop.ts";
+import { addUpdate, type HistoryChange } from "./loop.ts";
 import type { ModelMessage, ModelToolCall } from "./model.ts";
+import type { SessionPrefix } from "./prefix.ts";
 
 /** One event in a session's log. */
 export type SessionEvent =
@@ -17,6 +18,8 @@ export type SessionEvent =
   | HistoryChange
   /** A step of the transcript, new or changed: the last one with an id is the one that counts. */
   | { type: "entry"; entry: TranscriptEntry }
+  /** The system prompt and environment the conversation sends (prefix.ts), new or changed: the last one counts. */
+  | { type: "prefix"; prefix: SessionPrefix }
   /** How many tokens the conversation fills after an answer (when to summarize it). */
   | { type: "tokens"; tokens: number }
   /** The whole conversation from here on: what's left after it was summarized. */
@@ -71,6 +74,8 @@ export interface ReplayedSession {
   interrupted: ModelToolCall[];
   /** How many tokens the conversation filled after its last answer, when that was said (and nothing reset it since). */
   tokens?: number;
+  /** What the conversation sends before it, unless it starts fresh at the next turn (new, or just summarized). */
+  prefix?: SessionPrefix;
 }
 
 const isEvent = (value: unknown): value is SessionEvent =>
@@ -81,6 +86,7 @@ export function replay(sessionId: string, events: readonly unknown[]): ReplayedS
   const history: ModelMessage[] = [];
   const transcript = new Map<string, TranscriptEntry>();
   let tokens: number | undefined;
+  let prefix: SessionPrefix | undefined;
   for (const event of events) {
     if (!isEvent(event)) continue;
     switch (event.type) {
@@ -93,6 +99,14 @@ export function replay(sessionId: string, events: readonly unknown[]): ReplayedS
         else history.push({ role: "user", parts: event.parts });
         break;
       }
+      case "update": {
+        const last = history.at(-1);
+        if (last) addUpdate(last, event.text);
+        break;
+      }
+      case "prefix":
+        prefix = event.prefix;
+        break;
       case "entry":
         transcript.set(event.entry.id, event.entry);
         break;
@@ -102,6 +116,7 @@ export function replay(sessionId: string, events: readonly unknown[]): ReplayedS
       case "history":
         history.splice(0, history.length, ...event.messages);
         tokens = undefined;
+        prefix = undefined;
         break;
     }
   }
@@ -114,5 +129,5 @@ export function replay(sessionId: string, events: readonly unknown[]): ReplayedS
   // The model's results come in the message after its answer: an answer that's last, and called tools, never got them.
   const last = history.at(-1);
   const interrupted = last?.role === "assistant" ? last.parts.flatMap((part) => (part.type === "tool_call" ? [part.call] : [])) : [];
-  return { history, transcript, counter, interrupted, ...(tokens !== undefined ? { tokens } : {}) };
+  return { history, transcript, counter, interrupted, ...(tokens !== undefined ? { tokens } : {}), ...(prefix ? { prefix } : {}) };
 }
