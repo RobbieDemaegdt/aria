@@ -102,6 +102,15 @@ export function App() {
         useAria.getState().openSearch();
         return;
       }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        const state = useAria.getState();
+        // Not behind something that covers the window: you wouldn't see it.
+        if (e.repeat || state.tourActive || state.onboardingModalOpen || state.whatsNewModalOpen || document.querySelector("dialog[open]")) return;
+        state.closeQuickPrompt();
+        state.openNewSession();
+        return;
+      }
       if (e.ctrlKey && !e.shiftKey && (e.code === "Space" || e.key === " ")) {
         e.preventDefault();
         useAria.getState().toggleQuickPrompt();

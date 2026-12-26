@@ -17,7 +17,8 @@ vi.mock("zustand", async (importOriginal) => {
 
 import { NewSessionPage } from "../src/renderer/src/components/NewSessionPage";
 import { SessionView } from "../src/renderer/src/components/SessionView";
-import { EMPTY_DRAFT, rerunDraft, resolveDraft, startInput, withProfile, withProject } from "../src/renderer/src/newSession";
+import { Sidebar } from "../src/renderer/src/components/Sidebar";
+import { EMPTY_DRAFT, rerunDraft, resolveDraft, startInput, suggestedProject, withProfile, withProject } from "../src/renderer/src/newSession";
 import { useAria } from "../src/renderer/src/store";
 
 type StartInput = Parameters<AriaApi["startTask"]>[0];
@@ -187,6 +188,65 @@ describe("what a draft comes down to", () => {
     const context = { projects: [alpha], profiles: [fast], models };
     expect(resolveDraft(rerunDraft(task("t1", { model: "opus", reasoningEffort: "medium" }), [fast]), context)).toMatchObject({ model: "opus", effort: "medium", ownModel: true });
     expect(resolveDraft(rerunDraft(task("t1", { model: "gone" }), [fast]), context)).toMatchObject({ model: "haiku", ownModel: false });
+  });
+});
+
+describe("the project an empty page starts with", () => {
+  const beta = project(3, "Beta");
+  const projects = [notes, alpha, beta, project(4, "Aaa hidden", { hidden: true })];
+
+  it("is the open session's, else the one you last started a session in, else the first", () => {
+    const tasks = [task("old", { repoId: 1, createdAt: 1 }), task("new", { repoId: 2, createdAt: 9 }), task("arias", { repoId: 3, createdAt: 99, startedBy: "aria" })];
+    expect(suggestedProject(projects, tasks, "arias")).toBe(3);
+    expect(suggestedProject(projects, tasks, null)).toBe(2);
+    expect(suggestedProject(projects, [], null)).toBe(1);
+    expect(suggestedProject([], [], null)).toBeNull();
+    // Neither Chats nor a project you hid.
+    const others = [task("chat", { repoId: 0, kind: "chat", createdAt: 50 }), task("hidden", { repoId: 4, createdAt: 60 }), ...tasks];
+    for (const open of [null, "chat", "hidden", "gone"]) expect(suggestedProject(projects, others, open)).toBe(2);
+  });
+
+  it("is picked each time the page opens empty, and not under something you wrote", () => {
+    useAria.setState({ projects, tasks: [task("a", { repoId: 1, createdAt: 5 }), task("b", { repoId: 3, createdAt: 1 })] });
+    state().openNewSession(2);
+    // Again while it's in front of you: the project you came with stays.
+    state().openNewSession();
+    expect(state().newSessions.draft.projectId).toBe(2);
+    // Left empty: a project alone isn't a draft.
+    state().openTask("b");
+    state().openNewSession();
+    expect(state().newSessions.draft.projectId).toBe(3);
+    state().editNewSession("draft", { brief: "Go", base: "next" });
+    state().openTask("a");
+    state().openNewSession();
+    expect(state().newSessions.draft).toMatchObject({ projectId: 3, base: "next" });
+    // From a rerun's page, "the open session" is the one behind it.
+    state().clearNewSession("draft");
+    state().openTask("b");
+    state().openRerunTask("a");
+    state().openNewSession();
+    expect(state().newSessions.draft.projectId).toBe(3);
+  });
+});
+
+describe("the dot on + New session", () => {
+  it("says there's a draft while its page isn't open", () => {
+    const dot = () => renderToStaticMarkup(<Sidebar />).includes('data-testid="nav-new-session-draft"');
+    state().openNewSession(1);
+    state().closeNewSession();
+    expect(dot()).toBe(false);
+    state().openNewSession();
+    state().editNewSession("draft", { brief: "Go" });
+    expect(dot()).toBe(false);
+    state().closeNewSession();
+    expect(dot()).toBe(true);
+    // A rerun's page is another one.
+    state().openRerunTask("t1");
+    expect(dot()).toBe(true);
+    state().clearNewSession("draft");
+    expect(dot()).toBe(false);
+    state().setStagedFiles("new-session", [{ id: "a", kind: "file", name: "a.txt", path: "C:\\a.txt" }]);
+    expect(dot()).toBe(true);
   });
 });
 

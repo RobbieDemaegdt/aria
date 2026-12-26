@@ -96,6 +96,19 @@ export function rerunDraft(source: Task, profiles: readonly Profile[]): SessionD
 export const startableProjects = (projects: readonly Project[]): Project[] =>
   projects.filter((p) => !p.hidden).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
+/**
+ * The project an empty page starts with: that of the session you have open, else the one you last started a session in,
+ * else the first. Chats doesn't count: it has a + of its own.
+ */
+export function suggestedProject(projects: readonly Project[], tasks: readonly Task[], openTaskId: string | null): number | null {
+  const visible = startableProjects(projects);
+  const startable = (task: Task | undefined) => task !== undefined && visible.some((p) => p.id === task.repoId);
+  const open = tasks.find((t) => t.id === openTaskId);
+  if (startable(open)) return open!.repoId;
+  const yours = tasks.filter((t) => t.startedBy === "you" && startable(t));
+  return yours.reduce<Task | undefined>((last, t) => (last && last.createdAt >= t.createdAt ? last : t), undefined)?.repoId ?? visible[0]?.id ?? null;
+}
+
 /** The draft with a project picked: another project's branch, or a mode picked for a project, doesn't go along. */
 export function withProject(draft: SessionDraft, projectId: number): SessionDraft {
   if (draft.projectId === projectId) return draft;
@@ -154,9 +167,11 @@ export function canStart(draft: SessionDraft, files: number, context: DraftConte
   return !draft.starting && profile !== undefined && (isChat || Boolean(project)) && (draft.brief.trim() !== "" || files > 0);
 }
 
-/** Whether Clear has anything to clear. */
+const CONTENT = (Object.keys(EMPTY_DRAFT) as Array<keyof SessionDraft>).filter((key) => key !== "projectId" && key !== "more");
+
+/** Whether there is a draft: something Clear would clear, and the dot on + New session stands for. A project alone isn't one. */
 export const hasContent = (draft: SessionDraft, files: number): boolean =>
-  files > 0 || JSON.stringify({ ...draft, projectId: null, more: false }) !== JSON.stringify(EMPTY_DRAFT);
+  files > 0 || CONTENT.some((key) => draft[key] !== EMPTY_DRAFT[key]);
 
 /** What Start sends for the draft. */
 export function startInput(

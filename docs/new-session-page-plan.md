@@ -1,7 +1,7 @@
 # Plan: New session opens a blank session page
 
-> Status: phases 1 and 2 built · 2026-12-26, on top of `preview` (0.6.0-beta.9), D106 in [the decisions log](../PLAN.md#03-decisions-log). Phase 3
-> is planned. Still to do before a tag: the checks by hand on Windows, below.
+> Status: built · 2026-12-26, on top of `preview` (0.6.0-beta.9), D106 in [the decisions log](../PLAN.md#03-decisions-log). Still to do before a
+> tag: the checks by hand on Windows, below.
 
 ## What you asked for
 
@@ -41,7 +41,7 @@ This describes ARIA before phase 1:
 - **It becomes the session.** Start turns the page into that session, in the same place and at the same width. *Show the chat* puts the chat
   next to it, as in every session.
 - **Your draft stays.** Open something else and come back: the text, files and settings are still there. A dot on **+ New session** says
-  there is a draft (phase 3). **Clear** empties it. A restart of ARIA loses it.
+  there is a draft. **Clear** empties it. A restart of ARIA loses it.
 - **Enter starts it**, Shift+Enter makes a new line, as in the chat and in a session.
 - **Escape or ✕** takes you back to what you had open. As everywhere in ARIA, Escape does nothing while the box you're in has text.
 
@@ -62,13 +62,14 @@ that comes with the profile. More options is open from the start when you come i
 
 | From | The page starts with |
 | --- | --- |
-| **+ New session**, and **Ctrl+N** (phase 3) | The first project. From phase 3: that of the session you have open, else the one you last started a session in, else the first. |
+| **+ New session**, and **Ctrl+N** | The project of the session you have open, else the one you last started a session in, else the first. Chats doesn't count: it has its own **+**. |
 | **+** on a project, or New session in Search | That project |
 | **+** next to CHATS | Chats, titled "New chat" |
 | Start session on an agent (Customize › Plugins & skills) | That agent |
 | **Rerun with…** | Everything of the finished task, its project fixed |
 
-With a draft there already, a **+** changes only its project (or agent) and keeps your text. **Rerun with…** gets a page of its own and leaves
+With a draft there already, **+ New session** opens it as it was, and another **+** changes only its project (or agent) and keeps your text. A
+project alone isn't a draft: a page you left empty picks its project again. **Rerun with…** gets a page of its own and leaves
 your draft alone.
 
 ## How it's built
@@ -101,7 +102,7 @@ that came back was drawn several times too tall.
 | [newSession.ts](../apps/desktop/src/renderer/src/newSession.ts) | New: the draft, what it comes down to with your projects and profiles, and what Start sends. Pure, so the tests hold it. |
 | [store.ts](../apps/desktop/src/renderer/src/store.ts) | The two drafts (yours and a rerun's), which page is open and what was open before it. Everything that opens the pane leaves the page first, so two modes can't be on at once. Removing the draft's project resets the project and keeps the text. |
 | [NewSessionPage.tsx](../apps/desktop/src/renderer/src/components/NewSessionPage.tsx) | New, in place of `NewSessionDialog.tsx`. It has no copy of the draft. The settings stay native dropdowns: the keyboard works, and so do the tests. |
-| `App.tsx`, `Sidebar.tsx` | The fourth mode, Escape without its exception for the popup, and **+ New session** shown as selected. Phase 3: Ctrl+N and the dot. |
+| `App.tsx`, `Sidebar.tsx` | The fourth mode, Escape without its exception for the popup, **+ New session** shown as selected, Ctrl+N and the dot. Ctrl+N does nothing behind the tour or a dialog. |
 | `AttachmentStrip.tsx` | `useAttachments` can keep its files in the store |
 | `Chat.tsx`, `SessionView.tsx` | Unsent text and files are kept |
 | `StartTaskInput`, [start.ts](../packages/core/src/tasks/start.ts), [profiles.ts](../packages/core/src/tasks/profiles.ts) (phase 2) | Optional `model` and `reasoningEffort`, put over the profile's before the task starts (`Profiles.onModel`). So a profile whose own model isn't available can still start on another one. One check, `checkedModel`, for these, a saved profile and a running session's switch. The session notes what you picked. |
@@ -112,7 +113,7 @@ involved (no Conductor cost). There is no change to the database.
 
 ## Phases
 
-Phases 1 and 2 are built.
+All three are built.
 
 | Phase | What | Size |
 | --- | --- | --- |
@@ -136,11 +137,11 @@ ARIA keeps the popup until the release.
 - **Core** ([model-pick.test.ts](../packages/core/test/model-pick.test.ts)). A model and effort for one task go over the profile's, and the
   profile doesn't change. A model or effort that isn't available is refused. A profile on a model that isn't available starts with another
   one. The default coding agent, picked over a profile's own, holds: for a session, a rerun and a proposal.
-- **By hand on Windows.** Both widths, the smallest window (760 px), paste and drop of an image, and Ctrl+N (phase 3).
+- **By hand on Windows.** Both widths, the smallest window (760 px), paste and drop of an image, and Ctrl+N.
 
 ## Your call
 
-Phase 1 is built with the first answer of each. You can still change any of them.
+It is built with the first answer of each. You can still change any of them.
 
 | # | Question | Built | Instead |
 | --- | --- | --- | --- |

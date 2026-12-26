@@ -98,7 +98,7 @@ import { speakAnnouncement } from "./voice";
 import type { SettingTarget } from "./settingsIndex";
 import { watchTarget } from "./rows";
 import { pathKey, seedAttachmentsFromPaths } from "./attachments";
-import { canStart, EMPTY_DRAFT, FILES_KEY, rerunDraft, startInput, withProject, type NewSessionKind, type SessionDraft } from "./newSession";
+import { canStart, EMPTY_DRAFT, FILES_KEY, hasContent, rerunDraft, startInput, suggestedProject, withProject, type NewSessionKind, type SessionDraft } from "./newSession";
 import { isActive } from "./components/tasks";
 
 export type SessionTab = "transcript" | "plan" | "diff";
@@ -1574,9 +1574,13 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     openNewSession(projectId, agent) {
+      const { newSessionPage: page, projects, tasks, openTaskId, stagedFiles } = get();
       get().editNewSession("draft", (draft) => {
         if (draft.starting) return draft;
-        const next = projectId === undefined ? draft : withProject(draft, projectId);
+        // An empty page starts where you are; one you wrote on, or have in front of you, keeps its project.
+        const empty = page?.kind !== "draft" && !hasContent(draft, stagedFiles[FILES_KEY.draft]?.length ?? 0);
+        const next =
+          projectId !== undefined ? withProject(draft, projectId) : empty ? { ...draft, projectId: suggestedProject(projects, tasks, page ? page.back.taskId : openTaskId) } : draft;
         return agent ? { ...next, agent, more: true } : next;
       });
       showNewSession("draft");

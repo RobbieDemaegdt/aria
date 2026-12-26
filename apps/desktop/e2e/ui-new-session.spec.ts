@@ -35,6 +35,10 @@ test.beforeAll(() => {
   writeFileSync(path.join(repo, "README.md"), "# Demo App\n");
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "Initial commit");
+  const second = path.join(base, "GitHub", "Other App");
+  mkdirSync(second, { recursive: true });
+  git(second, "init", "-q", "-b", "main");
+  git(second, "commit", "-q", "--allow-empty", "-m", "Initial commit");
   const inherited = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
   env = {
     ...inherited,
@@ -106,10 +110,20 @@ test("the New session page: a draft that stays, the chat's unsent message, and S
   await page.screenshot({ path: path.join(shots, "new-session-options.png") });
   await page.getByTestId("new-session-more").click();
   await expect(page.getByTestId("new-session-set")).toHaveText("Title: Write the docs");
+  const dot = page.getByTestId("nav-new-session-draft");
+  await expect(dot).toHaveCount(0);
   await page.getByTestId("nav-my-work").click();
   await expect(form).toHaveCount(0);
   await expect(composer).toBeVisible();
-  await page.getByTestId("nav-new-session").click();
+  await expect(dot).toBeVisible();
+  await page.screenshot({ path: path.join(shots, "new-session-dot.png") });
+  // Ctrl+N, also from the quick prompt bar, which it closes.
+  await page.keyboard.press("Control+Space");
+  await expect(page.getByTestId("quick-prompt")).toBeVisible();
+  await page.keyboard.press("Control+n");
+  await expect(page.getByTestId("quick-prompt")).toBeHidden();
+  await expect(brief).toBeFocused();
+  await expect(dot).toHaveCount(0);
   await expect(brief).toHaveValue("Docs task: write the docs\nand link them");
   await expect(page.getByTestId("new-session-mode")).toHaveValue("interactive");
   await expect(model).toHaveValue("fake-strong");
@@ -168,4 +182,22 @@ test("the New session page: a draft that stays, the chat's unsent message, and S
   await page.getByTestId("new-session-clear").click();
   await expect(brief).toHaveValue("");
   await expect(page.getByTestId("new-session-heading")).toHaveText("New chat");
+
+  // An empty page starts with the project of the session you have open, else the one you last started a session in.
+  const project = page.getByTestId("new-session-project");
+  const other = page.locator('[data-testid="project"][data-project="Other App"]');
+  await page.keyboard.press("Escape");
+  await other.hover();
+  await other.getByTestId("project-new-session").click();
+  await expect(project.locator("option:checked")).toHaveText("Other App");
+  await page.getByTestId("new-session-close").click();
+  await page.keyboard.press("Control+n");
+  await expect(project.locator("option:checked")).toHaveText("Demo App");
+  await project.selectOption({ label: "Other App" });
+  await brief.fill("Docs task: the other one");
+  await brief.press("Enter");
+  await expect(view.getByTestId("session-title")).toContainText("Other App");
+  await view.getByTestId("session-close").click();
+  await page.keyboard.press("Control+n");
+  await expect(project.locator("option:checked")).toHaveText("Other App");
 });

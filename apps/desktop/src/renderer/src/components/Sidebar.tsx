@@ -27,8 +27,9 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { expandedByDefault, projectMarks, projectWatches, rows, watchStatus } from "../rows";
+import { FILES_KEY, hasContent } from "../newSession";
 import { useAria } from "../store";
 import { formatHoursMinutes } from "./Cards";
 import { WatchIcon } from "./MyWork";
@@ -36,8 +37,8 @@ import { SidebarHelpFooter } from "./Onboarding";
 import { byAttention, credits, isActive, modelLabel, needsYou, StateIcon } from "./tasks";
 import { openPage } from "../openPage";
 
-function NavButton(props: { icon: LucideIcon; label: string; active?: boolean; disabled?: boolean; title?: string; onClick?: () => void; testId?: string }) {
-  const { icon: Icon, label, active, disabled, title, onClick, testId } = props;
+function NavButton(props: { icon: LucideIcon; label: string; active?: boolean; disabled?: boolean; title?: string; onClick?: () => void; testId?: string; children?: ReactNode }) {
+  const { icon: Icon, label, active, disabled, title, onClick, testId, children } = props;
   return (
     <button
       data-testid={testId}
@@ -50,6 +51,7 @@ function NavButton(props: { icon: LucideIcon; label: string; active?: boolean; d
     >
       <Icon className="h-4 w-4 shrink-0" />
       <span className="truncate">{label}</span>
+      {children}
     </button>
   );
 }
@@ -695,6 +697,7 @@ export function Sidebar() {
   const cloneProject = useAria((s) => s.cloneProject);
   const openNewSession = useAria((s) => s.openNewSession);
   const newSessionOpen = useAria((s) => s.newSessionPage?.kind === "draft");
+  const draftWaiting = useAria((s) => s.newSessionPage?.kind !== "draft" && hasContent(s.newSessions.draft, s.stagedFiles[FILES_KEY.draft]?.length ?? 0));
   const myWorkOpen = useAria((s) => s.myWorkOpen);
   const openMyWork = useAria((s) => s.openMyWork);
   const [menu, setMenu] = useState(false);
@@ -713,7 +716,9 @@ export function Sidebar() {
   return (
     <nav className="flex h-full flex-col border-r border-line bg-panel" data-testid="sidebar" hidden={ui.sidebarCollapsed}>
       <div className="space-y-0.5 p-2">
-        <NavButton icon={Plus} label="New session" active={newSessionOpen} onClick={() => openNewSession()} testId="nav-new-session" />
+        <NavButton icon={Plus} label="New session" title="New session (Ctrl+N)" active={newSessionOpen} onClick={() => openNewSession()} testId="nav-new-session">
+          {draftWaiting && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent" role="img" aria-label="You have a draft" title="You have a draft" data-testid="nav-new-session-draft" />}
+        </NavButton>
         <AriaRow />
         {/* No count (D40): My work searches only while it's open. */}
         <NavButton icon={Briefcase} label="My work" active={myWorkOpen} onClick={() => openMyWork()} testId="nav-my-work" />
