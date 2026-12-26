@@ -1,0 +1,292 @@
+# Plan: ARIA from any device on your network
+
+> Status: proposal · 2026-12-26. Nothing is decided or built. The [open decisions](#open-decisions) come first; the choices made then get
+> rows in [the decisions log](../PLAN.md#03-decisions-log), from D99 on.
+
+**In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser
+after you pair it once with a QR code. It shows the same chat, cards, sessions and settings, live, and what you click there counts as your
+click. The engine and the window stay as they are: the web client takes the place of the Electron preload. The work is in three things:
+making it safe, making the PC-only actions work from elsewhere, and making the layout fit a phone.
+
+## What you get
+
+1. In **Customize › General › Devices** you turn on **Use ARIA from other devices on this network**. The page shows the address, such as
+   `https://my-pc.local:47800`, and **Add a device**.
+2. **Add a device** shows a QR code. You scan it with the phone, both screens show the same 4 digits, and you click **Allow** on the PC.
+3. The phone shows ARIA. You chat, start tasks, answer questions, approve or reject, read transcripts and diffs, submit the timesheet and
+   change settings. The PC's window follows along, and the other way round.
+4. A message or approval made elsewhere says so (*from iPhone*), as a Telegram message does today.
+5. The Devices page lists every device with when it was last seen. **Remove** ends its access at once.
+
+"Fully" means every action of the window works from another device or has an equivalent there, except the few listed under
+[Only at the PC](#who-may-do-what).
+
+## Where ARIA stands
+
+Most of what this needs is there already:
+
+- **The engine doesn't know about the window.** Principle 6 in [PLAN.md](../PLAN.md#design-principles) asked for this, so that "a phone
+  or web client can be added later".
+- **The window has one door.** Everything it does goes through `window.aria`, the typed `AriaApi` in
+  [protocol](../packages/protocol/src/index.ts). It gets one snapshot (`getState`) and then `EngineEvent`s. All of it is plain JSON.
+- **Inputs are checked with zod** in the main process, so a second caller gets the same checks.
+- **Of the 171 IPC handlers, 160 call only the engine.** The other 11 open a dialog, the clipboard, a folder, a terminal or a browser on the
+  PC ([index.ts](../apps/desktop/src/main/index.ts), `registerIpc`).
+
+What's in the way:
+
+| Assumption today | Why it breaks | Fix |
+|---|---|---|
+| The only caller is ARIA's own window (`event.sender` is checked) | Anyone on the network could call | [Pairing and tokens](#security) |
+| A task can't reach ARIA | The default Workspace sandbox leaves the LAN and loopback open (`unfilteredNetwork` in [sandbox.ts](../packages/core/src/policy/sandbox.ts)), so **ARIA's own tasks can reach this server** | Every call needs a paired device's token, and pairing needs a click on the PC |
+| Replies and events arrive in order, exactly once | Two network connections have no common order, and a phone loses them all the time | [Sequence numbers and call ids](#the-connection) |
+| One saved UI state (`ui`: view, sidebar, Customize page) | The phone would change what the PC opens with | The web client keeps its own |
+| One open inspector ([inspector.ts](../packages/core/src/conductor/inspector.ts)) | Closing it on the phone stops it on the PC | Count who has it open |
+| You're "there" when the PC's window has the focus (D25) | Your phone gets pushes for a card you're looking at | A device that shows ARIA counts too |
+| At least 760 px wide; panes of at least 380 px | Doesn't fit a phone | [Phase D](#phase-d-a-layout-for-phones-m) |
+
+## Design
+
+```
+ PC                                                                Phone, tablet, laptop
+┌──────────────────────────────────────────────────┐              ┌──────────────────────┐
+│ window ─ IPC ─┐                                  │              │ the same React app   │
+│               ▼                                  │   HTTPS, LAN │                      │
+│      handler table ◄── access check ◄── server   │◄── calls ────│ window.aria =        │
+│               │                                  │              │ web client           │
+│               ▼                                  │              │                      │
+│           AriaEngine ── events ──► device streams│─── events ──►│                      │
+└──────────────────────────────────────────────────┘              └──────────────────────┘
+```
+
+### One handler table
+
+`registerIpc` becomes a table: action name → input schema, handler and access level. IPC and the LAN server both read it, so an action
+can't exist in one and be forgotten in the other. The table's type demands an access level for every action: a new one without it
+doesn't compile. The mapping from `AriaApi`'s arguments to one input object, now in the
+[preload](../apps/desktop/src/preload/index.ts), moves to `packages/protocol`, for the preload and the web client alike.
+
+### The connection
+
+Node's own `https` module, in `packages/core/src/lan/`. It has no Electron import, so it's unit-tested like the rest of core.
+
+| Request | What it does |
+|---|---|
+| `GET /…` | The built web client. No data, no sign-in needed |
+| `POST /api/pair` | Pairs a device. Answers only while Add a device is open on the PC |
+| `POST /api/call/<action>` | One `AriaApi` action |
+| `GET /api/events` | The event stream (server-sent events, read with `fetch`) |
+| `POST /api/upload` | A file from the device, up to the 25 MB ARIA allows for pasted files |
+
+A stream plus plain requests needs no new dependency, and reconnecting is simple. WebSocket would need a library and gives nothing extra
+here. Three rules make it as dependable as IPC:
+
+- **Order.** Each event has a number, and each answer carries the number of the last event before it. The client holds an answer until its
+  events are in. The store relies on this order today.
+- **Missed events.** The server keeps the most recent events. A device that was away briefly gets what it missed; after longer it loads
+  everything again, open transcripts included. A device that reads too slowly is cut off and does the same, so it can't fill the PC's
+  memory.
+- **Exactly once.** Each call has an id, and the server remembers recent answers per device. When a phone loses the answer to *Start task*
+  and asks again, it gets the first answer and not a second task.
+
+A device gets transcript events only for tasks it opened, and streamed text is grouped into a few updates per second.
+
+### Security
+
+Someone who can use ARIA can run commands on the PC. So this is the main part of the work.
+
+**Who gets in**
+
+- **Off by default.** Turned off, nothing listens.
+- **Pairing takes both devices.** The QR code holds a random single-use code, valid for 5 minutes and only while the dialog is open. You
+  then click **Allow** on the PC, next to the same 4 digits the phone shows. Without a camera, you type the address and a short code. Five
+  wrong tries close the dialog.
+- **Each device has its own random token.** ARIA stores only its hash, so its database gives no access. A token ends when you remove the
+  device or after 90 days without use.
+- **The token isn't a cookie.** A browser sends a host's cookies to every port of it. If you opened a task's dev server on
+  `my-pc.local:3000` on your phone, that server could get ARIA's cookie. Browser storage belongs to one address *and* port, and a
+  token sent in a header also rules out forged requests from other websites.
+
+**What the network sees**
+
+- **HTTPS only.** Over plain HTTP, anyone on the Wi-Fi could read the token. Browsers also refuse the microphone and app features there.
+- **ARIA makes its own certificate authority**, one per PC. Its key is encrypted with `safeStorage`, and it's restricted to this PC's
+  name and private addresses, so it can't be used to imitate a website. You can install it on a device, which removes the browser's
+  warning.
+- **Private addresses only.** The server listens only on private addresses, answers only private ones, and checks the `Host` header (against
+  DNS rebinding). The firewall rule covers networks Windows calls *Private*, so not a café's Wi-Fi.
+- **The page is locked down** with the window's content security policy, sent as a header, and can't be put in a frame.
+
+**What stays as it is.** The permission engine, the fixed refusals, the prompt-injection guards and the exact-payload check don't know or
+care which device you use. Secrets still never leave the main process: a device sees *saved*, as the window does.
+
+**What this doesn't solve**
+
+- Until the certificate is installed, someone actively intercepting your network could step in while you click through the browser's
+  warning. Installing it first, at home, avoids that. The dialog says so.
+- An unlocked phone that is paired can use ARIA. The PIN below limits what it can change.
+- A program that already runs as you on the PC, including a task with the sandbox off, isn't stopped by this
+  ([SECURITY.md](../SECURITY.md) leaves that out of scope too).
+
+### Who may do what
+
+| Level | Actions | From a device |
+|---|---|---|
+| Look | State, transcripts, diffs, search, My work | Yes |
+| Act | Chat, tasks, answers, approvals, action cards, pull requests, timesheet, reminders, routines, everyday settings | Yes, with **Full control** |
+| Sensitive | What loosens safety or adds code: rules and *Always allow*, the sandbox, MCP servers, plugins, trackers, prompts, API keys and tokens, program paths, updating ARIA | Yes, with **Full control** and your **PIN** (then 10 minutes without asking) |
+| Only at the PC | Turning this on, adding a device, changing a device's level or the PIN | No |
+
+A device is **Full control** (the default) or **Look only**, for a wall tablet. You set the PIN on the PC when you turn this on. Five wrong
+tries lock sensitive changes on that device until you unlock them at the PC. Removing a device works from any Full control device with the
+PIN, for when the lost phone isn't the one in your hand.
+
+`setAttention` mixes levels: Focus mode is everyday, the path of `whisper.cpp` is a program ARIA runs. So its level goes by field.
+
+This changes one thing from D74. Telegram can't confirm important writes, because a chat message isn't a click on a card. A paired device
+shows the real card with its exact content, so its click counts. Telegram stays as it is.
+
+### The 11 actions that use the PC's screen
+
+| Action | On another device |
+|---|---|
+| Open a link | Opens on the device |
+| Attach files | The device's own picker (camera and photos too), sent with `/api/upload`; or a path on the PC, as now |
+| Paste files from the clipboard | The browser's own paste |
+| Add a project folder, add a project root | A small folder list of the PC, from your project roots and home folder. It leaves out what `reachesSecrets` protects |
+| Import a tracker config | The device's file picker; the text goes to the same check |
+| Sign in to an MCP server | The page opens on the PC, where the sign-in has to end. The device says "Finish signing in on the PC". The spike checks if the device can do it |
+| Open in VS Code, open the logs or trackers folder | Opens on the PC, and the button says so |
+| Open a terminal to sign in to Copilot or GitHub CLI | Off, with the reason: it needs the PC's keyboard |
+
+## Phases
+
+Each phase ends with something that works, and goes to ARIA Preview first. Sizes are on the scale of [the roadmap](../PLAN.md#10-roadmap).
+
+### Phase 0: Spike (S)
+
+These answers can change the design, so they come first:
+
+1. **Certificates.** Make the restricted authority and install it on an iPhone, an Android phone and a Windows laptop. Does each accept it,
+   and what works with only a click through the warning: the stream, the microphone, uploads? Node can't create certificates itself, so this
+   also tries the library (`@peculiar/x509`, MIT).
+2. **The name.** Does `<pc-name>.local` resolve on each device without help from ARIA? If not, the address is the PC's IP. When that
+   changes, the device has to pair again, unless the router keeps it fixed.
+3. **The firewall.** What does Windows ask for a per-user install, and what does it leave behind when you click Cancel?
+4. **From a sandboxed task**, in Workspace and Strict: can it reach the port? The plan assumes yes for Workspace.
+5. **Packaging.** Does the server read the web client from inside the installed app's archive?
+
+**Done when** each has an answer in [spike-notes.md](spike-notes.md) and this plan is corrected.
+
+### Phase A: One handler table (S)
+
+- `registerIpc` becomes the table, and the PC's screen goes behind a small `Shell` interface.
+- The argument mapping moves to `packages/protocol`.
+- Every action gets its level. Nothing changes for you.
+
+**Done when** all existing tests and `ui-*` specs pass unchanged.
+
+### Phase B: Server, pairing and devices (M)
+
+- `packages/core/src/lan/`: the server, the stream, pairing, tokens, certificates and the access check.
+- A `lan_devices` table, as the next append-only migration.
+- The web client: a second entry of the renderer build that sets `window.aria` and starts the same `App`, plus a pairing screen and a bar
+  that says *Reconnecting to your PC…*.
+- Customize › General › Devices: the switch, the PIN, Add a device, the list, and a **Check** that tests the port, the firewall and the
+  network's type and says what to do. **Allow in Windows Firewall** adds the rule through Windows' own administrator question.
+- ARIA Preview gets its own port (47801), so both can run side by side.
+
+**Done when** a laptop's browser pairs, uses the chat, answers a card and follows a task live; an unpaired one gets nothing; and Remove
+cuts it off at once.
+
+### Phase C: Everything works from there (M)
+
+- The 11 actions of the table above, and `/api/upload`.
+- UI state per device, the inspector counted per viewer, presence from devices.
+- The PIN question for sensitive changes.
+- *From iPhone* on messages and decisions, and a line in ARIA's log for every action from a device (its name and the action, not the content).
+- When two devices answer the same card, the second one sees who answered instead of an error.
+- **Keep this PC awake while this is on** (off by default). A sleeping PC can't answer.
+
+**Done when** a test goes through every action of the table from a second client and each works, asks for the PIN, or says why not.
+
+### Phase D: A layout for phones (M)
+
+- **Under 700 px: one pane at a time.** A bar at the bottom has Chat, Tasks, My work, Time and More. A session or a diff opens on top, and the
+  phone's back gesture closes it.
+- **Touch.** Buttons that only show on hover (Sidebar, cards, chat) stay visible, and the sidebar's right-click menus get a button. Targets
+  are at least 44 px.
+- **Phone details.** The composer stays above the keyboard, text fields are 16 px so iOS doesn't zoom, notches are respected, and wide
+  tables and diffs scroll inside their card.
+- **Cards first.** Question, permission, plan and action cards must be fully readable and usable at 360 px, arguments included.
+- **Voice** uses the phone's microphone and the PC's transcription. Spoken announcements are set per device.
+
+**Done when** the main flows work at 360 × 740 with touch, and the desktop's screenshots haven't changed.
+
+### Phase E: Like an app, and pushes that open the card (S)
+
+- **Add to Home Screen**, with ARIA's icon and its own window, where the certificate is installed. On an iPhone the home screen app pairs
+  separately from Safari. It's also the better choice there: Safari can clear a site's storage after 7 days without a visit.
+- **ntfy and Pushover messages open the card.** They already reach your phone (D73); now they can carry the link. Optional, because the
+  PC's name then goes through that service.
+- No web push of ARIA's own: it always goes through Google's or Apple's servers, and ntfy, Pushover and Telegram already cover it.
+
+### Phase F: Review and release (S)
+
+- `/security-review` of the whole change, and a try at every line under [Security](#security) from a second PC.
+- [SECURITY.md](../SECURITY.md) gets the server in its scope. The README gets a short section, and `/doctor` a check.
+- A preview release, used for a while on real devices, then a stable one. It stays off by default there.
+
+## Testing
+
+| What | How |
+|---|---|
+| Access | For **every** action in the table: no token, removed device, Look only, Full control without and with the PIN. The test reads the table, so a new action is covered by itself |
+| Pairing | Expired, used twice, dialog closed, five wrong tries, no click on the PC |
+| Requests | Wrong `Host`, public address, oversized body, broken JSON, unknown action, paths that leave the web client's folder |
+| Connection | Lost in the middle of a call, missed events, too long away, a slow reader, an answer ahead of its events |
+| The window's tests | The store's tests also run against the web client |
+| Whole app | New `ui-lan` specs: the scripted runtime, the real app and a second browser at laptop and phone size, on 127.0.0.1 |
+| By hand | iPhone (Safari and home screen), Android (Chrome), a laptop, on Wi-Fi: phone locked for an hour, PC asleep, router restarted |
+
+These stay within the rule that tests never reach the network: loopback is allowed.
+
+## Risks
+
+- **Certificates are the least pleasant step.** Installing one on a phone takes several screens, and a managed work phone may not allow it.
+  Without it ARIA works behind the browser's warning, probably without Add to Home Screen. The spike decides what the dialog promises.
+- **Some networks keep devices apart**: guest Wi-Fi, company networks and some VPNs. Check says so, but ARIA can't change it.
+- **On a company network, colleagues share it.** They can reach the pairing page, though nothing more. Company rules may forbid a server on a
+  work PC at all.
+- **A new way in** for every future action. The table's required access level and the test over the whole table guard that.
+- **A second screen size to keep working.** Phase D's specs run at both sizes.
+
+## Not in this plan
+
+- **From outside your home.** Don't forward the port on your router. A VPN such as Tailscale is the way, and would need its name and
+  addresses added to the allowed ones: a small follow-up.
+- **Several people.** Every device is you. ARIA has one user, one set of accounts and one budget.
+- **ARIA without its window**, on a server. The pieces would help, but secrets and sign-ins rely on Electron and Windows.
+- **An API for scripts** (Home Assistant, Stream Deck). The same calls could serve it later, with tokens limited to a few actions.
+
+## Open decisions
+
+1. **How much may a paired device do?** *Recommended:* everything, with a PIN for sensitive changes. The alternatives are no PIN (faster, but a
+   phone left unlocked can turn the sandbox off) or no sensitive changes at all (safer, but not the full control you asked for).
+2. **HTTPS with ARIA's own certificate?** *Recommended:* yes. Plain HTTP saves the certificate step, but shows the token to the network and
+   rules out voice and Add to Home Screen.
+3. **Phone or laptop first?** *Recommended:* the order above, where a laptop or tablet is fully usable after Phase C and a phone after D. If
+   it's mainly for the phone, the cards and the chat of Phase D can come before the rest of C.
+4. **Which phones do you have?** The spike and the checks by hand need at least one of each kind you want to use.
+
+## Sizes
+
+| Phase | Size | Usable result |
+|---|---|---|
+| 0. Spike | S | Answers |
+| A. One handler table | S | None visible; safe to ship |
+| B. Server, pairing and devices | M | ARIA in a laptop's browser |
+| C. Everything works from there | M | Full control from a laptop or tablet |
+| D. A layout for phones | M | Full control from a phone |
+| E. Like an app | S | An icon on the phone, pushes that open the card |
+| F. Review and release | S | A stable release |
