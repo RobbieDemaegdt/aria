@@ -129,7 +129,7 @@ describe("the action table", () => {
     expect(levels.pc!.sort()).toEqual(PC);
     expect(levels.sensitive!.sort()).toEqual(SENSITIVE);
     expect(levels.look!.sort()).toEqual(LOOK);
-    expect(levels.byInput!.sort()).toEqual(["decidePermission", "setAttention"]);
+    expect(levels.byInput!.sort()).toEqual(["decidePermission", "saveProfile", "sendMessage", "setAttention"]);
   });
 
   it("Always allow on a permission card is sensitive; the card's other answers aren't", () => {
@@ -147,6 +147,31 @@ describe("the action table", () => {
     for (const input of [{ ntfyServerUrl: "https://x.example" }, { ntfyTopic: "t" }, { voiceCloudEndpoint: "https://x.example" }, { telegramEnabled: true }]) {
       expect(setAttention.level(input), JSON.stringify(input)).toBe("sensitive");
     }
+  });
+
+  it("a chat message that switches the task tracker is as sensitive as the button that does", () => {
+    const { sendMessage } = table().actions;
+    for (const text of ["/tracker acme", "/tracker none", "/tracker default", "/Tracker\nnew Acme", "  /tracker  acme"]) expect(sendMessage.level({ text }), text).toBe("sensitive");
+    for (const text of ["/tracker", "/tracker ", "/status", "use /tracker acme", "/trackers acme"]) expect(sendMessage.level({ text }), text).toBe("act");
+  });
+
+  it("changing a profile's instructions is as sensitive as changing that prompt; the rest of a profile isn't", () => {
+    const { saveProfile } = table({ profileInstructions: "Use pnpm." }).actions;
+    const profile = { id: "p1", name: "Default", model: "m", mode: "autopilot" };
+    expect(saveProfile.level({ ...profile, instructions: "Use pnpm." })).toBe("act");
+    expect(saveProfile.level({ ...profile, instructions: "Use npm." })).toBe("sensitive");
+    // Left out, they'd be gone.
+    expect(saveProfile.level(profile)).toBe("sensitive");
+    const none = table({ profileInstructions: "" }).actions.saveProfile;
+    expect(none.level({ name: "New", model: "m", mode: "autopilot" })).toBe("act");
+    expect(none.level({ name: "New", model: "m", mode: "autopilot", instructions: "Anything" })).toBe("sensitive");
+  });
+
+  it("a device's new project root goes through the check for devices, the window's as before", () => {
+    const { actions, engine } = table();
+    void actions.addProjectRoot.run({ path: "C:\\code" }, { device: "Phone", page: "p" });
+    void actions.addProjectRoot.run({ path: "C:\\code" });
+    expect(engine).toEqual([["addPcRoot", "C:\\code"], ["addProjectRoot", "C:\\code"]]);
   });
 
   it("checks an input before anything happens, for the level too", () => {

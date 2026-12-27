@@ -261,6 +261,9 @@ const EVERYDAY_ATTENTION: ReadonlySet<string> = new Set<keyof z.output<typeof Se
 const attentionLevel = (input: z.output<typeof SetAttentionInput>): ActionLevel =>
   Object.keys(input).every((field) => EVERYDAY_ATTENTION.has(field)) ? "act" : "sensitive";
 
+/** `/tracker <id>`, `none` or `new` in the chat does what Customize's buttons do (setActiveTracker, draftTrackerConfig); alone it only lists. */
+const messageLevel = (input: z.output<typeof SendMessageInput>): ActionLevel => (/^\s*\/tracker\s+\S/i.test(input.text) ? "sensitive" : "act");
+
 export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): ActionTable {
   const resolveFailed = (error: unknown): void => {
     engine.logger("timesheet")?.warn(`Resolving the timesheet's tasks failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -294,7 +297,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
 
   return {
     getState: call("look", () => engine.getState()),
-    sendMessage: take("act", SendMessageInput, (input, asker) =>
+    sendMessage: take(messageLevel, SendMessageInput, (input, asker) =>
       engine.sendMessage(input.text, { ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(asker ? { device: asker.device } : {}) }),
     ),
     setConductorModel: take("act", SetConductorModelInput, (input) => engine.setConductorModel(input)),
@@ -306,7 +309,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     }),
     removeProject: take("act", RemoveProjectInput, (input) => engine.removeProject(input.repoId)),
     setProjectGitHubAccount: take("act", SetProjectGitHubAccountInput, (input) => engine.setProjectGitHubAccount(input.repoId, input.githubAccount)),
-    addProjectRoot: take("act", DirectoryPathInput, (input) => engine.addProjectRoot(input.path)),
+    addProjectRoot: take("act", DirectoryPathInput, (input, asker) => (asker ? engine.addPcRoot(input.path) : engine.addProjectRoot(input.path))),
     removeProjectRoot: take("act", DirectoryPathInput, (input) => engine.removeProjectRoot(input.path)),
     pickProjectRoot: call("pc", async () => {
       const folder = await shell.pickFolder("Select a project root folder");
@@ -345,7 +348,12 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     releaseConductorTranscript: call("look", (asker) => engine.releaseConductorTranscript(asker?.page)),
     openInEditor: take("act", TaskIdInput, ({ taskId }) => shell.openInEditor(engine.taskWorktree(taskId))),
 
-    saveProfile: take("act", SaveProfileInput, (input) => engine.saveProfile(input)),
+    // Its instructions are a prompt, which has a level of its own (savePrompt); the rest of a profile is everyday.
+    saveProfile: take(
+      (input) => ((input.instructions ?? "") === (engine.profileInstructions(input.id) ?? "").trim() ? "act" : "sensitive"),
+      SaveProfileInput,
+      (input) => engine.saveProfile(input),
+    ),
     deleteProfile: take("act", ProfileIdInput, (input) => engine.deleteProfile(input.profileId)),
     setDefaultProfile: take("act", ProfileIdInput, (input) => engine.setDefaultProfile(input.profileId)),
     setProfilePolicy: take("act", SetProfilePolicyInput, (input) => engine.setProfilePolicy(input.policy)),

@@ -52,7 +52,7 @@ import { GIT_COMMANDS, readGhAliases } from "../policy/aliases.ts";
 import { canonicalPath, parseCommand } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
 import { insideDir } from "../conductor/policy.ts";
-import { grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
+import { reachesSecrets, grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
 import { decideWorker, type PolicyDecision, type PermissionRequestDetails, type WorkerPolicyContext } from "../policy/worker.ts";
 import { commandParts, insideWorktree } from "./policy.ts";
 import { profileModelProblem } from "./profiles.ts";
@@ -2711,7 +2711,7 @@ export class TaskManager {
     const sessionDir = record.sessionId ? path.join(os.homedir(), ".copilot", "session-state", record.sessionId) : undefined;
     const extraRoots = sessionDir ? [sessionDir] : [];
     const hit = record.worktreePath
-      ? readWorktreeFile(record.worktreePath, filePath, extraRoots)
+      ? readWorktreeFile(record.worktreePath, filePath, extraRoots, (target) => reachesSecrets(target, this.deps.protectedSandboxPaths?.() ?? []))
       : sessionDir
         ? readWorktreeFile(sessionDir, filePath)
         : null;

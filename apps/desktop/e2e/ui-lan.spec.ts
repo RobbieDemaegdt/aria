@@ -241,6 +241,20 @@ test("every action, asked from the phone: it works, wants the PIN, or says why n
 });
 
 test("a sensitive change asks for the PIN, once in ten minutes", async () => {
+  // The same change by way of the chat asks too; without the PIN nothing is sent, and what you wrote is still there.
+  await phone.getByTestId("phone-tab-chat").tap();
+  await phone.getByTestId("composer").fill("/tracker none");
+  await phone.getByTestId("send").tap();
+  await expect(phone.getByTestId("pin-screen")).toBeVisible();
+  await phone.goBack();
+  await expect(phone.getByTestId("pin-screen")).toHaveCount(0);
+  await expect(phone.getByTestId("composer")).toHaveValue("/tracker none");
+  await expect(pc.getByTestId("msg-user").filter({ hasText: "/tracker" })).toHaveCount(0);
+  await phone.getByTestId("composer").fill("");
+  // Your home folder can be looked into, and never made a project: your keys are in it.
+  expect(await ask("listPcFolders", { path: os.homedir() })).toBe("done");
+  expect(await ask("addPcFolder", { path: os.homedir() })).toContain("holds passwords or keys");
+  expect(await ask("addProjectRoot", { path: os.homedir() })).toContain("holds passwords or keys");
   await phone.getByTestId("phone-tab-more").tap();
   await phone.getByTestId("phone-more-customize").tap();
   await phone.getByTestId("customize-prompts").tap();

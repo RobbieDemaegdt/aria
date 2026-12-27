@@ -106,7 +106,7 @@ import {
   TelegramRelay,
   type TelegramWaitingContext,
 } from "./relay/telegram.ts";
-import { ConductorPolicy } from "./conductor/policy.ts";
+import { ConductorPolicy, insideDir } from "./conductor/policy.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
 import { conductorPrompt } from "./conductor/prompt.ts";
 import { conductorSettingsFrom, patchedTimekeeperSettings, patchedUtilitySettings, timekeeperSettingsFrom, utilitySettingsFrom } from "./conductor/model-settings.ts";
@@ -169,7 +169,7 @@ import { Integrations } from "./integrations/integrations.ts";
 import { Plugins } from "./integrations/plugins.ts";
 import { serverWirePrefix } from "./integrations/scope.ts";
 import { assertForgetGrounded, assertMemoryGrounded, briefNotes, conductorMemoryBlock, conductorNotes, MEMORIES_MAX, memoryBlock, memoryProblem } from "./memory/memories.ts";
-import { listPcFolders, pcFolder, type FolderPlaces } from "./memory/folders.ts";
+import { listPcFolders, pcProjectFolder, pcRootFolder, type FolderPlaces } from "./memory/folders.ts";
 import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, parseRemote, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
 import {
   assertReminderGrounded,
@@ -478,6 +478,7 @@ export class AriaEngine {
       addToTimeline: (item) => this.addToTimeline(item),
       digest: (line) => this.digest.add(line),
       yourPaths: (text) => this.yourPaths(text),
+      holdsSecrets: (target) => reachesSecrets(target, [this.options.dataDir]),
       sanitizeAttachments: (items) => this.sanitizeAttachments(items),
       chatProject: () => this.chatProject(),
       rollout: () => this.policyStore.rollout(),
@@ -2300,7 +2301,12 @@ export class AriaEngine {
 
   /** A folder picked there, as a project. */
   addPcFolder(folder: string): Promise<Project> {
-    return this.addProjectFolder(pcFolder(folder, this.folderPlaces()));
+    return this.addProjectFolder(pcProjectFolder(folder, this.folderPlaces()));
+  }
+
+  /** A project root that's added there: never where your credentials or ARIA's own data are. */
+  addPcRoot(folder: string): Promise<string[]> {
+    return this.addProjectRoot(pcRootFolder(folder, this.folderPlaces()));
   }
 
   /** You answered this card, or what it asks (`id`: the card's, or the question's, the request's or the plan's), on a device. */
@@ -2463,6 +2469,12 @@ export class AriaEngine {
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
   }
 
+  /** The same without looking at the disk: the path as it's written. */
+  private writtenKey(target: string): string {
+    const resolved = path.resolve(target);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+
   private hydrateKnownAttachments(): void {
     if (!this.store) return;
     for (const item of this.db.listTimeline()) {
@@ -2478,6 +2490,7 @@ export class AriaEngine {
     for (const task of this.db.listTasks()) {
       for (const p of task.allowedPaths ?? []) {
         this.knownPreviewPaths.add(this.normalizeAttachmentKey(p));
+        this.knownPreviewPaths.add(this.writtenKey(p));
       }
       for (const att of task.attachments ?? []) {
         this.knownPreviewPaths.add(this.normalizeAttachmentKey(att.path));
@@ -2526,14 +2539,19 @@ export class AriaEngine {
   getAttachmentPreview(targetPath: string): string | null {
     const trimmed = targetPath.trim();
     if (!trimmed || !path.isAbsolute(trimmed)) return null;
-    if (reachesSecrets(trimmed, [this.options.dataDir])) return null;
-    const real = realPath(trimmed);
-    if (reachesSecrets(real, [this.options.dataDir])) return null;
-    const key = process.platform === "win32" ? real.toLowerCase() : real;
     const allowedRoots = [
       this.attachmentsDir(),
       ...(this.store ? this.db.listRepos().map((r) => r.path) : []),
     ];
+    // By its name first. Only looking at a path like \\other-pc\share makes Windows sign in to that other PC as you, and a
+    // device that may only look can ask for any path (D101).
+    const asked = path.resolve(trimmed);
+    const named = allowedRoots.some((root) => insideDir(asked, root) || insideDir(asked, realPath(root)));
+    if (!named && !this.knownPreviewPaths.has(this.writtenKey(asked))) return null;
+    if (reachesSecrets(trimmed, [this.options.dataDir])) return null;
+    const real = realPath(trimmed);
+    if (reachesSecrets(real, [this.options.dataDir])) return null;
+    const key = process.platform === "win32" ? real.toLowerCase() : real;
     const inRoot = allowedRoots.some((root) => {
       const rel = path.relative(realPath(root), real);
       return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel));
@@ -3830,6 +3848,11 @@ export class AriaEngine {
     this.emitProfiles();
     await this.refreshConductorTools();
     return profile;
+  }
+
+  /** A profile's own instructions; nothing for one that isn't there yet. */
+  profileInstructions(profileId: string | undefined): string {
+    return (profileId ? this.profiles.get(profileId)?.instructions : undefined) ?? "";
   }
 
   async deleteProfile(profileId: string): Promise<void> {

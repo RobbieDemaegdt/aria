@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Asker } from "../src/api/actions.ts";
 import { Decisions } from "../src/api/decisions.ts";
 import { ConductorInspector } from "../src/conductor/inspector.ts";
-import { listPcFolders, pcFolder } from "../src/memory/folders.ts";
+import { listPcFolders, pcFolder, pcProjectFolder, pcRootFolder } from "../src/memory/folders.ts";
 import type { ConductorHandle } from "../src/runtime/types.ts";
 
 const phone: Asker = { device: "Pixel 9", page: "p1" };
@@ -80,6 +80,18 @@ describe("the PC's folders, for another device", () => {
       expect(() => pcFolder(folder, places()), folder).toThrow("can't be opened from another device");
     }
     expect(pcFolder(at("work", "app"), places())).toBe(at("work", "app"));
+  });
+
+  it("makes no project or root of a folder with secrets in it, also when it may be looked into", () => {
+    // The home folder is a place to start from, and has .ssh in it.
+    expect(listPcFolders(at("home"), places()).path).toBe(at("home"));
+    expect(() => pcProjectFolder(at("home"), places())).toThrow("holds passwords or keys");
+    // A root in such a place, however it got there, makes no project of it either.
+    const rooted = { ...places(), roots: [at("home", ".ssh"), at("work", "aria-data"), at("work")] };
+    for (const folder of rooted.roots) expect(() => pcProjectFolder(folder, rooted), folder).toThrow("holds passwords or keys");
+    expect(pcProjectFolder(at("work", "app"), places())).toBe(at("work", "app"));
+    for (const folder of [at("home"), at("home", ".ssh"), at("work", "aria-data"), at("work")]) expect(() => pcRootFolder(folder, places()), folder).toThrow("holds passwords or keys");
+    expect(pcRootFolder(at("elsewhere"), places())).toBe(at("elsewhere"));
   });
 
   it.skipIf(process.platform === "win32")("doesn't follow a link out", () => {

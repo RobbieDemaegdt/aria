@@ -131,7 +131,8 @@ care which device you use. Secrets still never leave the main process: a device 
 
 - Until the certificate is installed, someone actively intercepting your network could step in while you click through the browser's
   warning. Installing it first, at home, avoids that. The dialog says so.
-- An unlocked phone that is paired can use ARIA. The PIN below limits what it can change.
+- An unlocked phone that is paired can use ARIA. The PIN below limits what it can change, but it's no wall: with **Full control** you can
+  start any task and approve any command that asks, and a command can do almost anything on the PC. **Look only** is the wall.
 - A program that already runs as you on the PC, including a task with the sandbox off, isn't stopped by this
   ([SECURITY.md](../SECURITY.md) leaves that out of scope too).
 
@@ -363,7 +364,14 @@ on when it's back; and a real push, sent while you're away, opens its question.
 
 ### Phase F: Review and release (S)
 
-- `/security-review` of the whole change, and a try at every line under [Security](#security) from a second PC.
+- `/security-review` of the whole change: done · 2026-12-27, by reading the code. One vulnerability and three weaker points, all fixed:
+  - A **Look only** device could name a file on another PC for a preview. ARIA looked at it before it checked whether it may, and looking is
+    enough for Windows to sign in there as you. A path from a device is now judged by its name first.
+  - A device could make a project or a project root of a folder with your credentials or ARIA's own data in it, the home folder included,
+    or name such a folder for a task to read. ARIA refuses that now, for a task you start in the window too, and shows no file from one.
+  - `/tracker <id>` in the chat needs the PIN from a device, as the button does.
+  - So does a change to a profile's instructions, as that prompt does.
+- A try at every line under [Security](#security) from a second PC.
 - [SECURITY.md](../SECURITY.md) gets the server in its scope. The README gets a short section, and `/doctor` a check.
 - A preview release, used for a while on real devices, then a stable one. It stays off by default there.
 
