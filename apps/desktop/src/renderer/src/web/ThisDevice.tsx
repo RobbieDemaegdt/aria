@@ -3,6 +3,7 @@ import { useState } from "react";
 import { FullScreen } from "../components/PhoneParts";
 import { useAria } from "../store";
 import { speakAnnouncement } from "../voice";
+import { useInstall } from "./install";
 import { setSpeakHere, speakHere, type SpeakHere } from "./speech";
 
 export function CertificateSteps() {
@@ -58,11 +59,36 @@ export function SpeakHereSetting() {
   );
 }
 
+/** ARIA with an icon of its own, without the browser's bars. */
+export function HomeScreen() {
+  const { state, install } = useInstall();
+  if (state === "app") return <p className="text-sm text-muted">This is ARIA from your home screen.</p>;
+  return (
+    <div className="space-y-2 text-sm" data-testid="home-screen" data-state={state}>
+      <p>ARIA then opens from an icon, without the browser&apos;s bars, and also shows itself while your PC doesn&apos;t answer.</p>
+      {state === "offered" ? (
+        <button type="button" data-testid="home-screen-install" onClick={() => void install()} className="rounded-lg bg-accent px-4 py-2 font-medium text-white">
+          Add ARIA to the home screen
+        </button>
+      ) : (
+        <p data-testid="home-screen-menu">
+          Install ARIA&apos;s certificate first (below), then use <span className="font-medium">Add to Home screen</span> or <span className="font-medium">Install app</span> in the browser&apos;s menu. Without the certificate you only get a shortcut.
+        </p>
+      )}
+      {/Android/.test(navigator.userAgent) && <p className="text-muted">Chrome has Google make the app. Google sees its name, its icon and your PC&apos;s address on your network for that, and nothing of what&apos;s in ARIA.</p>}
+    </div>
+  );
+}
+
 export function ThisDevice({ onClose }: { onClose: () => void }) {
   return (
     <FullScreen testId="this-device" title="This device" onClose={onClose}>
       <div className="space-y-6">
         <SpeakHereSetting />
+        <div className="space-y-2">
+          <h2 className="font-medium">On the home screen</h2>
+          <HomeScreen />
+        </div>
         <div className="space-y-2">
           <h2 className="font-medium">ARIA&apos;s certificate</h2>
           <CertificateSteps />

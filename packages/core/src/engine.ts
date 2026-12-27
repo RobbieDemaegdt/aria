@@ -557,6 +557,7 @@ export class AriaEngine {
       settings: () => this.attentionSettings(),
       ...(options.phoneSecretStore ? { secretStore: options.phoneSecretStore } : {}),
       ...(options.pushoverEndpoint ? { pushoverEndpoint: options.pushoverEndpoint } : {}),
+      ...(options.deviceLink ? { link: options.deviceLink } : {}),
       ...(options.phoneFetch ? { fetch: options.phoneFetch } : {}),
       log: (msg) => this.log(msg),
     });

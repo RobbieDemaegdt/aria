@@ -1,6 +1,6 @@
 # Plan: ARIA from any device on your network
 
-> Status: Phases A, B, C and D built · 2026-12-27 (D99 to D102 in [the decisions log](../PLAN.md#03-decisions-log)). Off by default.
+> Status: Phases A to E built · 2026-12-27 (D99 to D103 in [the decisions log](../PLAN.md#03-decisions-log)). Off by default.
 > Not tried yet on a real phone, a real Wi-Fi or Windows: [the list](#to-try-on-the-pc-and-the-phone).
 
 **In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser
@@ -267,6 +267,8 @@ From source, start it with `npm run start`: `npm run dev` doesn't build the page
    session instead of leaving ARIA?
 4. What does Windows ask when the server starts, and does **Check** say the right thing before and after **Allow in Windows Firewall**?
 5. Does ARIA find its certificate and devices again after a restart?
+6. Does **Add ARIA to the home screen** give an app without the browser's bars, or only a shortcut? Does it open while the PC sleeps?
+7. Does a tap on an ntfy or Pushover notification open the card, in the app when it's installed?
 
 ### Phase A: One handler table (S)
 
@@ -340,12 +342,24 @@ on the PC, since its page has to come back to the PC's own address.
 
 ### Phase E: Like an app, and pushes that open the card (S)
 
-- **Add to Home Screen**, with ARIA's icon and no browser bars, where the certificate is installed. If Chrome only makes a shortcut
-  (question 4 of the spike), ARIA still works the same, with the browser's bar on top. An iPhone would have to pair its home screen app
-  separately from Safari, which can clear a site's storage after 7 days without a visit.
-- **ntfy and Pushover messages open the card.** They already reach your phone (D73); now a tap opens the question or approval itself.
-  Optional, because the PC's name then goes through that service.
-- No web push of ARIA's own: it always goes through Google's or Apple's servers, and ntfy, Pushover and Telegram already cover it.
+Built · 2026-12-27:
+
+- **On the home screen**, with ARIA's icon and no browser bars, once the browser trusts the certificate. More › This device has a button
+  for it where Chrome offers that, and says where the menu is otherwise. To make the app, Chrome sends its name, its icon and the PC's
+  address to Google; This device says so.
+- **It opens without the PC.** A service worker ([sw.js](../apps/desktop/src/renderer/public/sw.js)) keeps the page and its files, so ARIA
+  opens and says that it's reconnecting. It keeps nothing that ARIA knows. The PC's own page always goes first, so an update is there at
+  the next start. After 20 seconds without an answer, a link shows what the browser itself says about the connection, for when the
+  certificate or the address changed.
+- **ntfy and Pushover messages open the card**: a switch in Customize › Notifications, off by default, because the PC's address on your
+  network then goes through that service. The link goes to the address the phone was added with, since its browser keeps the token for
+  that one only. It lets nobody in: it holds the card's id and no code.
+
+An iPhone would have to pair its home screen app separately from Safari. There's no web push of ARIA's own: it always goes through
+Google's or Apple's servers, and ntfy, Pushover and Telegram already cover it.
+
+Checked (`ui-home-screen`): Chromium finds nothing in the way of installing it; it opens with the PC silent and with the PC gone, and goes
+on when it's back; and a real push, sent while you're away, opens its question.
 
 ### Phase F: Review and release (S)
 

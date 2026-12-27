@@ -865,6 +865,8 @@ export interface AttentionSettings {
   phonePushProvider?: PhonePushProvider;
   /** Which events push to your phone while away: "blocking" (default) or "all" (blocking + milestones when Focus mode is off). */
   phonePushScope?: PhonePushScope;
+  /** A tap on a push opens its card in ARIA on the phone (D103). Off by default: the PC's address then goes through the push service. */
+  phonePushLinks?: boolean;
   /** ntfy server base URL (default "https://ntfy.sh"). */
   ntfyServerUrl?: string;
   /** ntfy topic name (e.g. "aria-alerts"). */
@@ -2703,6 +2705,7 @@ export const SetAttentionInput = z.object({
   ttsCloudModel: z.string().trim().max(200).optional(),
   phonePushProvider: z.enum(["off", "ntfy", "pushover"]).optional(),
   phonePushScope: z.enum(["blocking", "all"]).optional(),
+  phonePushLinks: z.boolean().optional(),
   ntfyServerUrl: z.string().trim().max(500).optional(),
   ntfyTopic: z.string().trim().max(200).optional(),
   pushoverDevice: z.string().trim().max(100).optional(),

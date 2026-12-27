@@ -14,6 +14,10 @@ export interface StoredDevice {
   access: DeviceAccess;
   addedAt: number;
   lastSeenAt: number;
+  /** The PC's name or address it last came in by. Its browser keeps the token for that one only. */
+  host?: string;
+  /** A phone or a tablet, as its browser says. */
+  mobile?: boolean;
   pinLocked?: boolean;
 }
 
@@ -74,6 +78,19 @@ export class LanDevices {
     const device = this.current().find((d) => same(d.tokenHash, hash));
     if (device && this.now() - device.lastSeenAt > SEEN_EVERY_MS) this.update(device.id, { lastSeenAt: this.now() });
     return device;
+  }
+
+  /** By which of the PC's names it came in, and whether it's a phone. */
+  cameBy(id: string, host: string, mobile: boolean): void {
+    const device = this.byId(id);
+    if (device && (device.host !== host || device.mobile !== mobile)) this.update(id, { host, mobile });
+  }
+
+  /** Where a link for your phone should go: as the phone that was here last came in, or else as any device did. */
+  linkHost(names: readonly string[]): string | undefined {
+    const able = this.current().filter((d) => d.host !== undefined && names.includes(d.host));
+    const last = (devices: StoredDevice[]) => devices.sort((a, b) => b.lastSeenAt - a.lastSeenAt)[0]?.host;
+    return last(able.filter((d) => d.mobile)) ?? last(able);
   }
 
   byId(id: string): StoredDevice | undefined {

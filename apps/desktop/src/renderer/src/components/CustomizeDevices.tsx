@@ -8,7 +8,7 @@ import { Check, LoaderCircle, Smartphone, TriangleAlert, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react";
 import { encode } from "uqr";
 import { errorText, useAria } from "../store";
-import { CertificateSteps, SpeakHereSetting } from "../web/ThisDevice";
+import { CertificateSteps, HomeScreen, SpeakHereSetting } from "../web/ThisDevice";
 import { SettingsSection } from "./Settings";
 
 const small = "rounded border border-line px-2 py-1 text-xs text-fg hover:border-accent disabled:opacity-40";
@@ -75,7 +75,7 @@ function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => 
             <Check className="h-4 w-4" /> {pairing.added.name} is added.
           </p>
           <p className="text-muted">
-            To stop the browser&apos;s warning, install ARIA&apos;s certificate on it: on the device, More › This device says how. On a phone, use Add to Home screen in the browser&apos;s menu to have ARIA at hand.
+            To stop the browser&apos;s warning, install ARIA&apos;s certificate on it: on the device, More › This device says how. The same page puts ARIA on its home screen.
           </p>
           <button type="button" className={primary} onClick={close}>
             Done
@@ -360,6 +360,12 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
       {remote && (
         <>
           <SpeakHereSetting />
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">ARIA as an app on this device</summary>
+            <div className="pt-2">
+              <HomeScreen />
+            </div>
+          </details>
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">Install ARIA&apos;s certificate on this device</summary>
             <div className="pt-2">

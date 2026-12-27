@@ -169,7 +169,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Focus mode", keywords: ["do not disturb", "quiet", "interruptions", "pop ups"], target: at("notifications", "focus-mode") },
   { title: "“While you were away” summary", keywords: ["away", "summary", "card", "minutes away", "came back"], target: at("notifications", "away-summary") },
   { title: "Outlook email alerts", keywords: ["email", "mail", "outlook", "inbox", "work iq", "triage"], target: at("notifications", "outlook") },
-  { title: "Phone push notifications", keywords: ["phone", "mobile", "push", "ntfy", "pushover"], target: at("notifications", "phone-push") },
+  { title: "Phone push notifications", keywords: ["phone", "mobile", "push", "ntfy", "pushover", "tap", "link", "open card"], target: at("notifications", "phone-push") },
   { title: "Telegram two-way relay", keywords: ["telegram", "bot", "phone", "relay", "chat id"], target: at("notifications", "telegram") },
   { title: "Toasts", keywords: ["notifications", "pop up", "popup", "windows notifications", "banner"], target: at("notifications", "toasts") },
   // Integrations

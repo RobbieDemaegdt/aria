@@ -334,6 +334,7 @@ engine = new AriaEngine({
   appVersion,
   ...(hooks ? { attentionClock: hooks.clock } : {}),
   heardElsewhere: () => lan.anyone(),
+  deviceLink: (target) => lan.link(target),
   ...(github ? { github } : {}),
   ...updateOpts,
   trackerLinkFetch,
@@ -387,6 +388,7 @@ const lan: LanAccess = new LanAccess({
   },
   actions: () => actions,
   webRoot: path.join(here, "../renderer"),
+  appName: identity.productName,
   port: hooks ? 0 : identity.lanPort,
   emit: (event) => send(event),
   keepAwake(on) {

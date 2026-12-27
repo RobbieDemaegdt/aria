@@ -268,6 +268,8 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
         </div>
       )}
 
+      {provider !== "off" && <PushLinks provider={provider} onSaved={onSaved} />}
+
       {provider !== "off" && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
@@ -299,6 +301,43 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
         </div>
       )}
     </SettingsSection>
+  );
+}
+
+/** A tap on a notification opens its card, on a phone that was added to ARIA (D103). */
+function PushLinks({ provider, onSaved }: { provider: PhonePushProvider; onSaved: (msg: string) => void }) {
+  const on = useAria((s) => s.attention.phonePushLinks === true);
+  const setAttention = useAria((s) => s.setAttention);
+  const lan = useAria((s) => s.lan);
+  useEffect(() => {
+    // Without an answer there's just no hint about what's missing.
+    window.aria.getLanState?.().then((state) => useAria.setState({ lan: state })).catch(() => undefined);
+  }, []);
+  const ready = lan?.enabled === true && lan.devices.length > 0;
+  const service = provider === "ntfy" ? "your ntfy server" : "Pushover";
+  return (
+    <div className="space-y-1 text-xs">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          data-testid="phone-push-links"
+          checked={on}
+          onChange={(e) => {
+            const next = e.target.checked;
+            void setAttention({ phonePushLinks: next }).then((ok) => ok && onSaved(next ? "A tap on a notification opens its card." : "Notifications have no link to ARIA."));
+          }}
+        />
+        A tap on a notification opens its card in ARIA
+      </label>
+      <p className="text-muted">
+        Your PC&apos;s address on your network then goes through {service}. It lets nobody in: only a device you added can open it, on the same network as the PC.
+      </p>
+      {on && lan && !ready && (
+        <p className="text-warn" data-testid="phone-push-links-missing">
+          Add your phone first, in Customize › General › Devices. Until then notifications have no link.
+        </p>
+      )}
+    </div>
   );
 }
 

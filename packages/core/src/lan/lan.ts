@@ -41,6 +41,8 @@ export interface LanAccessOptions {
   secrets: LanSecretStore;
   actions: () => ActionTable;
   webRoot: string;
+  /** ARIA, or ARIA Preview. */
+  appName?: string;
   port: number;
   /** To the PC's window. */
   emit: (event: EngineEvent) => void;
@@ -85,8 +87,9 @@ export class LanAccess implements LanControl {
       pairing: this.pairing,
       stream: this.stream,
       webRoot: options.webRoot,
+      appName: options.appName ?? "ARIA",
       authorityCert: () => this.authorityCert ?? "",
-      names: () => [...(this.host ? [this.host] : []), ...this.listening.map((l) => l.address)],
+      names: () => this.names(),
       ...(options.allowOwnAddress ? { allowOwnAddress: true } : {}),
       changed: () => this.changed(),
       log: options.log,
@@ -110,6 +113,15 @@ export class LanAccess implements LanControl {
   /** Whether ARIA is open on a device now, so what's said aloud there is worth making. */
   anyone(): boolean {
     return this.server.anyone();
+  }
+
+  /** Opens a card on your phone, at the address the phone was added with. Nothing when no device can open it. */
+  link({ cardId, taskId }: { cardId?: string | undefined; taskId?: string | undefined }): string | undefined {
+    const port = this.listening[0]?.port;
+    const host = this.devices.linkHost(this.names());
+    if (port === undefined || host === undefined) return undefined;
+    const target = new URLSearchParams({ ...(cardId ? { card: cardId } : {}), ...(taskId ? { task: taskId } : {}) }).toString();
+    return `https://${host}:${port}/${target ? `#${target}` : ""}`;
   }
 
   /** Each event of the engine, for the devices. */
@@ -263,10 +275,15 @@ export class LanAccess implements LanControl {
     return certificates;
   }
 
+  /** What this PC is called on the network: its name and its addresses. */
+  private names(): string[] {
+    return [...(this.host ? [this.host] : []), ...this.listening.map((l) => l.address)];
+  }
+
   private urls(): string[] {
     const port = this.listening[0]?.port;
     if (port === undefined) return [];
-    return [...(this.host ? [this.host] : []), ...this.listening.map((l) => l.address)].map((name) => `https://${name}:${port}`);
+    return this.names().map((name) => `https://${name}:${port}`);
   }
 
   private links(code: string): { link: string; addressLink?: string } {

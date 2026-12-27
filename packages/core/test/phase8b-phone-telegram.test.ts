@@ -189,6 +189,25 @@ describe("Phase 8B: PhoneNotifier & Attention phone push (D73)", () => {
       device: "sam-iphone",
     });
 
+    // A link to the card goes along only when you want that, and only when a device could open it.
+    let link: string | undefined = "https://my-pc.local:47800/#card=c1";
+    const asked: unknown[] = [];
+    const linking = new PhoneNotifier({ settings: () => settings, secretStore, pushoverEndpoint: `${url}/1/messages.json`, link: (target) => (asked.push(target), link) });
+    const last = () => ({ click: received.at(-1)!.headers.click, ...(settings.phonePushProvider === "pushover" ? (JSON.parse(received.at(-1)!.body) as { url?: string; url_title?: string }) : {}) });
+    const push = async () => {
+      await linking.send({ priority: "blocking", title: "Approval needed", body: "npm install", cardId: "c1", taskId: "t1" });
+      return last();
+    };
+    expect(await push()).not.toHaveProperty("url");
+    expect(asked).toEqual([]);
+    settings = { ...settings, phonePushLinks: true };
+    expect(await push()).toMatchObject({ url: link, url_title: "Open in ARIA" });
+    expect(asked).toEqual([{ cardId: "c1", taskId: "t1" }]);
+    settings = { ...settings, phonePushProvider: "ntfy" };
+    expect((await push()).click).toBe(link);
+    link = undefined;
+    expect((await push()).click).toBeUndefined();
+
     // Non-2xx error reporting
     nextStatus = 500;
     const failedRes = await notifier.test();

@@ -477,6 +477,41 @@ describe("the server", () => {
     expect(certificate.text).not.toContain("PRIVATE");
   });
 
+  it("says what it's called on a home screen", async () => {
+    await start({ appName: "ARIA Preview" });
+    const { headers, json } = await ask({ path: "/manifest.webmanifest" });
+    expect(headers["content-type"]).toBe("application/manifest+json");
+    expect(json()).toMatchObject({ name: "ARIA Preview", start_url: "/", scope: "/", display: "standalone" });
+    const { icons } = json() as { icons: Array<{ sizes: string; purpose: string }> };
+    expect(icons.map((icon) => `${icon.sizes} ${icon.purpose}`)).toEqual(["192x192 any", "192x192 maskable", "512x512 any", "512x512 maskable"]);
+  });
+
+  it("links to a card at the address your phone was added with", async () => {
+    await start();
+    const link = () => lan.link({ cardId: "card 1", taskId: "t1" });
+    // Nobody could open it.
+    expect(link()).toBeUndefined();
+    const { token: laptop } = await add();
+    const { token: phone, id } = await add();
+    expect(link()).toBeUndefined();
+    const came = async (token: string, host: string, agent: string, page: string) => {
+      const res = await open({ path: "/api/events", token, headers: { "x-aria-page": page, host: `${host}:${port}`, "user-agent": agent } });
+      res.on("error", () => undefined);
+      return () => res.destroy();
+    };
+    const gone = [await came(laptop, "my-pc.local", "Mozilla/5.0 (Windows NT 10.0)", "page-laptop")];
+    expect(link()).toBe(`https://my-pc.local:${port}/#card=card+1&task=t1`);
+    // The phone before the laptop, whichever came last, and by the address it knows the PC by.
+    gone.push(await came(phone, "127.0.0.1", "Mozilla/5.0 (Linux; Android 16; Pixel 9) Mobile", "page-phone"));
+    expect(link()).toBe(`https://127.0.0.1:${port}/#card=card+1&task=t1`);
+    expect(lan.link({})).toBe(`https://127.0.0.1:${port}/`);
+    lan.remove(id);
+    expect(link()).toContain("https://my-pc.local:");
+    for (const close of gone) close();
+    await lan.set({ enabled: false });
+    expect(link()).toBeUndefined();
+  });
+
   it("adds a device only with the code and your click, and removes it at once", async () => {
     await start();
     expect((await ask({ path: "/api/pair", body: { code: "x", name: "Phone" } })).json()).toMatchObject({ ok: false });

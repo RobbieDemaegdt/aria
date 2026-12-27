@@ -6,13 +6,13 @@
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { ACTION_NAMES, type AriaApi } from "@aria/protocol";
 import { chromium, _electron as electron, expect, test, type Browser, type BrowserContext, type ElectronApplication, type Page } from "@playwright/test";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
 import { phoneProblems } from "./phone-checks.ts";
+import { Wifi } from "./wifi.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const shots = path.join(appDir, "e2e", ".artifacts");
@@ -28,34 +28,9 @@ let pc: Page;
 let phone: Page;
 /** ARIA's own port, on the other side of the Wi-Fi. */
 let ariaPort = 0;
+const wifi = new Wifi();
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", [...GIT_NO_FSMONITOR, "-c", "user.name=ARIA E2E", "-c", "user.email=e2e@example.invalid", ...args], { cwd, encoding: "utf8" }).trim();
-/** The Wi-Fi between the phone and the PC: it carries everything, until it's unplugged. */
-const wifi = {
-  server: undefined as net.Server | undefined,
-  sockets: new Set<net.Socket>(),
-  port: 0,
-  async plug(toPort: number): Promise<void> {
-    this.server = net.createServer((phoneSide) => {
-      const pcSide = net.connect(toPort, "127.0.0.1");
-      for (const socket of [phoneSide, pcSide]) {
-        this.sockets.add(socket);
-        // Either side can go first; the other follows.
-        socket.on("error", () => socket.destroy());
-        socket.on("close", () => (this.sockets.delete(socket), phoneSide.destroy(), pcSide.destroy()));
-      }
-      phoneSide.pipe(pcSide).pipe(phoneSide);
-    });
-    await new Promise<void>((resolve) => this.server!.listen(this.port, "127.0.0.1", resolve));
-    this.port = (this.server.address() as net.AddressInfo).port;
-  },
-  async unplug(): Promise<void> {
-    for (const socket of this.sockets) socket.destroy();
-    await new Promise((resolve) => (this.server ? this.server.close(resolve) : resolve(undefined)));
-    this.server = undefined;
-  },
-};
-
 const usable = async (what: string) => expect.poll(() => phone.evaluate(phoneProblems), { message: what, timeout: 5_000 }).toEqual([]);
 
 /** One action, as the phone's page asks for it, and how that ended. */

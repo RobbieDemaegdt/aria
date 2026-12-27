@@ -51,6 +51,7 @@ const TYPES: Record<string, string> = {
   ".png": "image/png",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json",
   ".woff2": "font/woff2",
   ".wasm": "application/wasm",
 };
@@ -78,6 +79,8 @@ export interface LanServerDeps {
   stream: EventStream;
   /** The folder of the built web client. */
   webRoot: string;
+  /** What it's called on a home screen. */
+  appName: string;
   authorityCert: () => string;
   /** This PC's name on the network, and its addresses. */
   names: () => readonly string[];
@@ -88,6 +91,23 @@ export interface LanServerDeps {
   log: () => Logger | undefined;
   now: () => number;
 }
+
+/** The name in the request, without its port. */
+const hostOf = (req: IncomingMessage): string => (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase();
+
+/** What a browser needs to put ARIA on a home screen as an app of its own (D103). */
+const manifest = (name: string) => ({
+  id: "/",
+  name,
+  short_name: name,
+  start_url: "/",
+  scope: "/",
+  display: "standalone",
+  background_color: "#0d1117",
+  theme_color: "#0d1117",
+  // The art keeps clear of the edges, so a round mask fits too.
+  icons: [192, 512].flatMap((size) => ["any", "maskable"].map((purpose) => ({ src: `/icon-${size}.png`, sizes: `${size}x${size}`, type: "image/png", purpose }))),
+});
 
 interface Page {
   deviceId: string;
@@ -231,8 +251,7 @@ export class LanServer {
 
   /** Only for a name or an address of this PC: another website whose name was pointed here isn't answered. */
   private checkHost(req: IncomingMessage): void {
-    const host = (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase();
-    if (!this.deps.names().includes(host)) throw new Refusal(421, REFUSED.refused);
+    if (!this.deps.names().includes(hostOf(req))) throw new Refusal(421, REFUSED.refused);
   }
 
   private device(req: IncomingMessage): StoredDevice {
@@ -407,6 +426,7 @@ export class LanServer {
     req.socket.setTimeout(0);
     req.socket.setNoDelay(true);
     res.writeHead(200, { "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
+    this.deps.devices.cameBy(device.id, hostOf(req), /Android|iPhone|iPad|Mobile/.test(req.headers["user-agent"] ?? ""));
     const after = Number(query.get("after") ?? Number.NaN);
     const page: Page = { deviceId: device.id, visible: query.get("visible") === "1", close: () => res.destroy() };
     this.pages.set(id, page);
@@ -443,6 +463,11 @@ export class LanServer {
     if (pathname === "/aria-ca.crt") {
       res.writeHead(200, { "Content-Type": "application/x-x509-ca-cert", "Content-Disposition": 'attachment; filename="aria-ca.crt"' });
       res.end(req.method === "HEAD" ? undefined : this.deps.authorityCert());
+      return;
+    }
+    if (pathname === "/manifest.webmanifest") {
+      res.writeHead(200, { "Content-Type": TYPES[".webmanifest"]! });
+      res.end(req.method === "HEAD" ? undefined : JSON.stringify(manifest(this.deps.appName)));
       return;
     }
     const root = path.resolve(this.deps.webRoot);

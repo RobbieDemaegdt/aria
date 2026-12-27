@@ -10,11 +10,15 @@ import { webApi } from "./api";
 import { PcConnection, type LinkState } from "./connection";
 import { FolderDialog } from "./FolderDialog";
 import { Pair } from "./Pair";
+import { watchInstall } from "./install";
 import { PinDialog } from "./PinDialog";
+import { watchTarget } from "./target";
 
 const TOKEN_KEY = "aria.token";
 /** A connection that's gone for less than this isn't worth a word. */
 const QUIET_MS = 1_500;
+/** After this it's more than a nap. */
+const LONG_MS = 20_000;
 
 /** The code in the link you scanned. It works once, so it goes from the address (and the history) right away. */
 function takeCode(): string | null {
@@ -28,19 +32,34 @@ type Picking = { title: string; list: (path?: string) => Promise<PcFolders>; ans
 
 function Connected({ connection, link, asking, setAsking }: { connection: PcConnection; link: LinkState; asking: Asking; setAsking: (asking: Asking) => void }) {
   const [late, setLate] = useState(false);
+  const [long, setLong] = useState(false);
   useEffect(() => {
     if (link === "online") {
       setLate(false);
+      setLong(false);
       return;
     }
-    const timer = setTimeout(() => setLate(true), QUIET_MS);
-    return () => clearTimeout(timer);
+    const timers = [setTimeout(() => setLate(true), QUIET_MS), setTimeout(() => setLong(true), LONG_MS)];
+    return () => timers.forEach(clearTimeout);
   }, [link]);
   return (
     <div className="flex h-full flex-col">
       {late && (
         <div role="status" data-testid="reconnecting" className="flex shrink-0 items-center justify-center gap-2 bg-warn/15 px-3 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-sm text-warn">
-          <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" /> Reconnecting to your PC… It may be asleep, or on another network.
+          <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" />
+          <span>
+            Reconnecting to your PC… It may be asleep, or on another network.
+            {long && (
+              <>
+                {" "}
+                If it&apos;s awake and ARIA runs there,{" "}
+                <a href="/?check" data-testid="reconnecting-check" className="underline">
+                  see what your browser says
+                </a>
+                .
+              </>
+            )}
+          </span>
         </div>
       )}
       <div className="min-h-0 flex-1">
@@ -137,6 +156,8 @@ function Device() {
   );
 }
 
+watchInstall();
+watchTarget();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Device />
