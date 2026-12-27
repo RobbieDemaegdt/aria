@@ -58,7 +58,9 @@ export class BackLayers {
   /** Entries of ours in the history, as far as we know. */
   private entries: number;
   /** A `go` of ours is on its way: the history changes only when its popstate comes. */
-  private going = false;
+  private going: { to: number } | undefined;
+  /** Where a `go` leads that the browser hasn't answered for a second. It can still come. */
+  private overdue: number | undefined;
   private planned = false;
 
   constructor(
@@ -84,8 +86,8 @@ export class BackLayers {
   moved(): void {
     const was = this.entries;
     this.entries = this.history.depth();
-    if (this.going) {
-      this.going = false;
+    if (this.going || this.overdue === this.entries) {
+      this.going = this.overdue = undefined;
       this.plan();
       return;
     }
@@ -107,12 +109,17 @@ export class BackLayers {
   private sync(): void {
     if (this.going) return;
     while (this.entries < this.layers.length) this.history.push(++this.entries);
-    if (this.entries > this.layers.length) {
-      this.going = true;
-      this.history.go(this.layers.length - this.entries);
-      // A browser that doesn't answer (the entry is gone) mustn't stop this for good.
+    if (this.entries > this.layers.length && this.overdue === undefined) {
+      const step = { to: this.layers.length };
+      this.going = step;
+      this.history.go(step.to - this.entries);
+      // A browser that doesn't answer (the entry is gone) mustn't stop this for good. Only this step's own second counts, and
+      // it isn't asked again: a late answer to both would close what you have open.
       this.later(() => {
-        if (this.going) this.moved();
+        if (this.going !== step) return;
+        this.going = undefined;
+        this.overdue = step.to;
+        this.plan();
       }, 1_000);
     }
   }

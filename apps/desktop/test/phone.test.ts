@@ -145,6 +145,57 @@ describe("the back gesture", () => {
     expect(second).toHaveBeenCalledOnce();
   });
 
+  /** A browser that takes `slow` ms for each step back, and a clock that a test moves on. */
+  function slowly(slow: number[]) {
+    let at = 0;
+    let now = 0;
+    let due: Array<{ at: number; fn: () => void }> = [];
+    const later = (fn: () => void, ms: number) => void due.push({ at: now + ms, fn });
+    const layers: BackLayers = new BackLayers({ depth: () => at, push: (depth) => (at = depth), go: (delta) => later(() => ((at += delta), layers.moved()), slow.shift() ?? 5) }, later);
+    const wait = (ms: number) => {
+      for (const end = now + ms; ; ) {
+        const next = due.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!next) {
+          now = end;
+          return;
+        }
+        due = due.filter((t) => t !== next);
+        now = next.at;
+        next.fn();
+      }
+    };
+    return { layers, wait, depth: () => at };
+  }
+
+  it("goes back once for each thing that closes, also when the next closes a second later", () => {
+    const b = slowly([5, 30]);
+    const screen = vi.fn();
+    b.layers.open(screen);
+    const first = b.layers.open(() => {});
+    b.wait(10);
+    first();
+    // Just before the second is over since that step back, another thing opens and closes.
+    b.wait(900);
+    const second = b.layers.open(() => {});
+    b.wait(80);
+    second();
+    b.wait(3_000);
+    expect(screen).not.toHaveBeenCalled();
+    expect(b.depth()).toBe(1);
+  });
+
+  it("isn't confused by a step back that takes the browser very long", () => {
+    const b = slowly([1_500]);
+    const screen = vi.fn();
+    b.layers.open(screen);
+    const form = b.layers.open(() => {});
+    b.wait(10);
+    form();
+    b.wait(5_000);
+    expect(screen).not.toHaveBeenCalled();
+    expect(b.depth()).toBe(1);
+  });
+
   it("starts clean on a page loaded again with entries left over, and ignores a forward", () => {
     const b = browser(2);
     b.layers.open(() => {})();
