@@ -154,8 +154,12 @@ test("the setup guide and what's new", async () => {
   await page.getByTestId("onboarding-tab-doctor").click();
   await expect(page.getByTestId("doctor-check-environment")).toBeVisible();
   await look("Doctor");
-  await page.goBack();
+  // Its line about other devices leads to where they are.
+  await expect(page.getByTestId("doctor-check-devices")).toContainText("is off (optional)");
+  await page.getByTestId("doctor-act-devices").click();
   await expect(page.getByTestId("onboarding-modal")).toHaveCount(0);
+  await expect(page.getByTestId("devices-section")).toBeInViewport();
+  await page.getByTestId("phone-tab-more").click();
   await page.getByTestId("phone-more-news").click();
   await look("What's new");
   await page.goBack();

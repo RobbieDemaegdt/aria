@@ -167,7 +167,9 @@ export type DoctorCheckId =
   | "task_github"
   | "mcp_integrations"
   /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
-  | "task_tracker";
+  | "task_tracker"
+  /** Whether other devices can reach ARIA, when that's on (D101). */
+  | "devices";
 
 export interface DoctorCheck {
   id: DoctorCheckId;
@@ -186,6 +188,7 @@ export interface DoctorCheck {
     | "open_models"
     | "open_integrations"
     | "open_permissions"
+    | "open_devices"
     | "open_logs";
 }
 

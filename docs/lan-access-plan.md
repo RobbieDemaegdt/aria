@@ -371,9 +371,10 @@ on when it's back; and a real push, sent while you're away, opens its question.
     or name such a folder for a task to read. ARIA refuses that now, for a task you start in the window too, and shows no file from one.
   - `/tracker <id>` in the chat needs the PIN from a device, as the button does.
   - So does a change to a profile's instructions, as that prompt does.
-- A try at every line under [Security](#security) from a second PC.
-- [SECURITY.md](../SECURITY.md) gets the server in its scope. The README gets a short section, and `/doctor` a check.
-- A preview release, used for a while on real devices, then a stable one. It stays off by default there.
+- Left: a try at every line under [Security](#security) from a second PC.
+- [SECURITY.md](../SECURITY.md) has the server in its scope and says what it doesn't protect, the README has a short section, and `/doctor`
+  has a line that repeats what **Check** finds: done · 2026-12-27.
+- Left: a preview release, used for a while on real devices, then a stable one. It stays off by default there.
 
 ## Testing
 

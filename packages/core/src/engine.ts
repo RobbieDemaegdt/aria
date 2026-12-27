@@ -4578,6 +4578,7 @@ export class AriaEngine {
       github: () => this.watchers?.githubState() ?? { status: "off", inbox: false },
       integrations: () => this.integrationsState(),
       trackerRead: () => this.trackerWatcher?.view(),
+      ...(this.options.devices ? { devices: this.options.devices } : {}),
       logDir: this.logDir(),
     });
     this.latestDoctorReport = report;

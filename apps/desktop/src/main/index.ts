@@ -334,6 +334,7 @@ engine = new AriaEngine({
   appVersion,
   ...(hooks ? { attentionClock: hooks.clock } : {}),
   heardElsewhere: () => lan.anyone(),
+  devices: () => lan.view(),
   deviceLink: (target) => lan.link(target),
   ...(github ? { github } : {}),
   ...updateOpts,

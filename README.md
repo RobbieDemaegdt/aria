@@ -39,6 +39,7 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 - **Integrations.** MCP servers, plugins and skills, each session getting only the servers and tools in its scope.
 - **Work tracking.** A task tracker you configure (none is needed), and a daily timesheet draft you check and submit with a click.
 - **Everyday helpers.** Memory and search, routines, reminders and a morning brief.
+- **From your phone.** Optional: [use ARIA in a phone's browser](#use-it-from-your-phone) on your own network, the same chat and cards.
 - **Optional extras.** Push to your phone (ntfy, Pushover or Telegram) and voice input (`whisper.cpp`).
 
 ## Requirements
@@ -117,18 +118,34 @@ ARIA needs none. To use one, give it a config for that tracker's MCP server: ope
 under Task tracker, then use **Use as task tracker** on the server's card. The config format, with two worked examples, is in
 [`docs/trackers.md`](docs/trackers.md).
 
+## Use it from your phone
+
+A phone, a tablet or another PC on the same network can use ARIA in its browser, while the PC is on and ARIA runs. It's off until you turn
+it on, and nothing goes over the internet.
+
+1. On the PC, open Customize › General › Devices and turn on **Use ARIA from other devices on this network**. **Check** says whether
+   Windows lets devices through, and can allow it. Set a PIN if you want to make sensitive changes from a device.
+2. Choose **Add a device…** and scan the code with the phone's camera. The browser warns about ARIA's own certificate: choose Advanced and
+   go on. Then click Allow on the PC, once both show the same four digits.
+3. On the phone, More › **This device** says how to install the certificate, which ends the warning, and puts ARIA on the home screen.
+
+Add a device as **Look only** when it should read and change nothing. With full control, a device can do nearly all you can at the PC, so
+treat it as you treat the PC, and remove it from the list when it's lost. [`SECURITY.md`](SECURITY.md) says what this does and doesn't
+protect, and [`docs/lan-access-plan.md`](docs/lan-access-plan.md) how it works. It's new, and has mostly been tried in automated tests so
+far.
+
 ## Safety in one paragraph
 
 ARIA asks before it writes anywhere that matters. Every task runs in its own worktree and, where the PC can run it, in a sandbox
-that confines the commands to that worktree and its network to package registries. A task reads GitHub with GitHub's read
-tools, and ARIA fetches a branch or a pull request for it, so no sign-in enters the sandbox. When the sandbox is the only
-blocker, ARIA offers a card to allow that exact resource once, for the task, or (after confirmation) as a narrow persistent
-read-path or host exception, for one project or all. These choices do not disable the sandbox or override a fixed refusal. You
-can turn the sandbox off for a project you trust, after a confirmation that says what that opens; ARIA's rules still decide
-each command there. A few rules hold whatever you approve or
-set: no push to a default branch, no merging a pull request, no deleting, mirroring or pruning remote branches, and a sandboxed
-task doesn't push at all. Destructive commands (a recursive delete, `git reset --hard`, a force push and the like) ask every
-time. Secrets live in the operating system's keychain, never in a plain-text config. The rules are written in
+that confines the commands to that worktree and its network to package registries. A task reads GitHub with GitHub's read tools,
+and ARIA fetches a branch or a pull request for it, so no sign-in enters the sandbox. When the sandbox is the only blocker, ARIA
+offers a card to allow that exact resource once, for the task, or (after confirmation) as a narrow persistent read-path or host
+exception, for one project or all. These choices do not disable the sandbox or override a fixed refusal. You can turn the
+sandbox off for a project you trust, after a confirmation that says what that opens; ARIA's rules still decide each command
+there. A few rules hold whatever you approve or set: no push to a default branch, no merging a pull request, no deleting,
+mirroring or pruning remote branches, and a sandboxed task doesn't push at all. Destructive commands (a recursive delete, `git
+reset --hard`, a force push and the like) ask every time. Other devices get in only after your click on the PC, and access from
+them is off by default. Secrets live in the operating system's keychain, never in a plain-text config. The rules are written in
 [`PLAN.md`](PLAN.md) §4.8 and in its decision log; [`SECURITY.md`](SECURITY.md) says how to report a flaw in them.
 
 ## Tests
@@ -162,7 +179,7 @@ Not `npm run e2e -- ui-pr`: the script is already `playwright test ui-`, Playwri
 | `apps/desktop` | the Electron app: main process, React window, the end-to-end specs, the installer's settings |
 | `spike/` | the scripts and notes from probing the Copilot SDK before the app was written |
 | `tools/lint` | typescript-eslint, pinned to the TypeScript 6 it needs (TypeScript 7 has no compiler API yet) |
-| `docs/` | the tracker config format, the SDK upgrade checklist, the notes from the spike, and proposals for the chat's layout |
+| `docs/` | the tracker config format, the SDK upgrade checklist, the notes from the spike, the plan for access from other devices, and proposals for the chat's layout |
 
 ## Status
 

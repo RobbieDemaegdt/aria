@@ -427,6 +427,7 @@ export function OnboardingModal() {
   const openCliTerminal = useAria((s) => s.openCliTerminal);
   const openLogsFolder = useAria((s) => s.openLogsFolder);
   const setCustomizePage = useAria((s) => s.setCustomizePage);
+  const openSetting = useAria((s) => s.openSetting);
   const setView = useAria((s) => s.setView);
   const startTour = useAria((s) => s.startTour);
   const setOnboardingState = useAria((s) => s.setOnboardingState);
@@ -450,6 +451,11 @@ export function OnboardingModal() {
   const goCustomize = (page: CustomizePage) => {
     close();
     setCustomizePage(page);
+  };
+
+  const goDevices = () => {
+    close();
+    openSetting({ view: "customize", page: "general", section: "devices" });
   };
 
   const handleImportMcp = async () => {
@@ -824,6 +830,11 @@ export function OnboardingModal() {
                         {check.action === "open_integrations" && (
                           <Button testId={`doctor-act-${check.id}`} onClick={() => goCustomize("integrations")}>
                             Integrations
+                          </Button>
+                        )}
+                        {check.action === "open_devices" && (
+                          <Button testId={`doctor-act-${check.id}`} onClick={goDevices}>
+                            Devices
                           </Button>
                         )}
                       </div>

@@ -629,6 +629,16 @@ describe("the server", () => {
     expect(lines).toEqual(["Phone: sendMessage"]);
   });
 
+  it("tells the doctor how it is, without waiting long for Windows", async () => {
+    const system = { program: "C:\\ARIA.exe", run: () => new Promise<string>(() => {}), runElevated: async () => {} };
+    await start({ system });
+    await add();
+    lan.setPin("123456");
+    expect(await lan.view(20)).toMatchObject({ enabled: true, added: 1, hasPin: true, items: [{ id: "listening", ok: true }] });
+    await lan.set({ enabled: false });
+    expect(await lan.view(20)).toMatchObject({ enabled: false, items: [] });
+  });
+
   it("keeps the PC awake while it's on, when you want that", async () => {
     const awake: boolean[] = [];
     await start({ keepAwake: (on) => void awake.push(on) });

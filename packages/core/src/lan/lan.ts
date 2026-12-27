@@ -191,11 +191,14 @@ export class LanAccess implements LanControl {
     return this.told();
   }
 
+  private listeningItem(): LanCheckItem {
+    return this.listening.length > 0
+      ? { id: "listening", ok: true, text: `ARIA answers at ${this.urls().join(" and ")}.` }
+      : { id: "listening", ok: false, text: this.problem ?? "Access from other devices is off." };
+  }
+
   async check(): Promise<LanCheckItem[]> {
-    const listening: LanCheckItem =
-      this.listening.length > 0
-        ? { id: "listening", ok: true, text: `ARIA answers at ${this.urls().join(" and ")}.` }
-        : { id: "listening", ok: false, text: this.problem ?? "Access from other devices is off." };
+    const listening = this.listeningItem();
     const { system } = this.options;
     if (!system) return [listening];
     let said: LanCheckItem[] | undefined;
@@ -205,6 +208,18 @@ export class LanAccess implements LanControl {
       this.options.log()?.warn(`Checking the network and the firewall failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     return [listening, ...(said ?? [{ id: "firewall" as const, ok: false, text: "ARIA couldn't read Windows' network and firewall settings.", fix: "firewall" as const }])];
+  }
+
+  /** The same for the doctor, which doesn't wait long for Windows. */
+  async view(waitMs = 10_000): Promise<{ enabled: boolean; added: number; hasPin: boolean; items: LanCheckItem[] }> {
+    const { enabled, devices, hasPin } = this.state();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<LanCheckItem[]>((resolve) => {
+      timer = setTimeout(() => resolve([this.listeningItem()]), waitMs);
+    });
+    const items = enabled ? await Promise.race([this.check(), late]) : [];
+    clearTimeout(timer);
+    return { enabled, added: devices.length, hasPin, items };
   }
 
   async allowFirewall(): Promise<LanCheckItem[]> {

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { CardItem, ChatItem, IntegrationServer, IntegrationsState, IntegrationTool, ReleaseNoteEntry } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { taskGithubCheck } from "../src/doctor/doctor.ts";
+import { devicesCheck, taskGithubCheck } from "../src/doctor/doctor.ts";
 import {
   classifyCliSource,
   compareSemver,
@@ -52,6 +52,25 @@ const SAMPLE_RELEASES: readonly ReleaseNoteEntry[] = [
     fixes: [],
   },
 ];
+
+describe("the doctor on other devices (D101)", () => {
+  const on = { enabled: true, added: 2, hasPin: true, items: [{ id: "listening" as const, ok: true, text: "ARIA answers at https://my-pc.local:47800." }] };
+
+  it("is only a line about something optional while it's off", () => {
+    expect(devicesCheck({ ...on, enabled: false, items: [] })).toMatchObject({ status: "info", action: "open_devices" });
+  });
+
+  it("says how it is, without the PC's address", () => {
+    expect(devicesCheck(on)).toMatchObject({ status: "ok", summary: "On, with 2 devices added." });
+    expect(devicesCheck({ ...on, added: 0, hasPin: false }).summary).toBe("On, with no device added yet. Without a PIN, devices can't make sensitive changes.");
+    expect(JSON.stringify(devicesCheck(on))).not.toContain("my-pc");
+  });
+
+  it("warns with Check's own words when something is in the way", () => {
+    const blocked = { id: "firewall" as const, ok: false, text: "Windows Firewall blocks ARIA.", fix: "firewall" as const };
+    expect(devicesCheck({ ...on, items: [...on.items, blocked] })).toMatchObject({ status: "warning", summary: "Other devices may not reach this PC. Windows Firewall blocks ARIA." });
+  });
+});
 
 describe("Release version comparison and onboarding startup resolution", () => {
   it("parses and compares semantic versions accurately", () => {

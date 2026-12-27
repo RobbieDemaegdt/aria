@@ -9,6 +9,7 @@ import type { TelegramSecretStore } from "./relay/telegram.ts";
 import type { UpdateInstaller } from "./releases/updates.ts";
 import type { AgentRuntime } from "./runtime/types.ts";
 import type { BackupHooks } from "./store/store.ts";
+import type { DevicesView } from "./doctor/doctor.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { VoiceSecretStore, VoiceSynthesizer, VoiceTranscriber } from "./voice/voice.ts";
 
@@ -60,6 +61,8 @@ export interface EngineOptions {
   attentionClock?: Clock;
   /** ARIA is open on another device (lan/): what can be said aloud goes there too. */
   heardElsewhere?: () => boolean;
+  /** How that is set up, for the doctor. */
+  devices?: () => Promise<DevicesView>;
   /** The address that opens a card in ARIA on your phone; nothing when no device could open it. */
   deviceLink?: (target: { cardId?: string | undefined; taskId?: string | undefined }) => string | undefined;
   /**
