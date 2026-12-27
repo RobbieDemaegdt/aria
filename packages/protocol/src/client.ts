@@ -184,5 +184,16 @@ export function ariaClient({ call, ...rest }: AriaConnection): AriaApi {
     checkForUpdates: () => call("checkForUpdates"),
     openCliTerminal: (input) => call("openCliTerminal", input),
     openLogsFolder: () => call("openLogsFolder"),
+    getLanState: () => call("getLanState"),
+    setLanAccess: (input) => call("setLanAccess", input),
+    setLanPin: (input) => call("setLanPin", input),
+    openPairing: () => call("openPairing"),
+    closePairing: () => call("closePairing"),
+    decidePairing: (input) => call("decidePairing", input),
+    setDeviceAccess: (input) => call("setDeviceAccess", input),
+    allowDevicePin: (input) => call("allowDevicePin", input),
+    removeDevice: (input) => call("removeDevice", input),
+    checkLanAccess: () => call("checkLanAccess"),
+    allowLanFirewall: () => call("allowLanFirewall"),
   };
 }

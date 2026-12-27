@@ -211,6 +211,7 @@ import { runDoctor } from "./doctor/doctor.ts";
 import { DEFAULT_APP_VERSION, RELEASES, resolveOnboardingStartup } from "./releases/releases.ts";
 import { AppUpdates, UPDATE_SNOOZE_MS } from "./releases/updates.ts";
 import type { EngineOptions } from "./engine-options.ts";
+import type { LanSettings, LanStored } from "./lan/devices.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "./util/ignore.ts";
 
 export const DEFAULT_CONDUCTOR_SESSION_ID = "aria-conductor";
@@ -2042,6 +2043,14 @@ export class AriaEngine {
     } else {
       this.db.setSetting(storageKey, {});
     }
+  }
+
+  /** What the access from other devices keeps (lan/lan.ts, D101): the switch, the devices and the PIN's hash. */
+  lanSettings(): LanSettings {
+    return {
+      read: () => (this.store ? this.db.getSetting<LanStored>("lan") : undefined) ?? { enabled: false, devices: [] },
+      write: (next) => this.db.setSetting("lan", next),
+    };
   }
 
   setVoiceCloudApiKey(apiKey: string | null): AttentionSettings {

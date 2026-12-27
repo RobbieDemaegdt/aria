@@ -31,6 +31,8 @@ const FIRST_REPORT_MS = 5_000;
 export interface PresenceDeps {
   window(): WindowState;
   idle(): IdleState;
+  /** ARIA is on the screen of another device (D101): you're there too, wherever the PC is. */
+  elsewhere?(): boolean;
   /**
    * `since`: when it changed (going idle started earlier than now). `locked`: away because the screen is locked, when
    * Windows drops any toast (the engine holds them until the unlock).
@@ -114,6 +116,7 @@ export class PresenceController {
   }
 
   present(): boolean {
+    if (this.deps.elsewhere?.()) return true;
     const window = this.deps.window();
     return window.exists && window.visible && !window.minimized && window.focused && !this.locked && !this.suspended && this.idleSince === undefined;
   }

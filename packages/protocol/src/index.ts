@@ -3,6 +3,7 @@
  * connected over typed IPC). Inputs that cross the boundary are validated with these zod schemas in the main process.
  */
 import { z } from "zod";
+import type { DecidePairingInput, DeviceIdInput, LanCheckItem, LanState, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS } from "./transcript.ts";
 
@@ -2174,7 +2175,9 @@ export type EngineEvent =
   /** Update now's download or install moved on (D80). */
   | { type: "update_status"; updateStatus: UpdateStatus }
   /** System & Copilot CLI doctor report updated. */
-  | { type: "doctor"; doctor: DoctorReport };
+  | { type: "doctor"; doctor: DoctorReport }
+  /** Other devices on the network: the server, the list, or Add a device moved on (D101). */
+  | { type: "lan"; lan: LanState };
 
 // ── Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14, §8) ──────────────────────────────
 
@@ -3669,6 +3672,26 @@ export interface AriaApi {
   checkForUpdates(): Promise<UpdateCheckResult>;
   openCliTerminal(input: z.infer<typeof OpenCliTerminalInput>): Promise<{ launched: boolean; error?: string }>;
   openLogsFolder(): Promise<void>;
+
+  // Customize › General › Devices: other devices on the network (D101)
+  /** Changes arrive as `lan` events. */
+  getLanState(): Promise<LanState>;
+  /** Turns the server on or off. How it went is in the state (`problem`). */
+  setLanAccess(input: z.infer<typeof SetLanAccessInput>): Promise<LanState>;
+  setLanPin(input: z.infer<typeof SetLanPinInput>): Promise<LanState>;
+  /** Add a device: opens it for five minutes, with a new code. */
+  openPairing(): Promise<LanState>;
+  closePairing(): Promise<LanState>;
+  /** Allow or refuse the device that waits. */
+  decidePairing(input: z.infer<typeof DecidePairingInput>): Promise<LanState>;
+  setDeviceAccess(input: z.infer<typeof SetDeviceAccessInput>): Promise<LanState>;
+  /** Lets a device try the PIN again after too many wrong ones. */
+  allowDevicePin(input: z.infer<typeof DeviceIdInput>): Promise<LanState>;
+  removeDevice(input: z.infer<typeof DeviceIdInput>): Promise<LanState>;
+  /** Whether other devices can reach this PC, and what to do when they can't. */
+  checkLanAccess(): Promise<LanCheckItem[]>;
+  /** Adds ARIA's rule to Windows Firewall; Windows asks for an administrator. */
+  allowLanFirewall(): Promise<LanCheckItem[]>;
 }
 
 export const SetOnboardingStateInput = z.object({
@@ -3682,3 +3705,7 @@ export const SetOnboardingStateInput = z.object({
 export const OpenCliTerminalInput = z.object({
   target: z.enum(["copilot", "gh_login"]),
 });
+
+// ── other devices on the network (D101) ─────────────────────────────────────────────────────────────────────────
+
+export * from "./lan.ts";

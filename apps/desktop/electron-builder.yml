@@ -22,6 +22,7 @@ files:
   - "!**/node_modules/remark-gfm/**"
   - "!**/node_modules/zustand/**"
   - "!**/node_modules/clsx/**"
+  - "!**/node_modules/uqr/**"
   - "!**/node_modules/koffi/src/**"
   - "!**/node_modules/koffi/vendor/**"
   - "!**/node_modules/koffi/build/**"

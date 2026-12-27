@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { useAria } from "../store";
 import { listSystemVoices, speakAnnouncement } from "../voice";
+import { DevicesSection } from "./CustomizeDevices";
 import { SettingsSection, SettingsStatus } from "./Settings";
 
 /** Start at login, start minimized, and the quick prompt's global hotkey (Phase 6C, PLAN.md §4.1, §5.5). */
@@ -520,6 +521,7 @@ export function CustomizeGeneral() {
       <div className="mx-auto max-w-2xl space-y-5 p-6 text-sm">
         <SettingsStatus saved={saved} error={actionError} savedTestId="general-saved">
           <DesktopSection onSaved={setSaved} />
+          <DevicesSection onSaved={setSaved} />
           <VoiceSection onSaved={setSaved} />
           <UpdatesSection onSaved={setSaved} />
         </SettingsStatus>

@@ -2,11 +2,12 @@
  * The phone layout's frame (docs/lan-access-plan.md, "On a phone"): one screen at a time with a bar at the bottom, where the
  * window has its panes. The screens are the window's own components, so what they gain works here too.
  */
-import { Briefcase, CalendarClock, ChevronRight, Clock, ListTodo, MessageSquare, MoreHorizontal, Plus, ScanSearch, Search, Settings, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Briefcase, CalendarClock, ChevronRight, Clock, ListTodo, MessageSquare, MoreHorizontal, Plus, ScanSearch, Search, Settings, Smartphone, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { isUnderMore, phoneScreen, useBackLayer, useKeyboardUp, type PhoneScreen } from "../phone";
 import { useAria } from "../store";
 import { needsYou as waitingFor } from "../timelineGroups";
+import { ThisDevice } from "../web/ThisDevice";
 import { AutomationsView } from "./AutomationsView";
 import { Button } from "./CardParts";
 import { Chat } from "./Chat";
@@ -143,10 +144,12 @@ function PhoneMore() {
   const openSearch = useAria((s) => s.openSearch);
   const openInspector = useAria((s) => s.openInspector);
   const due = useAria((s) => s.reminders.filter((r) => r.status === "fired").length);
+  const [device, setDevice] = useState(false);
   const items: Array<{ id: string; label: string; what: string; icon: LucideIcon; count?: number; open: () => void }> = [
     { id: "search", label: "Search", what: "Transcripts, tasks, projects and memories", icon: Search, open: openSearch },
     { id: "automations", label: "Automations", what: "Routines and reminders", icon: CalendarClock, count: due, open: openAutomations },
     { id: "customize", label: "Customize", what: "Models, permissions, integrations and more", icon: Settings, open: () => setView("customize") },
+    ...(window.ariaRemote ? [{ id: "device", label: "This device", what: "Install ARIA's certificate, so the browser stops warning", icon: Smartphone, open: () => setDevice(true) }] : []),
     { id: "inspect", label: "Inspect ARIA", what: "What it was sent with each message, and what it did", icon: ScanSearch, open: () => openInspector() },
   ];
   return (
@@ -169,6 +172,7 @@ function PhoneMore() {
           </li>
         ))}
       </ul>
+      {device && <ThisDevice onClose={() => setDevice(false)} />}
     </div>
   );
 }

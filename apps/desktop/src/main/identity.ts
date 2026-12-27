@@ -22,14 +22,16 @@ export interface AppIdentity {
   appId: string;
   /** Update now's download folder, under the temp folder: one per app, since each deletes the installers in its own. */
   downloadFolder: string;
+  /** Where other devices on the network reach it (D101): fixed, and one per app, so both can run. */
+  lanPort: number;
 }
 
 /** Which app a build of `version` is (D94): a pre-release is ARIA Preview, anything else ARIA. */
 export function appIdentity(version: string): AppIdentity {
   const edition = editionForVersion(version);
   return edition === "preview"
-    ? { edition, productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update" }
-    : { edition, productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update" };
+    ? { edition, productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update", lanPort: 47_801 }
+    : { edition, productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update", lanPort: 47_800 };
 }
 
 /**

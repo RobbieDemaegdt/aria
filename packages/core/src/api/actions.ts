@@ -25,10 +25,12 @@ import {
   ContinueBudgetInput,
   CreateProjectInput,
   CreateReminderInput,
+  DecidePairingInput,
   DecidePermissionInput,
   DeleteRegisteredEntriesInput,
   DeleteTimeRuleInput,
   DeleteTimesheetEntryInput,
+  DeviceIdInput,
   DirectoryPathInput,
   DismissPrInput,
   DraftTrackerInput,
@@ -78,7 +80,10 @@ import {
   SetBudgetSettingsInput,
   SetConductorModelInput,
   SetInboxWatchInput,
+  SetDeviceAccessInput,
   SetIntegrationRuleInput,
+  SetLanAccessInput,
+  SetLanPinInput,
   SetMcpKeepInSyncInput,
   SetMcpServerTokenInput,
   SetOnboardingStateInput,
@@ -124,6 +129,9 @@ import {
   WatchPullRequestInput,
   type ActionName,
   type AriaApi,
+  type DeviceAccess,
+  type LanCheckItem,
+  type LanState,
   type ResolvedAttachment,
   type TrackerImportResult,
 } from "@aria/protocol";
@@ -167,6 +175,21 @@ export interface Shell {
   openCliTerminal(target: z.infer<typeof OpenCliTerminalInput>["target"]): { launched: boolean; error?: string };
   /** Picks a tracker config's file, asks before it replaces one, and has the engine import it. */
   importTrackerConfig(): Promise<TrackerImportResult>;
+}
+
+/** Using ARIA from other devices (lan/lan.ts, D101). Each answers with how things are after it. */
+export interface LanControl {
+  state(): LanState;
+  setEnabled(enabled: boolean): Promise<LanState>;
+  setPin(pin: string | null): LanState;
+  openPairing(): LanState;
+  closePairing(): LanState;
+  decidePairing(requestId: string, allow: boolean, access: DeviceAccess): LanState;
+  setAccess(deviceId: string, access: DeviceAccess): LanState;
+  allowPin(deviceId: string): LanState;
+  remove(deviceId: string): LanState;
+  check(): Promise<LanCheckItem[]>;
+  allowFirewall(): Promise<LanCheckItem[]>;
 }
 
 /** An action without an input. */
@@ -227,7 +250,7 @@ const EVERYDAY_ATTENTION: ReadonlySet<string> = new Set<keyof z.output<typeof Se
 const attentionLevel = (input: z.output<typeof SetAttentionInput>): ActionLevel =>
   Object.keys(input).every((field) => EVERYDAY_ATTENTION.has(field)) ? "act" : "sensitive";
 
-export function ariaActions(engine: AriaEngine, shell: Shell): ActionTable {
+export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): ActionTable {
   const resolveFailed = (error: unknown): void => {
     engine.logger("timesheet")?.warn(`Resolving the timesheet's tasks failed: ${error instanceof Error ? error.message : String(error)}`);
   };
@@ -457,5 +480,18 @@ export function ariaActions(engine: AriaEngine, shell: Shell): ActionTable {
     checkForUpdates: call("act", () => engine.checkForAppUpdate()),
     openCliTerminal: take("pc", OpenCliTerminalInput, (input) => shell.openCliTerminal(input.target)),
     openLogsFolder: call("act", () => shell.openFolder("logs", engine.logDir())),
+
+    // Who may use ARIA from elsewhere is decided at the PC. Taking a device's access away works from anywhere.
+    getLanState: call("look", () => lan.state()),
+    setLanAccess: take("pc", SetLanAccessInput, (input) => lan.setEnabled(input.enabled)),
+    setLanPin: take("pc", SetLanPinInput, (input) => lan.setPin(input.pin)),
+    openPairing: call("pc", () => lan.openPairing()),
+    closePairing: call("pc", () => lan.closePairing()),
+    decidePairing: take("pc", DecidePairingInput, (input) => lan.decidePairing(input.requestId, input.allow, input.access ?? "full")),
+    setDeviceAccess: take("pc", SetDeviceAccessInput, (input) => lan.setAccess(input.deviceId, input.access)),
+    allowDevicePin: take("pc", DeviceIdInput, (input) => lan.allowPin(input.deviceId)),
+    removeDevice: take("sensitive", DeviceIdInput, (input) => lan.remove(input.deviceId)),
+    checkLanAccess: call("pc", () => lan.check()),
+    allowLanFirewall: call("pc", () => lan.allowFirewall()),
   };
 }

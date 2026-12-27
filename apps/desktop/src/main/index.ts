@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { ariaActions, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, type FetchLike, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
+import { ariaActions, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
 import { ACTION_NAMES, CHANNELS, type AttentionSettings, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
 import { fakeRuntime } from "./fake-runtime.ts";
 import { fakeUpdateFetch } from "./fake-update.ts";
@@ -18,6 +18,7 @@ import { appIdentity, userDataDir } from "./identity.ts";
 import { IMAGE_FILES } from "./image-files.ts";
 import { createImages } from "./images.ts";
 import { pcShell } from "./pc-shell.ts";
+import { runElevated, runPowerShell } from "./powershell.ts";
 import { IDLE_AWAY_SECONDS, PresenceController, type IdleState, type WindowState } from "./presence.ts";
 import { secretRecord, secretValue, type SecretSlots } from "./secret-settings.ts";
 import { ShellSync } from "./shell-sync.ts";
@@ -198,6 +199,8 @@ const mcpSecrets = secretRecord<Record<string, McpServerSecrets>>(safeStorage, s
 const phoneSecrets = secretRecord<PhonePushSecrets>(safeStorage, secretSlots, "phonePushSecrets", "phone push credentials", console.warn);
 const telegramToken = secretValue(safeStorage, secretSlots, "telegramBotToken", "the Telegram bot token");
 
+const lanCertificates = secretValue(safeStorage, secretSlots, "lanCertificates", "the certificate for other devices");
+
 const voiceSecretStore: VoiceSecretStore = {
   hasKey: () => voiceKey.has(),
   getKey: () => voiceKey.read(),
@@ -358,6 +361,38 @@ engine = new AriaEngine({
   ...(process.env.ARIA_CONDUCTOR_ID ? { conductorSessionId: process.env.ARIA_CONDUCTOR_ID } : {}),
   ...(process.env.ARIA_MODEL ? { defaultModel: process.env.ARIA_MODEL } : {}),
   ...(process.env.ARIA_WORKTREE_ROOT ? { worktreeRoot: path.resolve(process.env.ARIA_WORKTREE_ROOT) } : {}),
+});
+
+/**
+ * Other devices on the network (D101): the same actions as the window's, over ARIA's own server. A test's server is on
+ * loopback at a free port, and this PC may reach it.
+ */
+let lanWatched = false;
+const lan: LanAccess = new LanAccess({
+  settings: engine.lanSettings(),
+  secrets: {
+    read() {
+      try {
+        const kept = lanCertificates.read();
+        return kept ? (JSON.parse(kept) as LanCertificates) : undefined;
+      } catch {
+        // Not readable (another keychain) or not whole: ARIA makes a new one.
+        return undefined;
+      }
+    },
+    write: (certificates) => lanCertificates.write(JSON.stringify(certificates)),
+  },
+  actions: () => actions,
+  webRoot: path.join(here, "../renderer"),
+  port: hooks ? 0 : identity.lanPort,
+  emit: (event) => send(event),
+  watched(watched) {
+    lanWatched = watched;
+    presence.recompute();
+  },
+  log: () => engine.logger("lan"),
+  ...(hooks ? { addresses: () => ["127.0.0.1"], allowOwnAddress: true } : {}),
+  ...(process.platform === "win32" && !hooks ? { system: { program: process.execPath, run: (script) => runPowerShell(script), runElevated } } : {}),
 });
 
 let win: BrowserWindow | null = null;
@@ -654,6 +689,7 @@ function toast(event: ToastEvent): void {
 
 function onEngineEvent(event: EngineEvent): void {
   send(event);
+  lan.publish(event);
   if (event.type === "task") {
     tasks.set(event.task.id, event.task);
     updateAttention();
@@ -686,6 +722,7 @@ const presence = new PresenceController({
     const state = powerMonitor.getSystemIdleState(IDLE_AWAY_SECONDS);
     return { state, seconds: state === "idle" ? powerMonitor.getSystemIdleTime() : 0 };
   },
+  elsewhere: () => lanWatched,
   report: (present, since, locked) => engine.setPresence(present, since, locked),
   now: () => (hooks ? hooks.clock.now() : Date.now()),
   setTimer: (fn, ms) => setTimeout(fn, ms),
@@ -708,9 +745,11 @@ if (hooks) {
 
 // ── IPC ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Every action of ARIA's table (core's api/actions.ts), for our own window only: nobody else may call the engine this way. */
+/** Everything a client can ask (core's api/actions.ts): the window over IPC, other devices through `lan`. */
+const actions = ariaActions(engine, pcShell({ engine, window: () => win!, openExternal, openSignInPage, hooks }), lan);
+
+/** For our own window only: nobody else may call the engine this way. */
 function registerIpc(): void {
-  const actions = ariaActions(engine, pcShell({ engine, window: () => win!, openExternal, openSignInPage, hooks }));
   for (const name of ACTION_NAMES) {
     ipcMain.handle(CHANNELS[name], async (event, arg: unknown) => {
       if (!win || event.sender !== win.webContents) throw new Error("Unknown sender");
@@ -746,6 +785,7 @@ app.whenReady().then(() => {
       // The settings are known now that the database is open.
       shownFocusMode = undefined;
       updateAttention();
+      void lan.start();
     },
     (error: unknown) => {
       // No database, no ARIA: a window that stays empty wouldn't say why.
@@ -776,7 +816,7 @@ app.on("before-quit", (event) => {
   stopping = true;
   event.preventDefault();
   presence.stop();
-  void engine.stop().finally(() => {
+  void Promise.all([engine.stop(), lan.stop()]).finally(() => {
     tray?.destroy();
     tray = null;
     // Update now: the installer starts once the tasks and the runtime have stopped, so it finds ARIA gone (D80).

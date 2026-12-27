@@ -171,6 +171,17 @@ export const CHANNELS = {
   checkForUpdates: "aria:check-for-updates",
   openCliTerminal: "aria:open-cli-terminal",
   openLogsFolder: "aria:open-logs-folder",
+  getLanState: "aria:get-lan-state",
+  setLanAccess: "aria:set-lan-access",
+  setLanPin: "aria:set-lan-pin",
+  openPairing: "aria:open-pairing",
+  closePairing: "aria:close-pairing",
+  decidePairing: "aria:decide-pairing",
+  setDeviceAccess: "aria:set-device-access",
+  allowDevicePin: "aria:allow-device-pin",
+  removeDevice: "aria:remove-device",
+  checkLanAccess: "aria:check-lan-access",
+  allowLanFirewall: "aria:allow-lan-firewall",
   event: "aria:event",
 } as const;
 

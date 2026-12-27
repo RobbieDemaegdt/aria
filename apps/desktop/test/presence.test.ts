@@ -17,7 +17,8 @@ class EventEmitter {
 function setup() {
   const window = new EventEmitter();
   const power = new EventEmitter();
-  const state: { window: WindowState; idle: IdleState; now: number } = {
+  const state: { window: WindowState; idle: IdleState; now: number; elsewhere: boolean } = {
+    elsewhere: false,
     window: { exists: true, visible: true, minimized: false, focused: true },
     idle: { state: "active", seconds: 0 },
     now: 1_000_000,
@@ -30,6 +31,7 @@ function setup() {
   const presence = new PresenceController({
     window: () => state.window,
     idle: () => state.idle,
+    elsewhere: () => state.elsewhere,
     report: (present, since, locked) => {
       reports.push([present, since]);
       locks.push(locked);
@@ -178,5 +180,21 @@ describe("whether you're at ARIA (PLAN.md §4.5, D25)", () => {
     state.idle = { state: "idle", seconds: 900 };
     advance(60_000);
     expect(reports).toEqual([[true, 1_000_000]]);
+  });
+});
+
+describe("ARIA on another device (D101)", () => {
+  it("counts you as there while a device shows it, also with the PC locked, and as away once it doesn't", () => {
+    const { presence, state, power, window, reports, locks } = setup();
+    window.emit("focus");
+    state.window = { ...state.window, focused: false };
+    power.emit("lock-screen");
+    expect([reports.at(-1)![0], locks.at(-1)]).toEqual([false, true]);
+    state.elsewhere = true;
+    presence.recompute();
+    expect([reports.at(-1)![0], locks.at(-1)]).toEqual([true, false]);
+    state.elsewhere = false;
+    presence.recompute();
+    expect([reports.at(-1)![0], locks.at(-1)]).toEqual([false, true]);
   });
 });

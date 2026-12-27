@@ -1,4 +1,7 @@
-export { ariaActions, type Action, type ActionLevel, type ActionTable, type Shell } from "./api/actions.ts";
+export { ariaActions, type Action, type ActionLevel, type ActionTable, type LanControl, type Shell } from "./api/actions.ts";
+export { LanAccess, LAN_PORT, LAN_PREVIEW_PORT, type LanAccessOptions, type LanSecretStore, type LanSystem } from "./lan/lan.ts";
+export type { LanCertificates } from "./lan/certificates.ts";
+export type { LanSettings, LanStored } from "./lan/devices.ts";
 export { AriaEngine, DEFAULT_CONDUCTOR_SESSION_ID, type EngineOptions } from "./engine.ts";
 export {
   appendAttachmentNote,

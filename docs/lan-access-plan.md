@@ -1,8 +1,7 @@
 # Plan: ARIA from any device on your network
 
-> Status: Phases A and B built · 2026-12-26 (D99 and D100 in [the decisions log](../PLAN.md#03-decisions-log)); nothing listens on the
-> network yet. Decided so far: the phone comes first, and it's an Android. The other [open decisions](#open-decisions) come before the
-> server is built.
+> Status: Phases A, B and C built · 2026-12-27 (D99, D100 and D101 in [the decisions log](../PLAN.md#03-decisions-log)). Off by default.
+> Not tried yet on a real phone, a real Wi-Fi or Windows: [the list](#to-try-on-the-pc-and-the-phone).
 
 **In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser
 after you pair it once with a QR code. It shows the same chat, cards, sessions and settings, live, and what you click there counts as your
@@ -80,11 +79,11 @@ Node's own `https` module, in `packages/core/src/lan/`. It has no Electron impor
 
 | Request | What it does |
 |---|---|
-| `GET /…` | The built web client. No data, no sign-in needed |
-| `POST /api/pair` | Pairs a device. Answers only while Add a device is open on the PC |
-| `POST /api/call/<action>` | One `AriaApi` action |
-| `GET /api/events` | The event stream (server-sent events, read with `fetch`) |
-| `POST /api/upload` | A file from the device, up to the 25 MB ARIA allows for pasted files |
+| `GET /…` | The built web client, and `/aria-ca.crt`. No data, no sign-in needed |
+| `POST /api/pair`, `/api/claim` | Adds a device, and gives it its token after your Allow. Answers only while Add a device is open on the PC |
+| `POST /api/call/<action>` | One `AriaApi` action. A photo or a file goes in as a pasted one does, up to 25 MB |
+| `GET /api/events` | The event stream (one JSON object per line, read with `fetch`) |
+| `POST /api/pin`, `/api/presence` | The PIN; whether ARIA is on the device's screen now |
 
 A stream plus plain requests needs no new dependency, and reconnecting is simple. WebSocket would need a library and gives nothing extra
 here. Three rules make it as dependable as IPC:
@@ -122,7 +121,7 @@ Someone who can use ARIA can run commands on the PC. So this is the main part of
   name and private addresses, so it can't be used to imitate a website. You can install it on a device, which removes the browser's
   warning.
 - **Private addresses only.** The server listens only on private addresses, answers only private ones, and checks the `Host` header (against
-  DNS rebinding). The firewall rule covers networks Windows calls *Private*, so not a café's Wi-Fi.
+  DNS rebinding). It doesn't answer the PC itself, so a task that runs there can't even knock. The firewall rule covers networks Windows calls *Private*, so not a café's Wi-Fi.
 - **The page is locked down** with the window's content security policy, sent as a header, and can't be put in a frame.
 
 **What stays as it is.** The permission engine, the fixed refusals, the prompt-injection guards and the exact-payload check don't know or
@@ -159,7 +158,7 @@ shows the real card with its exact content, so its click counts. Telegram stays 
 | Action | On another device |
 |---|---|
 | Open a link | Opens on the device |
-| Attach files | The device's own picker (camera and photos too), sent with `/api/upload`; or a path on the PC, as now |
+| Attach files | The device's own picker (camera and photos too), sent to the PC as a pasted file; or a path on the PC, as now |
 | Paste files from the clipboard | The browser's own paste |
 | Add a project folder, add a project root | A small folder list of the PC, from your project roots and home folder. It leaves out what `reachesSecrets` protects |
 | Import a tracker config | The device's file picker; the text goes to the same check |
@@ -249,23 +248,25 @@ time you open ARIA on your phone it fits.
 
 ### Phase 0: Spike (S)
 
-These answers can change the design, so they come first. Your own phone is the one that counts:
+Done as part of Phase C instead: that was built to work with either answer (name or address, certificate installed or clicked through), so
+one try of the real thing settles what's left. Answered so far, on Linux:
 
-1. **Certificates.** Make the restricted authority and install it on your Android phone, and on a Windows laptop. Android wants a screen lock
-   for this, and then shows a standing notice that the network may be monitored. Does Chrome accept the certificate, and what works with
-   only a click through the warning: the stream, the microphone, uploads? Node can't create certificates itself, so this also
-   tries the library (`@peculiar/x509`, MIT).
-2. **The name.** Does `<pc-name>.local` resolve in Chrome on your Android version, also with Private DNS on? If not, the address is the PC's IP. When that changes,
-   the phone has to pair again, unless the router keeps it fixed.
-3. **The phone itself.** How does the stream behave when the screen locks for a minute and for an hour? Does the message box stay above the
-   keyboard, and does Android's back gesture close a session instead of leaving ARIA?
-4. **The home screen.** Chrome normally has a Google server build the installed app, and that server can't reach your PC. Does it still open
-   without browser bars, or does it become a plain shortcut?
-5. **The firewall.** What does Windows ask for a per-user install, and what does it leave behind when you click Cancel?
-6. **From a sandboxed task**, in Workspace and Strict: can it reach the port? The plan assumes yes for Workspace.
-7. **Packaging.** Does the server read the web client from inside the installed app's archive?
+- **Certificates.** ARIA makes them itself, with Node's own keys and signatures and about a hundred lines for the format: no library.
+  OpenSSL's strict check and Chromium accept them once the authority is installed, by name and by address. Both refuse a certificate for
+  `google.com` or a public address signed with the same authority. After a click through the warning everything works, the stream, uploads
+  and the microphone included, but not service workers: Phase E's app needs the certificate.
+- **Packaging.** The server reads the web client from the app's own files.
 
-**Done when** each has an answer in [spike-notes.md](spike-notes.md) and this plan is corrected.
+#### To try on the PC and the phone
+
+From source, start it with `npm run start`: `npm run dev` doesn't build the page for other devices.
+
+1. Does the phone find the PC by its name (`<pc-name>.local`), also with Private DNS on? If not, *use its address* in Add a device.
+2. Does Chrome on the phone take the certificate after installing it?
+3. What happens when the screen locks for a minute, and for an hour? Does the message box stay above the keyboard, and does back close a
+   session instead of leaving ARIA?
+4. What does Windows ask when the server starts, and does **Check** say the right thing before and after **Allow in Windows Firewall**?
+5. Does ARIA find its certificate and devices again after a restart?
 
 ### Phase A: One handler table (S)
 
@@ -298,30 +299,30 @@ they were. Not checked yet: a real phone, its keyboard and its back gesture (Pha
 
 ### Phase C: Server, pairing and devices (M)
 
-- `packages/core/src/lan/`: the server, the stream, pairing, tokens, certificates and the access check.
-- A `lan_devices` table, as the next append-only migration.
-- The web client: a second entry of the renderer build that sets `window.aria` and starts the same `App`, plus a pairing screen made for the
-  phone, and the *Reconnecting…* bar.
-- The connection as described under [On a phone](#on-a-phone): catching up, drafts, waiting messages, and a short first load (a new call
-  gets older chat items).
-- What needs a connection or a real phone to check: drafts that survive a closed tab, the message box above the keyboard, the bar that hides
-  while you type, and Phase B's flow in WebKit.
-- Attaching photos and files, since `/api/upload` is small and a phone is where the camera is.
-- Customize › General › Devices: the switch, the PIN, Add a device, the list, and a **Check** that tests the port, the firewall and the
-  network's type and says what to do. **Allow in Windows Firewall** adds the rule through Windows' own administrator question.
-- UI state per device and presence from devices, so the phone doesn't move the PC's window or get pushes for what it shows.
-- Until Phase D, sensitive actions are refused from devices, and the screens Phase B left out open, but squeezed.
-- ARIA Preview gets its own port (47801), so both can run side by side.
+Built · 2026-12-27:
 
-**Done when** your phone pairs by QR code and does everything Phase B lists on the real ARIA, over Wi-Fi; an unpaired device gets nothing;
-and Remove cuts it off at once.
+- [packages/core/src/lan/](../packages/core/src/lan/): the certificates, adding a device, tokens and the PIN, the numbered events, the server,
+  and [lan.ts](../packages/core/src/lan/lan.ts), which follows the switch and the PC's addresses.
+- The devices are in ARIA's settings, not in a table of their own: there are only a few, and an older ARIA still opens the database.
+- The web client ([web/](../apps/desktop/src/renderer/src/web/)): a second page of the same build. It sets `window.aria` and starts the same
+  `App`, with a page to add the device, the *Reconnecting to your PC…* bar and the PIN question.
+- Customize › General › **Devices**: the switch, the PIN, Add a device, the list with Full control or Look only, and Check.
+- The PIN question is here already, not in Phase D: *Always allow* on a permission card needs it.
+- Photos and files from the phone, drafts that survive a closed tab, the last 50 items of the chat at first on a phone.
+- Each device has its own open screen, and ARIA on a phone's screen counts as you being there.
+- A tap without a connection waits 8 seconds for it, then says that nothing happened. A chat message waits as long as it takes.
+
+Checked: every action of the table against every kind of device, over real HTTPS; the connection with cuts, lost answers and a restart;
+and the whole way with a second browser as the phone (`ui-lan`).
+
+Left for Phase D: closing the inspector on a phone doesn't stop the PC's anymore, but closing it on the PC still stops the phone's.
 
 ### Phase D: Everything else, from the phone (M)
 
 - The other screens in the phone layout: My work, Time, Automations, Search, Inspect and every Customize page.
 - Explanations that are only in a tooltip, as visible text or behind an ⓘ.
-- The rest of the 11 actions of the table above.
-- The PIN question, which opens the sensitive actions.
+- What still says *on the PC*: adding a project folder or a project root, and importing a tracker config. And signing in to an MCP server,
+  which opens on the PC, and should say so.
 - The inspector counted per viewer.
 - *From my phone* on messages and decisions, and a line in ARIA's log for every action from a device (its name and the action, not the content).
 - When two devices answer the same card, the second one sees who answered instead of an error.
@@ -386,14 +387,13 @@ These stay within the rule that tests never reach the network: loopback is allow
 
 ## Open decisions
 
-1. **How much may a paired device do?** *Recommended:* everything, with a PIN for sensitive changes. The alternatives are no PIN (faster, but a
-   phone left unlocked can turn the sandbox off) or no sensitive changes at all (safer, but not the full control you asked for).
-2. **HTTPS with ARIA's own certificate?** *Recommended:* yes. Plain HTTP saves the certificate step, but shows the token to the network and
-   rules out voice and Add to Home Screen.
+None at the moment.
 
 Decided on 2026-12-26:
 
 - **The phone comes first.** The layout is Phase B, and a laptop or tablet uses the desktop's layout.
+- **A device can do everything, with a PIN for sensitive changes.**
+- **HTTPS with ARIA's own certificate.**
 - **It's an Android phone.** Chrome on Android is what the spike and the checks by hand use. Nothing is built that only works there.
 
 ## Sizes

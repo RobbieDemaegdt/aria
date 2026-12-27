@@ -23,9 +23,10 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
   {
     page: "general",
     label: "General",
-    description: "How ARIA starts, its shortcuts, voice and updates.",
+    description: "How ARIA starts, its shortcuts, other devices, voice and updates.",
     sections: [
       { id: "desktop", title: "Desktop & shortcuts" },
+      { id: "devices", title: "Devices" },
       { id: "voice", title: "Voice & push-to-talk" },
       { id: "updates", title: "Updates" },
     ],
@@ -142,6 +143,8 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Start ARIA when I sign in to Windows", keywords: ["start at login", "startup", "start up", "boot", "autostart", "launch", "sign in", "logon"], target: at("general", "desktop") },
   { title: "Start minimized in the system tray", keywords: ["tray", "hidden", "minimised", "startup", "quietly"], target: at("general", "desktop") },
   { title: "Global quick prompt hotkey", keywords: ["ctrl alt space", "shortcut", "hotkey", "keyboard", "quick prompt", "spotlight"], target: at("general", "desktop") },
+  { title: "Use ARIA from other devices", keywords: ["phone", "mobile", "android", "iphone", "tablet", "laptop", "network", "lan", "wifi", "remote", "browser", "qr code", "pair", "add a device"], target: at("general", "devices") },
+  { title: "PIN for sensitive changes", keywords: ["pin", "device", "phone", "lock", "security"], target: at("general", "devices") },
   { title: "Spoken announcements", keywords: ["voice", "speak", "read aloud", "say", "tts", "text to speech", "system voice"], target: at("general", "voice") },
   { title: "Push-to-talk", keywords: ["voice", "microphone", "mic", "dictation", "speech to text", "stt", "whisper", "transcribe"], target: at("general", "voice") },
   { title: "Cloud voice endpoint and API key", keywords: ["voice", "openai", "tts", "stt", "key", "cloud"], target: at("general", "voice") },

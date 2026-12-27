@@ -21,6 +21,7 @@ import type {
   InstalledPluginItem,
   IntegrationScope,
   IntegrationsState,
+  LanState,
   IntegrationTestResult,
   ListActivitiesInput,
   MarketplaceCatalogPlugin,
@@ -326,6 +327,8 @@ interface AriaStore {
   sessionFull: boolean;
   /** What the phone layout shows in place of `ui.view` (phone.ts); the window ignores it. */
   phoneTab: PhoneTab | null;
+  /** Other devices on the network (D101): read when Customize › General › Devices opens, then kept up to date by events. */
+  lan: LanState | null;
   /** A task whose session composer should take the focus (Continue on a Done card), until it has. */
   composeFor: string | null;
   /** A task whose approved grants list in the session header should open ("Undo in the task's view"), until it has. */
@@ -354,6 +357,8 @@ interface AriaStore {
   composerFocus: number;
 
   load(): Promise<void>;
+  /** Reads everything that's shown again: another device was away for too long to be told what it missed (D101). */
+  reload(): Promise<void>;
   apply(event: EngineEvent): void;
   send(text: string, attachments?: AttachmentItem[]): Promise<boolean>;
   setView(view: UiState["view"]): void;
@@ -876,6 +881,7 @@ export const useAria = create<AriaStore>((set, get) => {
     sessionTab: "transcript",
     sessionFull: false,
     phoneTab: null,
+    lan: null,
     composeFor: null,
     grantsOpenFor: null,
     transcripts: {},
@@ -917,6 +923,13 @@ export const useAria = create<AriaStore>((set, get) => {
       const replay = early;
       early = null;
       for (const event of replay) get().apply(event);
+    },
+
+    async reload() {
+      await get().load();
+      const { openTaskId, inspecting } = get();
+      if (openTaskId) void get().loadTranscript(openTaskId);
+      if (inspecting) void get().loadInspector({ reload: true });
     },
 
     apply(event) {
@@ -1102,6 +1115,9 @@ export const useAria = create<AriaStore>((set, get) => {
           break;
         case "speak":
           void speakAnnouncement(event, get().attention);
+          break;
+        case "lan":
+          set({ lan: event.lan });
           break;
         case "toast":
           // Toasts are the desktop shell's job; the card itself is already in the timeline.

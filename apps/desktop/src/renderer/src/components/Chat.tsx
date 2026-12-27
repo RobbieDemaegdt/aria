@@ -1,6 +1,7 @@
 import type { Task, TimelineItem, Watch } from "@aria/protocol";
 import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Command, CornerDownRight, Info, Layers, LoaderCircle, Mic, MicOff, MoreVertical, Pencil, Reply, ScanSearch, SendHorizontal, Settings, Star, Terminal, Trash, TriangleAlert, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { readDraft, saveDraft } from "../drafts";
 import { createFollow } from "../follow";
 import { dayLabel, fullDateTime, sameCalendarDay, turnTime } from "../inspector";
 import { isPhone, usePhone } from "../phone";
@@ -577,7 +578,8 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const composerFocus = useAria((s) => s.composerFocus);
   const tasks = useAria((s) => s.tasks);
   const tracker = useTracker();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => readDraft("chat"));
+  useEffect(() => saveDraft("chat", text), [text]);
   const [picked, setPicked] = useState(0);
   // Escape closes the @mention or /slash list for what's typed so far; typing on opens it again.
   const [mentionsClosedFor, setMentionsClosedFor] = useState<string | null>(null);
@@ -930,6 +932,9 @@ export function ChatTail({ onGrow }: { onGrow?: () => void }) {
   );
 }
 
+/** How much of the chat a phone draws at first. */
+const PHONE_ITEMS = 50;
+
 export function Chat() {
   const timeline = useAria((s) => s.timeline);
   // Only whether ARIA is ready (for the empty state): the reply being written and the activity are ChatTail's.
@@ -969,10 +974,17 @@ export function Chat() {
     else if (next.taskId) openTask(next.taskId);
   };
   const supersededIds = useMemo(() => findSupersededSessionItems(timeline, tasks, watches), [timeline, tasks, watches]);
-  const visibleTimeline = useMemo(
+  const wholeTimeline = useMemo(
     () => (compactSessions && !expandedSuperseded ? timeline.filter((i) => !supersededIds.has(i.id)) : timeline),
     [timeline, compactSessions, expandedSuperseded, supersededIds],
   );
+  // A phone draws the end of the chat, and more of it as you ask: up to a thousand messages and cards are a lot for it.
+  const [drawn, setDrawn] = useState(PHONE_ITEMS);
+  const earlier = phone ? Math.max(0, wholeTimeline.length - drawn) : 0;
+  const visibleTimeline = useMemo(() => (earlier > 0 ? wholeTimeline.slice(earlier) : wholeTimeline), [wholeTimeline, earlier]);
+  // A card that's asked for and not drawn yet comes in with everything after it.
+  const wanted = focus?.cardId && earlier > 0 ? wholeTimeline.findIndex((i) => i.id === focus.cardId) : -1;
+  if (wanted >= 0 && wanted < earlier) setDrawn(wholeTimeline.length - wanted + 5);
   const segments = useMemo(() => sessionRuns(visibleTimeline, sameCalendarDay), [visibleTimeline]);
   const colors = useMemo(() => sessionColorIndex(timeline), [timeline]);
   const day = new Date().toDateString();
@@ -1135,6 +1147,11 @@ export function Chat() {
                 <Trash className="h-3 w-3" /> Clear {supersededIds.size} old
               </button>
             </div>
+          )}
+          {earlier > 0 && (
+            <button type="button" data-testid="chat-earlier" onClick={() => setDrawn(drawn + PHONE_ITEMS * 2)} className="self-center rounded-full border border-line px-4 text-sm text-accent">
+              Show earlier messages
+            </button>
           )}
           {segments.map((segment, idx) => {
             const first = segmentFirst(segment);

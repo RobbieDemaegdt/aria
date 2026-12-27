@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { TRANSCRIPT_PAGE, widenTo } from "@aria/protocol/transcript";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { readDraft, saveDraft } from "../drafts";
 import { diffPreviewContent, extractJsonStringField, extractToolFilePreview, parseDiff, previewKind, type DiffFile } from "../filePreview";
 import { offerFor, refusedBy, yourWordsIn } from "../flow";
 import { isPhone, usePhone } from "../phone";
@@ -1151,12 +1152,13 @@ function BudgetBar({
 }
 
 const sessionDrafts = new Map<string, string>();
+const sessionDraft = (taskId: string) => sessionDrafts.get(taskId) ?? readDraft(taskId);
 
 function SessionFooter({ task }: { task: Task }) {
-  const [draft, setDraftState] = useState(() => sessionDrafts.get(task.id) ?? "");
+  const [draft, setDraftState] = useState(() => sessionDraft(task.id));
   const attachments = useAttachments();
   useEffect(() => {
-    setDraftState(sessionDrafts.get(task.id) ?? "");
+    setDraftState(sessionDraft(task.id));
     attachments.clear();
     // Reset draft and staged attachments when switching between tasks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1166,6 +1168,7 @@ function SessionFooter({ task }: { task: Task }) {
       const next = update(current);
       if (next) sessionDrafts.set(task.id, next);
       else sessionDrafts.delete(task.id);
+      saveDraft(task.id, next);
       return next;
     });
   };

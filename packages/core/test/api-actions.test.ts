@@ -6,7 +6,7 @@
 import { ACTION_NAMES, type ActionName, type AriaApi } from "@aria/protocol";
 import { ariaClient } from "@aria/protocol/client";
 import { describe, expect, it } from "vitest";
-import { ariaActions, type Shell } from "../src/api/actions.ts";
+import { ariaActions, type LanControl, type Shell } from "../src/api/actions.ts";
 import type { AriaEngine } from "../src/engine.ts";
 
 /** An engine or a shell that only records what it's asked, and answers with what the test gives it. */
@@ -24,10 +24,28 @@ function recorder<T extends object>(answers: Record<string, unknown> = {}): { ta
 function table(answers: Record<string, unknown> = {}) {
   const engine = recorder<AriaEngine>(answers);
   const shell = recorder<Shell>(answers);
-  return { actions: ariaActions(engine.target, shell.target), engine: engine.calls, shell: shell.calls };
+  const lan = recorder<LanControl>(answers);
+  return { actions: ariaActions(engine.target, shell.target, lan.target), engine: engine.calls, shell: shell.calls };
 }
 
-const PC: ActionName[] = ["addProjectFolder", "importTrackerConfig", "openCliTerminal", "openExternal", "pickFiles", "pickProjectRoot", "readClipboardFiles"];
+const PC: ActionName[] = [
+  "addProjectFolder",
+  "allowDevicePin",
+  "allowLanFirewall",
+  "checkLanAccess",
+  "closePairing",
+  "decidePairing",
+  "importTrackerConfig",
+  "openCliTerminal",
+  "openExternal",
+  "openPairing",
+  "pickFiles",
+  "pickProjectRoot",
+  "readClipboardFiles",
+  "setDeviceAccess",
+  "setLanAccess",
+  "setLanPin",
+];
 
 const SENSITIVE: ActionName[] = [
   "acceptOffer",
@@ -46,6 +64,7 @@ const SENSITIVE: ActionName[] = [
   "installUpdate",
   "moveIntegrationRules",
   "removeAgentDirectory",
+  "removeDevice",
   "removeMarketplace",
   "removeMcpServer",
   "removePluginDirectory",
@@ -80,6 +99,7 @@ const LOOK: ActionName[] = [
   "getAttachmentPreview",
   "getConductorTranscript",
   "getDataState",
+  "getLanState",
   "getState",
   "getTaskDiff",
   "getTaskFile",
