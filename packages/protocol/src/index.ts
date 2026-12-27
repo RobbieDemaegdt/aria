@@ -52,7 +52,7 @@ export interface ChatItem {
   digest?: string;
   /** Set when a user message arrived through the two-way Telegram relay (Phase 8B). */
   via?: "telegram";
-  /** Set when you sent it from another device: the name you gave it (D102). */
+  /** Set when you sent it from another device: the name you gave it (D110). */
   device?: string;
   /** Routine ID when this message was triggered by a scheduled or manual prompt routine. */
   routineId?: string;
@@ -82,7 +82,7 @@ export interface NoticeItem {
 interface CardBase {
   kind: "card";
   id: string;
-  /** Set when you answered it on another device: the name you gave it (D102). */
+  /** Set when you answered it on another device: the name you gave it (D110). */
   answeredOn?: string;
   createdAt: number;
   updatedAt?: number;
@@ -168,7 +168,7 @@ export type DoctorCheckId =
   | "mcp_integrations"
   /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
   | "task_tracker"
-  /** Whether other devices can reach ARIA, when that's on (D101). */
+  /** Whether other devices can reach ARIA, when that's on (D109). */
   | "devices";
 
 export interface DoctorCheck {
@@ -868,7 +868,7 @@ export interface AttentionSettings {
   phonePushProvider?: PhonePushProvider;
   /** Which events push to your phone while away: "blocking" (default) or "all" (blocking + milestones when Focus mode is off). */
   phonePushScope?: PhonePushScope;
-  /** A tap on a push opens its card in ARIA on the phone (D103). Off by default: the PC's address then goes through the push service. */
+  /** A tap on a push opens its card in ARIA on the phone (D111). Off by default: the PC's address then goes through the push service. */
   phonePushLinks?: boolean;
   /** ntfy server base URL (default "https://ntfy.sh"). */
   ntfyServerUrl?: string;
@@ -2167,7 +2167,7 @@ export type EngineEvent =
   /** A short spoken announcement for a blocking or milestone event (Phase 6D, PLAN.md §4.7, §10 Phase 6D). */
   | {
       type: "speak";
-      /** Only for the devices: the PC's own setting doesn't want it said here (D102). */
+      /** Only for the devices: the PC's own setting doesn't want it said here (D110). */
       elsewhere?: true;
       id: string;
       priority: "blocking" | "milestone";
@@ -2187,7 +2187,7 @@ export type EngineEvent =
   | { type: "update_status"; updateStatus: UpdateStatus }
   /** System & Copilot CLI doctor report updated. */
   | { type: "doctor"; doctor: DoctorReport }
-  /** Other devices on the network: the server, the list, or Add a device moved on (D101). */
+  /** Other devices on the network: the server, the list, or Add a device moved on (D109). */
   | { type: "lan"; lan: LanState };
 
 // ── Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14, §8) ──────────────────────────────
@@ -3685,7 +3685,7 @@ export interface AriaApi {
   openCliTerminal(input: z.infer<typeof OpenCliTerminalInput>): Promise<{ launched: boolean; error?: string }>;
   openLogsFolder(): Promise<void>;
 
-  // Customize › General › Devices: other devices on the network (D101)
+  // Customize › General › Devices: other devices on the network (D109)
   /** Changes arrive as `lan` events. */
   /** For another device, where the PC's own dialogs can't open: its folders, adding one as a project, a config file's text. */
   listPcFolders(input: z.infer<typeof ListPcFoldersInput>): Promise<PcFolders>;
@@ -3722,6 +3722,6 @@ export const OpenCliTerminalInput = z.object({
   target: z.enum(["copilot", "gh_login"]),
 });
 
-// ── other devices on the network (D101) ─────────────────────────────────────────────────────────────────────────
+// ── other devices on the network (D109) ─────────────────────────────────────────────────────────────────────────
 
 export * from "./lan.ts";

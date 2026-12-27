@@ -1,5 +1,5 @@
 /**
- * Who answered what (D102): the same card is on the PC and on every device, so two of you can answer it at once. The second one
+ * Who answered what (D110): the same card is on the PC and on every device, so two of you can answer it at once. The second one
  * learns who was first, in place of an error about a card that stopped waiting.
  */
 import type { Asker } from "./actions.ts";

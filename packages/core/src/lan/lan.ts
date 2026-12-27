@@ -1,5 +1,5 @@
 /**
- * Using ARIA from other devices on the network (docs/lan-access-plan.md, D101): the switch, the devices, and the server that
+ * Using ARIA from other devices on the network (docs/lan-access-plan.md, D109): the switch, the devices, and the server that
  * follows them. Off, nothing listens. No Electron in here: the shell gives it a place for its secrets, the web client's
  * folder and what it needs of Windows.
  */

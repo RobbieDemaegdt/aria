@@ -1,4 +1,4 @@
-/** What a link opens in ARIA on a device: a notification's card (D103). `https://<pc>:47800/#card=<id>&task=<id>`. */
+/** What a link opens in ARIA on a device: a notification's card (D111). `https://<pc>:47800/#card=<id>&task=<id>`. */
 import { useAria } from "../store";
 
 export interface Target {

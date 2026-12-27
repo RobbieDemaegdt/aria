@@ -1,5 +1,5 @@
 /**
- * ARIA's server for other devices on the network (docs/lan-access-plan.md, D101): the web client's files, adding a device,
+ * ARIA's server for other devices on the network (docs/lan-access-plan.md, D109): the web client's files, adding a device,
  * and for a device that was added, the same actions and events as the window has. HTTPS only.
  *
  * What it lets through, from the outside in: a private address that isn't this PC's own (a task on this PC has no business
@@ -95,7 +95,7 @@ export interface LanServerDeps {
 /** The name in the request, without its port. */
 const hostOf = (req: IncomingMessage): string => (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase();
 
-/** What a browser needs to put ARIA on a home screen as an app of its own (D103). */
+/** What a browser needs to put ARIA on a home screen as an app of its own (D111). */
 const manifest = (name: string) => ({
   id: "/",
   name,

@@ -1,4 +1,4 @@
-/** What this device says aloud: its own choice, since the PC may be in another room (D102). */
+/** What this device says aloud: its own choice, since the PC may be in another room (D110). */
 import type { AttentionSettings } from "@aria/protocol";
 
 export type SpeakHere = NonNullable<AttentionSettings["spokenAnnouncements"]>;

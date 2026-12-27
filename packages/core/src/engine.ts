@@ -2052,7 +2052,7 @@ export class AriaEngine {
     }
   }
 
-  /** What the access from other devices keeps (lan/lan.ts, D101): the switch, the devices and the PIN's hash. */
+  /** What the access from other devices keeps (lan/lan.ts, D109): the switch, the devices and the PIN's hash. */
   lanSettings(): LanSettings {
     return {
       read: () => (this.store ? this.db.getSetting<LanStored>("lan") : undefined) ?? { enabled: false, devices: [] },
@@ -2544,7 +2544,7 @@ export class AriaEngine {
       ...(this.store ? this.db.listRepos().map((r) => r.path) : []),
     ];
     // By its name first. Only looking at a path like \\other-pc\share makes Windows sign in to that other PC as you, and a
-    // device that may only look can ask for any path (D101).
+    // device that may only look can ask for any path (D109).
     const asked = path.resolve(trimmed);
     const named = allowedRoots.some((root) => insideDir(asked, root) || insideDir(asked, realPath(root)));
     if (!named && !this.knownPreviewPaths.has(this.writtenKey(asked))) return null;

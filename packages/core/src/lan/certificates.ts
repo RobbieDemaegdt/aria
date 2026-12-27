@@ -1,5 +1,5 @@
 /**
- * ARIA's own certificates for HTTPS on the local network (docs/lan-access-plan.md, D101). One authority per PC, made once,
+ * ARIA's own certificates for HTTPS on the local network (docs/lan-access-plan.md, D109). One authority per PC, made once,
  * which you can install on a phone; and the server's certificate, signed by it, made again when the PC's addresses change.
  *
  * The authority is limited to this PC's name and to private addresses (X.509 name constraints), so even someone with its

@@ -1,5 +1,5 @@
 /**
- * What you were writing, kept on another device (D101): a phone's browser drops a page it hasn't shown for a while. The
+ * What you were writing, kept on another device (D109): a phone's browser drops a page it hasn't shown for a while. The
  * window keeps its page, so there it's only in memory, as before.
  */
 const PREFIX = "aria.draft.";

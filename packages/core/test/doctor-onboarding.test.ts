@@ -53,7 +53,7 @@ const SAMPLE_RELEASES: readonly ReleaseNoteEntry[] = [
   },
 ];
 
-describe("the doctor on other devices (D101)", () => {
+describe("the doctor on other devices (D109)", () => {
   const on = { enabled: true, added: 2, hasPin: true, items: [{ id: "listening" as const, ok: true, text: "ARIA answers at https://my-pc.local:47800." }] };
 
   it("is only a line about something optional while it's off", () => {

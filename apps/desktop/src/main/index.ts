@@ -367,7 +367,7 @@ engine = new AriaEngine({
 });
 
 /**
- * Other devices on the network (D101): the same actions as the window's, over ARIA's own server. A test's server is on
+ * Other devices on the network (D109): the same actions as the window's, over ARIA's own server. A test's server is on
  * loopback at a free port, and this PC may reach it.
  */
 let lanWatched = false;

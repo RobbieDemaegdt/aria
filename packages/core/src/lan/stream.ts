@@ -1,5 +1,5 @@
 /**
- * ARIA's events, for devices that come and go (D101). Each event has a number. A device that was away for a moment asks from
+ * ARIA's events, for devices that come and go (D109). Each event has a number. A device that was away for a moment asks from
  * where it was and gets what it missed; one that was away for longer is told to read everything again. In the window events
  * and answers arrive in order, and the window counts on that: with the number in each answer, a device can wait for the
  * events that came before it.

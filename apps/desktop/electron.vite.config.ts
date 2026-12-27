@@ -28,7 +28,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(here, "src/renderer"),
-    // The window's page, and the one other devices get from ARIA's own server (D101).
+    // The window's page, and the one other devices get from ARIA's own server (D109).
     build: { rollupOptions: { input: { index: resolve(here, "src/renderer/index.html"), web: resolve(here, "src/renderer/web.html") } } },
     plugins: [react(), tailwindcss()],
   },

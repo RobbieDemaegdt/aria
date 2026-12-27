@@ -130,7 +130,7 @@ export interface PhoneNotifierOptions {
   settings: () => AttentionSettings;
   secretStore?: PhoneSecretStore;
   pushoverEndpoint?: string;
-  /** Opens this card in ARIA on the phone (D103), when that's on. */
+  /** Opens this card in ARIA on the phone (D111), when that's on. */
   link?: (target: { cardId?: string | undefined; taskId?: string | undefined }) => string | undefined;
   fetch?: typeof globalThis.fetch;
   log?: (msg: string) => void;

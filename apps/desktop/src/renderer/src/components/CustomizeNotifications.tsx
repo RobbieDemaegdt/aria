@@ -304,7 +304,7 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
   );
 }
 
-/** A tap on a notification opens its card, on a phone that was added to ARIA (D103). */
+/** A tap on a notification opens its card, on a phone that was added to ARIA (D111). */
 function PushLinks({ provider, onSaved }: { provider: PhonePushProvider; onSaved: (msg: string) => void }) {
   const on = useAria((s) => s.attention.phonePushLinks === true);
   const setAttention = useAria((s) => s.setAttention);

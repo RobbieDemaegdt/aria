@@ -183,7 +183,7 @@ describe("whether you're at ARIA (PLAN.md §4.5, D25)", () => {
   });
 });
 
-describe("ARIA on another device (D101)", () => {
+describe("ARIA on another device (D109)", () => {
   it("counts you as there while a device shows it, also with the PC locked, and as away once it doesn't", () => {
     const { presence, state, power, window, reports, locks } = setup();
     window.emit("focus");

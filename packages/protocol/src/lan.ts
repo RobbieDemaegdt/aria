@@ -1,5 +1,5 @@
 /**
- * Using ARIA from other devices on the network (docs/lan-access-plan.md, D101): what the PC's window shows and asks, and what
+ * Using ARIA from other devices on the network (docs/lan-access-plan.md, D109): what the PC's window shows and asks, and what
  * goes between the PC and a device next to the actions themselves.
  */
 import { z } from "zod";

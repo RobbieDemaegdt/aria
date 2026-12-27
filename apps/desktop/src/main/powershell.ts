@@ -1,5 +1,5 @@
 /**
- * Runs a script in Windows PowerShell, for Check and Allow in Windows Firewall (Customize › General › Devices, D101). The
+ * Runs a script in Windows PowerShell, for Check and Allow in Windows Firewall (Customize › General › Devices, D109). The
  * script goes in encoded, so nothing in it is read by a command line on the way.
  */
 import { execFile } from "node:child_process";

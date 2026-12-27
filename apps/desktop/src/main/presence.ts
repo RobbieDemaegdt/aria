@@ -31,7 +31,7 @@ const FIRST_REPORT_MS = 5_000;
 export interface PresenceDeps {
   window(): WindowState;
   idle(): IdleState;
-  /** ARIA is on the screen of another device (D101): you're there too, wherever the PC is. */
+  /** ARIA is on the screen of another device (D109): you're there too, wherever the PC is. */
   elsewhere?(): boolean;
   /**
    * `since`: when it changed (going idle started earlier than now). `locked`: away because the screen is locked, when

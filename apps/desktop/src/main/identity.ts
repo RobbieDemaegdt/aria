@@ -22,7 +22,7 @@ export interface AppIdentity {
   appId: string;
   /** Update now's download folder, under the temp folder: one per app, since each deletes the installers in its own. */
   downloadFolder: string;
-  /** Where other devices on the network reach it (D101): fixed, and one per app, so both can run. */
+  /** Where other devices on the network reach it (D109): fixed, and one per app, so both can run. */
   lanPort: number;
 }
 

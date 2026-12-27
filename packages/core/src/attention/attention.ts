@@ -449,7 +449,7 @@ export class Attention {
     const settings = this.deps.settings();
     const scope = settings.spokenAnnouncements ?? "off";
     const here = scope === "all" || (scope === "blocking" && priority === "blocking");
-    // Each device has a setting of its own for what it says (D102).
+    // Each device has a setting of its own for what it says (D110).
     if (!here && !this.deps.heardElsewhere?.()) return;
     if (priority === "milestone" && settings.focusMode) return;
     const text = formatSpokenText(event);

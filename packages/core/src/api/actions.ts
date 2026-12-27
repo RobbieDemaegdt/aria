@@ -188,7 +188,7 @@ export interface Shell {
   importTrackerConfig(): Promise<TrackerImportResult>;
 }
 
-/** Using ARIA from other devices (lan/lan.ts, D101). Each answers with how things are after it. */
+/** Using ARIA from other devices (lan/lan.ts, D109). Each answers with how things are after it. */
 export interface LanControl {
   state(): LanState;
   set(change: { enabled?: boolean | undefined; keepAwake?: boolean | undefined }): Promise<LanState>;

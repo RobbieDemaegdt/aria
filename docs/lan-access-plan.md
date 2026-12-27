@@ -1,6 +1,6 @@
 # Plan: ARIA from any device on your network
 
-> Status: Phases A to E built · 2026-12-27 (D99 to D103 in [the decisions log](../PLAN.md#03-decisions-log)). Off by default.
+> Status: Phases A to E built · 2026-12-27 (D107 to D111 in [the decisions log](../PLAN.md#03-decisions-log)). Off by default.
 > Not tried yet on a real phone, a real Wi-Fi or Windows: [the list](#to-try-on-the-pc-and-the-phone).
 
 **In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser

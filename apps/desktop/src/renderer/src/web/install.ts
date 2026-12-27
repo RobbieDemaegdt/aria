@@ -1,4 +1,4 @@
-/** ARIA as an app on the home screen (D103). Chrome offers it once it trusts the certificate; other browsers only have a menu. */
+/** ARIA as an app on the home screen (D111). Chrome offers it once it trusts the certificate; other browsers only have a menu. */
 import { useSyncExternalStore } from "react";
 
 /** Chrome's own event; not in TypeScript's list. */

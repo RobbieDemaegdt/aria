@@ -1,5 +1,5 @@
 /**
- * Other devices on the network (src/lan, D101): the certificates, adding a device, its token and the PIN, the numbered events,
+ * Other devices on the network (src/lan, D109): the certificates, adding a device, its token and the PIN, the numbered events,
  * and the server itself over real HTTPS on this PC's loopback. What a device may do is tried for every action of the table.
  */
 import { randomUUID, X509Certificate } from "node:crypto";

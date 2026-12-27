@@ -1,5 +1,5 @@
 /**
- * The PC's folders, for picking one from another device (docs/lan-access-plan.md, D102), where Windows' own dialog can't open.
+ * The PC's folders, for picking one from another device (docs/lan-access-plan.md, D110), where Windows' own dialog can't open.
  * Only from your home folder and your project roots down, and without the places that hold credentials.
  */
 import { existsSync, readdirSync, realpathSync } from "node:fs";

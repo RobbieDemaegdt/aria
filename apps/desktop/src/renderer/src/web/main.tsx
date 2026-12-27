@@ -1,4 +1,4 @@
-/** ARIA's page for other devices (D101): the same app as in the window, over a connection to the PC. */
+/** ARIA's page for other devices (D109): the same app as in the window, over a connection to the PC. */
 import type { PcFolders } from "@aria/protocol";
 import { LoaderCircle } from "lucide-react";
 import { StrictMode, useCallback, useEffect, useState } from "react";

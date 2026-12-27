@@ -1,5 +1,5 @@
 /**
- * The devices that may use ARIA over the network (D101), and the PIN for sensitive changes. A device proves itself with a
+ * The devices that may use ARIA over the network (D109), and the PIN for sensitive changes. A device proves itself with a
  * random token it got when it was added. Only the token's hash is kept, and only a slow hash of the PIN, so ARIA's database
  * lets nobody in.
  */

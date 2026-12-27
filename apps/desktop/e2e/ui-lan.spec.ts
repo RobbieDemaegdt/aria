@@ -1,5 +1,5 @@
 /**
- * ARIA from another device (docs/lan-access-plan.md, D101): the real app with its real server, over HTTPS on this PC's loopback, and a
+ * ARIA from another device (docs/lan-access-plan.md, D109): the real app with its real server, over HTTPS on this PC's loopback, and a
  * separate browser as the phone. Covers: turning it on, adding the phone with its code and the number on both screens, working
  * from the phone while the window follows, the PIN, a connection that goes away and comes back, and removing the phone. The
  * scripted runtime, no model calls. Run after `npm run build`:  npx playwright test ui-lan   (from apps/desktop)

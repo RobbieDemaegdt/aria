@@ -1,4 +1,4 @@
-/** Customize › General › Devices and its dialog (D101), as they render: in the window, and on another device. */
+/** Customize › General › Devices and its dialog (D109), as they render: in the window, and on another device. */
 import type { AriaApi, LanState } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";

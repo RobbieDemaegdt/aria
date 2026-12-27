@@ -1,5 +1,5 @@
 /**
- * ARIA on another device (docs/lan-access-plan.md, D101): the connection to the PC, in place of the window's IPC. It gives the
+ * ARIA on another device (docs/lan-access-plan.md, D109): the connection to the PC, in place of the window's IPC. It gives the
  * same promises as IPC: an answer comes after the events that came before it, nothing is done twice, and nothing is missed,
  * also when the phone was asleep. No React and no DOM beyond what it's given, so it's tested against the real server.
  */

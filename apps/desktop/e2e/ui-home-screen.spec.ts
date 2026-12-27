@@ -1,5 +1,5 @@
 /**
- * ARIA on a phone's home screen, and notifications that open their card (docs/lan-access-plan.md, Phase E, D103): the real app and its
+ * ARIA on a phone's home screen, and notifications that open their card (docs/lan-access-plan.md, Phase E, D111): the real app and its
  * server, with a browser that trusts ARIA's certificate as a phone that installed it does. Covers: that Chromium would install it,
  * that it opens while the PC is gone and connects when it's back, and a real push, sent to a server of this spec's own, whose link
  * opens the question. The scripted runtime. Run after `npm run build`:  npx playwright test ui-home-screen   (from apps/desktop)

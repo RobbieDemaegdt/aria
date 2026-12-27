@@ -1,4 +1,4 @@
-/** This PC on the local network: its name, its private addresses, and what Windows' firewall lets through (D101). */
+/** This PC on the local network: its name, its private addresses, and what Windows' firewall lets through (D109). */
 import os from "node:os";
 import type { LanCheckItem } from "@aria/protocol";
 import { isPrivateAddress } from "./certificates.ts";

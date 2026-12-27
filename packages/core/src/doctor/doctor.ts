@@ -50,7 +50,7 @@ export interface DoctorDeps {
   integrations: () => IntegrationsState;
   /** The watcher's view of the tracker in use: how its last read of your tasks went (D82). */
   trackerRead?: () => MyWorkTrackerState | undefined;
-  /** Using ARIA from other devices, and what Check says about it (D101). */
+  /** Using ARIA from other devices, and what Check says about it (D109). */
   devices?: () => Promise<DevicesView>;
   logDir?: string;
 }

@@ -1,5 +1,5 @@
 /**
- * Adding a device (D101). It takes both sides: the device gives a code that only the PC's screen shows, and you click Allow
+ * Adding a device (D109). It takes both sides: the device gives a code that only the PC's screen shows, and you click Allow
  * on the PC, next to four digits that both show. Outside of an open Add a device dialog there is nothing to try.
  */
 import { randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";

@@ -1,5 +1,5 @@
 /**
- * ARIA's page kept on the phone (docs/lan-access-plan.md, D103), so it opens from the home screen at once and can say that the PC
+ * ARIA's page kept on the phone (docs/lan-access-plan.md, D111), so it opens from the home screen at once and can say that the PC
  * doesn't answer, where the browser would show an error of its own. Only the page and its files: never what ARIA knows, which
  * is under /api/ and goes past this. The PC's own page is always tried first, so an updated ARIA is there right away.
  *

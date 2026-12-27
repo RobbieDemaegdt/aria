@@ -1,5 +1,5 @@
 /**
- * Customize › General › Devices (docs/lan-access-plan.md, D101): using ARIA from a phone or another PC on the network. The switch,
+ * Customize › General › Devices (docs/lan-access-plan.md, D109): using ARIA from a phone or another PC on the network. The switch,
  * the PIN for sensitive changes, adding a device with its code, and the devices with what each may do. On another device only the
  * list is there: the rest is decided at the PC.
  */

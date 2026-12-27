@@ -331,7 +331,7 @@ interface AriaStore {
   phoneTab: PhoneTab | null;
   /** On a phone, Customize shows its list of pages first; true: a page is open over it. */
   phoneCustomizeOpen: boolean;
-  /** Other devices on the network (D101): read when Customize › General › Devices opens, then kept up to date by events. */
+  /** Other devices on the network (D109): read when Customize › General › Devices opens, then kept up to date by events. */
   lan: LanState | null;
   /** A task whose session composer should take the focus (Continue on a Done card), until it has. */
   composeFor: string | null;
@@ -361,7 +361,7 @@ interface AriaStore {
   composerFocus: number;
 
   load(): Promise<void>;
-  /** Reads everything that's shown again: another device was away for too long to be told what it missed (D101). */
+  /** Reads everything that's shown again: another device was away for too long to be told what it missed (D109). */
   reload(): Promise<void>;
   apply(event: EngineEvent): void;
   send(text: string, attachments?: AttachmentItem[]): Promise<boolean>;

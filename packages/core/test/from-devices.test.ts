@@ -1,4 +1,4 @@
-/** What ARIA does differently for another device (D102): who answered first, the PC's folders, the inspector open in two places. */
+/** What ARIA does differently for another device (D110): who answered first, the PC's folders, the inspector open in two places. */
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
