@@ -144,6 +144,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Start minimized in the system tray", keywords: ["tray", "hidden", "minimised", "startup", "quietly"], target: at("general", "desktop") },
   { title: "Global quick prompt hotkey", keywords: ["ctrl alt space", "shortcut", "hotkey", "keyboard", "quick prompt", "spotlight"], target: at("general", "desktop") },
   { title: "Use ARIA from other devices", keywords: ["phone", "mobile", "android", "iphone", "tablet", "laptop", "network", "lan", "wifi", "remote", "browser", "qr code", "pair", "add a device"], target: at("general", "devices") },
+  { title: "Keep this PC awake", keywords: ["sleep", "awake", "power", "device", "phone"], target: at("general", "devices") },
   { title: "PIN for sensitive changes", keywords: ["pin", "device", "phone", "lock", "security"], target: at("general", "devices") },
   { title: "Spoken announcements", keywords: ["voice", "speak", "read aloud", "say", "tts", "text to speech", "system voice"], target: at("general", "voice") },
   { title: "Push-to-talk", keywords: ["voice", "microphone", "mic", "dictation", "speech to text", "stt", "whisper", "transcribe"], target: at("general", "voice") },

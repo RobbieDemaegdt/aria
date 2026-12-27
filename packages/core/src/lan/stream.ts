@@ -63,7 +63,7 @@ export class EventStream {
       return;
     }
     // Shown and said by the PC, for whoever is there.
-    if (event.type === "toast" || event.type === "speak") return;
+    if (event.type === "toast") return;
     this.flushDeltas();
     this.add(event);
   }

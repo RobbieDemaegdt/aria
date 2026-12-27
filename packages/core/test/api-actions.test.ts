@@ -60,6 +60,7 @@ const SENSITIVE: ActionName[] = [
   "importCliMcp",
   "importTrackerDraft",
   "importTrackerLink",
+  "importTrackerText",
   "installPlugin",
   "installUpdate",
   "moveIntegrationRules",

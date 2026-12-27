@@ -1,5 +1,9 @@
-/** More › This device, on a phone: installing ARIA's certificate, so the browser stops warning. */
+/** What's set per device: on a phone under More › This device, and on any in Customize › General › Devices. */
+import { useState } from "react";
 import { FullScreen } from "../components/PhoneParts";
+import { useAria } from "../store";
+import { speakAnnouncement } from "../voice";
+import { setSpeakHere, speakHere, type SpeakHere } from "./speech";
 
 export function CertificateSteps() {
   const android = /Android/.test(navigator.userAgent);
@@ -27,10 +31,43 @@ export function CertificateSteps() {
   );
 }
 
+/** What this device says aloud. Its browser only speaks while ARIA is on its screen. */
+export function SpeakHereSetting() {
+  const [value, setValue] = useState<SpeakHere>(speakHere);
+  return (
+    <label className="block space-y-1 text-sm">
+      <span className="font-medium">Say announcements aloud on this device</span>
+      <select
+        data-testid="speak-here"
+        value={value}
+        onChange={(e) => {
+          const next = e.target.value as SpeakHere;
+          setSpeakHere(next);
+          setValue(next);
+          // Said right after your tap, which also makes the browser allow the next ones.
+          if (next !== "off") void speakAnnouncement({ id: "this-device", text: "ARIA speaks here now.", priority: "test" }, useAria.getState().attention);
+        }}
+        className="block w-full rounded border border-line bg-canvas px-2 py-1.5 outline-none focus:border-accent"
+      >
+        <option value="off">Off</option>
+        <option value="blocking">When something needs me</option>
+        <option value="all">Also when a task is done</option>
+      </select>
+      <span className="block text-xs text-muted">Only while ARIA is on this screen. The PC has its own setting, in Customize › General › Voice.</span>
+    </label>
+  );
+}
+
 export function ThisDevice({ onClose }: { onClose: () => void }) {
   return (
     <FullScreen testId="this-device" title="This device" onClose={onClose}>
-      <CertificateSteps />
+      <div className="space-y-6">
+        <SpeakHereSetting />
+        <div className="space-y-2">
+          <h2 className="font-medium">ARIA&apos;s certificate</h2>
+          <CertificateSteps />
+        </div>
+      </div>
     </FullScreen>
   );
 }

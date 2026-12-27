@@ -217,6 +217,8 @@ export interface AttentionDeps {
   settings(): AttentionSettings;
   emit(event: EngineEvent): void;
   addCard(card: CardItem): void;
+  /** ARIA is open on another device, which can say things aloud too. */
+  heardElsewhere?(): boolean;
   waiting(): WaitingItem[];
   /** The task's state now; undefined once it's gone (a discarded one gets no line). */
   taskState(taskId: string): TaskState | undefined;
@@ -446,13 +448,15 @@ export class Attention {
   private maybeSpeak(event: AttentionEvent, priority: "blocking" | "milestone"): void {
     const settings = this.deps.settings();
     const scope = settings.spokenAnnouncements ?? "off";
-    if (scope === "off") return;
-    if (scope === "blocking" && priority !== "blocking") return;
+    const here = scope === "all" || (scope === "blocking" && priority === "blocking");
+    // Each device has a setting of its own for what it says (D102).
+    if (!here && !this.deps.heardElsewhere?.()) return;
     if (priority === "milestone" && settings.focusMode) return;
     const text = formatSpokenText(event);
     if (!text) return;
     this.deps.emit({
       type: "speak",
+      ...(here ? {} : { elsewhere: true as const }),
       id: this.id(),
       priority,
       text,

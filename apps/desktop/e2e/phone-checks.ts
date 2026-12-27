@@ -18,7 +18,21 @@ export function phoneProblems(): string[] {
   };
   const shown = (el: Element) => !el.closest("[inert]") && el.checkVisibility({ visibilityProperty: true });
   const scrollsSideways = (el: Element) => {
-    for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth + 1) return true;
+    // Made to: a table, a block of code. A list or a page that does it has something in it that's too wide.
+    for (let p = el.parentElement; p; p = p.parentElement) if (p.matches("pre, .md table, [class*='overflow-x-auto']") && p.scrollWidth > p.clientWidth + 1) return true;
+    return false;
+  };
+  /** What an element scrolls or floats in: across two of those, one passes over the other. */
+  const layerOf = (el: Element) => {
+    for (let p: Element | null = el; p; p = p.parentElement) if (/sticky|fixed|absolute/.test(getComputedStyle(p).position) || /auto|scroll/.test(getComputedStyle(p).overflowY)) return p;
+    return null;
+  };
+  /** Cut off on purpose, with an "…": in one line or after a few. */
+  const clips = (el: Element) => {
+    for (let p: Element | null = el; p && p !== document.body; p = p.parentElement) {
+      const style = getComputedStyle(p);
+      if (style.textOverflow === "ellipsis" || !/^(none|)$/.test(style.webkitLineClamp)) return true;
+    }
     return false;
   };
   if (document.documentElement.scrollWidth > width + 1) problems.push(`the page scrolls sideways (${document.documentElement.scrollWidth} px wide)`);
@@ -67,6 +81,32 @@ export function phoneProblems(): string[] {
       if (gap < -1) problems.push(`${name(a.el)} and ${name(b.el)} overlap`);
       else if (gap < 7.5 && a.el.parentElement === b.el.parentElement && a.el.closest('[data-testid^="card-"]')) problems.push(`${name(a.el)} and ${name(b.el)} are ${gap.toFixed(1)} px apart`);
     }
+  }
+  // Text squeezed into a sliver next to something else, or under a button.
+  const words = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
+  for (let node = words.nextNode(); node; node = words.nextNode()) {
+    const text = node.textContent!.trim();
+    const el = node.parentElement!;
+    if (text.length < 2 || !shown(el) || el.closest("option, svg, style, script")) continue;
+    // For a screen reader only: a pixel wide on purpose.
+    if (el.getBoundingClientRect().width <= 1.5) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const lines = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1);
+    if (lines.length === 0) continue;
+    const rows = new Set(lines.map((r) => Math.round(r.top))).size;
+    const box = range.getBoundingClientRect();
+    if (rows >= 4 && box.width < 110 && !scrollsSideways(el)) problems.push(`text is squeezed into ${Math.round(box.width)} px: "${text.slice(0, 40)}"`);
+    if (box.right > width + 1 && !scrollsSideways(el) && !clips(el)) problems.push(`text goes past the edge: "${text.slice(0, 40)}"`);
+    const own = clips(el) ? [] : controls.filter(({ el: control }) => !control.contains(el) && !el.contains(control) && !el.closest("label")?.contains(control) && layerOf(control) === layerOf(el));
+    const under = own.find(({ box: b }) => lines.some((r) => Math.min(r.right, b.right) - Math.max(r.left, b.left) > 3 && Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) > 3));
+    if (under) problems.push(`"${text.slice(0, 40)}" is under ${name(under.el)}`);
+  }
+  // A field you can't read what's in it, or what goes in it.
+  for (const { el, box } of controls) {
+    if (!el.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea") || box.width >= 110) continue;
+    const field = el as HTMLInputElement;
+    if (field.scrollWidth > field.clientWidth + 1 || field.placeholder.length * 9 > box.width) problems.push(`${name(el)} is only ${Math.round(box.width)} px wide`);
   }
   return [...new Set(problems)];
 }

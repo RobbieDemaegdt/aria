@@ -667,7 +667,7 @@ export function CustomizeNotifications() {
   };
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-2xl space-y-5 p-6 text-sm">
+      <div className="mx-auto max-w-2xl space-y-5 p-6 phone:p-3 text-sm">
         <SettingsStatus saved={saved} error={actionError} savedTestId="notifications-saved">
           <SettingsSection id="focus-mode" className="space-y-1">
             <label className="flex items-center gap-2 font-medium">
@@ -688,7 +688,7 @@ export function CustomizeNotifications() {
               />
               "While you were away" summary
             </label>
-            <div className="flex items-center gap-2 text-xs text-muted">
+            <div className="flex items-center gap-2 text-xs text-muted phone:flex-wrap">
               <span>When I come back after</span>
               <input
                 data-testid="away-minutes"
@@ -704,7 +704,7 @@ export function CustomizeNotifications() {
                 }}
                 className="w-20 rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent disabled:opacity-50"
               />
-              <span>minutes or more away, one card sums up what finished, failed and needs you.</span>
+              <span className="phone:basis-3/4">minutes or more away, one card sums up what finished, failed and needs you.</span>
               <button
                 data-testid="away-save"
                 disabled={attention.awayMinutes === null || !valid || value === attention.awayMinutes}

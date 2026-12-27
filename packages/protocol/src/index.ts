@@ -3,7 +3,7 @@
  * connected over typed IPC). Inputs that cross the boundary are validated with these zod schemas in the main process.
  */
 import { z } from "zod";
-import type { DecidePairingInput, DeviceIdInput, LanCheckItem, LanState, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput } from "./lan.ts";
+import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS } from "./transcript.ts";
 
@@ -52,6 +52,8 @@ export interface ChatItem {
   digest?: string;
   /** Set when a user message arrived through the two-way Telegram relay (Phase 8B). */
   via?: "telegram";
+  /** Set when you sent it from another device: the name you gave it (D102). */
+  device?: string;
   /** Routine ID when this message was triggered by a scheduled or manual prompt routine. */
   routineId?: string;
 }
@@ -80,6 +82,8 @@ export interface NoticeItem {
 interface CardBase {
   kind: "card";
   id: string;
+  /** Set when you answered it on another device: the name you gave it (D102). */
+  answeredOn?: string;
   createdAt: number;
   updatedAt?: number;
 }
@@ -2158,6 +2162,8 @@ export type EngineEvent =
   /** A short spoken announcement for a blocking or milestone event (Phase 6D, PLAN.md §4.7, §10 Phase 6D). */
   | {
       type: "speak";
+      /** Only for the devices: the PC's own setting doesn't want it said here (D102). */
+      elsewhere?: true;
       id: string;
       priority: "blocking" | "milestone";
       text: string;
@@ -3675,6 +3681,10 @@ export interface AriaApi {
 
   // Customize › General › Devices: other devices on the network (D101)
   /** Changes arrive as `lan` events. */
+  /** For another device, where the PC's own dialogs can't open: its folders, adding one as a project, a config file's text. */
+  listPcFolders(input: z.infer<typeof ListPcFoldersInput>): Promise<PcFolders>;
+  addPcFolder(input: z.infer<typeof PcFolderInput>): Promise<Project>;
+  importTrackerText(input: z.infer<typeof ImportTrackerTextInput>): Promise<TrackerImportResult | { status: "exists"; file: string; active: boolean }>;
   getLanState(): Promise<LanState>;
   /** Turns the server on or off. How it went is in the state (`problem`). */
   setLanAccess(input: z.infer<typeof SetLanAccessInput>): Promise<LanState>;

@@ -120,7 +120,7 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
             onDismissError={attachments.clearError}
             compact
           />
-          <div className="flex items-center gap-1.5 phone:gap-2">
+          <div className="flex items-center gap-1.5 phone:flex-wrap phone:gap-2">
             <AttachmentButton
               compact
               disabled={busy || attachments.busy}
@@ -141,7 +141,7 @@ export function PermissionActions({ task, pending }: { task: Task; pending: Pend
                 }
               }}
               placeholder="What it should do instead (optional)"
-              className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
+              className="min-w-0 flex-1 phone:order-first phone:basis-full rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent"
             />
             <Button testId="permission-reject-confirm" type="submit" disabled={busy || attachments.busy}>
               Reject

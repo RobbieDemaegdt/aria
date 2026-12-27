@@ -44,6 +44,8 @@ export interface LanAccessOptions {
   port: number;
   /** To the PC's window. */
   emit: (event: EngineEvent) => void;
+  /** Whether the PC should stay awake, whenever that changes: a sleeping PC can't answer. */
+  keepAwake?: (on: boolean) => void;
   /** Someone looks at ARIA on another device, or nobody does anymore. */
   watched: (watched: boolean) => void;
   log: () => Logger | undefined;
@@ -67,6 +69,7 @@ export class LanAccess implements LanControl {
   private authorityCert: string | undefined;
   private problem: string | undefined;
   private wasWatched = false;
+  private wasAwake = false;
   private look: NodeJS.Timeout | undefined;
   /** One change of the server at a time. */
   private busy: Promise<unknown> = Promise.resolve();
@@ -104,6 +107,11 @@ export class LanAccess implements LanControl {
     await this.follow();
   }
 
+  /** Whether ARIA is open on a device now, so what's said aloud there is worth making. */
+  anyone(): boolean {
+    return this.server.anyone();
+  }
+
   /** Each event of the engine, for the devices. */
   publish(event: EngineEvent): void {
     if (this.listening.length > 0) this.stream.publish(event);
@@ -112,22 +120,23 @@ export class LanAccess implements LanControl {
   // ── what the window asks ───────────────────────────────────────────────────────────────────────────────────────
 
   state(): LanState {
-    const enabled = this.options.settings.read().enabled;
+    const { enabled, keepAwake = false } = this.options.settings.read();
     const pairing = this.pairing.view((code) => this.links(code));
     return {
       enabled,
       addresses: this.urls(),
       ...(enabled && this.problem ? { problem: this.problem } : {}),
       hasPin: this.devices.hasPin(),
+      keepAwake,
       devices: this.devices.list((id) => this.server.connected(id)),
       ...(pairing ? { pairing } : {}),
       ...(this.authorityCert ? { certificate: { name: `ARIA on ${this.pcName}`, fingerprint: fingerprint(this.authorityCert) } } : {}),
     };
   }
 
-  async setEnabled(enabled: boolean): Promise<LanState> {
-    this.options.settings.write({ ...this.options.settings.read(), enabled });
-    if (!enabled) this.pairing.close();
+  async set({ enabled, keepAwake }: { enabled?: boolean | undefined; keepAwake?: boolean | undefined }): Promise<LanState> {
+    this.options.settings.write({ ...this.options.settings.read(), ...(enabled === undefined ? {} : { enabled }), ...(keepAwake === undefined ? {} : { keepAwake }) });
+    if (enabled === false) this.pairing.close();
     await this.follow();
     return this.told();
   }
@@ -215,7 +224,13 @@ export class LanAccess implements LanControl {
   }
 
   private async fit(): Promise<void> {
-    const on = !this.stopped && this.options.settings.read().enabled;
+    const settings = this.options.settings.read();
+    const on = !this.stopped && settings.enabled;
+    const awake = on && settings.keepAwake === true;
+    if (awake !== this.wasAwake) {
+      this.wasAwake = awake;
+      this.options.keepAwake?.(awake);
+    }
     const addresses = on ? (this.options.addresses?.() ?? privateAddresses()) : [];
     const wanted = on ? addresses.join(",") : "off";
     // Again after a problem, which can be over by now.

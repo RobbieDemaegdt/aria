@@ -1,6 +1,6 @@
 # Plan: ARIA from any device on your network
 
-> Status: Phases A, B and C built · 2026-12-27 (D99, D100 and D101 in [the decisions log](../PLAN.md#03-decisions-log)). Off by default.
+> Status: Phases A, B, C and D built · 2026-12-27 (D99 to D102 in [the decisions log](../PLAN.md#03-decisions-log)). Off by default.
 > Not tried yet on a real phone, a real Wi-Fi or Windows: [the list](#to-try-on-the-pc-and-the-phone).
 
 **In short:** ARIA on the PC gets a small web server, off by default. Your phone, tablet or laptop opens the same ARIA in its browser
@@ -48,7 +48,7 @@ What's in the way:
 | A task can't reach ARIA | The default Workspace sandbox leaves the LAN and loopback open (`unfilteredNetwork` in [sandbox.ts](../packages/core/src/policy/sandbox.ts)), so **ARIA's own tasks can reach this server** | Every call needs a paired device's token, and pairing needs a click on the PC |
 | Replies and events arrive in order, exactly once | Two network connections have no common order, and a phone loses them all the time | [Sequence numbers and call ids](#the-connection) |
 | One saved UI state (`ui`: view, sidebar, Customize page) | The phone would change what the PC opens with | The web client keeps its own |
-| One open inspector ([inspector.ts](../packages/core/src/conductor/inspector.ts)) | Closing it on the phone stops it on the PC | Count who has it open |
+| One open inspector ([inspector.ts](../packages/core/src/conductor/inspector.ts)) | Closing it on the phone stopped it on the PC | It counts who has it open |
 | You're "there" when the PC's window has the focus (D25) | Your phone gets pushes for a card you're looking at | A device that shows ARIA counts too |
 | At least 760 px wide; panes of at least 380 px | On a phone the navigation can't be reached | [A layout for phones](#on-a-phone) |
 
@@ -315,22 +315,28 @@ Built · 2026-12-27:
 Checked: every action of the table against every kind of device, over real HTTPS; the connection with cuts, lost answers and a restart;
 and the whole way with a second browser as the phone (`ui-lan`).
 
-Left for Phase D: closing the inspector on a phone doesn't stop the PC's anymore, but closing it on the PC still stops the phone's.
-
 ### Phase D: Everything else, from the phone (M)
 
-- The other screens in the phone layout: My work, Time, Automations, Search, Inspect and every Customize page.
-- Explanations that are only in a tooltip, as visible text or behind an ⓘ.
-- What still says *on the PC*: adding a project folder or a project root, and importing a tracker config. And signing in to an MCP server,
-  which opens on the PC, and should say so.
-- The inspector counted per viewer.
-- *From my phone* on messages and decisions, and a line in ARIA's log for every action from a device (its name and the action, not the content).
-- When two devices answer the same card, the second one sees who answered instead of an error.
-- Voice with the phone's microphone and the PC's transcription. Spoken announcements are set per device.
-- **Keep this PC awake while this is on** (off by default). A sleeping PC can't answer.
+Built · 2026-12-27:
 
-**Done when** a test goes through every action of the table from a second client and each works, asks for the PIN, or says why not; and the
-phone checks pass on **every** screen.
+- **Every other screen in the phone layout**: My work, Time, Automations, Search, the inspector, the setup guide, What's new and each page
+  of Customize, which starts with a list of its pages. An entry in Time opens as a form, and Submit stays in reach. The phone checks now
+  also look for text squeezed into a sliver or lying under a button, and for fields too narrow to read.
+- **Tooltips**: on a phone, a tap on the text shows its explanation, and so does a tap on a button that's off
+  ([TapTips.tsx](../apps/desktop/src/renderer/src/components/TapTips.tsx)).
+- **In place of the PC's dialogs**: the PC's folders ([folders.ts](../packages/core/src/memory/folders.ts), from your home folder and project
+  roots down, without the places that hold credentials), and a tracker config from the phone's files. What opens on the PC says so.
+- **Who did what**: *from Pixel 9* on a message, *on Pixel 9* on a card you answered there, and a line per change in ARIA's log with the
+  device and the action's name, never its content. Whoever answers second hears where it was answered.
+- **The inspector** stays open until nobody has it open anymore.
+- **Voice**: the phone's microphone with the PC's transcription. What a device says aloud is its own setting (More › This device).
+- **Keep this PC awake while this is on**, off by default. It stops Windows from sleeping by itself, not from sleeping when a laptop's lid
+  is closed.
+
+Checked: every action of the table, asked from a second browser (`ui-lan`), and every screen at three sizes (`ui-phone-screens`).
+
+Not done: messages to a task that you type in its session have no *from my phone*, only those in the chat. Signing in to an MCP server ends
+on the PC, since its page has to come back to the PC's own address.
 
 ### Phase E: Like an app, and pushes that open the card (S)
 

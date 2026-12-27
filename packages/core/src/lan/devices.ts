@@ -19,6 +19,7 @@ export interface StoredDevice {
 
 export interface LanStored {
   enabled: boolean;
+  keepAwake?: boolean;
   devices: StoredDevice[];
   pin?: { salt: string; hash: string };
 }

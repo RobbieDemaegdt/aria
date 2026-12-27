@@ -35,6 +35,8 @@ import {
 import { useEffect, useLayoutEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { canUpdateNow, useHasTracker, useAria, useTracker } from "../store";
+import { onThePc } from "../pc";
+import { useBackLayer } from "../phone";
 import { trackerLabel, trackerServerHint } from "../tracker";
 import { Button, Shell } from "./CardParts";
 
@@ -371,9 +373,11 @@ export function WelcomeSetupBanner() {
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button testId="welcome-start-tour" primary onClick={() => startTour(0)}>
+          <span className="phone:hidden">
+<Button testId="welcome-start-tour" primary onClick={() => startTour(0)}>
             <Compass className="h-3.5 w-3.5" /> Take 1-minute GUI tour
           </Button>
+          </span>
           <Button testId="welcome-open-setup" onClick={() => openOnboardingModal()}>
             <Wrench className="h-3.5 w-3.5" /> Setup & Copilot CLI doctor
           </Button>
@@ -405,6 +409,7 @@ export function OnboardingModal() {
   const trackerServer = trackerServerHint(tracker);
   const hasTracker = useHasTracker();
   const close = useAria((s) => s.closeOnboardingModal);
+  useBackLayer(useAria((s) => s.onboardingModalOpen), close);
   const status = useAria((s) => s.status);
   const conductor = useAria((s) => s.conductor);
   const projects = useAria((s) => s.projects);
@@ -470,14 +475,14 @@ export function OnboardingModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 phone:p-0"
       data-testid="onboarding-modal"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl phone:h-full phone:max-h-none phone:max-w-none phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5 phone:flex-wrap phone:px-4 phone:py-2">
           <div className="flex items-center gap-2">
             <Wrench className="h-4 w-4 text-accent" />
             <h2 className="text-sm font-semibold text-fg">Setup Guide & Copilot CLI Doctor</h2>
@@ -537,7 +542,7 @@ export function OnboardingModal() {
 
                 {/* 1. Copilot Runtime & Models */}
                 <div className="rounded-lg border border-line bg-canvas/60 p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2">
                     <div className="flex items-start gap-2">
                       <StatusIcon status={runtimeReady ? "ok" : "error"} />
                       <div>
@@ -569,7 +574,7 @@ export function OnboardingModal() {
 
                 {/* 2. Projects */}
                 <div className="rounded-lg border border-line bg-canvas/60 p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2">
                     <div className="flex items-start gap-2">
                       <StatusIcon status={visibleProjects.length > 0 ? "ok" : "warning"} />
                       <div>
@@ -584,7 +589,7 @@ export function OnboardingModal() {
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 gap-1.5">
+                    <div className="flex shrink-0 gap-1.5 phone:flex-wrap">
                       <Button testId="setup-add-project" onClick={() => void addProjectFolder()}>
                         <FolderPlus className="h-3 w-3" /> Add folder…
                       </Button>
@@ -603,7 +608,7 @@ export function OnboardingModal() {
 
                 {/* 3. GitHub CLI */}
                 <div className="rounded-lg border border-line bg-canvas/60 p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2">
                     <div className="flex items-start gap-2">
                       <StatusIcon status={github.status === "ok" ? "ok" : "warning"} />
                       <div>
@@ -615,7 +620,7 @@ export function OnboardingModal() {
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 gap-1.5">
+                    <div className="flex shrink-0 gap-1.5 phone:flex-wrap">
                       {github.status !== "ok" && (
                         <>
                           <Button testId="setup-gh-login" onClick={() => void handleTerminal("gh_login")}>
@@ -642,7 +647,7 @@ export function OnboardingModal() {
 
                 {/* 4. MCP Integrations */}
                 <div className="rounded-lg border border-line bg-canvas/60 p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2">
                     <div className="flex items-start gap-2">
                       <StatusIcon
                         status={
@@ -664,7 +669,7 @@ export function OnboardingModal() {
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 gap-1.5">
+                    <div className="flex shrink-0 gap-1.5 phone:flex-wrap">
                       <Button testId="setup-import-mcp" disabled={busy} onClick={() => void handleImportMcp()}>
                         <RefreshCw className="h-3 w-3" /> Import from CLI
                       </Button>
@@ -757,7 +762,7 @@ export function OnboardingModal() {
                     Re-run checks
                   </Button>
                   <Button testId="doctor-open-logs" onClick={() => void openLogsFolder()}>
-                    <FolderOpen className="h-3 w-3" /> Open logs
+                    <FolderOpen className="h-3 w-3" /> Open logs{onThePc()}
                   </Button>
                 </div>
               </div>
@@ -768,12 +773,12 @@ export function OnboardingModal() {
                     key={check.id}
                     data-testid={`doctor-check-${check.id}`}
                     data-status={check.status}
-                    className="flex items-start justify-between gap-3 rounded-lg border border-line bg-canvas/60 p-3"
+                    className="flex items-start justify-between phone:flex-col phone:items-stretch gap-3 rounded-lg border border-line bg-canvas/60 p-3"
                   >
                     <div className="flex min-w-0 items-start gap-2">
                       <StatusIcon status={check.status} />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 phone:flex-wrap">
                           <span className="font-medium text-fg">{check.title}</span>
                           <span className="rounded bg-raised px-1.5 py-px text-[10px] uppercase text-muted">
                             {check.category}
@@ -831,9 +836,11 @@ export function OnboardingModal() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-raised/40 px-5 py-3">
-          <Button testId="onboarding-start-tour" onClick={() => startTour(0)}>
+          <span className="phone:hidden">
+<Button testId="onboarding-start-tour" onClick={() => startTour(0)}>
             <Compass className="h-3.5 w-3.5" /> Start 1-minute GUI tour
           </Button>
+          </span>
           <div className="flex items-center gap-2">
             <Button testId="onboarding-close-btn" onClick={close}>
               Close
@@ -1037,7 +1044,7 @@ function ReleaseBody({
             {release.features.map((feat) => (
               <li
                 key={feat.title}
-                className="flex items-start justify-between gap-2 rounded-md border border-line bg-canvas/60 p-2"
+                className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2 rounded-md border border-line bg-canvas/60 p-2"
               >
                 <div className="min-w-0">
                   <div className="font-medium text-fg">{feat.title}</div>
@@ -1136,6 +1143,7 @@ export function WhatsNewCardView({ card }: { card: Extract<CardItem, { cardType:
 export function WhatsNewModal() {
   const open = useAria((s) => s.whatsNewModalOpen);
   const close = useAria((s) => s.closeWhatsNewModal);
+  useBackLayer(open, close);
   const releases = useAria((s) => s.releases);
   const appVersion = useAria((s) => s.appVersion);
   const availableUpdate = useAria((s) => s.availableUpdate);
@@ -1150,14 +1158,14 @@ export function WhatsNewModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 phone:p-0"
       data-testid="whats-new-modal"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl phone:h-full phone:max-h-none phone:max-w-none phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5 phone:flex-wrap phone:px-4 phone:py-2">
           <div className="flex items-center gap-2">
             {availableUpdate ? (
               <Download className="h-4 w-4 text-warn" />
@@ -1242,7 +1250,8 @@ export function WhatsNewModal() {
         </div>
 
         <div className="flex items-center justify-between border-t border-line bg-raised/40 px-5 py-3">
-          <Button
+          <span className="phone:hidden">
+<Button
             testId="whats-new-tour"
             onClick={() => {
               close();
@@ -1251,6 +1260,7 @@ export function WhatsNewModal() {
           >
             <Compass className="h-3.5 w-3.5" /> Take GUI tour
           </Button>
+          </span>
           <Button testId="whats-new-done" primary onClick={close}>
             Got it
           </Button>

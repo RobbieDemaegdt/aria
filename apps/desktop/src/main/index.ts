@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { ariaActions, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
 import { ACTION_NAMES, CHANNELS, type AttentionSettings, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
 import { fakeRuntime } from "./fake-runtime.ts";
@@ -333,6 +333,7 @@ engine = new AriaEngine({
   runtime: activeRuntime,
   appVersion,
   ...(hooks ? { attentionClock: hooks.clock } : {}),
+  heardElsewhere: () => lan.anyone(),
   ...(github ? { github } : {}),
   ...updateOpts,
   trackerLinkFetch,
@@ -368,6 +369,8 @@ engine = new AriaEngine({
  * loopback at a free port, and this PC may reach it.
  */
 let lanWatched = false;
+/** The blocker that keeps the PC awake for them, while there is one. */
+let awake: number | undefined;
 const lan: LanAccess = new LanAccess({
   settings: engine.lanSettings(),
   secrets: {
@@ -386,6 +389,11 @@ const lan: LanAccess = new LanAccess({
   webRoot: path.join(here, "../renderer"),
   port: hooks ? 0 : identity.lanPort,
   emit: (event) => send(event),
+  keepAwake(on) {
+    if (awake !== undefined) powerSaveBlocker.stop(awake);
+    // The screen may still go off.
+    awake = on ? powerSaveBlocker.start("prevent-app-suspension") : undefined;
+  },
   watched(watched) {
     lanWatched = watched;
     presence.recompute();
@@ -699,7 +707,7 @@ function onEngineEvent(event: EngineEvent): void {
   } else if (event.type === "toast") {
     toast(event);
   } else if (event.type === "speak") {
-    if (hooks) hooks.spoken.push(event);
+    if (hooks && !event.elsewhere) hooks.spoken.push(event);
   } else if (event.type === "attention") {
     updateAttention();
   } else if (event.type === "available_update") {

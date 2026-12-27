@@ -26,6 +26,7 @@ const lan = (over: Partial<LanState> = {}): LanState => ({
   enabled: true,
   addresses: ["https://my-pc.local:47800"],
   hasPin: true,
+  keepAwake: false,
   devices: [{ id: "d1", name: "Pixel 9", access: "full", addedAt: NOW, lastSeenAt: NOW, connected: true, pinLocked: false }],
   ...over,
 });

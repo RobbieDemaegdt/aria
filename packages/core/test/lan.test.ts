@@ -9,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { ACTION_NAMES, type ActionName, type EngineEvent, type LanState, type LanStreamMessage } from "@aria/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ActionLevel, ActionTable } from "../src/api/actions.ts";
+import type { ActionLevel, ActionTable, Asker } from "../src/api/actions.ts";
+import type { Logger } from "../src/util/logger.ts";
 import { currentCertificates, isPrivateAddress, type LanCertificates } from "../src/lan/certificates.ts";
 import { LanDevices, type LanStored } from "../src/lan/devices.ts";
 import { LanAccess } from "../src/lan/lan.ts";
@@ -282,12 +283,11 @@ describe("the event stream", () => {
     expect(stream.last).toBe(3);
   });
 
-  it("lets a page go that doesn't keep up, and leaves toasts and speech to the PC", () => {
+  it("lets a page go that doesn't keep up, and leaves toasts to the PC", () => {
     const stream = new EventStream();
     let room = true;
     const p = page(stream, "p1", {}, () => room);
     stream.publish({ type: "toast", id: "t", priority: "blocking", title: "", body: "", silent: false });
-    stream.publish({ type: "speak", id: "s", priority: "blocking", text: "" });
     expect(p.seqs()).toEqual([]);
     room = false;
     stream.publish(status("a"));
@@ -302,18 +302,20 @@ describe("the event stream", () => {
 /** A table whose actions only note that they ran, with the levels of the real one's kinds. */
 function fakeActions(levels: Partial<Record<ActionName, ActionLevel>>) {
   const ran: Array<[ActionName, unknown]> = [];
+  const askers: Array<Asker | undefined> = [];
   const answers: Partial<Record<ActionName, (input: unknown) => unknown>> = {};
   const table = Object.fromEntries(
     ACTION_NAMES.map((name) => {
       const level = levels[name] ?? "act";
-      const run = (input: unknown) => {
+      const run = (input: unknown, asker?: Asker) => {
         ran.push([name, input]);
+        askers.push(asker);
         return answers[name]?.(input);
       };
       return [name, { fixedLevel: level, level: () => level, run }];
     }),
   ) as unknown as ActionTable;
-  return { table, ran, answers };
+  return { table, ran, askers, answers };
 }
 
 describe("the server", () => {
@@ -440,11 +442,11 @@ describe("the server", () => {
     await start();
     expect(lan.state()).toMatchObject({ enabled: false, addresses: [] });
     expect(() => lan.openPairing()).toThrow(/Turn on/);
-    const on = await lan.setEnabled(true);
+    const on = await lan.set({ enabled: true });
     port = Number(new URL(on.addresses[0]!).port);
     expect(on.addresses).toEqual([`https://my-pc.local:${port}`, `https://127.0.0.1:${port}`]);
     expect((await ask({ path: "/" })).status).toBe(200);
-    expect((await lan.setEnabled(false)).addresses).toEqual([]);
+    expect((await lan.set({ enabled: false })).addresses).toEqual([]);
     await expect(ask({ path: "/" })).rejects.toThrow();
   });
 
@@ -453,7 +455,7 @@ describe("the server", () => {
     await start({ addresses: () => addresses });
     expect(lan.state()).toMatchObject({ enabled: true, addresses: [], problem: "This PC isn't on a network." });
     addresses = ["127.0.0.1"];
-    expect((await lan.setEnabled(true)).problem).toBeUndefined();
+    expect((await lan.set({ enabled: true })).problem).toBeUndefined();
   });
 
   it("gives the web client's files and nothing else, with the page locked down", async () => {
@@ -501,6 +503,8 @@ describe("the server", () => {
     const levels: ActionLevel[] = ["look", "act", "sensitive", "pc"];
     const given = Object.fromEntries(ACTION_NAMES.map((name, i) => [name, levels[i % 4]!])) as Record<ActionName, ActionLevel>;
     actions = fakeActions(given);
+    // These two answer with how things are, and the server looks at that.
+    actions.answers.getLanState = actions.answers.removeDevice = () => lan.state();
     await start();
     const full = await add();
     const look = await add("look");
@@ -570,8 +574,35 @@ describe("the server", () => {
     await start();
     const { token } = await add();
     await call(token, "setUiState", { view: "customize" });
-    await call(token, "releaseConductorTranscript");
     expect(actions.ran).toEqual([]);
+    // Which device closed its inspector, so the PC's stays open.
+    await call(token, "getConductorTranscript");
+    await call(token, "releaseConductorTranscript");
+    expect(actions.askers.map((asker) => asker?.page)).toEqual(["page-0001", "page-0001"]);
+    expect(actions.askers.map((asker) => asker?.device)).toEqual(["Phone", "Phone"]);
+  });
+
+  it("notes what was done from where, and nothing of what was in it", async () => {
+    const lines: string[] = [];
+    const log = { info: (text: string) => lines.push(text), warn: (text: string) => lines.push(text) } as unknown as Logger;
+    actions = fakeActions({ getState: "look" });
+    await start({ log: () => log });
+    const { token } = await add();
+    lines.length = 0;
+    await call(token, "sendMessage", { text: "a private thing" });
+    await call(token, "getState");
+    expect(lines).toEqual(["Phone: sendMessage"]);
+  });
+
+  it("keeps the PC awake while it's on, when you want that", async () => {
+    const awake: boolean[] = [];
+    await start({ keepAwake: (on) => void awake.push(on) });
+    expect(awake).toEqual([]);
+    expect((await lan.set({ keepAwake: true })).keepAwake).toBe(true);
+    expect((await lan.set({ enabled: false })).keepAwake).toBe(true);
+    await lan.set({ enabled: true });
+    await lan.set({ keepAwake: false });
+    expect(awake).toEqual([true, false, true, false]);
   });
 
   it("keeps the code for adding a device on the PC's screen", async () => {

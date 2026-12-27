@@ -2,7 +2,7 @@
  * The phone layout's frame (docs/lan-access-plan.md, "On a phone"): one screen at a time with a bar at the bottom, where the
  * window has its panes. The screens are the window's own components, so what they gain works here too.
  */
-import { Briefcase, CalendarClock, ChevronRight, Clock, ListTodo, MessageSquare, MoreHorizontal, Plus, ScanSearch, Search, Settings, Smartphone, type LucideIcon } from "lucide-react";
+import { BookOpen, Briefcase, CalendarClock, ChevronRight, Clock, ListTodo, MessageSquare, MoreHorizontal, Plus, ScanSearch, Search, Settings, Smartphone, Wrench, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { isUnderMore, phoneScreen, useBackLayer, useKeyboardUp, type PhoneScreen } from "../phone";
 import { useAria } from "../store";
@@ -29,10 +29,13 @@ export function PhoneApp({ boundary }: { boundary: (key: string, back: () => voi
   const setView = useAria((s) => s.setView);
   const setPhoneTab = useAria((s) => s.setPhoneTab);
   const closeTask = useAria((s) => s.closeTask);
+  const customizeOpen = useAria((s) => s.phoneCustomizeOpen);
+  const closeCustomizePage = useAria((s) => s.closeCustomizePage);
   const typing = useKeyboardUp();
   const over = openTaskId !== null || inspecting;
   useBackLayer(screen !== "chat", () => setView("chat"));
   useBackLayer(isUnderMore(screen), () => setPhoneTab("more"));
+  useBackLayer(screen === "customize" && customizeOpen, closeCustomizePage);
   useBackLayer(over, closeTask);
   const layer = "absolute inset-0 bg-canvas";
   return (
@@ -143,13 +146,17 @@ function PhoneMore() {
   const setView = useAria((s) => s.setView);
   const openSearch = useAria((s) => s.openSearch);
   const openInspector = useAria((s) => s.openInspector);
+  const openOnboardingModal = useAria((s) => s.openOnboardingModal);
+  const openWhatsNewModal = useAria((s) => s.openWhatsNewModal);
   const due = useAria((s) => s.reminders.filter((r) => r.status === "fired").length);
   const [device, setDevice] = useState(false);
   const items: Array<{ id: string; label: string; what: string; icon: LucideIcon; count?: number; open: () => void }> = [
     { id: "search", label: "Search", what: "Transcripts, tasks, projects and memories", icon: Search, open: openSearch },
     { id: "automations", label: "Automations", what: "Routines and reminders", icon: CalendarClock, count: due, open: openAutomations },
     { id: "customize", label: "Customize", what: "Models, permissions, integrations and more", icon: Settings, open: () => setView("customize") },
-    ...(window.ariaRemote ? [{ id: "device", label: "This device", what: "Install ARIA's certificate, so the browser stops warning", icon: Smartphone, open: () => setDevice(true) }] : []),
+    ...(window.ariaRemote ? [{ id: "device", label: "This device", what: "Its certificate, and announcements aloud", icon: Smartphone, open: () => setDevice(true) }] : []),
+    { id: "setup", label: "Setup guide", what: "What ARIA is connected to, and checks for when something fails", icon: Wrench, open: openOnboardingModal },
+    { id: "news", label: "What's new", what: "The changes in each version", icon: BookOpen, open: openWhatsNewModal },
     { id: "inspect", label: "Inspect ARIA", what: "What it was sent with each message, and what it did", icon: ScanSearch, open: () => openInspector() },
   ];
   return (

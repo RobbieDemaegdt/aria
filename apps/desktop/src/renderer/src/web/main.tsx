@@ -1,4 +1,5 @@
 /** ARIA's page for other devices (D101): the same app as in the window, over a connection to the PC. */
+import type { PcFolders } from "@aria/protocol";
 import { LoaderCircle } from "lucide-react";
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -7,6 +8,7 @@ import { useAria } from "../store";
 import "../styles.css";
 import { webApi } from "./api";
 import { PcConnection, type LinkState } from "./connection";
+import { FolderDialog } from "./FolderDialog";
 import { Pair } from "./Pair";
 import { PinDialog } from "./PinDialog";
 
@@ -22,6 +24,7 @@ function takeCode(): string | null {
 }
 
 type Asking = { answer: (unlocked: boolean) => void } | null;
+type Picking = { title: string; list: (path?: string) => Promise<PcFolders>; answer: (folder: string | undefined) => void } | null;
 
 function Connected({ connection, link, asking, setAsking }: { connection: PcConnection; link: LinkState; asking: Asking; setAsking: (asking: Asking) => void }) {
   const [late, setLate] = useState(false);
@@ -62,6 +65,7 @@ function Device() {
   const [removed, setRemoved] = useState(false);
   const [link, setLink] = useState<LinkState>("connecting");
   const [asking, setAsking] = useState<Asking>(null);
+  const [picking, setPicking] = useState<Picking>(null);
   const [connection, setConnection] = useState<PcConnection | null>(null);
 
   useEffect(() => {
@@ -76,7 +80,10 @@ function Device() {
       askPin: () => (pin ??= new Promise<boolean>((answer) => setAsking({ answer })).finally(() => (pin = undefined))),
       visible: () => document.visibilityState === "visible",
     });
-    window.aria = webApi(made, localStorage);
+    window.aria = webApi(made, localStorage, {
+      folder: (title, list) => new Promise((answer) => setPicking({ title, list: (path) => list(path === undefined ? {} : { path }), answer })),
+      confirm: (question) => window.confirm(question),
+    });
     window.ariaRemote = true;
     made.start();
     setConnection(made);
@@ -113,7 +120,21 @@ function Device() {
 
   if (!token) return <Pair code={code} removed={removed} onPaired={paired} />;
   if (!connection) return null;
-  return <Connected connection={connection} link={link} asking={asking} setAsking={setAsking} />;
+  return (
+    <>
+      <Connected connection={connection} link={link} asking={asking} setAsking={setAsking} />
+      {picking && (
+        <FolderDialog
+          title={picking.title}
+          list={picking.list}
+          close={(folder) => {
+            setPicking(null);
+            picking.answer(folder);
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 createRoot(document.getElementById("root")!).render(

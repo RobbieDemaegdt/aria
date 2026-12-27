@@ -215,6 +215,14 @@ body,
 }
 
 /* A narrow table scrolls sideways rather than breaking its words into letters. */
+/* What a tap explains (TapTips.tsx) looks like it. */
+@variant phone {
+  span[title]:not(button *, a *, summary *, label *, [data-testid="short-id"], .truncate, .truncate *) {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
+}
+
 @variant phone {
   .md th,
   .md td {

@@ -13,7 +13,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { ACTION_NAMES, CALL_ID_HEADER, type ActionName, type LanAnswer, type LanRefusal, type LanState } from "@aria/protocol";
-import type { ActionTable } from "../api/actions.ts";
+import type { ActionTable, Asker } from "../api/actions.ts";
 import type { Logger } from "../util/logger.ts";
 import { isPrivateAddress, type LanCertificates } from "./certificates.ts";
 import type { LanDevices, StoredDevice } from "./devices.ts";
@@ -30,6 +30,8 @@ const LARGE_BODIES: Partial<Record<ActionName, number>> = { savePastedAttachment
 /** A page that has this much waiting to be sent isn't reading. */
 const BEHIND_LIMIT = 4 * MB;
 const BEAT_MS = 20_000;
+/** Longer than the events that a page missed are kept, mostly. */
+const GONE_MS = 10 * 60_000;
 /** Answers kept per device, for a call that's asked again because its answer got lost. */
 const ANSWERS_KEPT = 200;
 /** Wrong codes and tokens from one address, per minute. */
@@ -112,6 +114,7 @@ export class LanServer {
   private readonly failures = new Map<string, { since: number; count: number }>();
   private readonly zipped = new Map<string, Promise<Buffer>>();
   private beat: NodeJS.Timeout | undefined;
+  private readonly gone = new Set<NodeJS.Timeout>();
 
   constructor(private readonly deps: LanServerDeps) {}
 
@@ -156,6 +159,8 @@ export class LanServer {
 
   async close(): Promise<void> {
     clearInterval(this.beat);
+    for (const timer of this.gone) clearTimeout(timer);
+    this.gone.clear();
     const servers = this.servers;
     this.servers = [];
     for (const page of [...this.pages.values()]) page.close();
@@ -172,6 +177,10 @@ export class LanServer {
 
   connected(deviceId: string): boolean {
     return [...this.pages.values()].some((page) => page.deviceId === deviceId);
+  }
+
+  anyone(): boolean {
+    return this.pages.size > 0;
   }
 
   /** Someone looks at ARIA on a device now. */
@@ -312,7 +321,7 @@ export class LanServer {
     this.answers.set(device.id, answers);
     let answer = answers.get(id);
     if (!answer) {
-      answer = this.run(action, input, page);
+      answer = this.run(action, input, { device: device.name, page });
       // Reading twice does no harm, and what's read can be large.
       if (this.deps.actions()[action].fixedLevel !== "look") answers.set(id, answer);
       for (const old of answers.keys()) {
@@ -344,30 +353,29 @@ export class LanServer {
     return device.pinLocked ? "pin_locked" : "pin";
   }
 
-  private async run(action: ActionName, input: unknown, page: string): Promise<LanAnswer> {
+  private async run(action: ActionName, input: unknown, asker: Asker): Promise<LanAnswer> {
     const { stream } = this.deps;
+    // What was done from where, and never what was in it.
+    if (this.deps.actions()[action].fixedLevel !== "look" && action !== "setUiState") this.deps.log()?.info(`${asker.device}: ${action}`);
     try {
-      const value = await this.does(action, input, page);
+      const value = await this.does(action, input, asker);
       return { ok: true, seq: stream.last, ...(value === undefined ? {} : { value }) };
     } catch (error) {
       return { ok: false, seq: stream.last, error: error instanceof Error ? error.message : String(error) };
     }
   }
 
-  private does(action: ActionName, input: unknown, page: string): unknown {
+  private does(action: ActionName, input: unknown, asker: Asker): unknown {
     const { stream } = this.deps;
+    const { page } = asker;
     // Which screen is open is each device's own business: it keeps that itself.
     if (action === "setUiState") return undefined;
-    // The engine holds one inspector. The PC's window may have it open, so a device that's done leaves it alone.
-    if (action === "releaseConductorTranscript") {
-      stream.follow(page, "no inspector");
-      return undefined;
-    }
+    if (action === "releaseConductorTranscript") stream.follow(page, "no inspector");
     // Before the read: a step that comes while it's read isn't lost.
     if (action === "getConductorTranscript") stream.follow(page, "inspector");
     const taskId = (input as { taskId?: unknown } | undefined)?.taskId;
     if (action === "getTranscript" && typeof taskId === "string") stream.follow(page, { taskId });
-    const answer = this.deps.actions()[action].run(input);
+    const answer = this.deps.actions()[action].run(input, asker);
     // Every answer about the devices goes without the code for adding one.
     return LAN_ANSWERS.has(action) ? Promise.resolve(answer as LanState | Promise<LanState>).then(forDevices) : answer;
   }
@@ -409,10 +417,23 @@ export class LanServer {
     );
     res.on("close", () => {
       leave();
-      if (this.pages.get(id) === page) this.pages.delete(id);
+      if (this.pages.get(id) === page) {
+        this.pages.delete(id);
+        this.leftBehind(id, device.name);
+      }
       this.deps.changed();
     });
     this.deps.changed();
+  }
+
+  /** A page that doesn't come back can't close its inspector anymore. A phone in a pocket for a moment does come back. */
+  private leftBehind(id: string, device: string): void {
+    const timer = setTimeout(() => {
+      this.gone.delete(timer);
+      if (!this.pages.has(id)) void this.deps.actions().releaseConductorTranscript.run(undefined, { device, page: id });
+    }, GONE_MS);
+    timer.unref();
+    this.gone.add(timer);
   }
 
   // ── the web client's files ───────────────────────────────────────────────────────────────────────────────────────

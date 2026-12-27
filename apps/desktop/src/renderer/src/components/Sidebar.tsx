@@ -30,6 +30,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { expandedByDefault, projectMarks, projectWatches, rows, watchStatus } from "../rows";
 import { useAria } from "../store";
+import { onThePc } from "../pc";
 import { formatHoursMinutes } from "./Cards";
 import { WatchIcon } from "./MyWork";
 import { SidebarHelpFooter } from "./Onboarding";
@@ -371,7 +372,7 @@ function SessionMenu({
           className={item}
         >
           <Code className="h-3.5 w-3.5" />
-          Open in VS Code
+          Open in VS Code{onThePc()}
         </button>
       )}
       {task.pr && (

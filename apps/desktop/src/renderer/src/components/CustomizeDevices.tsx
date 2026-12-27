@@ -8,6 +8,7 @@ import { Check, LoaderCircle, Smartphone, TriangleAlert, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react";
 import { encode } from "uqr";
 import { errorText, useAria } from "../store";
+import { CertificateSteps, SpeakHereSetting } from "../web/ThisDevice";
 import { SettingsSection } from "./Settings";
 
 const small = "rounded border border-line px-2 py-1 text-xs text-fg hover:border-accent disabled:opacity-40";
@@ -316,6 +317,10 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
             </div>
           )}
           <Pin hasPin={lan.hasPin} act={act} />
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" data-testid="lan-keep-awake" checked={lan.keepAwake} onChange={(e) => void act(() => window.aria.setLanAccess({ keepAwake: e.target.checked }))} />
+            Keep this PC awake while this is on. The screen can still go off; closing a laptop&apos;s lid still lets it sleep.
+          </label>
         </>
       )}
       {lan && lan.devices.length > 0 && (
@@ -351,6 +356,17 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
             </li>
           ))}
         </ul>
+      )}
+      {remote && (
+        <>
+          <SpeakHereSetting />
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">Install ARIA&apos;s certificate on this device</summary>
+            <div className="pt-2">
+              <CertificateSteps />
+            </div>
+          </details>
+        </>
       )}
       {!lan && !error && <LoaderCircle className="h-4 w-4 animate-spin text-muted" />}
       {error && (

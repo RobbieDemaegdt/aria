@@ -58,6 +58,8 @@ export interface EngineOptions {
   inspectorHoldTurns?: number;
   /** The attention engine's clock (toasts, the away card); tests move a manual one. */
   attentionClock?: Clock;
+  /** ARIA is open on another device (lan/): what can be said aloud goes there too. */
+  heardElsewhere?: () => boolean;
   /**
    * GitHub for the watchers (PLAN.md §4.6): github.com with gh's token (the desktop app), or a test's server on
    * loopback. Left out, this run of ARIA has no GitHub at all (no gh, no request).

@@ -304,6 +304,11 @@ const Item = memo(function Item({ item }: { item: TimelineItem; day: string }) {
                 via Telegram
               </span>
             )}
+            {item.device && (
+              <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted" data-testid="chat-from-device">
+                from {item.device}
+              </span>
+            )}
             <time data-testid="msg-time" dateTime={new Date(item.createdAt).toISOString()} title={fullDateTime(item.createdAt)}>
               {turnTime(item.createdAt)}
             </time>
@@ -842,6 +847,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
             disabled={ptt.transcribing}
             onPointerDown={() => ptt.onPointerDown()}
             onPointerUp={() => ptt.onPointerUp()}
+            onContextMenu={(e) => phone && e.preventDefault()}
             title={
               ptt.recording
                 ? "Listening… Release or click to transcribe (Esc to cancel)"
@@ -850,7 +856,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
                   : "Push to talk (hold or click, or Ctrl+Shift+Space)"
             }
             aria-label={ptt.recording ? "Stop recording and transcribe" : "Push to talk"}
-            className={`flex items-center justify-center gap-1 rounded-lg p-1.5 text-xs ${
+            className={`flex items-center justify-center gap-1 rounded-lg p-1.5 text-xs phone:touch-none phone:select-none ${
               ptt.recording
                 ? "animate-pulse bg-bad/20 text-bad"
                 : ptt.transcribing

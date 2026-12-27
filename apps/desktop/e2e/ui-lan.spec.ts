@@ -5,10 +5,11 @@
  * scripted runtime, no model calls. Run after `npm run build`:  npx playwright test ui-lan   (from apps/desktop)
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { ACTION_NAMES, type AriaApi } from "@aria/protocol";
 import { chromium, _electron as electron, expect, test, type Browser, type BrowserContext, type ElectronApplication, type Page } from "@playwright/test";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
 import { phoneProblems } from "./phone-checks.ts";
@@ -57,6 +58,18 @@ const wifi = {
 
 const usable = async (what: string) => expect.poll(() => phone.evaluate(phoneProblems), { message: what, timeout: 5_000 }).toEqual([]);
 
+/** One action, as the phone's page asks for it, and how that ended. */
+const ask = (name: string, input: unknown): Promise<string> =>
+  phone.evaluate(
+    async ([action, body]) => {
+      const res = await fetch(`/api/call/${action}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${localStorage.getItem("aria.token")}`, "x-aria-page": "spec-page-1", "x-aria-call": crypto.randomUUID() }, body: JSON.stringify({ input: body }) });
+      const answer = (await res.json()) as { ok: boolean; refused?: string; error?: string };
+      return answer.ok ? "done" : (answer.refused ?? `failed: ${answer.error}`);
+    },
+    [name, input] as const,
+  );
+const call = (name: "getState", _input: unknown) => phone.evaluate((action) => (window as unknown as { aria: Record<string, () => Promise<unknown>> }).aria[action]!(), name);
+
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
@@ -77,7 +90,9 @@ test.beforeAll(async () => {
   await expect(pc.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
   // Edge is on every Windows PC; elsewhere, Playwright's own Chromium, or the one ARIA_E2E_BROWSER names.
   const own = process.env.ARIA_E2E_BROWSER;
-  browser = await chromium.launch(own ? { executablePath: own } : process.platform === "win32" ? { channel: "msedge" } : {});
+  // Its microphone is Chromium's made-up one (a beep), allowed without asking.
+  const args = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"];
+  browser = await chromium.launch(own ? { args, executablePath: own } : process.platform === "win32" ? { args, channel: "msedge" } : { args });
   // As after "Advanced, go on": the certificate is checked in core's tests.
   context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Mobile Safari/537.36" });
   phone = await context.newPage();
@@ -102,6 +117,12 @@ test("turning it on, and adding a phone with the code and the number on both scr
   await devices.getByTestId("lan-pin-input").fill(PIN);
   await devices.getByTestId("lan-pin-save").click();
   await expect(devices.getByTestId("lan-pin")).toContainText("A PIN is set");
+  const awake = () => app.evaluate(({ powerSaveBlocker }) => [0, 1, 2, 3].filter((id) => powerSaveBlocker.isStarted(id)).length);
+  expect(await awake()).toBe(0);
+  await devices.getByTestId("lan-keep-awake").check();
+  await expect.poll(awake).toBe(1);
+  await devices.getByTestId("lan-keep-awake").uncheck();
+  await expect.poll(awake).toBe(0);
 
   await devices.getByTestId("lan-add").click();
   const dialog = pc.getByTestId("add-device");
@@ -175,8 +196,73 @@ test("working from the phone: the window follows, and keeps its own screen", asy
   await expect(phone.getByText("note.txt")).toBeVisible();
   await phone.getByTestId("send").tap();
   await expect(pc.getByTestId("msg-user").filter({ hasText: "What projects do I have?" })).toHaveCount(1);
+  await expect(pc.getByTestId("chat-from-device").last()).toHaveText("from Pixel 9");
   await expect(pc.getByTestId("message-attachment-chip").filter({ hasText: "note.txt" })).toBeVisible();
   await expect(phone.getByTestId("msg-assistant").last()).toBeVisible();
+});
+
+test("two places at once: who answered is on the card, and the second one hears who was first", async () => {
+  await phone.getByTestId("phone-tab-tasks").tap();
+  await phone.getByTestId("phone-new-session").tap();
+  await phone.getByTestId("new-session-project").selectOption({ label: "Demo App" });
+  await phone.getByTestId("new-session-brief").fill("Question task: another toggle");
+  await phone.getByTestId("new-session-start").tap();
+  const question = phone.getByTestId("session-view").getByTestId("session-question");
+  await expect(question).toBeVisible();
+  const waiting = (await call("getState", undefined)) as unknown as { tasks: Array<{ id: string; question?: { id: string } }> };
+  const task = waiting.tasks.find((t) => t.question)!;
+  await question.getByTestId("question-choice").filter({ hasText: "Header" }).tap();
+  await expect(question).toHaveCount(0);
+  await expect(pc.getByTestId("card-answered-on").last()).toHaveText("on Pixel 9");
+  // The PC answers the same question a moment later.
+  const late = await pc.evaluate((input) => (window as unknown as { aria: AriaApi }).aria.answerQuestion(input).then(() => "done", (e: Error) => e.message), { taskId: task.id, questionId: task.question!.id, answer: "Footer", wasFreeform: false });
+  expect(late).toContain("This was answered on Pixel 9 already.");
+  await phone.goBack();
+  await phone.getByTestId("phone-tab-chat").tap();
+});
+
+test("the phone's microphone, with the PC's transcription", async () => {
+  await phone.getByTestId("composer").fill("");
+  const mic = phone.getByTestId("composer-ptt");
+  await mic.tap();
+  await expect(mic).toHaveAttribute("data-recording", "true");
+  await phone.waitForTimeout(400);
+  await mic.tap();
+  await expect(phone.getByTestId("composer")).toHaveValue("Check the status of Moonrise");
+  await phone.getByTestId("composer").fill("");
+});
+
+test("one of the PC's folders as a project", async () => {
+  await phone.getByTestId("phone-tab-tasks").tap();
+  const folder = path.join(base, "GitHub", "Second App");
+  mkdirSync(folder);
+  git(folder, "init", "-q", "-b", "main");
+  git(folder, "commit", "-q", "--allow-empty", "-m", "Start");
+  void phone.evaluate(() => (window as unknown as { aria: AriaApi }).aria.addProjectFolder());
+  const picker = phone.getByTestId("folder-screen");
+  await expect(picker.getByTestId("folder-choose")).toBeDisabled();
+  await picker.getByTestId("folder-open").filter({ hasText: "GitHub" }).first().tap();
+  await usable("the PC's folders");
+  await phone.screenshot({ path: path.join(shots, "ui-lan-folders.png") });
+  await picker.getByTestId("folder-open").filter({ hasText: "Second App" }).tap();
+  await expect(picker.getByTestId("folder-path")).toContainText("Second App");
+  await picker.getByTestId("folder-choose").tap();
+  await expect(picker).toHaveCount(0);
+  await expect(phone.getByTestId("phone-tasks")).toContainText("Second App");
+});
+
+test("every action, asked from the phone: it works, wants the PIN, or says why not", async () => {
+  const says: Record<string, string> = {};
+  // Without an input, so what needs one says so and nothing happens; what needs none is done for real.
+  for (const name of ACTION_NAMES) says[name] = await ask(name, undefined);
+  const unknown = Object.entries(says).filter(([, said]) => !/^(done|pin|pc|failed: .{3,})$/s.test(said));
+  expect(unknown).toEqual([]);
+  // What a PC's dialog does there has something in its place on the phone, or says why it can't.
+  expect(Object.keys(says).filter((name) => says[name] === "pc").sort()).toEqual([
+    "addProjectFolder", "allowDevicePin", "allowLanFirewall", "checkLanAccess", "closePairing", "decidePairing", "importTrackerConfig", "openCliTerminal",
+    "openExternal", "openPairing", "pickFiles", "pickProjectRoot", "readClipboardFiles", "setDeviceAccess", "setLanAccess", "setLanPin",
+  ]);
+  await expect(phone.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
 });
 
 test("a sensitive change asks for the PIN, once in ten minutes", async () => {
@@ -197,6 +283,20 @@ test("a sensitive change asks for the PIN, once in ten minutes", async () => {
   await expect(pin).toHaveCount(0);
   expect(await first).toBe("done");
   expect(await reset()).toBe("done");
+  // A tracker config from the phone's own files. The second time, it asks before it replaces the first.
+  const config = readFileSync(path.join(appDir, "..", "..", "packages", "core", "test", "fixtures", "trackers", "acme.json"));
+  const questions: string[] = [];
+  phone.on("dialog", (dialog) => void (questions.push(dialog.message()), dialog.accept()));
+  const imported = async (body: Buffer) => {
+    const chooser = phone.waitForEvent("filechooser");
+    const done = phone.evaluate(() => (window as unknown as { aria: AriaApi }).aria.importTrackerConfig());
+    await (await chooser).setFiles({ name: "acme.json", mimeType: "application/json", buffer: body });
+    return done;
+  };
+  expect(await imported(config)).toMatchObject({ status: "imported", file: "acme.json", replaced: false });
+  expect(await imported(config)).toMatchObject({ status: "imported", replaced: true });
+  expect(questions).toHaveLength(1);
+  expect(await imported(Buffer.from("{}"))).toMatchObject({ status: "invalid" });
   // What belongs to the PC stays there, PIN or not.
   expect(await phone.evaluate(() => (window as unknown as { aria: { setLanAccess(i: unknown): Promise<unknown> } }).aria.setLanAccess({ enabled: false }).then(() => "done", (e: Error) => e.message))).toContain("needs the PC itself");
   await phone.getByTestId("phone-tab-chat").tap();
@@ -235,6 +335,7 @@ test("the phone's own pages: the certificate, and the devices", async () => {
   const file = await context.request.get(new URL("/aria-ca.crt", phone.url()).href);
   expect(file.headers()["content-type"]).toBe("application/x-x509-ca-cert");
   expect((await file.body()).toString("latin1")).not.toContain("PRIVATE");
+  await phone.getByTestId("speak-here").selectOption("blocking");
   // Back closes it, and stays in ARIA.
   await phone.goBack();
   await expect(phone.getByTestId("this-device")).toHaveCount(0);

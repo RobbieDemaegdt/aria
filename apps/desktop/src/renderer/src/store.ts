@@ -87,7 +87,9 @@ import type {
 import { compareVersions } from "@aria/protocol";
 import type { z } from "zod";
 import { create } from "zustand";
+import { isRemote } from "./pc";
 import { speakAnnouncement } from "./voice";
+import { isSaidHere } from "./web/speech";
 import type { SettingTarget } from "./settingsIndex";
 import { watchTarget } from "./rows";
 import { isActive } from "./components/tasks";
@@ -327,6 +329,8 @@ interface AriaStore {
   sessionFull: boolean;
   /** What the phone layout shows in place of `ui.view` (phone.ts); the window ignores it. */
   phoneTab: PhoneTab | null;
+  /** On a phone, Customize shows its list of pages first; true: a page is open over it. */
+  phoneCustomizeOpen: boolean;
   /** Other devices on the network (D101): read when Customize › General › Devices opens, then kept up to date by events. */
   lan: LanState | null;
   /** A task whose session composer should take the focus (Continue on a Done card), until it has. */
@@ -380,6 +384,8 @@ interface AriaStore {
   setPrefill(text: string | null): void;
   /** A tab of the phone layout's bar that isn't one of the window's views. */
   setPhoneTab(tab: PhoneTab): void;
+  /** Back to the list of Customize's pages, on a phone. */
+  closeCustomizePage(): void;
   clearError(): void;
 
   openTask(taskId: string, tab?: SessionTab, entryId?: string): void;
@@ -800,7 +806,7 @@ export const useAria = create<AriaStore>((set, get) => {
   function alone(): Partial<AriaStore> {
     if (!isPhone()) return { phoneTab: null };
     closeInspector();
-    return { ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: false, transcriptFocus: null, phoneTab: null };
+    return { ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: false, transcriptFocus: null, phoneTab: null, phoneCustomizeOpen: false };
   }
   /**
    * Adds the chunks collected since the last frame in one update. Chunks of a message that's already final (e.g.
@@ -881,6 +887,7 @@ export const useAria = create<AriaStore>((set, get) => {
     sessionTab: "transcript",
     sessionFull: false,
     phoneTab: null,
+    phoneCustomizeOpen: false,
     lan: null,
     composeFor: null,
     grantsOpenFor: null,
@@ -1114,7 +1121,7 @@ export const useAria = create<AriaStore>((set, get) => {
           get().promptUpdate();
           break;
         case "speak":
-          void speakAnnouncement(event, get().attention);
+          if (isRemote() ? isSaidHere(event.priority) : !event.elsewhere) void speakAnnouncement(event, get().attention);
           break;
         case "lan":
           set({ lan: event.lan });
@@ -1149,7 +1156,7 @@ export const useAria = create<AriaStore>((set, get) => {
         customizePage: page,
         ...(editingProfileId !== undefined ? { editingProfileId } : {}),
       };
-      set({ ...alone(), ui: nextUi, sessionFull: false });
+      set({ ...alone(), ui: nextUi, sessionFull: false, phoneCustomizeOpen: true });
       void window.aria.setUiState({
         view: "customize",
         customizePage: page,
@@ -1267,6 +1274,10 @@ export const useAria = create<AriaStore>((set, get) => {
 
     clearError() {
       set({ actionError: null });
+    },
+
+    closeCustomizePage() {
+      set({ phoneCustomizeOpen: false });
     },
 
     setPhoneTab(tab) {

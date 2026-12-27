@@ -79,7 +79,7 @@ export function Card({ card }: { card: CardItem }) {
   const body = renderCardBody(card);
   if (!body) return null;
   return (
-    <CardMetaContext.Provider value={{ createdAt: card.createdAt, ...(card.updatedAt !== undefined ? { updatedAt: card.updatedAt } : {}) }}>
+    <CardMetaContext.Provider value={{ createdAt: card.createdAt, ...(card.updatedAt !== undefined ? { updatedAt: card.updatedAt } : {}), ...(card.answeredOn !== undefined ? { answeredOn: card.answeredOn } : {}) }}>
       {body}
     </CardMetaContext.Provider>
   );

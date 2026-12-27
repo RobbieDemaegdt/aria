@@ -1,7 +1,8 @@
 import type { CustomizePage } from "@aria/protocol";
-import { Search, X } from "lucide-react";
+import { ChevronRight, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { CUSTOMIZE_PAGES, FIRST_CUSTOMIZE_PAGE, pageInfo, searchSettings, settingDomId, type SettingMatch } from "../settingsIndex";
+import { usePhone } from "../phone";
 import { SidebarToggle } from "../sidebar";
 import { useAria } from "../store";
 import { CustomizeData } from "./CustomizeData";
@@ -13,6 +14,7 @@ import { CustomizeNotifications } from "./CustomizeNotifications";
 import { CustomizePermissions } from "./CustomizePermissions";
 import { CustomizePlugins } from "./CustomizePlugins";
 import { CustomizePrompts } from "./CustomizePrompts";
+import { BackButton } from "./PhoneParts";
 import { HighlightedSection } from "./Settings";
 
 const PAGE_VIEWS: Record<CustomizePage, ComponentType> = {
@@ -68,6 +70,7 @@ function SettingsSearch({ query, setQuery, results }: { query: string; setQuery:
   const openSetting = useAria((s) => s.openSetting);
   const input = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState(0);
+  const phone = usePhone();
   // Ctrl+F while Customize is open goes to the search, not the page's find bar (there isn't one).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -93,7 +96,7 @@ function SettingsSearch({ query, setQuery, results }: { query: string; setQuery:
           data-testid="settings-search"
           type="search"
           aria-label="Search settings"
-          placeholder="Search settings (Ctrl+F)"
+          placeholder={phone ? "Search settings" : "Search settings (Ctrl+F)"}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -150,7 +153,7 @@ function SettingsSearch({ query, setQuery, results }: { query: string; setQuery:
 
 /**
  * Customize (PLAN.md §4.5, §4.8, §4.12, §5.3, D81): a side menu of pages, with the sections of the page you're on under
- * it, and a search across every setting. When the window is narrow, the menu goes above the page.
+ * it, and a search across every setting. When the window is narrow, the menu goes above the page; on a phone it's a screen of its own.
  */
 export function Customize() {
   const page = useAria((s) => s.ui.customizePage ?? FIRST_CUSTOMIZE_PAGE);
@@ -161,6 +164,49 @@ export function Customize() {
   const highlighted = useScrollToSection();
   const info = pageInfo(page);
   const Page = PAGE_VIEWS[info.page];
+  const phone = usePhone();
+  const open = useAria((s) => s.phoneCustomizeOpen);
+  const closePage = useAria((s) => s.closeCustomizePage);
+  if (phone) {
+    return (
+      <div className="flex h-full flex-col" data-testid="customize">
+        <header className="flex min-h-14 shrink-0 items-center gap-1 border-b border-line px-4">
+          {open && <BackButton label="All settings" testId="customize-back" onClick={closePage} />}
+          <h1 className="font-semibold" data-testid={open ? "customize-page-title" : undefined}>
+            {open ? info.label : "Customize"}
+          </h1>
+        </header>
+        {open ? (
+          <div className="min-h-0 flex-1">
+            <HighlightedSection.Provider value={highlighted}>
+              <Page />
+            </HighlightedSection.Provider>
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="p-3">
+              <SettingsSearch query={query} setQuery={setQuery} results={results} />
+            </div>
+            {!query.trim() && (
+              <ul aria-label="Customize pages">
+                {CUSTOMIZE_PAGES.map((p) => (
+                  <li key={p.page}>
+                    <button type="button" data-testid={`customize-${p.page}`} onClick={() => setPage(p.page)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left active:bg-raised">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium">{p.label}</span>
+                        <span className="block text-xs text-muted">{p.description}</span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">

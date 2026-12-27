@@ -43,6 +43,8 @@ export interface LanState {
   /** Why it isn't listening although it's on. */
   problem?: string;
   hasPin: boolean;
+  /** The PC doesn't go to sleep by itself while this is on. */
+  keepAwake: boolean;
   devices: LanDevice[];
   pairing?: LanPairing;
   /** The certificate a phone can install: its name and SHA-256 fingerprint. */
@@ -61,10 +63,22 @@ export interface LanCheckItem {
 const deviceId = z.string().min(1).max(100);
 export const PIN_PATTERN = /^\d{6,12}$/;
 export const DeviceIdInput = z.object({ deviceId });
-export const SetLanAccessInput = z.object({ enabled: z.boolean() });
+export const SetLanAccessInput = z.object({ enabled: z.boolean().optional(), keepAwake: z.boolean().optional() });
 export const SetLanPinInput = z.object({ pin: z.string().regex(PIN_PATTERN, "A PIN has 6 to 12 digits").nullable() });
 export const SetDeviceAccessInput = z.object({ deviceId, access: z.enum(["full", "look"]) });
 export const DecidePairingInput = z.object({ requestId: z.string().min(1).max(100), allow: z.boolean(), access: z.enum(["full", "look"]).optional() });
+
+/** The PC's folders, picked from another device: where you are, and what's in it. Without a path: where to start. */
+export interface PcFolders {
+  path?: string;
+  /** One up, when that can be opened too. */
+  parent?: string;
+  folders: Array<{ path: string; name: string; repo: boolean }>;
+}
+export const ListPcFoldersInput = z.object({ path: z.string().min(1).max(1_000).optional() });
+export const PcFolderInput = z.object({ path: z.string().min(1).max(1_000) });
+/** A tracker config's text, read from a file on a device. As large as a file may be. */
+export const ImportTrackerTextInput = z.object({ text: z.string().max(256 * 1_024), replace: z.boolean().optional() });
 
 // ── between the PC and a device ─────────────────────────────────────────────────────────────────────────────────────
 

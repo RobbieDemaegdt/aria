@@ -15,11 +15,13 @@ function ownUi(storage: Storage): UiState {
   }
 }
 
-const atThePc = (what: string) => async (): Promise<never> => {
-  throw new Error(`${what} on the PC.`);
-};
+/** What the page asks you itself, where the PC would open a dialog. */
+export interface Asks {
+  folder(title: string, list: AriaApi["listPcFolders"]): Promise<string | undefined>;
+  confirm(question: string): boolean;
+}
 
-export function webApi(connection: PcConnection, storage: Storage): AriaApi {
+export function webApi(connection: PcConnection, storage: Storage, asks: Asks): AriaApi {
   const api = ariaClient({ call: (action, input) => connection.call(action, input), onEvent: (listener) => connection.onEvent(listener) });
   // The browser gives a page the files you paste or drop, and never a path: they go to the PC as they are.
   delete api.getPathForFile;
@@ -52,17 +54,38 @@ export function webApi(connection: PcConnection, storage: Storage): AriaApi {
       }
       return paths;
     },
-    addProjectFolder: atThePc("Add a folder"),
-    pickProjectRoot: atThePc("Pick a folder"),
-    importTrackerConfig: atThePc("Import a config file"),
+    addProjectFolder: async () => {
+      const path = await asks.folder("Add a project folder or repository", api.listPcFolders);
+      return path === undefined ? null : api.addPcFolder({ path });
+    },
+    pickProjectRoot: async () => {
+      const path = await asks.folder("Select a project root folder", api.listPcFolders);
+      return path === undefined ? null : api.addProjectRoot({ path });
+    },
+    /** A config file from this device: the PC checks its text as it checks a file you pick there. */
+    importTrackerConfig: async () => {
+      const [file] = await pickOnDevice({ accept: ".json,application/json" });
+      if (!file) return { status: "canceled" };
+      if (file.size > 256 * 1024) return { status: "invalid", errors: ["the file is larger than 256 KB"] };
+      const text = await file.text();
+      let result = await api.importTrackerText({ text });
+      if (result.status === "exists") {
+        const active = result.active ? " It's the task tracker in use: ARIA loads the new one." : "";
+        if (!asks.confirm(`${result.file} is in ARIA's trackers folder already. Replace it?${active}`)) return { status: "canceled" };
+        result = await api.importTrackerText({ text, replace: true });
+      }
+      return result.status === "exists" ? { status: "failed", error: `${result.file} is in the trackers folder already.` } : result;
+    },
+    openCliTerminal: async () => ({ launched: false, error: "This needs the PC's own keyboard: sign in there, then tap Reconnect." }),
   };
 }
 
-function pickOnDevice(): Promise<File[]> {
+function pickOnDevice({ accept }: { accept?: string } = {}): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.multiple = true;
+    input.multiple = !accept;
+    if (accept) input.accept = accept;
     input.hidden = true;
     const done = (files: File[]) => {
       input.remove();

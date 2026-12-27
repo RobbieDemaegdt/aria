@@ -7,6 +7,8 @@ import { useAria } from "../store";
 export interface CardMeta {
   createdAt: number;
   updatedAt?: number;
+  /** The device you answered it on, when that wasn't the PC. */
+  answeredOn?: string;
 }
 
 export const CardMetaContext = createContext<CardMeta | null>(null);
@@ -29,13 +31,20 @@ function useCardTimes(cardId: string) {
   const storeItem = useAria((s) => (ctxMeta ? undefined : s.timeline.find((i) => i.id === cardId)));
   const createdAt = ctxMeta?.createdAt ?? storeItem?.createdAt;
   const updatedAt = ctxMeta?.updatedAt ?? (storeItem && "updatedAt" in storeItem ? storeItem.updatedAt : undefined);
-  return { createdAt, updatedAt, timestamp: updatedAt ?? createdAt };
+  const answeredOn = ctxMeta?.answeredOn ?? (storeItem && "answeredOn" in storeItem ? storeItem.answeredOn : undefined);
+  return { createdAt, updatedAt, answeredOn, timestamp: updatedAt ?? createdAt };
 }
 
 function CardTime({ cardId }: { cardId: string }) {
-  const { createdAt, updatedAt, timestamp } = useCardTimes(cardId);
+  const { createdAt, updatedAt, answeredOn, timestamp } = useCardTimes(cardId);
   if (timestamp === undefined) return null;
   return (
+    <>
+    {answeredOn && (
+      <span data-testid="card-answered-on" title={`You answered this on ${answeredOn}`} className="max-w-32 shrink-0 truncate rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted phone:order-1">
+        on {answeredOn}
+      </span>
+    )}
     <time
       data-testid="card-time"
       dateTime={new Date(timestamp).toISOString()}
@@ -44,6 +53,7 @@ function CardTime({ cardId }: { cardId: string }) {
     >
       {turnTime(timestamp)}
     </time>
+    </>
   );
 }
 

@@ -39,16 +39,19 @@ import {
   ImportCliMcpInput,
   ImportTrackerDraftInput,
   ImportTrackerLinkInput,
+  ImportTrackerTextInput,
   InstallPluginInput,
   InstallUpdateInput,
   IntegrationServerInput,
   ListActivitiesInput,
+  ListPcFoldersInput,
   MemoryIdInput,
   MessageTaskInput,
   MoveIntegrationRulesInput,
   MyWorkInput,
   OpenCliTerminalInput,
   OpenExternalInput,
+  PcFolderInput,
   PrepareTimesheetInput,
   ProfileIdInput,
   PromptNameInput,
@@ -137,6 +140,7 @@ import {
 } from "@aria/protocol";
 import type { z } from "zod";
 import type { AriaEngine } from "../engine.ts";
+import { Decisions } from "./decisions.ts";
 
 /**
  * What another device needs before it may ask for an action:
@@ -147,13 +151,20 @@ import type { AriaEngine } from "../engine.ts";
  */
 export type ActionLevel = "look" | "act" | "sensitive" | "pc";
 
+/** The device that asks, and the page it has open there. */
+export interface Asker {
+  /** The name you gave it. */
+  device: string;
+  page: string;
+}
+
 export interface Action<Result = unknown> {
   /** Its level when that's the same for every input. */
   readonly fixedLevel?: ActionLevel;
   /** The level of this action with this input. Throws on an input that isn't valid, as `run` does. */
   level(arg: unknown): ActionLevel;
-  /** Checks the input, then does it. */
-  run(arg: unknown): Result | Promise<Result>;
+  /** Checks the input, then does it. `asker`: another device; nothing for ARIA's own window. */
+  run(arg: unknown, asker?: Asker): Result | Promise<Result>;
 }
 
 /** What `AriaApi` promises for an action; for one that promises nothing, whatever the engine returns is fine. */
@@ -180,7 +191,7 @@ export interface Shell {
 /** Using ARIA from other devices (lan/lan.ts, D101). Each answers with how things are after it. */
 export interface LanControl {
   state(): LanState;
-  setEnabled(enabled: boolean): Promise<LanState>;
+  set(change: { enabled?: boolean | undefined; keepAwake?: boolean | undefined }): Promise<LanState>;
   setPin(pin: string | null): LanState;
   openPairing(): LanState;
   closePairing(): LanState;
@@ -193,15 +204,15 @@ export interface LanControl {
 }
 
 /** An action without an input. */
-function call<Result>(level: ActionLevel, run: () => Result | Promise<Result>): Action<Result> {
-  return { fixedLevel: level, level: () => level, run: () => run() };
+function call<Result>(level: ActionLevel, run: (asker?: Asker) => Result | Promise<Result>): Action<Result> {
+  return { fixedLevel: level, level: () => level, run: (_arg, asker) => run(asker) };
 }
 
 /** An action with an input; the level can depend on what's in it. */
 function take<Schema extends z.ZodType, Result>(
   level: ActionLevel | ((input: z.output<Schema>) => ActionLevel),
   schema: Schema,
-  run: (input: z.output<Schema>) => Result | Promise<Result>,
+  run: (input: z.output<Schema>, asker?: Asker) => Result | Promise<Result>,
 ): Action<Result> {
   return {
     ...(typeof level === "function" ? {} : { fixedLevel: level }),
@@ -209,7 +220,7 @@ function take<Schema extends z.ZodType, Result>(
       const input = schema.parse(arg);
       return typeof level === "function" ? level(input) : level;
     },
-    run: (arg) => run(schema.parse(arg)),
+    run: (arg, asker) => run(schema.parse(arg), asker),
   };
 }
 
@@ -217,10 +228,10 @@ function take<Schema extends z.ZodType, Result>(
 function takeOptional<Schema extends z.ZodType, Result>(
   level: ActionLevel,
   schema: Schema,
-  run: (input: z.output<Schema>) => Result | Promise<Result>,
+  run: (input: z.output<Schema>, asker?: Asker) => Result | Promise<Result>,
 ): Action<Result> {
   const action = take(level, schema, run);
-  return { fixedLevel: level, level: (arg) => action.level(arg ?? {}), run: (arg) => action.run(arg ?? {}) };
+  return { fixedLevel: level, level: (arg) => action.level(arg ?? {}), run: (arg, asker) => action.run(arg ?? {}, asker) };
 }
 
 /**
@@ -261,9 +272,31 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
       return saved;
     });
 
+  const decisions = new Decisions();
+  const byCard = (input: { cardId: string }) => ({ card: input.cardId });
+  /**
+   * An answer to something that waits on a card, by the id of what waits (a question, a request, a plan: answered once) or of the
+   * card. What you answer on a device gets its name on the card.
+   */
+  const decides = <Schema extends z.ZodType, Result>(
+    level: Parameters<typeof take<Schema, Result>>[0],
+    schema: Schema,
+    waiting: (input: z.output<Schema>) => { item: string } | { card: string },
+    run: (input: z.output<Schema>, asker?: Asker) => Result | Promise<Result>,
+  ): Action<Result> =>
+    take(level, schema, async (input, asker) => {
+      const what = waiting(input);
+      const id = "item" in what ? what.item : what.card;
+      const result = await decisions.run(id, "item" in what, asker, () => run(input, asker));
+      engine.answeredOn(id, asker?.device);
+      return result;
+    });
+
   return {
     getState: call("look", () => engine.getState()),
-    sendMessage: take("act", SendMessageInput, (input) => engine.sendMessage(input.text, input.attachments?.length ? { attachments: input.attachments } : undefined)),
+    sendMessage: take("act", SendMessageInput, (input, asker) =>
+      engine.sendMessage(input.text, { ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(asker ? { device: asker.device } : {}) }),
+    ),
     setConductorModel: take("act", SetConductorModelInput, (input) => engine.setConductorModel(input)),
     reconnect: call("act", () => engine.reconnect()),
     rescanProjects: call("act", () => engine.rescanProjects()),
@@ -293,7 +326,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
 
     startTask: take("act", StartTaskInput, (input) => engine.startTask(input)),
     messageTask: take("act", MessageTaskInput, (input) => engine.messageTask(input.taskId, input.text, input.steer, input.attachments)),
-    answerQuestion: take("act", AnswerQuestionInput, (input) => engine.answerQuestion(input.taskId, input.questionId, input.answer, input.wasFreeform, input.attachments)),
+    answerQuestion: decides("act", AnswerQuestionInput, (input) => ({ item: input.questionId }), (input) => engine.answerQuestion(input.taskId, input.questionId, input.answer, input.wasFreeform, input.attachments)),
     cancelTask: take("act", TaskIdInput, ({ taskId }) => engine.cancelTask(taskId)),
     repairEncoding: take("act", TaskIdInput, ({ taskId }) => engine.repairEncoding(taskId)),
     discardTask: take("act", TaskIdInput, ({ taskId }) => engine.discardTask(taskId)),
@@ -308,8 +341,8 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     getTranscript: take("look", TranscriptPageInput, (input) => engine.getTranscriptPage(input)),
     getTaskDiff: take("look", TaskIdInput, ({ taskId }) => engine.getTaskDiff(taskId)),
     getTaskFile: take("look", TaskFileInput, (input) => engine.getTaskFile(input.taskId, input.path)),
-    getConductorTranscript: takeOptional("look", ConductorTranscriptInput, (input) => engine.conductorTranscript(input)),
-    releaseConductorTranscript: call("look", () => engine.releaseConductorTranscript()),
+    getConductorTranscript: takeOptional("look", ConductorTranscriptInput, (input, asker) => engine.conductorTranscript(input, asker?.page)),
+    releaseConductorTranscript: call("look", (asker) => engine.releaseConductorTranscript(asker?.page)),
     openInEditor: take("act", TaskIdInput, ({ taskId }) => shell.openInEditor(engine.taskWorktree(taskId))),
 
     saveProfile: take("act", SaveProfileInput, (input) => engine.saveProfile(input)),
@@ -317,20 +350,20 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     setDefaultProfile: take("act", ProfileIdInput, (input) => engine.setDefaultProfile(input.profileId)),
     setProfilePolicy: take("act", SetProfilePolicyInput, (input) => engine.setProfilePolicy(input.policy)),
 
-    decidePermission: take(({ decision }) => (decision === "always" ? "sensitive" : "act"), DecidePermissionInput, (input) => {
+    decidePermission: decides(({ decision }) => (decision === "always" ? "sensitive" : "act"), DecidePermissionInput, (input) => ({ item: input.permissionId }), (input) => {
       const options =
         input.project || input.attachments?.length
           ? { ...(input.project ? { project: true } : {}), ...(input.attachments?.length ? { attachments: input.attachments } : {}) }
           : undefined;
       return engine.decidePermission(input.taskId, input.permissionId, input.decision, input.note, options);
     }),
-    reviewPlan: take("act", ReviewPlanInput, (input) => engine.reviewPlan(input.taskId, input.planId, input.decision, input.feedback, input.attachments)),
-    reply: take("act", ReplyInput, (input) => engine.reply(input)),
+    reviewPlan: decides("act", ReviewPlanInput, (input) => ({ item: input.planId }), (input) => engine.reviewPlan(input.taskId, input.planId, input.decision, input.feedback, input.attachments)),
+    reply: take("act", ReplyInput, (input, asker) => engine.reply({ ...input, ...(asker ? { device: asker.device } : {}) })),
     revokeGrant: take("act", RevokeGrantInput, (input) => {
       engine.revokeGrant(input.taskId, input.grantId);
     }),
-    startProposal: take("act", ProposalInput, (input) => engine.startProposal(input.cardId, input.profileId, input.agent)),
-    dismissProposal: take("act", ProposalInput, (input) => engine.dismissProposal(input.cardId)),
+    startProposal: decides("act", ProposalInput, byCard, (input) => engine.startProposal(input.cardId, input.profileId, input.agent)),
+    dismissProposal: decides("act", ProposalInput, byCard, (input) => engine.dismissProposal(input.cardId)),
     dismissCard: take("act", CardIdInput, (input) => engine.dismissCard(input.cardId)),
 
     savePolicyRules: take("sensitive", SavePolicyRulesInput, (input) => engine.savePolicyRules(input.rules)),
@@ -341,7 +374,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     checkRule: take("look", CheckRuleInput, (input) => engine.checkRule(input)),
     ruleOffers: take("look", TaskIdInput, ({ taskId }) => engine.ruleOffers(taskId)),
     acceptOffer: take("sensitive", AcceptOfferInput, (input) => engine.acceptOffer(input)),
-    approveAndSaveOffer: take("sensitive", ApproveAndSaveOfferInput, (input) => engine.approveAndSaveOffer(input)),
+    approveAndSaveOffer: decides("sensitive", ApproveAndSaveOfferInput, (input) => ({ item: input.permissionId }), (input) => engine.approveAndSaveOffer(input)),
     yourWords: take("look", TaskIdInput, ({ taskId }) => engine.yourWords(taskId)),
     saveMemory: take("act", SaveMemoryInput, (input) => engine.saveMemory(input)),
     deleteMemory: take("act", MemoryIdInput, (input) => engine.deleteMemory(input.id)),
@@ -385,7 +418,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     tryTracker: takeOptional("sensitive", TryTrackerInput, (input) => engine.tryTracker(input)),
     draftTrackerConfig: take("sensitive", DraftTrackerInput, (input) => engine.draftTrackerConfig(input)),
     importTrackerDraft: take("sensitive", ImportTrackerDraftInput, (input) => engine.importTrackerDraft(input)),
-    discardTrackerDraft: take("act", CardIdInput, (input) => engine.discardTrackerDraft(input.cardId)),
+    discardTrackerDraft: decides("act", CardIdInput, byCard, (input) => engine.discardTrackerDraft(input.cardId)),
     importTrackerConfig: call("pc", () => shell.importTrackerConfig()),
     checkTrackerLink: take("sensitive", CheckTrackerLinkInput, (input) => engine.checkTrackerLink(input)),
     importTrackerLink: take("sensitive", ImportTrackerLinkInput, (input) => engine.importTrackerLink(input)),
@@ -395,27 +428,27 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     retryGitHub: call("act", () => engine.retryGitHub()),
     retryInbox: call("act", () => engine.retryInbox()),
     setInboxWatch: take("act", SetInboxWatchInput, (input) => engine.setInboxWatch(input.on)),
-    useGitHubAccount: take("act", CardIdInput, (input) => engine.useGitHubAccount(input.cardId)),
-    switchGitHubAccount: take("act", CardIdInput, (input) => engine.switchGitHubAccount(input.cardId)),
+    useGitHubAccount: decides("act", CardIdInput, byCard, (input) => engine.useGitHubAccount(input.cardId)),
+    switchGitHubAccount: decides("act", CardIdInput, byCard, (input) => engine.switchGitHubAccount(input.cardId)),
     myWork: take("look", MyWorkInput, (input) => engine.myWork(input.refresh)),
     watchPullRequest: take("act", WatchPullRequestInput, (input) => engine.watchPullRequest(input.key)),
     watchDefaultBranch: take("act", WatchDefaultBranchInput, (input) => engine.watchDefaultBranch(input.repoId)),
     // Item 3: the window names a task or a card, and sends your edits; everything else is the engine's own records.
     proposePr: take("act", ProposePrInput, (input) => engine.proposePr(input.taskId)),
-    confirmPr: take("act", ConfirmPrInput, (input) => engine.confirmPr(input)),
+    confirmPr: decides("act", ConfirmPrInput, byCard, (input) => engine.confirmPr(input)),
     setPrAccount: take("act", SetPrAccountInput, (input) => engine.setPrAccount(input)),
-    dismissPr: take("act", DismissPrInput, (input) => engine.dismissPr(input.cardId)),
+    dismissPr: decides("act", DismissPrInput, byCard, (input) => engine.dismissPr(input.cardId)),
     // Item 4: the window names the card (and the proposal's revision, D51's tick); the engine works out the rest.
-    fixCi: take("act", FixInput, (input) => engine.fixCi(input.cardId)),
-    addressReview: take("act", FixInput, (input) => engine.addressReview(input.cardId, input.ticked === true)),
-    startFixProposal: take("act", StartFixProposalInput, (input) => engine.startFixProposal(input.cardId, input.revision, input.ticked === true)),
-    dismissFixProposal: take("act", CardIdInput, (input) => engine.dismissFixProposal(input.cardId)),
+    fixCi: decides("act", FixInput, byCard, (input) => engine.fixCi(input.cardId)),
+    addressReview: decides("act", FixInput, byCard, (input) => engine.addressReview(input.cardId, input.ticked === true)),
+    startFixProposal: decides("act", StartFixProposalInput, byCard, (input) => engine.startFixProposal(input.cardId, input.revision, input.ticked === true)),
+    dismissFixProposal: decides("act", CardIdInput, byCard, (input) => engine.dismissFixProposal(input.cardId)),
     setCiFixProfile: take("act", CiFixProfileInput, (input) => engine.setCiFixProfile(input.profileId)),
-    confirmAction: take("act", ConfirmActionInput, (input) => engine.confirmAction(input)),
-    cancelAction: take("act", CardIdInput, (input) => engine.cancelAction(input.cardId)),
-    confirmWorkflowDispatch: take("act", ConfirmWorkflowDispatchInput, (input) => engine.confirmWorkflowDispatch(input)),
+    confirmAction: decides("act", ConfirmActionInput, byCard, (input) => engine.confirmAction(input)),
+    cancelAction: decides("act", CardIdInput, byCard, (input) => engine.cancelAction(input.cardId)),
+    confirmWorkflowDispatch: decides("act", ConfirmWorkflowDispatchInput, byCard, (input) => engine.confirmWorkflowDispatch(input)),
     setWorkflowDispatchAccount: take("act", SetWorkflowDispatchAccountInput, (input) => engine.setWorkflowDispatchAccount(input)),
-    dismissWorkflowDispatch: take("act", CardIdInput, (input) => engine.dismissWorkflowDispatch(input.cardId)),
+    dismissWorkflowDispatch: decides("act", CardIdInput, byCard, (input) => engine.dismissWorkflowDispatch(input.cardId)),
     setTaskTracker: take("act", SetTaskTrackerInput, (input) => engine.setTaskTracker(input.taskId, input.trackerTaskId)),
     listActivities: takeOptional("look", ListActivitiesInput, (input) => engine.listActivities(input)),
     saveTimeRule: take("act", SaveTimeRuleInput, (input) => engine.saveTimeRule(input)),
@@ -481,9 +514,17 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     openCliTerminal: take("pc", OpenCliTerminalInput, (input) => shell.openCliTerminal(input.target)),
     openLogsFolder: call("act", () => shell.openFolder("logs", engine.logDir())),
 
+    // In place of the PC's own dialogs, on another device.
+    listPcFolders: take("act", ListPcFoldersInput, (input) => engine.listPcFolders(input.path)),
+    addPcFolder: take("act", PcFolderInput, (input) => engine.addPcFolder(input.path)),
+    importTrackerText: take("sensitive", ImportTrackerTextInput, (input) => {
+      const result = engine.importTrackerConfig(input.text, { replace: input.replace === true });
+      return result.status === "exists" ? { status: "exists" as const, file: result.file, active: result.active } : result;
+    }),
+
     // Who may use ARIA from elsewhere is decided at the PC. Taking a device's access away works from anywhere.
     getLanState: call("look", () => lan.state()),
-    setLanAccess: take("pc", SetLanAccessInput, (input) => lan.setEnabled(input.enabled)),
+    setLanAccess: take("pc", SetLanAccessInput, (input) => lan.set(input)),
     setLanPin: take("pc", SetLanPinInput, (input) => lan.setPin(input.pin)),
     openPairing: call("pc", () => lan.openPairing()),
     closePairing: call("pc", () => lan.closePairing()),

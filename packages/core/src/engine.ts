@@ -46,6 +46,7 @@ import type {
   PolicySettings,
   Profile,
   ProfilePolicy,
+  PcFolders,
   Project,
   PromptInfo,
   PromptVersion,
@@ -168,6 +169,7 @@ import { Integrations } from "./integrations/integrations.ts";
 import { Plugins } from "./integrations/plugins.ts";
 import { serverWirePrefix } from "./integrations/scope.ts";
 import { assertForgetGrounded, assertMemoryGrounded, briefNotes, conductorMemoryBlock, conductorNotes, MEMORIES_MAX, memoryBlock, memoryProblem } from "./memory/memories.ts";
+import { listPcFolders, pcFolder, type FolderPlaces } from "./memory/folders.ts";
 import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, parseRemote, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
 import {
   assertReminderGrounded,
@@ -581,6 +583,7 @@ export class AriaEngine {
       settings: () => this.attentionSettings(),
       emit: (event) => this.emit(event),
       addCard: (card) => this.addToTimeline(card),
+      heardElsewhere: () => options.heardElsewhere?.() ?? false,
       waiting: () => this.taskManager?.waitingOnYou() ?? [],
       taskState: (taskId) => this.taskManager?.get(taskId)?.state,
       reminderActive: (cardId) => this.scheduler?.isReminderCardActive(cardId) ?? false,
@@ -1523,8 +1526,8 @@ export class AriaEngine {
    * Your message in the chat. `@slug text` goes straight to that task (PLAN.md §4.5); anything else goes to ARIA, with
    * what happened since your last message and what tasks wait for in front of it (the digest, §4.3).
    */
-  async sendMessage(text: string, options?: { via?: "telegram"; attachments?: AttachmentItem[] }): Promise<void> {
-    const via = options?.via;
+  async sendMessage(text: string, options?: { via?: "telegram"; device?: string; attachments?: AttachmentItem[] }): Promise<void> {
+    const from = { ...(options?.via ? { via: options.via } : {}), ...(options?.device ? { device: options.device } : {}) };
     const cleanAttachments = this.sanitizeAttachments(options?.attachments);
     if (!text.trim() && cleanAttachments.length === 0) {
       throw new Error("Write a message or attach a file first.");
@@ -1541,7 +1544,7 @@ export class AriaEngine {
         taskId: targets[0].id,
         text: (mention[2] ?? "").trim(),
         ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
-        ...(via ? { via } : {}),
+        ...from,
       });
       return;
     }
@@ -1551,7 +1554,7 @@ export class AriaEngine {
       const slash = await executeSlashCommand(text, this.slashDeps());
       if (slash.handled) {
         const now = Date.now();
-        this.addToTimeline({ kind: "chat", id: randomUUID(), role: "user", content: text.trim(), createdAt: now, ...(via ? { via } : {}) });
+        this.addToTimeline({ kind: "chat", id: randomUUID(), role: "user", content: text.trim(), createdAt: now, ...from });
         this.addToTimeline({ kind: "chat", id: randomUUID(), role: "assistant", content: slash.reply, model: "slash", createdAt: now });
         if (slash.digestLine) this.digest.add(slash.digestLine);
         return;
@@ -1592,7 +1595,7 @@ export class AriaEngine {
       createdAt: Date.now(),
       ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
       ...(digest.text ? { digest: digest.text } : {}),
-      ...(via ? { via } : {}),
+      ...from,
     });
     const sent: SentPrompt = {
       prompt,
@@ -1764,6 +1767,7 @@ export class AriaEngine {
     text: string;
     attachments?: AttachmentItem[] | undefined;
     via?: "telegram" | undefined;
+    device?: string | undefined;
   }): Promise<void> {
     const task = this.tasks.get(input.taskId);
     if (!task) throw new Error("That task doesn't exist anymore.");
@@ -1804,6 +1808,7 @@ export class AriaEngine {
       ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
       routedTo: { taskId: task.id, title: task.title, ...routed },
       ...(input.via ? { via: input.via } : {}),
+      ...(input.device ? { device: input.device } : {}),
     });
     if (input.via === "telegram") {
       const confirmText =
@@ -2100,13 +2105,13 @@ export class AriaEngine {
    * The last `turns` of your messages and what followed each. `reload` reads the session again (the inspector opens);
    * otherwise what's held is used ("Show more"). While the conversation reopens (a new prompt), what's held is kept.
    */
-  conductorTranscript(input: { turns?: number | undefined; reload?: boolean | undefined } = {}): Promise<ConductorTranscript> {
-    return this.inspector.conductorTranscript(this.conductor, input);
+  conductorTranscript(input: { turns?: number | undefined; reload?: boolean | undefined } = {}, viewer?: string): Promise<ConductorTranscript> {
+    return this.inspector.conductorTranscript(this.conductor, input, viewer);
   }
 
-  /** The inspector closed: nothing is held anymore. */
-  releaseConductorTranscript(): void {
-    this.inspector.release();
+  /** The inspector closed, in the window or on a device (`viewer`): once nobody has it open, nothing is held anymore. */
+  releaseConductorTranscript(viewer?: string): void {
+    this.inspector.release(viewer);
   }
 
   private log(text: string): void {
@@ -2281,6 +2286,35 @@ export class AriaEngine {
     this.db.setSetting("projects.roots", next);
     this.emit({ type: "project_roots", projectRoots: next });
     return next;
+  }
+
+  private folderPlaces(): FolderPlaces {
+    return { roots: this.projectRoots, protectedDirs: [this.options.dataDir] };
+  }
+
+  /** The PC's folders, for picking one on another device (memory/folders.ts). */
+  listPcFolders(folder?: string): PcFolders {
+    return listPcFolders(folder, this.folderPlaces());
+  }
+
+  /** A folder picked there, as a project. */
+  addPcFolder(folder: string): Promise<Project> {
+    return this.addProjectFolder(pcFolder(folder, this.folderPlaces()));
+  }
+
+  /** You answered this card, or what it asks (`id`: the card's, or the question's, the request's or the plan's), on a device. */
+  answeredOn(id: string, device: string | undefined): void {
+    if (!this.store) return;
+    const byId = this.db.getTimelineItem(id);
+    const card =
+      byId?.kind === "card"
+        ? byId
+        : this.db
+            .listCards("task_question", "task_permission", "task_plan")
+            .find((c) => (c.cardType === "task_question" ? c.payload.questionId : c.cardType === "task_permission" ? c.payload.permissionId : c.payload.planId) === id);
+    if (!card || card.answeredOn === device) return;
+    const { answeredOn: _before, ...rest } = card;
+    this.addToTimeline({ ...rest, ...(device ? { answeredOn: device } : {}) } as CardItem);
   }
 
   async addProjectFolder(folder: string): Promise<Project> {

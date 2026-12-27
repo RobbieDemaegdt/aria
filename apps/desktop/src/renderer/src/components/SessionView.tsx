@@ -30,6 +30,7 @@ import { diffPreviewContent, extractJsonStringField, extractToolFilePreview, par
 import { offerFor, refusedBy, yourWordsIn } from "../flow";
 import { isPhone, usePhone } from "../phone";
 import { errorText, selectAgents, useHasTracker, useAria, useTracker, type SessionTab } from "../store";
+import { onThePc } from "../pc";
 import { AgentSelectOptions } from "./AgentOptions";
 import {
   AttachmentButton,
@@ -1626,7 +1627,7 @@ export function SessionView() {
             )}
             {task.worktreePath && (
               <button data-testid="session-editor" onClick={() => void openInEditor(task.id)} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 hover:text-fg" title={task.worktreePath}>
-                <Code className="h-3 w-3" /> Open in VS Code
+                <Code className="h-3 w-3" /> Open in VS Code{onThePc()}
               </button>
             )}
             {(isActive(task) || task.state === "queued") && (

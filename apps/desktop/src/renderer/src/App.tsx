@@ -6,6 +6,7 @@ import { Customize } from "./components/Customize";
 import { Inspector } from "./components/Inspector";
 import { MyWork } from "./components/MyWork";
 import { NewSessionDialog } from "./components/NewSessionDialog";
+import { TapTips } from "./components/TapTips";
 import { OnboardingModal, OnboardingTour, WhatsNewModal } from "./components/Onboarding";
 import { PhoneApp } from "./components/Phone";
 import { QuickPromptBar } from "./components/QuickPromptBar";
@@ -158,6 +159,7 @@ export function App() {
         <NewSessionDialog />
         <OnboardingModal />
         <WhatsNewModal />
+        <TapTips />
       </>
     );
   }

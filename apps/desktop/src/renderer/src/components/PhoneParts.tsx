@@ -57,6 +57,16 @@ export function FullScreen({ title, onClose, children, footer, testId }: { title
   );
 }
 
+/** A form that opens in its place in the window, and as a screen of its own on a phone. */
+export function FormScreen({ title, onClose, children, testId }: { title: ReactNode; onClose: () => void; children: ReactNode; testId: string }) {
+  if (!usePhone()) return children;
+  return (
+    <FullScreen title={title} onClose={onClose} testId={testId}>
+      {children}
+    </FullScreen>
+  );
+}
+
 /** More than a card on a phone can show at once: what you decide on is then read on a screen of its own. */
 export const isLongRead = (text: string): boolean => text.length > 400 || text.split("\n").length > 8;
 
