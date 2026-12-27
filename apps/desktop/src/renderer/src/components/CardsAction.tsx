@@ -43,9 +43,23 @@ const ACTION_STATUS_LABEL: Record<"pending" | "running" | "done" | "failed" | "c
   cancelled: "Cancelled",
 };
 
+/** Says that what the card shows is your edit, which hasn't gone anywhere yet, with the way back to the card's own text. */
+function UnsentEdit({ prefix, onDiscard }: { prefix: "action" | "workflow-dispatch"; onDiscard: () => void }) {
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-warn" data-testid={`${prefix}-unsent-edit`}>
+      <span>Edited by you, not sent yet</span>
+      <Button testId={`${prefix}-discard-edit`} onClick={onDiscard}>
+        Discard edits
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Action-request card (Phase 5A, PLAN.md §4.3, §4.13, §5.4, D19, D22): shows the exact MCP tool and payload ARIA
  * proposes. Nothing runs until you click Send; the short-lived session checks the exact payload before the call runs.
+ * While it waits for your click, `draftJson` is what the card shows, previews, binds the tick to and sends, whether or
+ * not the editor is open.
  */
 export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType: "action_request" }> }) {
   const p = card.payload;
@@ -64,9 +78,10 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
     if (!editing) setDraftJson(p.argsJson);
   }
 
-  const activeJson = editing ? draftJson : p.argsJson;
-  const ticked = tickedForJson === activeJson;
   const actionable = p.status === "pending" || p.status === "failed";
+  const activeJson = actionable ? draftJson : p.argsJson;
+  const edited = activeJson !== p.argsJson;
+  const ticked = tickedForJson === activeJson;
   const needsTick = p.cls === "destructive" || p.requiresConfirmTick === true;
   const decoded = decodedJsonFields(activeJson);
   const tone =
@@ -80,6 +95,13 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
             ? "border-bad/60"
             : "border-accent/60";
 
+  /** Ends the edit. After a send, `p` is the card from before it, so the check above then takes over the text that was sent. */
+  const resetDraft = () => {
+    setEditing(false);
+    setDraftJson(p.argsJson);
+    setLastSyncedJson(p.argsJson);
+  };
+
   const submit = async () => {
     if (busy || p.status === "running" || (needsTick && !ticked)) return;
     setBusy(true);
@@ -87,12 +109,12 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
     const failed = await confirmAction({
       cardId: card.id,
       revision: p.revision,
-      ...(editing || draftJson !== p.argsJson ? { argsJson: draftJson } : {}),
+      ...(edited ? { argsJson: activeJson } : {}),
       ...(needsTick ? { confirmedDestructive: ticked } : {}),
     });
     setBusy(false);
     if (failed) setError(failed);
-    else setEditing(false);
+    else resetDraft();
   };
 
   const cancel = async () => {
@@ -146,6 +168,7 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
           <pre className="mt-0.5 max-h-52 overflow-auto whitespace-pre-wrap rounded bg-canvas px-2 py-1 font-mono text-xs">{item.formatted}</pre>
         </div>
       ))}
+      {edited && !busy && <UnsentEdit prefix="action" onDiscard={resetDraft} />}
       <div className="mt-1.5">
         <div className="text-[11px] text-muted">Exact payload sent to {p.wireName}</div>
         {editing && actionable ? (
@@ -159,7 +182,7 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
           />
         ) : (
           <pre className="mt-0.5 max-h-60 overflow-auto whitespace-pre-wrap rounded bg-canvas px-2 py-1 font-mono text-xs" data-testid="action-args">
-            {visibleJsonText(p.argsJson)}
+            {visibleJsonText(activeJson)}
           </pre>
         )}
       </div>
@@ -197,14 +220,7 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
           >
             {busy ? "Running…" : p.status === "failed" ? "Try again" : p.cls === "destructive" ? "Confirm and run" : "Send"}
           </Button>
-          <Button
-            testId="action-edit"
-            disabled={busy}
-            onClick={() => {
-              if (!editing) setDraftJson(p.argsJson);
-              setEditing(!editing);
-            }}
-          >
+          <Button testId="action-edit" disabled={busy} onClick={() => setEditing(!editing)}>
             {editing ? "Done editing" : "Edit"}
           </Button>
           <Button testId="action-cancel" disabled={busy} onClick={() => void cancel()}>
@@ -224,6 +240,24 @@ const WORKFLOW_DISPATCH_STATUS_LABEL: Record<"pending" | "dispatching" | "done" 
   cancelled: "Cancelled",
 };
 
+/** The inputs in the card's JSON text as GitHub gets them (every value a string), or what's wrong with the text. */
+function parseWorkflowInputs(json: string): { inputs: Record<string, string> } | { problem: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return { problem: "Workflow inputs must be valid JSON." };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { problem: "Workflow inputs must be a JSON object of key-value pairs." };
+  const inputs: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") return { problem: `Input "${k}" must be a string, number, or boolean.` };
+    inputs[k] = String(v);
+  }
+  return { inputs };
+}
+
+/** Workflow card (D19, D22): like the action card, it shows the branch and inputs it sends, your unsent edits included. */
 export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardType: "workflow_dispatch" }> }) {
   const p = card.payload;
   const confirmWorkflowDispatch = useAria((s) => s.confirmWorkflowDispatch);
@@ -232,7 +266,10 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
   const watch = useAria((s) => (p.watchId !== undefined ? s.watches.find((w) => w.id === p.watchId) : undefined));
   const [editing, setEditing] = useState(false);
   const [draftRef, setDraftRef] = useState(p.ref);
-  const [draftInputsJson, setDraftInputsJson] = useState(() => JSON.stringify(p.inputs, null, 2));
+  const savedInputsJson = JSON.stringify(p.inputs, null, 2);
+  const [draftInputsJson, setDraftInputsJson] = useState(savedInputsJson);
+  const [lastSyncedRef, setLastSyncedRef] = useState(p.ref);
+  const [lastSyncedInputsJson, setLastSyncedInputsJson] = useState(savedInputsJson);
   const [rememberAccount, setRememberAccount] = useState(Boolean(p.accountPrompt));
   const [lastSyncedRev, setLastSyncedRev] = useState(p.revision);
   const [busy, setBusy] = useState(false);
@@ -241,14 +278,23 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
   if (p.revision !== lastSyncedRev) {
     setLastSyncedRev(p.revision);
     setRememberAccount(Boolean(p.accountPrompt));
-    if (!editing) {
-      setDraftRef(p.ref);
-      setDraftInputsJson(JSON.stringify(p.inputs, null, 2));
-    }
+  }
+  if (p.ref !== lastSyncedRef) {
+    setLastSyncedRef(p.ref);
+    if (!editing) setDraftRef(p.ref);
+  }
+  if (savedInputsJson !== lastSyncedInputsJson) {
+    setLastSyncedInputsJson(savedInputsJson);
+    if (!editing) setDraftInputsJson(savedInputsJson);
   }
 
   const actionable = p.status === "pending" || p.status === "failed";
-  const inputCount = Object.keys(p.inputs).length;
+  const activeRef = actionable ? draftRef.trim() : p.ref;
+  const parsed = parseWorkflowInputs(actionable ? draftInputsJson : savedInputsJson);
+  /** The inputs as they'd be sent; text that can't be sent is shown as you wrote it. */
+  const activeInputsJson = "inputs" in parsed ? JSON.stringify(parsed.inputs, null, 2) : draftInputsJson;
+  const inputsEdited = activeInputsJson !== savedInputsJson;
+  const edited = activeRef !== p.ref || inputsEdited;
   const tone =
     p.status === "done"
       ? "border-ok/50"
@@ -258,47 +304,36 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
           ? "border-line"
           : "border-accent/60";
 
+  /** Ends the edit. After a run, `p` is the card from before it, so the checks above then take over what was sent. */
+  const resetDraft = () => {
+    setEditing(false);
+    setDraftRef(p.ref);
+    setLastSyncedRef(p.ref);
+    setDraftInputsJson(savedInputsJson);
+    setLastSyncedInputsJson(savedInputsJson);
+  };
+
   const submit = async () => {
     if (busy || p.status === "dispatching") return;
     setError(null);
-    let parsedInputs: Record<string, string> | undefined;
-    const nextRef = editing ? draftRef.trim() : p.ref;
-    if (!nextRef) {
+    if (!activeRef) {
       setError("Give a branch or tag name.");
       return;
     }
-    if (editing || draftInputsJson !== JSON.stringify(p.inputs, null, 2)) {
-      let raw: unknown;
-      try {
-        raw = JSON.parse(draftInputsJson);
-      } catch {
-        setError("Workflow inputs must be valid JSON.");
-        return;
-      }
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-        setError("Workflow inputs must be a JSON object of key-value pairs.");
-        return;
-      }
-      parsedInputs = {};
-      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-        if (v === undefined) continue;
-        if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") {
-          setError(`Input "${k}" must be a string, number, or boolean.`);
-          return;
-        }
-        parsedInputs[k] = String(v);
-      }
+    if ("problem" in parsed) {
+      setError(parsed.problem);
+      return;
     }
     setBusy(true);
     const failed = await confirmWorkflowDispatch({
       cardId: card.id,
       revision: p.revision,
-      ...(nextRef !== p.ref ? { ref: nextRef } : {}),
-      ...(parsedInputs !== undefined ? { inputs: parsedInputs } : {}),
+      ...(activeRef !== p.ref ? { ref: activeRef } : {}),
+      ...(inputsEdited ? { inputs: parsed.inputs } : {}),
     });
     setBusy(false);
     if (failed) setError(failed);
-    else setEditing(false);
+    else resetDraft();
   };
 
   const cancel = async () => {
@@ -311,31 +346,15 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
   const switchAccount = async (account: string, remember = rememberAccount) => {
     if (busy || p.status === "dispatching" || !account || account.toLowerCase() === p.login.toLowerCase()) return;
     setError(null);
-    let parsedInputs: Record<string, string> | undefined;
-    const nextRef = editing ? draftRef.trim() : p.ref;
-    if (editing || draftInputsJson !== JSON.stringify(p.inputs, null, 2)) {
-      try {
-        const raw = JSON.parse(draftInputsJson) as unknown;
-        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-          parsedInputs = {};
-          for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-            if (v !== undefined && (typeof v === "string" || typeof v === "number" || typeof v === "boolean")) {
-              parsedInputs[k] = String(v);
-            }
-          }
-        }
-      } catch {
-        // Keep the card's existing inputs if the draft JSON isn't valid yet.
-      }
-    }
     setBusy(true);
     const failed = await setWorkflowDispatchAccount({
       cardId: card.id,
       revision: p.revision,
       account,
       ...(p.repoId !== undefined ? { rememberProject: remember } : {}),
-      ...(nextRef && nextRef !== p.ref ? { ref: nextRef } : {}),
-      ...(parsedInputs !== undefined ? { inputs: parsedInputs } : {}),
+      // A draft that can't be sent yet stays on the card as a draft.
+      ...(activeRef && activeRef !== p.ref ? { ref: activeRef } : {}),
+      ...(inputsEdited && "inputs" in parsed ? { inputs: parsed.inputs } : {}),
     });
     setBusy(false);
     if (failed) setError(failed);
@@ -373,7 +392,7 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
         </span>
         <span className="inline-flex items-center gap-1" data-testid="workflow-dispatch-ref">
           <GitBranch className="h-3 w-3" />
-          {p.ref}
+          {activeRef ? visibleJsonText(activeRef) : "(no branch or tag)"}
         </span>
         {actionable && availableAccounts.length > 1 && !p.accountPrompt ? (
           <label className="inline-flex items-center gap-1.5" data-testid="workflow-dispatch-account-picker">
@@ -436,6 +455,7 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
           </div>
         </div>
       )}
+      {edited && !busy && <UnsentEdit prefix="workflow-dispatch" onDiscard={resetDraft} />}
       {editing && actionable ? (
         <div className="mt-2 space-y-1.5">
           <label className="block text-xs">
@@ -463,7 +483,7 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
         </div>
       ) : (
         <div className="mt-1.5">
-          {inputCount === 0 ? (
+          {activeInputsJson === "{}" ? (
             <div className="text-xs text-muted" data-testid="workflow-dispatch-inputs-default">
               Inputs: default settings (no custom inputs)
             </div>
@@ -474,7 +494,7 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
                 className="mt-0.5 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-canvas px-2 py-1 font-mono text-xs"
                 data-testid="workflow-dispatch-inputs"
               >
-                {visibleJsonText(JSON.stringify(p.inputs, null, 2))}
+                {visibleJsonText(activeInputsJson)}
               </pre>
             </div>
           )}
@@ -511,17 +531,7 @@ export function WorkflowDispatchCard({ card }: { card: Extract<CardItem, { cardT
             >
               <Workflow className="h-3 w-3" /> {busy ? "Dispatching…" : p.status === "failed" ? "Try again" : "Run workflow"}
             </Button>
-            <Button
-              testId="workflow-dispatch-edit"
-              disabled={busy}
-              onClick={() => {
-                if (!editing) {
-                  setDraftRef(p.ref);
-                  setDraftInputsJson(JSON.stringify(p.inputs, null, 2));
-                }
-                setEditing(!editing);
-              }}
-            >
+            <Button testId="workflow-dispatch-edit" disabled={busy} onClick={() => setEditing(!editing)}>
               {editing ? "Done editing" : "Edit"}
             </Button>
             <Button testId="workflow-dispatch-cancel" disabled={busy} onClick={() => void cancel()}>
