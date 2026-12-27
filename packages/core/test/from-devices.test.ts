@@ -1,5 +1,5 @@
 /** What ARIA does differently for another device (D110): who answered first, the PC's folders, the inspector open in two places. */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TranscriptEntry } from "@aria/protocol";
@@ -56,7 +56,8 @@ describe("the PC's folders, for another device", () => {
   const places = () => ({ roots: [at("work")], protectedDirs: [at("work", "aria-data")], home: at("home") });
 
   beforeEach(() => {
-    base = mkdtempSync(path.join(os.tmpdir(), "aria-folders-"));
+    // As it really is: Windows can give the temp folder by a short name (RUNNER~1), and ARIA answers with the real one.
+    base = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "aria-folders-")));
     for (const dir of ["home/Documents/notes", "home/.ssh", "home/.copilot", "work/app/.git", "work/App 10", "work/App 9", "work/node_modules", "work/aria-data", "elsewhere/secret"]) mkdirSync(at(dir), { recursive: true });
   });
   afterEach(() => rmSync(base, { recursive: true, force: true }));
@@ -92,6 +93,16 @@ describe("the PC's folders, for another device", () => {
     expect(pcProjectFolder(at("work", "app"), places())).toBe(at("work", "app"));
     for (const folder of [at("home"), at("home", ".ssh"), at("work", "aria-data"), at("work")]) expect(() => pcRootFolder(folder, places()), folder).toThrow("holds passwords or keys");
     expect(pcRootFolder(at("elsewhere"), places())).toBe(at("elsewhere"));
+  });
+
+  it("knows a place with secrets by whatever name your home or ARIA's data folder is given", () => {
+    // A link stands for a short name here too: both are other names for the same folder.
+    symlinkSync(at("home"), at("home-link"), "junction");
+    symlinkSync(at("work", "aria-data"), at("data-link"), "junction");
+    const linked = { roots: [at("work")], protectedDirs: [at("data-link")], home: at("home-link") };
+    for (const folder of [at("home", ".ssh"), at("home-link", ".ssh"), at("work", "aria-data")]) expect(() => pcFolder(folder, linked), folder).toThrow("can't be opened from another device");
+    for (const folder of [at("home"), at("home-link")]) expect(() => pcProjectFolder(folder, linked), folder).toThrow("holds passwords or keys");
+    expect(listPcFolders(at("home-link"), linked).folders.map((f) => f.name)).toEqual(["Documents"]);
   });
 
   it.skipIf(process.platform === "win32")("doesn't follow a link out", () => {
