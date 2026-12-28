@@ -17,7 +17,8 @@ the phone.
 | **C. ZeroTier, or WireGuard on the PC** | Install it on both, make a network | Works, with a setting in Windows | Only devices you let into that network |
 | **D. Telegram** | Set it up in Customize › Notifications | Works: messages, questions and answers, without the screens | Your own Telegram chat |
 | **E. A tunnel** (Cloudflare, ngrok) | Run its program on the PC | Refused: it comes from the PC itself | Anyone who finds the address reaches the sign-in page, and the service can read along |
-| **F. A forwarded port in the router** | – | Refused: ARIA answers no public address | Everyone on the internet knocks. **Don't** |
+| **F. A reverse proxy of your own** | A domain, and a proxy (Caddy, nginx) at home or on a rented server | Works from another machine at home, not from the PC itself: [more below](#a-reverse-proxy) | Everyone on the internet reaches the proxy, and ARIA's page behind it |
+| **G. A forwarded port in the router** | – | Refused: ARIA answers no public address | Everyone on the internet knocks. **Don't** |
 
 ## To use now, without a new version
 
@@ -92,6 +93,41 @@ certificate of Let's Encrypt.
 | From adding a phone to a change with the PIN, by the other name | `ui-lan` |
 | By hand | Phase 4's list |
 
+## A reverse proxy
+
+A reverse proxy stands on the internet with a name and a real certificate, and passes what comes in on to ARIA. It can be done, and ARIA could
+help with it. It's the second choice, for when an app on the phone isn't possible, or when you want ARIA in any browser.
+
+**What ARIA does with one today** (tried with a small proxy in front of ARIA's real server):
+
+| | |
+|---|---|
+| The proxy runs on the PC itself | Refused, like everything from the PC |
+| It runs on another machine at home and keeps the public name | Refused: ARIA answers only to its own names |
+| The same, and it puts the PC's address in the `Host` header | Works: the page, adding a device, actions and the live stream |
+| A stranger sends 31 wrong tokens through it | **Your own phone is locked out for a minute** too: ARIA sees one address for everybody |
+
+So someone with a home server could do it now, but shouldn't: ARIA was made for a network where strangers don't knock.
+
+**What would have to be built** to make it safe (L, against M for Tailscale):
+
+1. **A gate before ARIA's page.** Without it, everyone who finds the name reaches a program that can run commands on your PC, and a single
+   mistake in ARIA is enough. A certificate per device, or a sign-in with a second factor, that the proxy checks first.
+2. **ARIA knows the proxy**: its address and the public name, set at the PC. Then it counts wrong tries per visitor, and says who comes from
+   outside.
+3. **No adding of devices from outside**, and the PIN for each sensitive change.
+4. **A way in without opening the router**: the PC connects to the rented server, and that passes the traffic on without being able to read it.
+   The certificate and its key stay on the PC.
+5. **Someone who looks after it**: the server's updates, the domain, and an ARIA that's updated the same day when a hole is found.
+
+| | Tailscale | A reverse proxy |
+|---|---|---|
+| On the phone | An app, and it takes the place of another VPN | Nothing, any browser |
+| Who can knock | Your own devices | The whole internet |
+| Costs | Free for personal use | A domain, and a server unless you have one at home |
+| To look after | An account | A server, a domain, updates |
+| To build | M | L, and a security review from outside |
+
 ## What to know first
 
 - **More depends on the phone.** From outside, an unlocked phone with full control is control of the PC, wherever it is. *Look only* stays the
@@ -105,7 +141,8 @@ certificate of Let's Encrypt.
 
 ## To decide
 
-1. **Which way?** Tailscale built in (A) is the recommendation. If your router has a VPN, B may be enough and needs nothing built.
+1. **Which way?** Tailscale built in (A) is the recommendation. If your router has a VPN, B may be enough and needs nothing built. A reverse
+   proxy (F) only when an app on the phone isn't possible.
 2. **What may a device do from outside?** Proposed: the same as at home, with the PIN for each sensitive change. The careful choice is *Look
    only* from outside, and full control at home.
 3. **Is this PC for work, or used for it?** That decides whether Tailscale's free plan fits, and whether you may do this at all.
