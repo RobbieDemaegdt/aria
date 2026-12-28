@@ -1,7 +1,8 @@
 # Plan: a phone that trusts the PC
 
-> Status: parts 1 to 4 built · 2026-12-28 (D113 in [the decisions log](../PLAN.md#03-decisions-log)), not tried yet on a real phone. Parts 5
-> and 6 aren't built. Follows [ARIA from any device on your network](lan-access-plan.md) (D109) and
+> Status: parts 1 to 4 and 7 built · 2026-12-28 (D113 in [the decisions log](../PLAN.md#03-decisions-log)). On the first real phone, with
+> v0.6.0-beta.13, the download worked, and installing stopped at *Can't install CA certificates*: [part 7](#7-the-way-through-settings-s) is
+> for that, and isn't tried on a phone yet. Parts 5 and 6 aren't built. Follows [ARIA from any device on your network](lan-access-plan.md) (D109) and
 > [a phone that always finds the PC](lan-address-plan.md) (D112).
 
 **In short:** the phone connects now, but its browser says the connection isn't secure. It's encrypted; what's missing is proof that the
@@ -23,6 +24,12 @@ On an Android phone, on your home Wi-Fi:
 4. Close the browser completely (swipe it away from the recent apps) and open ARIA's address again. The warning is gone.
 
 You do this once per phone. Android then says that your network may be monitored. It says that about every certificate you add yourself.
+
+### When it says *Can't install CA certificates*
+
+*This certificate from null must be installed in Settings.* Nothing is wrong, and the file is on the phone. Android shows this when the file is
+**opened**, by a tap on it or by the browser right after the download. Close the message and go on with step 2 above: the same file, from
+inside Settings.
 
 ### When the download stays paused
 
@@ -63,6 +70,7 @@ With the server of v0.6.0-beta.12 and Chromium on Linux:
 - **The page can save the file without the download manager's help.** It gets the certificate over its own connection, which works, and hands
   the browser a finished file. With the server gone at the moment of saving, today's link failed and this one completed, with the right
   content. ARIA's content security policy allows it.
+- **On the real phone, part 1 works**: with v0.6.0-beta.13 the file arrives (2026-12-28).
 - **A page can tell whether it's trusted.** Its service worker is refused with a `SecurityError` before the certificate is installed, and
   registers after. So ARIA can say whether it worked, without asking you.
 - **After a rename, a phone that was set up isn't told.** The browser shows its saved copy of ARIA, which can't connect and says that the PC
@@ -124,6 +132,43 @@ installed this way, and the menu names above come from Google's and a Samsung gu
 - The saved copy of ARIA on a phone adds the certificate to what may be wrong after 20 seconds, next to the link that shows what the browser
   says.
 
+### 7. The way through Settings (S)
+
+**What happens.** Since Android 11 only the phone's own Settings may install an authority. Its installer checks who asks, and refuses
+everyone else with this message ([a description](https://httptoolkit.com/blog/android-11-trust-ca-certificates/)). The *null* is the name of
+the app that asked, which it doesn't know. ARIA's page had the right steps, but it didn't say that opening the file can't work, and the
+message looks like the end of the road.
+
+**What ARIA can't do.** Open that page of Settings: a browser only opens what an app offers to web pages, and Settings offers nothing there.
+Or install the certificate in another way: only a company that manages the phone can.
+
+**What changed**, for Android and Samsung:
+
+- **Before the tap**, under the button: *Only download it. Don't open it: Android installs it from Settings.*
+- **After the tap** the page goes on to the next step by itself: *Saved. Now open the phone's Settings.* At the top is what the phone may be
+  showing: *Does it say "Can't install CA certificates"? That's normal. Close it; the file is saved.*
+- **One step at a time**, with **Next** and **Back**: download, find *CA certificate* in Settings, pick the file, close the browser. The step is
+  kept until the browser recognizes the PC. The page after adding a phone is there again too when the browser loads it again meanwhile, until
+  you say **Later** or close the tab.
+- **It looks again when you come back** from Settings, as it does since part 3. When it's trusted it says so. When it isn't, the last step
+  has **It still warns**, with the list below.
+- **What the phone says, and what to do**, behind *Something else happens?*:
+
+  | The phone | What to do |
+  |---|---|
+  | *Can't install CA certificates* | Close it. Go through Settings, not through the file |
+  | Asks for a password or a name for the certificate | That's another kind of certificate: go back and choose *CA certificate* |
+  | The file is grey, or isn't in the list | Choose Downloads in the menu of the list. Still grey: move the file to another folder with the phone's Files app |
+  | Wants a screen lock first | Android only does this on a phone with a PIN, a pattern or a password |
+  | There's no *CA certificate* in Settings | Search in the phone's own language. On a work phone the company may have switched it off |
+  | It's installed, and the browser still warns | Close the browser completely. Then look under Trusted credentials › User: *ARIA on* and the PC's name has to be there |
+
+- **On the PC**, the line after **Save the certificate…** says the same: *On an Android phone, don't open the file. Install it from Settings.*
+  A file that comes by mail or cable meets the same message.
+
+**Not chosen: a file that can't be opened by mistake.** Under another type or name the browser and a tap would leave it alone. But the list in
+Settings goes by the type too, and greys out what it doesn't know. Then the message is gone, and so is the way that works.
+
 ### Tests
 
 | What | How |
@@ -135,12 +180,14 @@ installed this way, and the menu names above come from Google's and a Samsung gu
 | The steps per device | `certificate.test.tsx` |
 | What a device says about itself changes no permission, and only its own row; a new authority clears it | `lan.test.ts` |
 | The phone checks on the new page | `ui-certificate`, `ui-lan` |
+| Part 7: the steps one by one, the place that's kept after a reload, and that it ends by itself once it's trusted | `ui-certificate` |
+| Part 7: every Android step warns before the tap, and names the message | `certificate.test.tsx` |
 | By hand | Your phone: does the file arrive, does Chrome take it, and does ARIA say so? With parts 5 and 6: the fingerprint on both sides, and a rename |
 
 ## Order
 
-Parts 1 to 4 go in the next preview together. Parts 5 and 6 can follow. Whether the phone then saves the file and Chrome takes the certificate
-can't be checked here: that needs your phone.
+Parts 1 to 4 are in v0.6.0-beta.13, and part 7 goes in the next preview. Parts 5 and 6 can follow. Whether
+Chrome on that phone takes the certificate, once it's installed from Settings, is still open: the steps above show it without a new version.
 
 If the phone doesn't let you install a certificate (a company may forbid it on a work phone), ARIA goes on working behind the warning. The
 way out is then Tailscale, below.

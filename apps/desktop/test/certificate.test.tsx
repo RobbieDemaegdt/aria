@@ -5,7 +5,7 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { saveBeside } from "../src/main/save-file";
-import { CertificateSteps } from "../src/renderer/src/web/Certificate";
+import { AndroidGuide, CertificateSteps, keptStep } from "../src/renderer/src/web/Certificate";
 import { deviceKind, isFirefox, type DeviceKind } from "../src/renderer/src/web/deviceKind";
 import { askBrowser } from "../src/renderer/src/web/trust";
 
@@ -44,7 +44,8 @@ describe("the steps", () => {
     expect(isFirefox(CHROME)).toBe(false);
   });
   it("names the right choice on every phone, and closing the browser on every device", () => {
-    const text = (kind: DeviceKind, firefox = false) => renderToStaticMarkup(<CertificateSteps kind={kind} firefox={firefox} />);
+    const guide = (kind: "android" | "samsung") => [0, 1, 2, 3].map((step) => renderToStaticMarkup(<AndroidGuide kind={kind} start={step} />)).join("");
+    const text = (kind: DeviceKind, firefox = false) => renderToStaticMarkup(<CertificateSteps kind={kind} firefox={firefox} />) + (kind === "android" || kind === "samsung" ? guide(kind) : "");
     for (const kind of ["android", "samsung", "ios", "windows", "mac", "other"] as const) {
       expect(text(kind), kind).toMatch(/(Close|Quit) [^.]*browser/);
       // Whatever the browser does with the download, there's another way.
@@ -57,6 +58,22 @@ describe("the steps", () => {
     expect(text("windows")).toContain("Trusted Root Certification Authorities");
     expect(text("android", true)).toContain("Firefox may go on warning");
     expect(text("windows", true)).not.toContain("Firefox may go on warning");
+  });
+  it("on Android, says not to open the file before the tap, and that the message about it is normal after it", () => {
+    for (const kind of ["android", "samsung"] as const) {
+      const steps = [0, 1, 2, 3].map((step) => renderToStaticMarkup(<AndroidGuide kind={kind} start={step} />));
+      expect(steps[0], kind).toContain("Only download it, don&#x27;t open it.");
+      expect(steps[1], kind).toMatch(/Can&#x27;t install CA certificates.*That&#x27;s normal, and the file is saved/s);
+      expect(steps[2], kind).toContain("aria-ca.crt");
+      expect(steps[3], kind).toContain("certificate-still-warns");
+      steps.forEach((html, i) => expect(html, kind).toContain(`Step ${i + 1} of 4`));
+      expect(steps[0], kind).not.toContain("certificate-back");
+    }
+    expect(renderToStaticMarkup(<CertificateSteps kind="windows" />)).not.toContain("Can&#x27;t install CA certificates");
+  });
+  it("starts at the step it was at, and at the first with anything else", () => {
+    expect(["0", "1", "2", "3"].map(keptStep)).toEqual([0, 1, 2, 3]);
+    for (const other of [null, undefined, "", "4", "-1", "1.5", "x"]) expect(keptStep(other), String(other)).toBe(0);
   });
   it("saves the file from the page, but opens it from the PC on an iPhone", () => {
     expect(renderToStaticMarkup(<CertificateSteps kind="android" />)).toContain("certificate-loading");
