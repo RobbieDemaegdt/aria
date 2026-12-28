@@ -1,5 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
+import { usePhone } from "./phone";
 import { useAria } from "./store";
 
 /** The sidebar panel's handle, set by App; react-resizable-panels collapses panels imperatively. */
@@ -15,6 +16,9 @@ export function toggleSidebar(): void {
 /** A visible way to collapse and restore the sidebar for mouse users (Ctrl+B does the same). */
 export function SidebarToggle() {
   const collapsed = useAria((s) => s.ui.sidebarCollapsed);
+  const phone = usePhone();
+  // The phone layout has a bar at the bottom instead of the sidebar.
+  if (phone) return null;
   const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
   const label = collapsed ? "Show sidebar (Ctrl+B)" : "Hide sidebar (Ctrl+B)";
   return (

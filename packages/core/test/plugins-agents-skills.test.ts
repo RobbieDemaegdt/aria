@@ -469,6 +469,19 @@ describe("AriaEngine: marketplaces, plugins, agents, skills, and agent selection
     }, soon);
     const startedFromProposal = await engine.startProposal(proposalCard.id, connectorProfile.id, "explore");
     expect(startedFromProposal.agent).toBe("explore");
+
+    // 9. Default coding agent, picked over the profile's own: on a proposal, and for a session you start
+    runtime.replies.push({ toolCalls: [{ name: "start_task", args: { repo: "Moonrise", title: "Second proposal", brief: "Review it again.", profile: "Connector", reason: "Needs connector profile." } }], text: "Proposed." });
+    await engine.sendMessage("Propose another connector review task.");
+    const second = await vi.waitFor(() => {
+      const found = engine.getState().timeline.find((i) => i.kind === "card" && i.cardType === "profile_proposal" && i.payload.title === "Second proposal");
+      expect(found).toBeDefined();
+      return found!;
+    }, soon);
+    expect((await engine.startProposal(second.id, connectorProfile.id, null)).agent).toBeUndefined();
+    const plain = await engine.startTask({ repoId: taskWithExplicitAgent.repoId, brief: "No agent, please", profileId: connectorProfile.id, agent: null });
+    expect(plain.agent).toBeUndefined();
+    expect((await engine.startTask({ repoId: taskWithExplicitAgent.repoId, brief: "The profile's", profileId: connectorProfile.id })).agent).toBe(connectorProfile.agent);
   });
 });
 
@@ -651,6 +664,9 @@ describe("AriaEngine: a task whose agent isn't installed anymore", () => {
     const notice = agentNotices()[0]!;
     expect(notice.kind === "notice" ? notice.message : "").toContain(RENAMED_AGENT);
     expect(notice.kind === "notice" ? notice.message : "").toContain(`/agents @${task(rerun.id)!.slug}`);
+
+    // Default coding agent picked for the rerun: not the first run's.
+    expect((await engine.startTask({ repoId, brief: "Investigate the chassis failure", rerunOf: failed.id, agent: null })).agent).toBeUndefined();
   });
 
   it("keeps an agent you picked while the session was opening, without a notice", async () => {

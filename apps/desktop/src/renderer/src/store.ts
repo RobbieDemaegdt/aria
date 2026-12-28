@@ -1,5 +1,6 @@
 // The transcript helpers' own entry point: the protocol's main one would bundle zod and the IPC schemas.
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, startsTurn, writesPlan } from "@aria/protocol/transcript";
+import { isPhone, type PhoneTab } from "./phone";
 import type {
   Activity,
   AppEdition,
@@ -20,6 +21,7 @@ import type {
   InstalledPluginItem,
   IntegrationScope,
   IntegrationsState,
+  LanState,
   IntegrationTestResult,
   ListActivitiesInput,
   MarketplaceCatalogPlugin,
@@ -27,6 +29,8 @@ import type {
   MemoryState,
   ModelOption,
   MyWorkState,
+  NativeRuntimeKind,
+  NativeRuntimeState,
   OnboardingState,
   PermissionDecision,
   PlanDecision,
@@ -44,8 +48,16 @@ import type {
   SaveMemoryInput,
   SaveProfileInput,
   SaveRoutineInput,
+  FilterLogEntry,
+  FilterRuleOffer,
+  FilterSource,
+  ProactiveState,
   SaveTimeRuleInput,
+  SetProactiveInput,
+  TryFilterResult,
+  TryFilterRulesInput,
   SearchResults,
+  ResolvedAttachment,
   SearchScope,
   SetActiveTrackerInput,
   SetBudgetSettingsInput,
@@ -55,7 +67,6 @@ import type {
   SetSandboxRolloutInput,
   SetTimekeeperSettingsInput,
   SetUtilitySettingsInput,
-  StartTaskInput,
   Task,
   TelegramRelayStatus,
   TimelineItem,
@@ -85,12 +96,17 @@ import type {
 import { compareVersions } from "@aria/protocol";
 import type { z } from "zod";
 import { create } from "zustand";
+import { isRemote } from "./pc";
 import { speakAnnouncement } from "./voice";
+import { isSaidHere } from "./web/speech";
 import type { SettingTarget } from "./settingsIndex";
 import { watchTarget } from "./rows";
+import { pathKey, seedAttachmentsFromPaths } from "./attachments";
+import { canStart, EMPTY_DRAFT, FILES_KEY, hasContent, rerunDraft, startInput, suggestedProject, withProject, type NewSessionKind, type SessionDraft } from "./newSession";
 import { isActive } from "./components/tasks";
 
-export type SessionTab = "transcript" | "plan" | "diff";
+/** `details`: what the session's header holds, as a tab of its own on a phone. */
+export type SessionTab = "transcript" | "plan" | "diff" | "details";
 
 /** Where your next chat message goes instead of ARIA (reply-to, PLAN.md §4.5): a task, or the question it asks. */
 export interface ReplyTarget {
@@ -98,6 +114,15 @@ export interface ReplyTarget {
   title: string;
   /** The question it answers (its short id shows on the badge). */
   question?: { id: string; shortId: string };
+}
+
+/** What the session pane shows, to go back to it. */
+interface PaneState {
+  taskId: string | null;
+  tab: SessionTab;
+  inspecting: boolean;
+  myWork: boolean;
+  full: boolean;
 }
 
 /** What the inspector shows of ARIA's own session (PLAN.md §5.3). */
@@ -154,6 +179,9 @@ export interface LoadedTranscript {
 }
 
 const EMPTY_TRANSCRIPT: LoadedTranscript = { entries: [], omitted: 0, plan: false };
+
+/** Stable ARIA, or before the state arrives: no switch to show (D96). */
+const NO_NATIVE_RUNTIME: NativeRuntimeState = { available: false, fromEnvironment: false, anthropicKey: false, kinds: [] };
 
 const sameEntry = (a: TranscriptEntry, b: TranscriptEntry) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -263,6 +291,7 @@ interface AriaStore {
   timeView: TimeViewState | null;
   /** Optional Utility model slot for AI-written summaries (Phase 6B). */
   utility: UtilitySettings;
+  proactive: ProactiveState | undefined;
   /** Scheduled routines and built-in automations (Phase 6B). */
   routines: Routine[];
   /** Active and recent reminders (Phase 6B). */
@@ -285,6 +314,8 @@ interface AriaStore {
   canInstallUpdates: boolean;
   /** ARIA or ARIA Preview (D94). */
   appEdition: AppEdition;
+  /** ARIA Preview's switch for the kinds of session ARIA's own runtime runs (D96). */
+  nativeRuntime: NativeRuntimeState;
   /** The update bar asks whether to restart (tasks are in progress, or the tray's Update to v… asked for it). */
   updateConfirming: boolean;
   /** Latest Copilot CLI & system doctor report. */
@@ -322,6 +353,12 @@ interface AriaStore {
   sessionTab: SessionTab;
   /** The session view takes the whole width (the chat is hidden). */
   sessionFull: boolean;
+  /** What the phone layout shows in place of `ui.view` (phone.ts); the window ignores it. */
+  phoneTab: PhoneTab | null;
+  /** On a phone, Customize shows its list of pages first; true: a page is open over it. */
+  phoneCustomizeOpen: boolean;
+  /** Other devices on the network (D109): read when Customize › General › Devices opens, then kept up to date by events. */
+  lan: LanState | null;
   /** A task whose session composer should take the focus (Continue on a Done card), until it has. */
   composeFor: string | null;
   /** A task whose approved grants list in the session header should open ("Undo in the task's view"), until it has. */
@@ -343,13 +380,19 @@ interface AriaStore {
   /** Spotlight-style Quick prompt bar (Phase 6C, PLAN.md §4.1, §5.5). */
   quickPromptOpen: boolean;
   quickPromptFocus: number;
-  /** The New session dialog, optionally for one project, preselected agent, or rerunning a finished task ("Rerun with…", Phase 6C). */
-  newSession: { projectId?: number; rerunTaskId?: string; agent?: string; extraContext?: string; files?: string[] } | null;
+  /** The New session page, in the session pane (its fourth mode), and what you had open before it. */
+  newSessionPage: { kind: NewSessionKind; back: PaneState } | null;
+  /** What's filled in on each New session page. It stays when you open something else; a restart loses it. */
+  newSessions: Record<NewSessionKind, SessionDraft>;
+  /** Files staged in a composer that keeps them while it isn't drawn (`useAttachments`), by its name. */
+  stagedFiles: Record<string, ResolvedAttachment[]>;
   replyTo: ReplyTarget | null;
   /** Bumped to put the focus in the chat's composer (Reply on a card). */
   composerFocus: number;
 
   load(): Promise<void>;
+  /** Reads everything that's shown again: another device was away for too long to be told what it missed (D109). */
+  reload(): Promise<void>;
   apply(event: EngineEvent): void;
   send(text: string, attachments?: AttachmentItem[]): Promise<boolean>;
   setView(view: UiState["view"]): void;
@@ -369,6 +412,10 @@ interface AriaStore {
   createProject(input: CreateProjectInput): Promise<boolean>;
   cloneProject(url: string): Promise<boolean>;
   setPrefill(text: string | null): void;
+  /** A tab of the phone layout's bar that isn't one of the window's views. */
+  setPhoneTab(tab: PhoneTab): void;
+  /** Back to the list of Customize's pages, on a phone. */
+  closeCustomizePage(): void;
   clearError(): void;
 
   openTask(taskId: string, tab?: SessionTab, entryId?: string): void;
@@ -388,6 +435,7 @@ interface AriaStore {
   openQuickPrompt(): void;
   closeQuickPrompt(): void;
   toggleQuickPrompt(): void;
+  /** "Rerun with…": a New session page of its own, filled in from the finished task (Phase 6C). */
   openRerunTask(taskId: string): void;
   /** `reload`: read the session again; otherwise more of what the engine holds ("Show more"). */
   loadInspector(options: { turns?: number; reload: boolean }): Promise<void>;
@@ -401,11 +449,17 @@ interface AriaStore {
   loadEarlierSteps(taskId: string): Promise<boolean>;
   focusCard(cardId: string | undefined, taskId?: string): void;
   clearFocus(): void;
-  openNewSession(projectId?: number, agent?: string, extraContext?: string, files?: string[]): void;
+  /** Opens the New session page. A draft that's there keeps its text: only the project or agent you came with changes. */
+  openNewSession(projectId?: number, agent?: string): void;
+  /** Leaves the New session page for what you had open before it. The draft stays. */
   closeNewSession(): void;
-  pickFiles(): Promise<string[]>;
+  editNewSession(kind: NewSessionKind, patch: Partial<SessionDraft> | ((draft: SessionDraft) => SessionDraft)): void;
+  /** Empties a page; a rerun's goes back to what the finished task had. */
+  clearNewSession(kind: NewSessionKind): void;
+  /** Starts the page's session, and opens it if you're still on that page by then. */
+  startNewSession(kind: NewSessionKind): Promise<void>;
+  setStagedFiles(key: string, update: ResolvedAttachment[] | ((current: ResolvedAttachment[]) => ResolvedAttachment[])): void;
 
-  startTask(input: z.infer<typeof StartTaskInput>): Promise<Task | null>;
   messageTask(taskId: string, text: string, steer: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
   answerQuestion(taskId: string, questionId: string, answer: string, wasFreeform: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
   cancelTask(taskId: string): Promise<boolean>;
@@ -444,6 +498,12 @@ interface AriaStore {
   /** docs/sandbox-access-plan.md's rollout switches (Phase D). */
   setSandboxRollout(input: z.infer<typeof SetSandboxRolloutInput>): Promise<boolean>;
   setAttention(patch: Partial<AttentionSettings>): Promise<boolean>;
+  /** Moves a kind of session to ARIA's own runtime, or back to Copilot's, in ARIA Preview (D96). New sessions only. */
+  setNativeRuntimeKind(kind: NativeRuntimeKind, native: boolean): Promise<boolean>;
+  /** Moves every kind ARIA Preview's switch has, in one change. */
+  setAllNativeRuntimeKinds(native: boolean): Promise<boolean>;
+  /** Saves the Anthropic API key ARIA Preview's own runtime signs in with, in the OS keychain; null removes it (D96). */
+  setAnthropicApiKey(apiKey: string | null): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<boolean>;
   testPhonePush(): Promise<{ ok: boolean; error?: string }>;
@@ -468,8 +528,11 @@ interface AriaStore {
   // Customize › Integrations: these return the error text, or null (the page shows its own).
   refreshIntegrations(): Promise<string | null>;
   setIntegrationRule(server: string, wireName: string, scope: IntegrationScope, effect: ToolRuleEffect | null): Promise<string | null>;
-  signIn(server: string): Promise<string | null>;
+  /** Copilot's sign-in to a server, or (`as: "aria"`) ARIA's own, as the app set for it. */
+  signIn(server: string, as?: "aria"): Promise<string | null>;
   cancelSignIn(): Promise<string | null>;
+  /** Sets the app ARIA signs in to a server as (its own sign-in), or with null forgets it and its tokens. */
+  setAriaSignInApp(server: string, app: { clientId: string; tenant?: string; useCode?: boolean } | null): Promise<string | null>;
   moveIntegrationRules(from: string, to: string): Promise<string | null>;
   forgetIntegrationServer(server: string): Promise<string | null>;
   importCliMcp(overwriteAriaEdits?: boolean): Promise<{ imported?: number; updated?: number; skipped?: number; error?: string }>;
@@ -546,6 +609,21 @@ interface AriaStore {
   // Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14)
   setTaskTracker(taskId: string, trackerTaskId: string | null): Promise<string | null>;
   listActivities(input?: z.infer<typeof ListActivitiesInput>): Promise<Activity[]>;
+  setProactive(input: SetProactiveInput): Promise<boolean>;
+  tryFilterRules(input: TryFilterRulesInput): Promise<{ result?: TryFilterResult; error?: string }>;
+  filterFeedback(source: FilterSource, itemId: string, forMe: boolean): Promise<{ offers?: FilterRuleOffer[]; error?: string }>;
+  filterLog(source: FilterSource, decision: FilterLogEntry["decision"]): Promise<FilterLogEntry[]>;
+  markInboxBatch(cardId: string, threadIds: string[]): Promise<string | null>;
+  decideFilterRule(cardId: string, save: boolean): Promise<string | null>;
+  draftReply(messageId: string): Promise<string | null>;
+  rewriteDraft(id: string, text: string, instruction: string): Promise<string | null>;
+  finishDraft(id: string, text: string, how: "reply" | "reply_all" | "draft", anyway?: boolean): Promise<string | null>;
+  planTrackerTask(trackerTaskId: string): Promise<string | null>;
+  setSuggestionProject(id: string, repoId: number, remember: boolean): Promise<string | null>;
+  /** Starts the task and opens it. */
+  startSuggestion(id: string, brief: string, profileId?: string): Promise<string | null>;
+  dismissSuggestion(id: string): Promise<string | null>;
+  retrySuggestion(id: string): Promise<string | null>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<{ rule?: TimeRule; error?: string }>;
   deleteTimeRule(id: string): Promise<string | null>;
 
@@ -782,6 +860,56 @@ export const useAria = create<AriaStore>((set, get) => {
       // It only lets go of the inspector's copy, and the next read replaces it anyway.
     });
   }
+  /** Leaves the New session page. It opened at full width: the pane gets back the width it had, unless you made it smaller since. */
+  function leaveNewSession(): void {
+    const page = get().newSessionPage;
+    if (page) set({ newSessionPage: null, sessionFull: get().sessionFull && page.back.full });
+  }
+  /** Before the pane shows something else: only one of its modes is on at a time. */
+  function leavePane(): void {
+    closeInspector();
+    leaveNewSession();
+  }
+  /** The task "Rerun with…" was about, or its project, is gone. One that's starting already has all it needs. */
+  function dropRerun(): void {
+    if (get().newSessions.rerun.starting) return;
+    if (get().newSessionPage?.kind === "rerun") get().closeNewSession();
+    get().editNewSession("rerun", () => EMPTY_DRAFT);
+    get().setStagedFiles(FILES_KEY.rerun, []);
+  }
+  /** Fills the rerun page in from its finished task. */
+  function fillRerun(source: Task): void {
+    const seeded = seedAttachmentsFromPaths(source.files ?? []);
+    get().editNewSession("rerun", () => rerunDraft(source, get().profiles));
+    get().setStagedFiles(FILES_KEY.rerun, seeded);
+    if (!seeded.length || !window.aria.resolveFilePaths) return;
+    // Their kind and thumbnails follow, for those you haven't taken out meanwhile.
+    void window.aria.resolveFilePaths({ paths: seeded.map((f) => f.path) }).then(
+      (resolved) => {
+        const byPath = new Map(resolved.map((f) => [pathKey(f.path), f]));
+        get().setStagedFiles(FILES_KEY.rerun, (current) => current.map((f) => (seeded.includes(f) ? (byPath.get(pathKey(f.path)) ?? f) : f)));
+      },
+      () => {
+        // They keep the names from their paths, and Start sends those as well.
+      },
+    );
+  }
+  /** Puts the New session page in the pane, at full width. */
+  function showNewSession(kind: NewSessionKind): void {
+    const { newSessionPage: page, openTaskId, sessionTab, inspecting, myWorkOpen, sessionFull } = get();
+    const back = page?.back ?? { taskId: openTaskId, tab: sessionTab, inspecting, myWork: myWorkOpen, full: sessionFull };
+    closeInspector();
+    set({ ...forget(get(), openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: false, transcriptFocus: null, newSessionPage: { kind, back }, sessionFull: true, actionError: null });
+  }
+  /**
+   * Goes with every change of view: the phone layout shows one screen at a time, so what's open over the last one goes. In
+   * the window a session stays open next to the new view.
+   */
+  function alone(): Partial<AriaStore> {
+    if (!isPhone()) return { phoneTab: null };
+    leavePane();
+    return { ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: false, transcriptFocus: null, phoneTab: null, phoneCustomizeOpen: false };
+  }
   /**
    * Adds the chunks collected since the last frame in one update. Chunks of a message that's already final (e.g.
    * replayed after the snapshot) change nothing. Called first by anything that changes the timeline or what's
@@ -827,6 +955,7 @@ export const useAria = create<AriaStore>((set, get) => {
     todayTime: undefined,
     timeView: null,
     utility: { enabled: false },
+    proactive: undefined,
     routines: [],
     reminders: [],
     telegram: { state: "off" },
@@ -838,6 +967,7 @@ export const useAria = create<AriaStore>((set, get) => {
     updateStatus: { phase: "idle" },
     canInstallUpdates: false,
     appEdition: "stable",
+    nativeRuntime: NO_NATIVE_RUNTIME,
     updateConfirming: false,
     doctor: null,
     doctorLoading: false,
@@ -860,6 +990,9 @@ export const useAria = create<AriaStore>((set, get) => {
     inspectorFocus: 0,
     sessionTab: "transcript",
     sessionFull: false,
+    phoneTab: null,
+    phoneCustomizeOpen: false,
+    lan: null,
     composeFor: null,
     grantsOpenFor: null,
     transcripts: {},
@@ -874,7 +1007,9 @@ export const useAria = create<AriaStore>((set, get) => {
     searchFocus: 0,
     quickPromptOpen: false,
     quickPromptFocus: 0,
-    newSession: null,
+    newSessionPage: null,
+    newSessions: { draft: EMPTY_DRAFT, rerun: EMPTY_DRAFT },
+    stagedFiles: {},
     replyTo: null,
     composerFocus: 0,
 
@@ -895,12 +1030,20 @@ export const useAria = create<AriaStore>((set, get) => {
         updateStatus: state.updateStatus ?? { phase: "idle" },
         canInstallUpdates: state.canInstallUpdates ?? false,
         appEdition: state.appEdition ?? "stable",
+        nativeRuntime: state.nativeRuntime ?? NO_NATIVE_RUNTIME,
         loaded: true,
         ...(autoOpenUpdatePopup ? { whatsNewModalOpen: true } : {}),
       });
       const replay = early;
       early = null;
       for (const event of replay) get().apply(event);
+    },
+
+    async reload() {
+      await get().load();
+      const { openTaskId, inspecting } = get();
+      if (openTaskId) void get().loadTranscript(openTaskId);
+      if (inspecting) void get().loadInspector({ reload: true });
     },
 
     apply(event) {
@@ -977,7 +1120,9 @@ export const useAria = create<AriaStore>((set, get) => {
             ...forget(get(), event.taskId),
             ...(get().openTaskId === event.taskId ? { openTaskId: null, sessionFull: false, grantsOpenFor: null } : {}),
             ...(get().replyTo?.taskId === event.taskId ? { replyTo: null } : {}),
+            stagedFiles: without(get().stagedFiles, `session:${event.taskId}`),
           });
+          if (get().newSessions.rerun.rerunTaskId === event.taskId) dropRerun();
           break;
         }
         case "profiles":
@@ -1050,6 +1195,9 @@ export const useAria = create<AriaStore>((set, get) => {
         case "today_time":
           set({ todayTime: event.todayTime });
           break;
+        case "proactive":
+          set({ proactive: event.proactive });
+          break;
         case "utility":
           set({ utility: event.utility });
           break;
@@ -1064,6 +1212,9 @@ export const useAria = create<AriaStore>((set, get) => {
           break;
         case "budget":
           set({ budget: event.budget });
+          break;
+        case "native_runtime":
+          set({ nativeRuntime: event.nativeRuntime });
           break;
         case "onboarding":
           set({ onboarding: event.onboarding });
@@ -1085,7 +1236,10 @@ export const useAria = create<AriaStore>((set, get) => {
           get().promptUpdate();
           break;
         case "speak":
-          void speakAnnouncement(event, get().attention);
+          if (isRemote() ? isSaidHere(event.priority) : !event.elsewhere) void speakAnnouncement(event, get().attention);
+          break;
+        case "lan":
+          set({ lan: event.lan });
           break;
         case "toast":
           // Toasts are the desktop shell's job; the card itself is already in the timeline.
@@ -1106,7 +1260,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     setView(view) {
-      set({ ui: { ...get().ui, view }, sessionFull: false });
+      set({ ...alone(), ui: { ...get().ui, view }, sessionFull: false });
       void window.aria.setUiState({ view });
     },
 
@@ -1117,7 +1271,7 @@ export const useAria = create<AriaStore>((set, get) => {
         customizePage: page,
         ...(editingProfileId !== undefined ? { editingProfileId } : {}),
       };
-      set({ ui: nextUi, sessionFull: false });
+      set({ ...alone(), ui: nextUi, sessionFull: false, phoneCustomizeOpen: true });
       void window.aria.setUiState({
         view: "customize",
         customizePage: page,
@@ -1160,11 +1314,10 @@ export const useAria = create<AriaStore>((set, get) => {
     async removeProject(repoId) {
       try {
         const projects = await window.aria.removeProject({ repoId });
-        set({
-          projects,
-          ...(get().searchRepoId === repoId ? { searchRepoId: null } : {}),
-          ...(get().newSession?.projectId === repoId ? { newSession: null } : {}),
-        });
+        set({ projects, ...(get().searchRepoId === repoId ? { searchRepoId: null } : {}) });
+        // What you wrote stays; it only needs another project. A rerun can't go to another one.
+        if (get().newSessions.draft.projectId === repoId) get().editNewSession("draft", { projectId: null, base: "" });
+        if (get().newSessions.rerun.projectId === repoId) dropRerun();
         return null;
       } catch (error) {
         return errorText(error);
@@ -1224,6 +1377,7 @@ export const useAria = create<AriaStore>((set, get) => {
         prefill: text,
         ...(text
           ? {
+              ...alone(),
               ui: { ...get().ui, view: "chat" as const },
               sessionFull: false,
               composerFocus: get().composerFocus + 1,
@@ -1236,8 +1390,16 @@ export const useAria = create<AriaStore>((set, get) => {
       set({ actionError: null });
     },
 
+    closeCustomizePage() {
+      set({ phoneCustomizeOpen: false });
+    },
+
+    setPhoneTab(tab) {
+      set({ ...alone(), phoneTab: tab });
+    },
+
     openTask(taskId, tab = "transcript", entryId) {
-      closeInspector();
+      leavePane();
       const previous = get().openTaskId;
       // A step that's loaded already (or the brief) needs no page of its own: the newest page is read again, and joins
       // what's there.
@@ -1264,7 +1426,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     continueTask(taskId) {
-      closeInspector();
+      leavePane();
       const previous = get().openTaskId;
       set({
         ...(previous !== taskId ? forget(get(), previous) : {}),
@@ -1283,7 +1445,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     closeTask() {
-      closeInspector();
+      leavePane();
       set({ ...forget(get(), get().openTaskId), openTaskId: null, sessionFull: false, composeFor: null, grantsOpenFor: null, myWorkOpen: false, myWorkFocus: null, transcriptFocus: null });
     },
 
@@ -1294,6 +1456,7 @@ export const useAria = create<AriaStore>((set, get) => {
         set({ inspectorFocus: get().inspectorFocus + 1 });
         return;
       }
+      leaveNewSession();
       const turns = targetEntryId ? CONDUCTOR_TRANSCRIPT_MAX_TURNS : INSPECTOR_TURNS;
       set({
         ...forget(get(), get().openTaskId),
@@ -1314,6 +1477,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openSearch() {
       set({
+        ...alone(),
         ui: { ...get().ui, view: "search" },
         sessionFull: false,
         searchFocus: get().searchFocus + 1,
@@ -1450,7 +1614,7 @@ export const useAria = create<AriaStore>((set, get) => {
         return;
       }
       const seenWatchCards = cardId ? [...get().seenWatchCards.filter((c) => c !== cardId), cardId].slice(-200) : get().seenWatchCards;
-      set({ focus: { ...(cardId ? { cardId } : {}), ...(taskId ? { taskId } : {}), at: Date.now() }, seenWatchCards, ui: { ...get().ui, view: "chat" }, sessionFull: false });
+      set({ ...alone(), focus: { ...(cardId ? { cardId } : {}), ...(taskId ? { taskId } : {}), at: Date.now() }, seenWatchCards, ui: { ...get().ui, view: "chat" }, sessionFull: false });
       void window.aria.setUiState?.({ view: "chat" });
     },
 
@@ -1458,39 +1622,83 @@ export const useAria = create<AriaStore>((set, get) => {
       set({ focus: null });
     },
 
-    openNewSession(projectId, agent, extraContext, files) {
-      set({
-        newSession: {
-          ...(projectId !== undefined ? { projectId } : {}),
-          ...(agent ? { agent } : {}),
-          ...(extraContext ? { extraContext } : {}),
-          ...(files?.length ? { files } : {}),
-        },
-        actionError: null,
+    openNewSession(projectId, agent) {
+      const { newSessionPage: page, projects, tasks, openTaskId, stagedFiles } = get();
+      get().editNewSession("draft", (draft) => {
+        if (draft.starting) return draft;
+        // An empty page starts where you are; one you wrote on, or have in front of you, keeps its project.
+        const empty = page?.kind !== "draft" && !hasContent(draft, stagedFiles[FILES_KEY.draft]?.length ?? 0);
+        const next =
+          projectId !== undefined ? withProject(draft, projectId) : empty ? { ...draft, projectId: suggestedProject(projects, tasks, page ? page.back.taskId : openTaskId) } : draft;
+        return agent ? { ...next, agent, more: true } : next;
       });
+      showNewSession("draft");
     },
 
     openRerunTask(taskId) {
       const source = get().tasks.find((t) => t.id === taskId);
       if (!source) return;
-      set({
-        newSession: {
-          projectId: source.repoId,
-          rerunTaskId: source.id,
-          ...(source.extraContext ? { extraContext: source.extraContext } : {}),
-          ...(source.files?.length ? { files: source.files } : {}),
-        },
-        actionError: null,
-      });
+      // What you changed for this task already is still there; another task's starts over.
+      const { rerun } = get().newSessions;
+      if (rerun.rerunTaskId !== taskId && !rerun.starting) fillRerun(source);
+      showNewSession("rerun");
     },
 
     closeNewSession() {
-      set({ newSession: null });
+      const page = get().newSessionPage;
+      if (!page) return;
+      const { taskId, tab, inspecting, myWork } = page.back;
+      if (taskId && get().tasks.some((t) => t.id === taskId)) get().openTask(taskId, tab);
+      else if (inspecting) get().openInspector();
+      else if (myWork) get().openMyWork();
+      else get().closeTask();
     },
 
-    async pickFiles() {
-      if (typeof window === "undefined" || !window.aria?.pickFiles) return [];
-      return attempt(() => window.aria.pickFiles!(), []);
+    editNewSession(kind, patch) {
+      const { newSessions } = get();
+      const draft = newSessions[kind];
+      set({ newSessions: { ...newSessions, [kind]: typeof patch === "function" ? patch(draft) : { ...draft, ...patch } } });
+    },
+
+    clearNewSession(kind) {
+      const draft = get().newSessions[kind];
+      const source = get().tasks.find((t) => t.id === draft.rerunTaskId);
+      if (source) {
+        fillRerun(source);
+        return;
+      }
+      get().editNewSession(kind, { ...EMPTY_DRAFT, projectId: draft.projectId });
+      get().setStagedFiles(FILES_KEY[kind], []);
+    },
+
+    async startNewSession(kind) {
+      const { projects, profiles, models, loaded, tracker } = get();
+      const draft = get().newSessions[kind];
+      const files = get().stagedFiles[FILES_KEY[kind]] ?? [];
+      if (!canStart(draft, files.length, { projects, profiles, models })) return;
+      get().editNewSession(kind, { starting: true, error: null });
+      let task: Task;
+      try {
+        task = await window.aria.startTask(startInput(draft, files, { projects, profiles, models, hasTracker: !loaded || tracker !== undefined }));
+      } catch (error) {
+        get().editNewSession(kind, { starting: false, error: errorText(error) });
+        // You're somewhere else by now: say what it is about, where you are.
+        if (get().newSessionPage?.kind !== kind) set({ actionError: `The new session didn't start: ${errorText(error)}` });
+        return;
+      }
+      get().editNewSession(kind, () => EMPTY_DRAFT);
+      get().setStagedFiles(FILES_KEY[kind], []);
+      if (get().newSessionPage?.kind !== kind) return;
+      // The page becomes the session: same place, same width.
+      const full = get().sessionFull;
+      get().openTask(task.id);
+      set({ sessionFull: full });
+    },
+
+    setStagedFiles(key, update) {
+      const { stagedFiles } = get();
+      const next = typeof update === "function" ? update(stagedFiles[key] ?? []) : update;
+      set({ stagedFiles: next.length ? { ...stagedFiles, [key]: next } : without(stagedFiles, key) });
     },
 
     openQuickPrompt() {
@@ -1506,9 +1714,6 @@ export const useAria = create<AriaStore>((set, get) => {
       else get().openQuickPrompt();
     },
 
-    async startTask(input) {
-      return attempt(() => window.aria.startTask(input), null);
-    },
     async messageTask(taskId, text, steer, attachments) {
       const sent = await ok(() =>
         window.aria.messageTask({ taskId, text, steer, ...(attachments?.length ? { attachments } : {}) }),
@@ -1637,6 +1842,19 @@ export const useAria = create<AriaStore>((set, get) => {
     async setAttention(patch) {
       return ok(() => window.aria.setAttention(patch));
     },
+    async setNativeRuntimeKind(kind, native) {
+      const chosen = new Set(get().attention.nativeRuntimeKinds ?? []);
+      if (native) chosen.add(kind);
+      else chosen.delete(kind);
+      return ok(() => window.aria.setAttention({ nativeRuntimeKinds: [...chosen] }));
+    },
+    async setAllNativeRuntimeKinds(native) {
+      const nativeRuntimeKinds = native ? get().nativeRuntime.kinds.map((k) => k.kind) : [];
+      return ok(() => window.aria.setAttention({ nativeRuntimeKinds }));
+    },
+    async setAnthropicApiKey(apiKey) {
+      return ok(async () => set({ nativeRuntime: await window.aria.setAnthropicApiKey({ apiKey }) }));
+    },
     async setVoiceCloudApiKey(apiKey) {
       return ok(() => window.aria.setVoiceCloudApiKey({ apiKey }));
     },
@@ -1739,8 +1957,13 @@ export const useAria = create<AriaStore>((set, get) => {
     async setIntegrationRule(server, wireName, scope, effect) {
       return failure(() => window.aria.setIntegrationRule({ server, wireName, scope, effect }));
     },
-    async signIn(server) {
-      return failure(() => window.aria.signIn({ server }));
+    async signIn(server, as) {
+      return failure(() => window.aria.signIn({ server, ...(as ? { as } : {}) }));
+    },
+    async setAriaSignInApp(server, app) {
+      return failure(() =>
+        window.aria.setAriaSignInApp(app ? { server, clientId: app.clientId, ...(app.tenant ? { tenant: app.tenant } : {}), ...(app.useCode ? { useCode: true } : {}) } : { server, clientId: null }),
+      );
     },
     async cancelSignIn() {
       return failure(() => window.aria.cancelSignIn());
@@ -1998,6 +2221,63 @@ export const useAria = create<AriaStore>((set, get) => {
         return [];
       }
     },
+    async setProactive(input) {
+      return ok(async () => set({ proactive: await window.aria.setProactive(input) }));
+    },
+    async tryFilterRules(input) {
+      try {
+        return { result: await window.aria.tryFilterRules(input) };
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async filterFeedback(source, itemId, forMe) {
+      try {
+        return { offers: await window.aria.filterFeedback({ source, itemId, forMe }) };
+      } catch (error) {
+        return { error: errorText(error) };
+      }
+    },
+    async filterLog(source, decision) {
+      try {
+        return await window.aria.filterLog({ source, decision });
+      } catch {
+        return [];
+      }
+    },
+    async decideFilterRule(cardId, save) {
+      return failure(() => window.aria.decideFilterRule({ cardId, save }));
+    },
+    async draftReply(messageId) {
+      return failure(() => window.aria.draftReply({ messageId }));
+    },
+    async rewriteDraft(id, text, instruction) {
+      return failure(() => window.aria.rewriteDraft({ id, text, instruction }));
+    },
+    async finishDraft(id, text, how, anyway) {
+      return failure(() => window.aria.finishDraft({ id, text, how, ...(anyway ? { anyway } : {}) }));
+    },
+    async planTrackerTask(trackerTaskId) {
+      return failure(() => window.aria.planTrackerTask({ trackerTaskId }));
+    },
+    async setSuggestionProject(id, repoId, remember) {
+      return failure(() => window.aria.setSuggestionProject({ id, repoId, remember }));
+    },
+    async startSuggestion(id, brief, profileId) {
+      return failure(async () => {
+        const task = await window.aria.startSuggestion({ id, brief, ...(profileId ? { profileId } : {}) });
+        get().openTask(task.id);
+      });
+    },
+    async dismissSuggestion(id) {
+      return failure(() => window.aria.dismissSuggestion({ id }));
+    },
+    async retrySuggestion(id) {
+      return failure(() => window.aria.retrySuggestion({ id }));
+    },
+    async markInboxBatch(cardId, threadIds) {
+      return failure(() => window.aria.markInboxBatch({ cardId, threadIds }));
+    },
     async saveTimeRule(input) {
       try {
         return { rule: await window.aria.saveTimeRule(input) };
@@ -2046,6 +2326,7 @@ export const useAria = create<AriaStore>((set, get) => {
     openTimeView(date) {
       const nextDate = date ?? get().ui.selectedTimeDate ?? get().todayTime?.date;
       set({
+        ...alone(),
         ui: {
           ...get().ui,
           view: "time",
@@ -2095,6 +2376,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openAutomations() {
       set({
+        ...alone(),
         ui: { ...get().ui, view: "automations" },
         sessionFull: false,
       });
@@ -2162,8 +2444,8 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     openMyWork(focus) {
-      closeInspector();
-      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
+      leavePane();
+      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, phoneTab: "work", ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
     },
 
     async loadMyWork(refresh) {

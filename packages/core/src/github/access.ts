@@ -2,7 +2,9 @@
  * Who ARIA reads GitHub as (PLAN.md §4.6): in v1 the token comes from `gh auth token` while ARIA runs. It lives in
  * this module's memory only: never in the database, settings, events, the window, a log line, an error message or a
  * URL. GitHubAccess keeps the access state (signed in, offline, rate limited, …), the global pauses, and the login, and
- * notices when gh's account changes. gh's token only ever goes to https://api.github.com; a test's goes to loopback.
+ * notices when gh's account changes. gh's token only ever goes to https://api.github.com, and to GitHub's own MCP
+ * server at https://api.githubcopilot.com, which ARIA's own runtime reaches itself (runtime/native/mcp.ts: read-only,
+ * as Copilot's runtime has it built in); a test's goes to loopback.
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -79,6 +81,27 @@ export function ghEnvironment(source: NodeJS.ProcessEnv): { env: Record<string, 
   }
   Object.assign(env, { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", GH_SPINNER_DISABLED: "1", NO_COLOR: "1" });
   return { env, ignored };
+}
+
+/**
+ * git's `-c` arguments for github.com's credentials: gh's, and no other helper (your credential manager isn't asked).
+ * `gh auth git-credential` answers for gh's active account only: asked for another signed-in one, it gives nothing. So
+ * with an `account`, a helper before it takes that account's token (`gh auth token --user`), which leaves gh's active
+ * account as it is. The token only goes through git's pipe, never on a command line.
+ */
+export function ghCredentialArgs(ghPath: string, account?: string): string[] {
+  const gh = `"${ghPath.replace(/\\/g, "/")}"`;
+  const user = account !== undefined ? asLogin(account) : undefined;
+  return [
+    "-c", "credential.helper=",
+    ...(user
+      ? [
+          "-c", `credential.https://github.com.username=${user}`,
+          "-c", `credential.https://github.com.helper=!f() { test "$1" = get || exit 0; t=$(${gh} auth token --hostname github.com --user "${user}" 2>/dev/null) && test -n "$t" && echo "username=${user}" && echo "password=$t"; exit 0; }; f`,
+        ]
+      : []),
+    "-c", `credential.https://github.com.helper=!${gh} auth git-credential`,
+  ];
 }
 
 const envValue = (source: NodeJS.ProcessEnv, name: string) => Object.entries(source).find(([k]) => k.toUpperCase() === name.toUpperCase())?.[1];
@@ -629,6 +652,18 @@ export class GitHubAccess {
    */
   async write<T>(run: (ctx: { baseUrl: string; token: string; fetch: FetchLike }) => Promise<T>): Promise<T> {
     return this.once(run);
+  }
+
+  /**
+   * gh's token for GitHub's own MCP server (https://api.githubcopilot.com: ARIA's own runtime's GitHub tools), when gh
+   * gives one GitHub hasn't refused; none with a test's address, so a test's token never goes there. A pause (offline,
+   * a rate limit) doesn't hold it back: the server answers for itself. The caller sends it only to that server, over
+   * https, and keeps no reference to it.
+   */
+  async mcpToken(): Promise<string | undefined> {
+    if (this.options.kind !== "github.com" || this.stopped) return undefined;
+    await this.ensure();
+    return this.token && this.currentLogin !== undefined && this.status !== "token_refused" && !this.stopped ? this.token : undefined;
   }
 
   /**

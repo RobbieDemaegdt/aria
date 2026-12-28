@@ -203,7 +203,13 @@ const CREDENTIAL_LOCATIONS = [
 
 /** Whether a read grant here would reach the user's credentials or `protectedDirs`: inside one, or a folder above one. */
 export function reachesSecrets(target: string, protectedDirs: readonly string[] = [], home: string = os.homedir()): boolean {
-  const places = [...CREDENTIAL_LOCATIONS.map((place) => path.join(home, place)), path.dirname(ghConfigFile()), ...protectedDirs];
+  // Your home and ARIA's folder can be given by a link or a short (8.3) name as well, so their places count under both names.
+  const both = (dir: string) => [...new Set([dir, realPath(dir)])];
+  const places = [
+    ...both(home).flatMap((dir) => CREDENTIAL_LOCATIONS.map((place) => path.join(dir, place))),
+    ...both(path.dirname(ghConfigFile())),
+    ...protectedDirs.flatMap(both),
+  ];
   const seen = [path.resolve(target)];
   try {
     // Through a link or a short (8.3) name it's still the same place.

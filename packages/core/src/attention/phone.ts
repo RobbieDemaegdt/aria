@@ -130,6 +130,8 @@ export interface PhoneNotifierOptions {
   settings: () => AttentionSettings;
   secretStore?: PhoneSecretStore;
   pushoverEndpoint?: string;
+  /** Opens this card in ARIA on the phone (D111), when that's on. */
+  link?: (target: { cardId?: string | undefined; taskId?: string | undefined }) => string | undefined;
   fetch?: typeof globalThis.fetch;
   log?: (msg: string) => void;
 }
@@ -208,11 +210,12 @@ export class PhoneNotifier {
         request.priority,
         request.shortId,
       );
+      const link = settings.phonePushLinks === true ? this.options.link?.({ cardId: request.cardId, taskId: request.taskId }) : undefined;
       if (provider === "ntfy") {
-        return this.noted(await this.sendNtfy(settings, formatted.title, formatted.body, request.priority));
+        return this.noted(await this.sendNtfy(settings, formatted.title, formatted.body, request.priority, link));
       }
       if (provider === "pushover") {
-        return this.noted(await this.sendPushover(settings, formatted.title, formatted.body, request.priority));
+        return this.noted(await this.sendPushover(settings, formatted.title, formatted.body, request.priority, link));
       }
       return { ok: false, error: `Unknown phone push provider: ${String(provider)}` };
     } catch (error) {
@@ -246,6 +249,7 @@ export class PhoneNotifier {
     title: string,
     body: string,
     priority: "blocking" | "milestone",
+    link: string | undefined,
   ): Promise<{ ok: boolean; error?: string }> {
     const serverUrl = normalizeNtfyServerUrl(settings.ntfyServerUrl);
     const topic = validateNtfyTopic(settings.ntfyTopic);
@@ -257,6 +261,7 @@ export class PhoneNotifier {
       Priority: priority === "blocking" ? "high" : "default",
       Tags: priority === "blocking" ? "warning" : "white_check_mark",
     };
+    if (link) headers.Click = link;
     if (secrets.ntfyToken?.trim()) {
       headers.Authorization = `Bearer ${secrets.ntfyToken.trim()}`;
     }
@@ -281,6 +286,7 @@ export class PhoneNotifier {
     title: string,
     body: string,
     priority: "blocking" | "milestone",
+    link: string | undefined,
   ): Promise<{ ok: boolean; error?: string }> {
     const secrets = this.secretStore.getSecrets();
     const appToken = secrets.pushoverAppToken?.trim();
@@ -304,6 +310,7 @@ export class PhoneNotifier {
       title,
       message: body,
       priority: priority === "blocking" ? 1 : 0,
+      ...(link ? { url: link, url_title: "Open in ARIA" } : {}),
       ...(settings.pushoverDevice?.trim() ? { device: settings.pushoverDevice.trim() } : {}),
     };
     const res = await this.fetchFn(parsed.toString(), {

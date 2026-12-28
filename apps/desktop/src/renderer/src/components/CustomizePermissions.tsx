@@ -82,10 +82,10 @@ export function CustomizePermissions() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-4xl space-y-5 p-6">
+      <div className="mx-auto max-w-4xl space-y-5 p-6 phone:p-3">
         <SettingsStatus saved={saved} error={actionError} savedTestId="permissions-saved">
           <SettingsSection id="project-folders" testId="project-folders-settings" className="space-y-3">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start justify-between gap-2 phone:flex-wrap">
               <div>
                 <div className="font-medium">Project folders</div>
                 <div className="text-xs text-muted">
@@ -126,7 +126,7 @@ export function CustomizePermissions() {
                   className="flex items-center gap-2 rounded-md border border-line bg-canvas px-3 py-1.5 text-xs"
                 >
                   <Folder className="h-3.5 w-3.5 shrink-0 text-muted" />
-                  <span className="min-w-0 flex-1 truncate font-mono">{root}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono phone:whitespace-normal phone:wrap-anywhere">{root}</span>
                   {idx === 0 && (
                     <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent">
                       Default target
@@ -296,19 +296,19 @@ export function CustomizePermissions() {
             </div>
             <div className="space-y-1.5">
               {rules.map((rule, i) => (
-                <div key={rule.id} className="space-y-0.5" data-testid="policy-rule">
+                <div key={rule.id} className="space-y-0.5 phone:border-t phone:border-line phone:py-3" data-testid="policy-rule">
                 {/* Narrow: what doesn't fit (the note, then exactness, scope and delete together) goes onto the next line. */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <input
                     aria-label="Command"
                     data-testid="rule-match"
-                    className={`${field} w-48 shrink-0 font-mono text-xs`}
+                    className={`${field} w-48 shrink-0 font-mono text-xs phone:w-full`}
                     value={rule.match}
                     placeholder="npm install <package>"
                     maxLength={200}
                     onChange={(e) => set(rule.id, { match: e.target.value })}
                   />
-                  <select aria-label="What happens" data-testid="rule-effect" className={field} value={rule.effect} onChange={(e) => set(rule.id, { effect: e.target.value as RuleEffect })}>
+                  <select aria-label="What happens" data-testid="rule-effect" className={`${field} phone:w-full`} value={rule.effect} onChange={(e) => set(rule.id, { effect: e.target.value as RuleEffect })}>
                     {EFFECTS.map((e) => (
                       <option key={e.value} value={e.value}>
                         {e.label}
@@ -317,14 +317,14 @@ export function CustomizePermissions() {
                   </select>
                   <input
                     aria-label="Why (shown on the card)"
-                    className={`${field} min-w-40 flex-1 text-xs`}
+                    className={`${field} min-w-40 flex-1 text-xs phone:basis-full`}
                     value={rule.note ?? ""}
                     title={rule.note}
                     placeholder="Why (shown on the card)"
                     maxLength={300}
                     onChange={(e) => set(rule.id, { note: e.target.value })}
                   />
-                  <span className="flex shrink-0 items-center gap-1.5">
+                  <span className="flex shrink-0 items-center gap-1.5 phone:w-full phone:shrink phone:flex-wrap">
                     <label className="inline-flex shrink-0 items-center gap-1 text-xs text-muted" title="Only this command, with exactly these arguments in this order">
                       <input type="checkbox" data-testid="rule-exact" checked={rule.exact === true} onChange={(e) => set(rule.id, { exact: e.target.checked || undefined })} />
                       Only exactly this

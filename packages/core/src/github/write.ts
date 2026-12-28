@@ -1,7 +1,8 @@
 /**
- * The only GitHub write ARIA makes (PLAN.md §4.3, item 3): opening a pull request, after your click on its card. It
- * doesn't go through Octokit or the read guard (fetch.ts, which still refuses every write): each click gets a fetch
- * bound to one exact request (`POST /repos/{owner}/{repo}/pulls` with exactly the confirmed body) that refuses anything
+ * The GitHub writes ARIA makes: opening a pull request and running a workflow, after your click on its card (PLAN.md §4.3,
+ * item 3), and marking a notification as read, after your click or by a rule you turned on (D100). They
+ * don't go through Octokit or the read guard (fetch.ts, which still refuses every write): each write gets a fetch
+ * bound to one exact request (say `POST /repos/{owner}/{repo}/pulls` with exactly the confirmed body) that refuses anything
  * else before a byte goes out, can be used once, follows no redirect (a 307 would resend the body elsewhere) and is
  * never retried (a retried POST could open two PRs). Failures are said in ARIA's words, with the status.
  */
@@ -31,9 +32,9 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 
 /**
  * A fetch for exactly one request: that method, that address (no query), that body (parsed equal, keys in the same
- * order), only GitHub's headers, once. Exported for its own test.
+ * order; undefined: none), only GitHub's headers, once. Exported for its own test.
  */
-export function exactRequest(fetch: FetchLike, expected: { method: "POST"; url: string; body: unknown }): FetchLike {
+export function exactRequest(fetch: FetchLike, expected: { method: "POST" | "PATCH"; url: string; body: unknown }): FetchLike {
   let used = false;
   return async (input, init) => {
     if (used) throw new RefusedRequest("This write was made already: ARIA doesn't send it twice.");
@@ -47,11 +48,14 @@ export function exactRequest(fetch: FetchLike, expected: { method: "POST"; url: 
     } catch {
       throw new RefusedRequest("Not the content you confirmed.");
     }
+    if (expected.body === undefined && init?.body !== undefined && init.body !== null) throw new RefusedRequest("Not the content you confirmed.");
     if (!sameJson(body, expected.body)) throw new RefusedRequest("Not the content you confirmed.");
     const headers = new Headers(init?.headers);
     for (const name of headers.keys()) if (!SENT.has(name.toLowerCase())) throw new RefusedRequest(`A write with a header of its own (${name}) isn't sent.`);
-    const response = await fetch(expected.url, { method: expected.method, headers, body: init!.body as string, cache: "no-store", credentials: "omit", redirect: "manual", ...(init?.signal ? { signal: init.signal } : {}) });
-    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+    const response = await fetch(expected.url, { method: expected.method, headers, ...(expected.body === undefined ? {} : { body: init!.body as string }), cache: "no-store", credentials: "omit", redirect: "manual", ...(init?.signal ? { signal: init.signal } : {}) });
+    // A PATCH's 304 (a notification that was read already) has nowhere to go: it isn't a redirect.
+    const unchanged = expected.method === "PATCH" && response.status === 304;
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400 && !unchanged)) {
       await response.body?.cancel().catch(ignoreCleanupFailure);
       throw new RefusedRequest("GitHub redirected the write: ARIA doesn't follow it.");
     }
@@ -238,4 +242,35 @@ export async function openPullRequest(options: {
   const page = githubPage((data as { html_url?: unknown } | undefined)?.html_url);
   if (!number) throw new GitHubFailure("invalid", "GitHub's answer didn't say which pull request it opened.");
   return { number, url: page ?? `https://github.com/${owner}/${repo}/pull/${number}`, draft: (data as { draft?: unknown }).draft === true };
+}
+
+/**
+ * Marks one notification thread as read: one PATCH, no body. GitHub answers 205, or 304 when it was read already. There's
+ * no way back: GitHub can't mark a thread unread.
+ */
+export async function markThreadRead(options: { baseUrl: string; token: string; fetch: FetchLike; threadId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<void> {
+  const { threadId } = options;
+  if (!/^\d{1,30}$/.test(threadId)) throw new RefusedRequest("That isn't a notification ARIA can mark as read.");
+  const url = `${options.baseUrl}/notifications/threads/${threadId}`;
+  const fetch = exactRequest(options.fetch, { method: "PATCH", url, body: undefined });
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 30_000);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "PATCH",
+      headers: { accept: "application/vnd.github+json", authorization: `token ${options.token}`, "user-agent": "aria-desktop", "x-github-api-version": "2022-11-28" },
+      signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
+    });
+  } catch (error) {
+    if (error instanceof RefusedRequest) throw new GitHubFailure("refused", error.message);
+    if (options.signal?.aborted) throw new GitHubFailure("stopped", "ARIA is stopping.");
+    throw new GitHubFailure("offline", "GitHub can't be reached.");
+  }
+  if (response.status === 205 || response.status === 200 || response.status === 304) return;
+  await response.body?.cancel().catch(ignoreCleanupFailure);
+  if (response.status === 403 && response.headers.get("x-ratelimit-remaining") !== "0" && !response.headers.has("retry-after")) {
+    throw new GitHubFailure("forbidden", "GitHub CLI's token can't mark notifications as read (it needs the notifications or repo scope: `gh auth refresh -s notifications`).", { status: 403 });
+  }
+  if (response.status === 404) throw new GitHubFailure("not_found", "GitHub doesn't have that notification any more.", { status: 404 });
+  throw failure(response.status, response.headers, "");
 }

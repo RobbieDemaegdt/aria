@@ -99,7 +99,7 @@ describe("Outlook email watcher: payload parsing, webLink validation, and Stage 
     });
   });
 
-  it("filters out automated/GitHub/read/CC-only noise and scores VIP, High-importance, and action-needed emails", () => {
+  it("filters out automated/GitHub/read/CC-only noise and scores action-needed emails", () => {
     const baseMsg = {
       messageId: "m1",
       subject: "Weekly newsletter",
@@ -139,27 +139,9 @@ describe("Outlook email watcher: payload parsing, webLink validation, and Stage 
           toAddresses: ["team@example.com"],
           ccAddresses: ["sam@example.com"],
         },
-        { userEmail: "sam@example.com" },
+        { addresses: ["sam@example.com"] },
       ).candidate,
     ).toBe(false);
-
-    // VIP sender -> urgent
-    expect(
-      evaluateOutlookMessageRules(
-        acmeTracker,
-        {
-          ...baseMsg,
-          fromName: "Thomas",
-          fromAddress: "thomas@example.com",
-          subject: "Quick sync",
-        },
-        { vipSenders: ["thomas@example.com"] },
-      ),
-    ).toMatchObject({
-      candidate: true,
-      urgency: "urgent",
-      recipientRole: "to",
-    });
 
     // Direct question -> action_needed
     expect(
@@ -630,7 +612,10 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     const runtime = new FakeRuntime();
     (runtime as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
     (runtime as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    // Who you are (`/me`) is asked of the unified server too: here it doesn't say (outlook-rules.test.ts has the answer).
+    const whoAmI = (args: Record<string, unknown>) => String((args.entityUrls as string[] | undefined)?.[0]).startsWith("/me?");
     runtime.runMcpAction = async (req) => {
+      if (whoAmI(req.approvedArgs)) return { ok: false, error: "Not now." };
       calls.push({ server: req.server, tool: req.tool, args: req.approvedArgs });
       if (req.server === "Work IQ Mail") {
         return { ok: false, error: "Work IQ Mail needs signing in first (Customize › Integrations)." };
@@ -717,6 +702,7 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     (runtime2 as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
     (runtime2 as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
     runtime2.runMcpAction = async (req) => {
+      if (whoAmI(req.approvedArgs)) return { ok: false, error: "Not now." };
       calls2.push({ server: req.server, tool: req.tool, args: req.approvedArgs });
       if (req.server === "Work IQ Mail") {
         return { ok: false, error: "Work IQ Mail needs signing in first (Customize › Integrations)." };

@@ -22,16 +22,73 @@ const SCHEMA_V15 = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/sch
   version: number;
   tables: Array<{ name: string; columns: unknown[]; indexes: unknown[] }>;
 };
+/** ARIA's own runtime's sessions (docs/standalone-harness-plan.md, Phase 3): made as the store opens, in no numbered step. */
+const NATIVE_SESSION_EVENTS = {
+  name: "native_session_events",
+  columns: [
+    { name: "session_id", type: "TEXT", notNull: true, default: null, primaryKey: 1 },
+    { name: "seq", type: "INTEGER", notNull: true, default: null, primaryKey: 2 },
+    { name: "at", type: "INTEGER", notNull: true, default: null, primaryKey: 0 },
+    { name: "event_json", type: "TEXT", notNull: true, default: null, primaryKey: 0 },
+  ],
+  indexes: [{ name: "sqlite_autoindex_native_session_events_1", unique: true, origin: "pk", partial: false, columns: ["session_id", "seq"] }],
+};
+const column = (name: string, type: string, notNull: boolean, primaryKey = 0, defaultValue: string | null = null) => ({ name, type, notNull, default: defaultValue, primaryKey });
+/** The tables added after version 15, by name. */
+const NEW_TABLES = [
+  {
+    name: "filter_log",
+    columns: [
+      column("source", "TEXT", true, 1),
+      column("item_id", "TEXT", true, 2),
+      column("at", "INTEGER", true),
+      column("decision", "TEXT", true),
+      column("decided_by", "TEXT", true),
+      column("reason", "TEXT", true),
+      column("title", "TEXT", true),
+      column("meta_json", "TEXT", true, 0, "'{}'"),
+      column("feedback", "TEXT", false),
+      column("feedback_at", "INTEGER", false),
+    ],
+    indexes: [
+      { name: "filter_log_recent", unique: false, origin: "c", partial: false, columns: ["source", "decision", "at"] },
+      { name: "sqlite_autoindex_filter_log_1", unique: true, origin: "pk", partial: false, columns: ["source", "item_id"] },
+    ],
+  },
+  {
+    name: "suggestions",
+    columns: [
+      column("id", "TEXT", false, 1),
+      column("kind", "TEXT", true),
+      column("source_key", "TEXT", true),
+      column("fingerprint", "TEXT", true),
+      column("state", "TEXT", true),
+      column("made_by", "TEXT", true),
+      column("data_json", "TEXT", true),
+      column("created_at", "INTEGER", true),
+      column("updated_at", "INTEGER", true),
+    ],
+    indexes: [
+      { name: "sqlite_autoindex_suggestions_1", unique: true, origin: "pk", partial: false, columns: ["id"] },
+      { name: "suggestions_source", unique: false, origin: "c", partial: false, columns: ["kind", "source_key", "created_at"] },
+      { name: "suggestions_state", unique: false, origin: "c", partial: false, columns: ["state", "created_at"] },
+    ],
+  },
+];
 const SCHEMA_LATEST = {
   version: LATEST_VERSION,
-  tables: SCHEMA_V15.tables.map((t) =>
-    t.name === "repos"
-      ? {
-          ...t,
-          columns: [...t.columns, { name: "github_account", type: "TEXT", notNull: false, default: null, primaryKey: 0 }],
-        }
-      : t,
-  ),
+  tables: [
+    ...SCHEMA_V15.tables.map((t) =>
+      t.name === "repos"
+        ? {
+            ...t,
+            columns: [...t.columns, { name: "github_account", type: "TEXT", notNull: false, default: null, primaryKey: 0 }],
+          }
+        : t,
+    ),
+    NATIVE_SESSION_EVENTS,
+    ...NEW_TABLES,
+  ].sort((x, y) => (x.name < y.name ? -1 : 1)),
 };
 const DATE = "2026-10-23";
 const MB = 1024 * 1024;
@@ -179,13 +236,15 @@ const noRoom = (file: string): string =>
   `ARIA needs about ${Math.ceil(roomBytes(file) / MB)} MB free ${driveName(file)} to back up its database before updating it. Free some space and start ARIA again; your data hasn't changed.`;
 
 describe("the baseline and the numbering", () => {
-  it("is version 14 with steps 15 and 16 after it, so the latest is 16", () => {
+  it("is version 14 with steps 15 to 18 after it, so the latest is 18", () => {
     expect(BASELINE_VERSION).toBe(14);
     expect(MIGRATIONS.map((m) => [m.name, m.backup])).toEqual([
       ["tracker ids", true],
       ["project github account", undefined],
+      ["filter log", undefined],
+      ["suggestions", undefined],
     ]);
-    expect(LATEST_VERSION).toBe(16);
+    expect(LATEST_VERSION).toBe(18);
   });
 
   it("gives a new database the latest schema in one go: every table, column and index, with no backup", () => {

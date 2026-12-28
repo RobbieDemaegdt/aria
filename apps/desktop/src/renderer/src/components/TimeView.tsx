@@ -23,8 +23,10 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { usePhone } from "../phone";
 import { useAria, useTracker, useTracksTime } from "../store";
 import { formatHoursMinutes } from "./Cards";
+import { FormScreen } from "./PhoneParts";
 import { deleteCall, openTrackerTask, ownsTask, trackerLabel, trackerRef, viaCreateTool } from "../tracker";
 
 const COMPLETE_ISO_DATE = /^[1-9]\d{3}-\d{2}-\d{2}$/;
@@ -161,6 +163,7 @@ function toRegisteredEditor(reg: TimesheetRegisteredEntry): RegisteredEditorStat
 }
 
 export function TimeView() {
+  const phone = usePhone();
   const timeView = useAria((s) => s.timeView);
   const tracker = useTracker();
   // Whether the day's rows have tasks and go to a tracker: with no tracker, or one without time logs, they have times and comments only.
@@ -475,6 +478,23 @@ export function TimeView() {
   const btn = "inline-flex items-center gap-1 rounded border border-line bg-raised px-2 py-1 text-xs text-fg hover:border-accent disabled:opacity-50";
   const btnPrimary = "inline-flex items-center gap-1 rounded bg-accent px-2.5 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50";
 
+  const submit = tracksTime && day.entries.length > 0 && (
+    <button
+      type="button"
+      data-testid="time-submit"
+      disabled={busy || !canSubmit}
+      title={
+        canSubmit
+          ? `Submit approved draft rows to ${trackerName}${viaCreateTool(tracker)}`
+          : "Confirm uncertain rows and resolve overlaps/duplicates before submitting"
+      }
+      onClick={() => void runAction(() => submitTimesheet(selectedDate))}
+      className={btnPrimary}
+    >
+      <Check className="h-3.5 w-3.5" /> {busy ? "Submitting…" : `Submit to ${trackerName}`}
+    </button>
+  );
+
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-canvas text-xs" data-testid="time-view">
       {/* Top header & Week strip */}
@@ -576,7 +596,7 @@ export function TimeView() {
         </div>
 
         {/* 7-day Monday-Sunday week strip */}
-        <div className="mt-3 grid grid-cols-7 gap-1.5" data-testid="time-week-strip">
+        <div className="mt-3 grid grid-cols-7 gap-1.5 phone:gap-0.5" data-testid="time-week-strip">
           {days.map((d) => {
             const isSelected = d.date === selectedDate;
             const hasIssues = d.uncertainCount > 0 || d.overlapCount > 0 || d.duplicateCount > 0 || d.failedCount > 0;
@@ -589,22 +609,23 @@ export function TimeView() {
                 data-date={d.date}
                 data-selected={isSelected}
                 onClick={() => selectDate(d.date)}
-                className={`flex flex-col items-start rounded border p-2 text-left transition-colors ${
+                className={`flex flex-col items-start rounded border p-2 text-left transition-colors phone:min-w-0 phone:items-center phone:px-0 phone:text-center ${
                   isSelected
                     ? "border-accent bg-accent/10"
                     : "border-line bg-canvas hover:border-accent/50"
                 }`}
               >
-                <div className="flex w-full items-center justify-between gap-1">
-                  <span className={`font-medium ${d.isToday ? "text-accent" : "text-fg"}`}>{d.dateLabel}</span>
+                <div className="flex w-full items-center justify-between gap-1 phone:flex-col phone:gap-0.5">
+                  {/* "Fri 23 Oct" is a line of its own per word there; the month is in the day's title below. */}
+                  <span className={`font-medium ${d.isToday ? "text-accent" : "text-fg"}`}>{phone ? d.dateLabel.split(" ").slice(0, 2).map((word) => <span key={word} className="block">{word}</span>) : d.dateLabel}</span>
                   {isComplete && <Check className="h-3 w-3 text-ok" />}
                   {!isComplete && hasIssues && <TriangleAlert className="h-3 w-3 text-warn" />}
                 </div>
                 <div className="mt-1 font-mono text-[11px] text-muted" data-testid="time-week-day-total">
                   {formatHoursMinutes(d.dayTotalMinutes)}
-                  {d.expectedMinutes > 0 ? ` / ${formatHoursMinutes(d.expectedMinutes)}` : ""}
+                  {!phone && d.expectedMinutes > 0 ? ` / ${formatHoursMinutes(d.expectedMinutes)}` : ""}
                 </div>
-                <div className="mt-0.5 text-[10px] text-muted">
+                <div className="mt-0.5 text-[10px] text-muted phone:hidden">
                   {d.registeredMinutes > 0 ? `${formatHoursMinutes(d.registeredMinutes)} reg` : ""}
                   {d.registeredMinutes > 0 && d.draftMinutes > 0 ? " · " : ""}
                   {d.draftMinutes > 0 ? `${formatHoursMinutes(d.draftMinutes)} draft` : ""}
@@ -658,22 +679,7 @@ export function TimeView() {
               >
                 <Plus className="h-3.5 w-3.5" /> Add entry
               </button>
-              {tracksTime && day.entries.length > 0 && (
-                <button
-                  type="button"
-                  data-testid="time-submit"
-                  disabled={busy || !canSubmit}
-                  title={
-                    canSubmit
-                      ? `Submit approved draft rows to ${trackerName}${viaCreateTool(tracker)}`
-                      : "Confirm uncertain rows and resolve overlaps/duplicates before submitting"
-                  }
-                  onClick={() => void runAction(() => submitTimesheet(selectedDate))}
-                  className={btnPrimary}
-                >
-                  <Check className="h-3.5 w-3.5" /> {busy ? "Submitting…" : `Submit to ${trackerName}`}
-                </button>
-              )}
+              {!phone && submit}
             </div>
           </div>
 
@@ -849,9 +855,9 @@ export function TimeView() {
                   );
                 };
                 return (
+                  <FormScreen key={entry.id} testId="time-entry-screen" title="Edit the entry" onClose={() => setDraftEditor(null)}>
                   <div
-                    key={entry.id}
-                    className="space-y-2 rounded border border-accent/60 bg-canvas p-2.5"
+                    className="space-y-2 rounded border border-accent/60 bg-canvas p-2.5 phone:space-y-4 phone:border-0 phone:p-0"
                     data-testid="time-draft-editor"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -882,29 +888,29 @@ export function TimeView() {
                       ))}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-[calc(50%-4px)] phone:flex-col phone:items-stretch">
                         <span className="text-muted">Start</span>
                         <input
                           data-testid="time-draft-edit-start"
                           value={draftEditor.start}
                           onChange={(e) => setDraftEditor({ ...draftEditor, start: e.target.value })}
                           onBlur={(e) => setDraftEditor({ ...draftEditor, start: normalizeHHMM(e.target.value) })}
-                          className={`${field} w-16 font-mono`}
+                          className={`${field} w-16 font-mono phone:w-full`}
                         />
                       </label>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-[calc(50%-4px)] phone:flex-col phone:items-stretch">
                         <span className="text-muted">End</span>
                         <input
                           data-testid="time-draft-edit-end"
                           value={draftEditor.end}
                           onChange={(e) => setDraftEditor({ ...draftEditor, end: e.target.value })}
                           onBlur={(e) => setDraftEditor({ ...draftEditor, end: normalizeHHMM(e.target.value) })}
-                          className={`${field} w-16 font-mono`}
+                          className={`${field} w-16 font-mono phone:w-full`}
                         />
                       </label>
                       {tracksTime && (
                         <>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                         <span className="text-muted">{trackerName} task</span>
                         <input
                           data-testid="time-draft-edit-task"
@@ -940,49 +946,49 @@ export function TimeView() {
                             });
                           }}
                           placeholder="Task ID"
-                          className={`${field} w-28 font-mono`}
+                          className={`${field} w-28 font-mono phone:w-full`}
                         />
                       </label>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                         <span className="text-muted">Task title</span>
                         <input
                           data-testid="time-draft-edit-task-title"
                           value={draftEditor.trackerTaskTitle}
                           onChange={(e) => setDraftEditor({ ...draftEditor, trackerTaskTitle: e.target.value })}
                           placeholder="Auto"
-                          className={`${field} w-36`}
+                          className={`${field} w-36 phone:w-full`}
                         />
                       </label>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                         <span className="text-muted">Project ID</span>
                         <input
                           data-testid="time-draft-edit-project"
                           value={draftEditor.trackerProjectId}
                           onChange={(e) => setDraftEditor({ ...draftEditor, trackerProjectId: e.target.value })}
                           placeholder="Auto"
-                          className={`${field} w-20 font-mono`}
+                          className={`${field} w-20 font-mono phone:w-full`}
                         />
                       </label>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                         <span className="text-muted">Customer ID</span>
                         <input
                           data-testid="time-draft-edit-customer"
                           value={draftEditor.trackerCustomerId}
                           onChange={(e) => setDraftEditor({ ...draftEditor, trackerCustomerId: e.target.value })}
                           placeholder="Auto"
-                          className={`${field} w-20 font-mono`}
+                          className={`${field} w-20 font-mono phone:w-full`}
                         />
                       </label>
                         </>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 phone:flex-wrap">
                       <input
                         data-testid="time-draft-edit-comment"
                         value={draftEditor.comment}
                         onChange={(e) => setDraftEditor({ ...draftEditor, comment: e.target.value })}
                         placeholder="Comment describing work done…"
-                        className={`${field} min-w-0 flex-1`}
+                        className={`${field} min-w-0 flex-1 phone:basis-full`}
                       />
                       <button
                         type="button"
@@ -998,6 +1004,7 @@ export function TimeView() {
                       </button>
                     </div>
                   </div>
+                  </FormScreen>
                 );
               }
 
@@ -1060,7 +1067,7 @@ export function TimeView() {
                   <span className="font-mono text-[11px] text-muted" {...(tracksTime ? { title: `Slot used when submitting to ${trackerName}` } : {})}>
                     {entry.start}–{entry.end}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-medium">{entry.comment}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium phone:order-first phone:basis-full phone:whitespace-normal">{entry.comment}</span>
                   {tracksTime && (
                     <>
                   {entry.trackerTaskId && !ownsTask(tracker, entry.trackerId) ? (
@@ -1198,8 +1205,9 @@ export function TimeView() {
             })}
 
             {draftEditor && !draftEditor.entryId && (
+              <FormScreen testId="time-entry-screen" title="Add an entry" onClose={() => setDraftEditor(null)}>
               <div
-                className="space-y-2 rounded border border-accent/60 bg-canvas p-2.5"
+                className="space-y-2 rounded border border-accent/60 bg-canvas p-2.5 phone:space-y-4 phone:border-0 phone:p-0"
                 data-testid="time-draft-editor"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -1246,29 +1254,29 @@ export function TimeView() {
                   ))}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1">
+                  <label className="inline-flex items-center gap-1 phone:w-[calc(50%-4px)] phone:flex-col phone:items-stretch">
                     <span className="text-muted">Start</span>
                     <input
                       data-testid="time-draft-edit-start"
                       value={draftEditor.start}
                       onChange={(e) => setDraftEditor({ ...draftEditor, start: e.target.value })}
                       onBlur={(e) => setDraftEditor({ ...draftEditor, start: normalizeHHMM(e.target.value) })}
-                      className={`${field} w-16 font-mono`}
+                      className={`${field} w-16 font-mono phone:w-full`}
                     />
                   </label>
-                  <label className="inline-flex items-center gap-1">
+                  <label className="inline-flex items-center gap-1 phone:w-[calc(50%-4px)] phone:flex-col phone:items-stretch">
                     <span className="text-muted">End</span>
                     <input
                       data-testid="time-draft-edit-end"
                       value={draftEditor.end}
                       onChange={(e) => setDraftEditor({ ...draftEditor, end: e.target.value })}
                       onBlur={(e) => setDraftEditor({ ...draftEditor, end: normalizeHHMM(e.target.value) })}
-                      className={`${field} w-16 font-mono`}
+                      className={`${field} w-16 font-mono phone:w-full`}
                     />
                   </label>
                   {tracksTime && (
                     <>
-                  <label className="inline-flex items-center gap-1">
+                  <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                     <span className="text-muted">{trackerName} task</span>
                     <input
                       data-testid="time-draft-edit-task"
@@ -1290,49 +1298,49 @@ export function TimeView() {
                         });
                       }}
                       placeholder="Task ID"
-                      className={`${field} w-28 font-mono`}
+                      className={`${field} w-28 font-mono phone:w-full`}
                     />
                   </label>
-                  <label className="inline-flex items-center gap-1">
+                  <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                     <span className="text-muted">Task title</span>
                     <input
                       data-testid="time-draft-edit-task-title"
                       value={draftEditor.trackerTaskTitle}
                       onChange={(e) => setDraftEditor({ ...draftEditor, trackerTaskTitle: e.target.value })}
                       placeholder="Auto"
-                      className={`${field} w-36`}
+                      className={`${field} w-36 phone:w-full`}
                     />
                   </label>
-                  <label className="inline-flex items-center gap-1">
+                  <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                     <span className="text-muted">Project ID</span>
                     <input
                       data-testid="time-draft-edit-project"
                       value={draftEditor.trackerProjectId}
                       onChange={(e) => setDraftEditor({ ...draftEditor, trackerProjectId: e.target.value })}
                       placeholder="Auto"
-                      className={`${field} w-20 font-mono`}
+                      className={`${field} w-20 font-mono phone:w-full`}
                     />
                   </label>
-                  <label className="inline-flex items-center gap-1">
+                  <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                     <span className="text-muted">Customer ID</span>
                     <input
                       data-testid="time-draft-edit-customer"
                       value={draftEditor.trackerCustomerId}
                       onChange={(e) => setDraftEditor({ ...draftEditor, trackerCustomerId: e.target.value })}
                       placeholder="Auto"
-                      className={`${field} w-20 font-mono`}
+                      className={`${field} w-20 font-mono phone:w-full`}
                     />
                   </label>
                     </>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 phone:flex-wrap">
                   <input
                     data-testid="time-draft-edit-comment"
                     value={draftEditor.comment}
                     onChange={(e) => setDraftEditor({ ...draftEditor, comment: e.target.value })}
                     placeholder="Comment describing work done…"
-                    className={`${field} min-w-0 flex-1`}
+                    className={`${field} min-w-0 flex-1 phone:basis-full`}
                   />
                   <button
                     type="button"
@@ -1366,6 +1374,7 @@ export function TimeView() {
                   </button>
                 </div>
               </div>
+              </FormScreen>
             )}
           </div>
 
@@ -1382,34 +1391,34 @@ export function TimeView() {
               const isEditingReg = regEditor?.trackerEntryId === reg.id;
               if (isEditingReg && regEditor) {
                 return (
+                  <FormScreen key={reg.id} testId="time-entry-screen" title="Change what's registered" onClose={() => setRegEditor(null)}>
                   <div
-                    key={reg.id}
                     data-testid="time-registered-editor"
-                    className="space-y-2 rounded border border-accent/60 bg-canvas p-2.5"
+                    className="space-y-2 rounded border border-accent/60 bg-canvas p-2.5 phone:space-y-4 phone:border-0 phone:p-0"
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-[11px] text-ok">{trackerName} #{reg.id}</span>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-[calc(50%-4px)] phone:flex-col phone:items-stretch">
                         <span className="text-muted">Start</span>
                         <input
                           data-testid="time-reg-edit-start"
                           value={regEditor.start}
                           onChange={(e) => setRegEditor({ ...regEditor, start: e.target.value })}
                           onBlur={(e) => setRegEditor({ ...regEditor, start: normalizeHHMM(e.target.value) })}
-                          className={`${field} w-16 font-mono`}
+                          className={`${field} w-16 font-mono phone:w-full`}
                         />
                       </label>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-[calc(50%-4px)] phone:flex-col phone:items-stretch">
                         <span className="text-muted">End</span>
                         <input
                           data-testid="time-reg-edit-end"
                           value={regEditor.end}
                           onChange={(e) => setRegEditor({ ...regEditor, end: e.target.value })}
                           onBlur={(e) => setRegEditor({ ...regEditor, end: normalizeHHMM(e.target.value) })}
-                          className={`${field} w-16 font-mono`}
+                          className={`${field} w-16 font-mono phone:w-full`}
                         />
                       </label>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                         <span className="text-muted">{trackerName} task</span>
                         <input
                           data-testid="time-reg-edit-task"
@@ -1430,37 +1439,37 @@ export function TimeView() {
                                 : {}),
                             });
                           }}
-                          className={`${field} w-28 font-mono`}
+                          className={`${field} w-28 font-mono phone:w-full`}
                         />
                       </label>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                         <span className="text-muted">Project ID</span>
                         <input
                           data-testid="time-reg-edit-project"
                           value={regEditor.trackerProjectId}
                           onChange={(e) => setRegEditor({ ...regEditor, trackerProjectId: e.target.value })}
                           placeholder="Auto"
-                          className={`${field} w-20 font-mono`}
+                          className={`${field} w-20 font-mono phone:w-full`}
                         />
                       </label>
-                      <label className="inline-flex items-center gap-1">
+                      <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                         <span className="text-muted">Customer ID</span>
                         <input
                           data-testid="time-reg-edit-customer"
                           value={regEditor.trackerCustomerId}
                           onChange={(e) => setRegEditor({ ...regEditor, trackerCustomerId: e.target.value })}
                           placeholder="Auto"
-                          className={`${field} w-20 font-mono`}
+                          className={`${field} w-20 font-mono phone:w-full`}
                         />
                       </label>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 phone:flex-wrap">
                       <input
                         data-testid="time-reg-edit-comment"
                         value={regEditor.comment}
                         onChange={(e) => setRegEditor({ ...regEditor, comment: e.target.value })}
                         placeholder="Comment…"
-                        className={`${field} min-w-0 flex-1`}
+                        className={`${field} min-w-0 flex-1 phone:basis-full`}
                       />
                       <button
                         type="button"
@@ -1492,6 +1501,7 @@ export function TimeView() {
                       </button>
                     </div>
                   </div>
+                  </FormScreen>
                 );
               }
 
@@ -1512,7 +1522,7 @@ export function TimeView() {
                     {reg.start}–{reg.end}
                   </span>
                   <span className="text-muted">({formatHoursMinutes(reg.minutes)})</span>
-                  <span className="min-w-0 flex-1 truncate font-medium" data-testid="time-registered-comment">
+                  <span className="min-w-0 flex-1 truncate font-medium phone:order-first phone:basis-full phone:whitespace-normal" data-testid="time-registered-comment">
                     {reg.comment ?? ""}
                   </span>
                   {ownsTask(tracker, reg.trackerId) ? (
@@ -1798,7 +1808,7 @@ export function TimeView() {
                           <span className="font-mono text-[11px] text-muted">
                             {formatEpochHHMM(m.startedAt, day.timeZone)}
                           </span>
-                          <span className="min-w-0 flex-1 truncate font-medium">{m.title}</span>
+                          <span className="min-w-0 flex-1 truncate font-medium phone:basis-full phone:whitespace-normal">{m.title}</span>
                           {taskId && (
                             <button
                               type="button"
@@ -1855,7 +1865,7 @@ export function TimeView() {
                             <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent">
                               ~{formatHoursMinutes(grp.roughMinutes)}
                             </span>
-                            <span className="min-w-0 flex-1 truncate font-medium">{grp.label}</span>
+                            <span className="min-w-0 flex-1 truncate font-medium phone:basis-full phone:whitespace-normal">{grp.label}</span>
                             {grp.trackerTaskId && (
                               <button
                                 type="button"
@@ -1929,7 +1939,7 @@ export function TimeView() {
                           <span className="rounded bg-raised px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted">
                             mail
                           </span>
-                          <span className="min-w-0 flex-1 truncate font-medium">
+                          <span className="min-w-0 flex-1 truncate font-medium phone:basis-full phone:whitespace-normal">
                             {mail.title}
                             {recipient ? <span className="font-normal text-muted"> · To: {recipient}</span> : null}
                           </span>
@@ -2031,7 +2041,7 @@ export function TimeView() {
                           <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] uppercase text-accent">
                             tracker
                           </span>
-                          <span className="min-w-0 flex-1 truncate font-medium">{col.title}</span>
+                          <span className="min-w-0 flex-1 truncate font-medium phone:basis-full phone:whitespace-normal">{col.title}</span>
                           {taskId && (
                             <button
                               type="button"
@@ -2182,7 +2192,7 @@ export function TimeView() {
                   </select>
                 </label>
 
-                <label className="inline-flex items-center gap-1">
+                <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                   <span className="text-muted">{trackerName} task</span>
                   <input
                     data-testid="time-rule-task"
@@ -2193,14 +2203,14 @@ export function TimeView() {
                   />
                 </label>
 
-                <label className="inline-flex items-center gap-1">
+                <label className="inline-flex items-center gap-1 phone:w-full phone:flex-col phone:items-stretch">
                   <span className="text-muted">Task title</span>
                   <input
                     data-testid="time-rule-task-title"
                     value={ruleForm.trackerTaskTitle}
                     onChange={(e) => setRuleForm({ ...ruleForm, trackerTaskTitle: e.target.value })}
                     placeholder="Optional title"
-                    className={`${field} w-36`}
+                    className={`${field} w-36 phone:w-full`}
                   />
                 </label>
 
@@ -2212,7 +2222,7 @@ export function TimeView() {
                     value={ruleForm.defaultMinutes}
                     onChange={(e) => setRuleForm({ ...ruleForm, defaultMinutes: e.target.value })}
                     placeholder="Auto"
-                    className={`${field} w-20 font-mono`}
+                    className={`${field} w-20 font-mono phone:w-full`}
                   />
                 </label>
               </div>
@@ -2381,6 +2391,11 @@ export function TimeView() {
         </section>
         )}
       </div>
+      {phone && submit && (
+        <div className="sticky bottom-0 mt-auto flex shrink-0 flex-col border-t border-line bg-panel px-4 py-2" data-testid="time-submit-bar">
+          {submit}
+        </div>
+      )}
     </div>
   );
 }
