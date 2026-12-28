@@ -264,8 +264,8 @@ From source, start it with `npm run start`: `npm run dev` doesn't build the page
 
 1. Does the phone find the PC by its name (`<pc-name>.local`), also with Private DNS on? If not, *use its address* in Add a device.
    **No**, on the first phone (2026-12-28, v0.6.0-beta.11): `DNS_PROBE_FINISHED_NXDOMAIN`. Since then the code leads to the
-   PC's address (D112, [its plan](lan-address-plan.md)). Does that work on the same phone?
-2. Does Chrome on the phone take the certificate after installing it?
+   PC's address (D112, [its plan](lan-address-plan.md)). It works on the same phone.
+2. Does Chrome on the phone take the certificate after installing it? [The plan to make that easy](lan-certificate-plan.md).
 3. What happens when the screen locks for a minute, and for an hour? Does the message box stay above the keyboard, and does back close a
    session instead of leaving ARIA?
 4. What does Windows ask when the server starts, and does **Check** say the right thing before and after **Allow in Windows Firewall**?
