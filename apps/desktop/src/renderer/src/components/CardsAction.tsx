@@ -153,7 +153,7 @@ export function ActionRequestCard({ card }: { card: Extract<CardItem, { cardType
           testId="action-edit"
           disabled={busy}
           onClick={() => {
-            if (!editing) setDraftJson(p.argsJson);
+            // Goes on from what's there: an edit that isn't sent yet is dropped by Discard edits only.
             setEditing(!editing);
             setReading(false);
           }}
