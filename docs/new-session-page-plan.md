@@ -152,6 +152,6 @@ It is built with the first answer of each. You can still change any of them.
 ## Left for later
 
 - Drafts that survive a restart.
-- A list of branches to pick from. The branch stays a text field: a name, a GitHub link or `pr:<number>`.
+- A list of branches to pick from ([plan](branch-picker-plan.md)). Until then the branch is a text field: a name, a GitHub link or `pr:<number>`.
 - The microphone in the box, as in the chat.
 - Saving the settings you picked as a new profile.
