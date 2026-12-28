@@ -410,8 +410,8 @@ These stay within the rule that tests never reach the network: loopback is allow
 
 ## Not in this plan
 
-- **From outside your home.** Don't forward the port on your router. A VPN such as Tailscale is the way, and would need its name and
-  addresses added to the allowed ones: a small follow-up.
+- **From outside your home.** Don't forward the port on your router. A VPN such as Tailscale is the way:
+  [the plan for that](remote-access-plan.md).
 - **Several people.** Every device is you. ARIA has one user, one set of accounts and one budget.
 - **ARIA without its window**, on a server. The pieces would help, but secrets and sign-ins rely on Electron and Windows.
 - **An API for scripts** (Home Assistant, Stream Deck). The same calls could serve it later, with tokens limited to a few actions.
