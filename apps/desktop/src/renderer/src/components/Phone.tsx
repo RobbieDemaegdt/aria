@@ -8,6 +8,7 @@ import { isUnderMore, phoneScreen, useBackLayer, useKeyboardUp, type PhoneScreen
 import { useAria } from "../store";
 import { needsYou as waitingFor } from "../timelineGroups";
 import { ThisDevice } from "../web/ThisDevice";
+import { useTrust } from "../web/trust";
 import { AutomationsView } from "./AutomationsView";
 import { Button } from "./CardParts";
 import { Chat } from "./Chat";
@@ -154,11 +155,12 @@ function PhoneMore() {
   const openWhatsNewModal = useAria((s) => s.openWhatsNewModal);
   const due = useAria((s) => s.reminders.filter((r) => r.status === "fired").length);
   const [device, setDevice] = useState(false);
-  const items: Array<{ id: string; label: string; what: string; icon: LucideIcon; count?: number; open: () => void }> = [
+  const unknown = useTrust() === "no";
+  const items: Array<{ id: string; label: string; what: string; warn?: boolean; icon: LucideIcon; count?: number; open: () => void }> = [
     { id: "search", label: "Search", what: "Transcripts, tasks, projects and memories", icon: Search, open: openSearch },
     { id: "automations", label: "Automations", what: "Routines and reminders", icon: CalendarClock, count: due, open: openAutomations },
     { id: "customize", label: "Customize", what: "Models, permissions, integrations and more", icon: Settings, open: () => setView("customize") },
-    ...(window.ariaRemote ? [{ id: "device", label: "This device", what: "The home screen, its certificate, announcements aloud", icon: Smartphone, open: () => setDevice(true) }] : []),
+    ...(window.ariaRemote ? [{ id: "device", label: "This device", what: unknown ? "Your browser doesn't recognize this PC yet" : "The home screen, its certificate, announcements aloud", warn: unknown, icon: Smartphone, open: () => setDevice(true) }] : []),
     { id: "setup", label: "Setup guide", what: "What ARIA is connected to, and checks for when something fails", icon: Wrench, open: openOnboardingModal },
     { id: "news", label: "What's new", what: "The changes in each version", icon: BookOpen, open: openWhatsNewModal },
     { id: "inspect", label: "Inspect ARIA", what: "What it was sent with each message, and what it did", icon: ScanSearch, open: () => openInspector() },
@@ -169,13 +171,13 @@ function PhoneMore() {
         <h1 className="font-semibold">More</h1>
       </header>
       <ul className="min-h-0 flex-1 overflow-y-auto py-2">
-        {items.map(({ id, label, what, icon: Icon, count = 0, open }) => (
+        {items.map(({ id, label, what, warn, icon: Icon, count = 0, open }) => (
           <li key={id}>
             <button type="button" data-testid={`phone-more-${id}`} onClick={open} className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-raised">
               <Icon className="h-5 w-5 shrink-0 text-muted" />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{label}</span>
-                <span className="block text-xs text-muted">{what}</span>
+                <span className={`block text-xs ${warn ? "text-warn" : "text-muted"}`}>{what}</span>
               </span>
               {count > 0 && <span className="shrink-0 rounded-full bg-bad/20 px-2 text-xs text-bad">{count} due</span>}
               <ChevronRight className="h-4 w-4 shrink-0 text-muted" />

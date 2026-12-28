@@ -42,6 +42,7 @@ const PC: ActionName[] = [
   "pickFiles",
   "pickProjectRoot",
   "readClipboardFiles",
+  "saveLanCertificate",
   "setDeviceAccess",
   "setLanAccess",
   "setLanPin",
@@ -195,6 +196,12 @@ describe("the action table", () => {
       ["setBudgetSettings", {}],
     ]);
     expect(() => actions.cancelTask.run(undefined)).toThrow();
+  });
+
+  it("saves the certificate that ARIA gives other devices, and nothing else of it", async () => {
+    const { actions, shell } = table({ certificate: "the certificate", saveCertificate: { file: "C:\\Downloads\\aria-ca.crt" } });
+    expect(await actions.saveLanCertificate.run(undefined)).toEqual({ file: "C:\\Downloads\\aria-ca.crt" });
+    expect(shell).toEqual([["saveCertificate", "the certificate"]]);
   });
 
   it("a canceled folder dialog adds nothing", async () => {

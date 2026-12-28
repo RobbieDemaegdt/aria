@@ -146,6 +146,11 @@ test("turning it on, and adding a phone with the code and the number on both scr
   await phone.screenshot({ path: path.join(shots, "ui-lan-waiting.png") });
   await dialog.getByTestId("add-device-allow").click();
 
+  // Its browser doesn't trust the PC here, so there's one more step (D113), for later: back closes it too.
+  await expect(phone.getByTestId("recognize")).toBeVisible({ timeout: 15_000 });
+  await usable("the step after adding a phone");
+  await phone.goBack();
+  await expect(phone.getByTestId("recognize")).toHaveCount(0);
   await expect(phone.getByTestId("phone")).toBeVisible({ timeout: 15_000 });
   await expect(phone.getByTestId("status")).toHaveAttribute("data-state", "ready");
   await expect(dialog.getByTestId("add-device-done")).toBeVisible();
@@ -253,7 +258,7 @@ test("every action, asked from the phone: it works, wants the PIN, or says why n
   // What a PC's dialog does there has something in its place on the phone, or says why it can't.
   expect(Object.keys(says).filter((name) => says[name] === "pc").sort()).toEqual([
     "addProjectFolder", "allowDevicePin", "allowLanFirewall", "checkLanAccess", "closePairing", "decidePairing", "importTrackerConfig", "openCliTerminal",
-    "openExternal", "openPairing", "pickFiles", "pickProjectRoot", "readClipboardFiles", "setDeviceAccess", "setLanAccess", "setLanPin",
+    "openExternal", "openPairing", "pickFiles", "pickProjectRoot", "readClipboardFiles", "saveLanCertificate", "setDeviceAccess", "setLanAccess", "setLanPin",
   ]);
   await expect(phone.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
 });
@@ -376,6 +381,7 @@ test("a laptop gets the window's layout", async () => {
   await page.getByTestId("pair-code").fill((await pc.getByTestId("add-device-code").textContent())!.toLowerCase());
   await page.getByTestId("pair-add").click();
   await pc.getByTestId("add-device-allow-look").click();
+  await page.getByTestId("recognize-later").click();
   await expect(page.locator('nav[data-testid="sidebar"]')).toBeVisible({ timeout: 15_000 });
   await pc.getByTestId("add-device-close").click();
   // Look only: it reads, and changes nothing.

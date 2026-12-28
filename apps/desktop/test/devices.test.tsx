@@ -82,6 +82,19 @@ describe("the Devices section", () => {
     expect(asks("full")).toContain("has full control, as before.");
     expect(asks("look")).not.toContain("add-device-allow-look");
   });
+  it("says whether a device has the certificate, and has it as a file for one that can't get it (D113)", () => {
+    const certificate = { name: "ARIA on MY-PC", fingerprint: "AA:BB" };
+    const device = lan().devices[0]!;
+    expect(render(lan())).not.toContain("lan-device-trusts");
+    expect(render(lan({ devices: [{ ...device, trusts: true }] }))).toContain("certificate installed");
+    expect(render(lan({ devices: [{ ...device, trusts: false }] }))).toContain("no certificate yet");
+    expect(render(lan())).not.toContain("lan-save-certificate");
+    expect(render(lan({ certificate }))).toContain("lan-save-certificate");
+    const added = (trusts?: boolean) => render(lan({ devices: [{ ...device, ...(trusts === undefined ? {} : { trusts }) }], pairing: { ...pairing, added: { id: "d1", name: "Pixel 9" } } }));
+    for (const html of [added(), added(false)]) expect(html).toContain("its screen says how to let it recognize this PC");
+    expect(added(true)).toContain("nothing more to do");
+    expect(added(true)).not.toContain("add-device-certificate");
+  });
   it("says how far a device got, and after a while what may be in its way", () => {
     const at = (over: Partial<Parameters<typeof Progress>[0]>) => renderToStaticMarkup(<Progress reached={false} waitedMs={0} byName={false} several={false} {...over} />);
     expect(at({})).toBe("");

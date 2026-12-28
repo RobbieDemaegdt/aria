@@ -1,7 +1,8 @@
 # Plan: a phone that always finds the PC
 
-> Status: all four parts built · 2026-12-28 (D112 in [the decisions log](../PLAN.md#03-decisions-log)). Not tried yet on a real phone or
-> Windows: [the list](#to-try-by-hand). Follows [ARIA from any device on your network](lan-access-plan.md) (D109).
+> Status: all four parts built · 2026-12-28 (D112 in [the decisions log](../PLAN.md#03-decisions-log)). The phone that failed connects with
+> v0.6.0-beta.12. [The rest of the list](#to-try-by-hand) isn't tried yet. Follows
+> [ARIA from any device on your network](lan-access-plan.md) (D109).
 
 **In short:** ARIA's QR code points at the PC's *name* (`https://my-pc.local:47801`). On the first real phone that name didn't resolve:
 `DNS_PROBE_FINISHED_NXDOMAIN`, scanned and typed. Now the code points at the PC's *IP address*, with the name as an option. To make that
@@ -110,7 +111,7 @@ routers give a PC the same address for a long time, but not forever.
 
 ### To try by hand
 
-1. Scan the code with the phone that failed. Nothing to tick.
+1. Scan the code with the phone that failed. Nothing to tick. **Works** (2026-12-28, v0.6.0-beta.12).
 2. The same with the PC on Wi-Fi, on a cable, and with a VPN on. Does *The code leads to* start with the right one?
 3. Block ARIA in Windows' firewall. Does the dialog say so, and does its button fix it?
 4. Give the PC another address (in the router, or by another network). Does the row say so, and does **Add again** work?

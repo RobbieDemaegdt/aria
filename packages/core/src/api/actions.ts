@@ -203,6 +203,8 @@ export interface Shell {
   openCliTerminal(target: z.infer<typeof OpenCliTerminalInput>["target"]): { launched: boolean; error?: string };
   /** Picks a tracker config's file, asks before it replaces one, and has the engine import it. */
   importTrackerConfig(): Promise<TrackerImportResult>;
+  /** Saves the certificate for other devices in the Downloads folder, and shows it there. */
+  saveCertificate(certificate: string): Promise<{ file: string }>;
 }
 
 /** Using ARIA from other devices (lan/lan.ts, D109). Each answers with how things are after it. */
@@ -219,6 +221,8 @@ export interface LanControl {
   remove(deviceId: string): LanState;
   check(): Promise<LanCheckItem[]>;
   allowFirewall(): Promise<LanCheckItem[]>;
+  /** The certificate a device can install (PEM). Never its key. */
+  certificate(): string;
 }
 
 /** An action without an input. */
@@ -576,5 +580,6 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     removeDevice: take("sensitive", DeviceIdInput, (input) => lan.remove(input.deviceId)),
     checkLanAccess: call("pc", () => lan.check()),
     allowLanFirewall: call("pc", () => lan.allowFirewall()),
+    saveLanCertificate: call("pc", () => shell.saveCertificate(lan.certificate())),
   };
 }

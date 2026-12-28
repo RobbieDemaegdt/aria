@@ -214,5 +214,6 @@ export function ariaClient({ call, ...rest }: AriaConnection): AriaApi {
     removeDevice: (input) => call("removeDevice", input),
     checkLanAccess: () => call("checkLanAccess"),
     allowLanFirewall: () => call("allowLanFirewall"),
+    saveLanCertificate: () => call("saveLanCertificate"),
   };
 }

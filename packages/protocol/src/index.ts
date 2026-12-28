@@ -3873,6 +3873,8 @@ export interface AriaApi {
   checkLanAccess(): Promise<LanCheckItem[]>;
   /** Adds ARIA's rule to Windows Firewall; Windows asks for an administrator. */
   allowLanFirewall(): Promise<LanCheckItem[]>;
+  /** Saves the certificate a device can install in this PC's Downloads folder, and shows it there. Where it is now. */
+  saveLanCertificate(): Promise<{ file: string }>;
 }
 
 export const SetOnboardingStateInput = z.object({

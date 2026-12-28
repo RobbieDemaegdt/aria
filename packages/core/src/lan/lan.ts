@@ -235,6 +235,11 @@ export class LanAccess implements LanControl {
     return this.check();
   }
 
+  certificate(): string {
+    if (!this.authorityCert) throw new Error("Turn on access from other devices first: ARIA makes its certificate then.");
+    return this.authorityCert;
+  }
+
   // ── the server ─────────────────────────────────────────────────────────────────────────────────────────────────
 
   private get hostname(): string {
@@ -297,7 +302,10 @@ export class LanAccess implements LanControl {
   private certificates(addresses: readonly string[]): LanCertificates {
     const { certificates, changed, newAuthority } = currentCertificates(this.options.secrets.read(), { name: this.pcName, host: this.host, addresses }, this.now());
     if (changed) this.options.secrets.write(certificates);
-    if (newAuthority) this.options.log()?.info("Made this PC's certificate authority for other devices");
+    if (newAuthority) {
+      this.options.log()?.info("Made this PC's certificate authority for other devices");
+      this.devices.forgetTrust();
+    }
     this.authorityCert = certificates.authority.cert;
     return certificates;
   }
