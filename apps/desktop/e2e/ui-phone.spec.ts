@@ -5,6 +5,7 @@
  * open its pull request), the back gesture, and the phone checks on every card and on the screens built for it, at three sizes.
  * Run after `npm run build`:  npx playwright test ui-phone   (from apps/desktop)
  */
+import type { AriaApi } from "@aria/protocol";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -13,7 +14,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Loc
 import { MockGitHub } from "../../../packages/core/test/mock-github.ts";
 import { TEST_GITHUB_TOKEN } from "../src/main/github-options.ts";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
-import { phoneCardEvents, phoneCards } from "./phone-cards.ts";
+import { phoneCardEvents, phoneCards, phoneSuggestions } from "./phone-cards.ts";
 import { phoneProblems } from "./phone-checks.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
@@ -113,6 +114,7 @@ test("the everyday flow, with a thumb: start, answer, approve, read the diff, op
   await expect(page.getByTestId("sidebar")).toHaveCount(0);
   await check(page, "the chat");
 
+  let tried = false;
   /** From the Tasks screen, through the form, to the session it opens. */
   const start = async (brief: string) => {
     await tap(page.getByTestId("phone-tab-tasks"));
@@ -121,6 +123,21 @@ test("the everyday flow, with a thumb: start, answer, approve, read the diff, op
     const form = page.getByTestId("new-session");
     await form.getByTestId("new-session-project").selectOption({ label: "Demo App" });
     await form.getByTestId("new-session-brief").fill(brief);
+    if (!tried) {
+      tried = true;
+      // Enter starts a new line here, and back keeps what you wrote.
+      await form.getByTestId("new-session-brief").press("End");
+      await form.getByTestId("new-session-brief").press("Enter");
+      await expect(form.getByTestId("new-session-brief")).toHaveValue(`${brief}\n`);
+      await page.goBack();
+      await expect(form).toHaveCount(0);
+      await tap(page.getByTestId("phone-new-session"));
+      await expect(form.getByTestId("new-session-brief")).toHaveValue(`${brief}\n`);
+      await form.getByTestId("new-session-brief").fill(brief);
+      await tap(form.getByTestId("new-session-more"));
+      await check(page, "New session, more options");
+      await tap(form.getByTestId("new-session-more"));
+    }
     await check(page, "New session");
     await tap(form.getByTestId("new-session-start"));
     await expect(form).toBeHidden();
@@ -233,6 +250,9 @@ test("every card can be read and used, at each size; a long one is read before i
   await app!.evaluate(({ BrowserWindow }, events) => {
     for (const event of events) BrowserWindow.getAllWindows()[0]!.webContents.send("aria:event", event);
   }, phoneCardEvents);
+  // What the card with ARIA's suggestions shows is kept apart from it.
+  const proactive = { ...(await page.evaluate(() => (window as unknown as { aria: AriaApi }).aria.getState())).proactive, suggestions: phoneSuggestions };
+  await app!.evaluate(({ BrowserWindow }, state) => BrowserWindow.getAllWindows()[0]!.webContents.send("aria:event", { type: "proactive", proactive: state }), proactive);
   for (const size of ["small", "usual", "sideways"] as const) {
     await asPhone(page, size);
     await expect(page.getByTestId("phone")).toBeVisible();
@@ -241,6 +261,13 @@ test("every card can be read and used, at each size; a long one is read before i
   }
 
   await asPhone(page, "small");
+  const suggested = page.locator('[data-card-id="phone-suggestions-0"]').getByTestId("suggestion");
+  await expect(suggested).toHaveCount(phoneSuggestions.length);
+  // The one that failed has nothing to open.
+  for (const id of ["ACME-123", "ACME-456", "Alice from the platform team"]) await tap(page.locator(`[data-card-id="phone-suggestions-0"] [data-task-id="${id}"]`).getByTestId("suggestion-open"));
+  await expect(suggested.locator("[data-testid=suggestion-open][aria-expanded=true]")).toHaveCount(3);
+  await check(page, "suggestions, opened");
+
   const long = page.locator('[data-card-id="phone-task_permission-1"]');
   await expect(long.getByTestId("permission-once")).toHaveCount(0);
   await tap(long.getByTestId("permission-read"));

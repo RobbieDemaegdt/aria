@@ -2,7 +2,7 @@
  * Every kind of card at its busiest, for the phone checks (ui-phone.spec.ts): waiting for you, with all of its buttons, long
  * titles and long text. The record's type asks for each card type, so a new card can't miss the check. All of it is made up.
  */
-import type { CardItem, CardType, EngineEvent, Task } from "@aria/protocol";
+import type { CardItem, CardType, EngineEvent, Suggestion, Task } from "@aria/protocol";
 
 type Payload<Type extends CardType> = Extract<CardItem, { cardType: Type }>["payload"];
 type CardStates = { [Type in CardType]: Array<Payload<Type>> };
@@ -39,6 +39,28 @@ const task = (id: string, state: Task["state"], over: Partial<Task> = {}): Task 
 const question = { id: "q1", shortId: "Q-91", question: "Should the form keep its own **validation**, or use the shared one?", choices: ["Keep its own validation, and only move the markup", "Use the shared validation"], allowFreeform: true, askedAt: at };
 const permission = { id: "p1", shortId: "P-91", kind: "shell" as const, what: COMMAND, where: "C:\\wt\\northwind-customer-portal\\phone", why: "Move the form", reason: "Runs a script that isn't on the list of safe commands.", scope: "run this command", offerId: "o1", askedAt: at };
 const plan = { id: "l1", shortId: "L-91", summary: `${LONG}. Then update the imports, the tests and the docs.`, plan: "1. Move the file\n2. Update the imports", askedAt: at };
+
+const prepared = { by: "aria" as const, title: LONG, credits: 1.4, createdAt: at, updatedAt: at };
+/** What the card with ARIA's suggestions is about: the window keeps these apart from the card. */
+export const phoneSuggestions: Suggestion[] = [
+  {
+    ...prepared,
+    id: "plan",
+    kind: "task_plan",
+    state: "ready",
+    stale: true,
+    trackerTaskId: "ACME-123",
+    trackerId: "acme",
+    url: "https://acme.example/browse/ACME-123",
+    repoId: 9_001,
+    repoName: "northwind-customer-portal",
+    brief: LONG,
+    plan: { asked: LONG, approach: `Split \`${PATH}\` first.`, files: [{ path: PATH, why: "Holds the form" }, { path: "packages/shared/src/forms/SettingsForm.tsx", why: "The form's new home", isNew: true }], testing: "Run the portal's tests.", risks: [`${PATH} is imported in many places`], questions: ["Does the form keep its own validation?"], size: "M" },
+  },
+  { ...prepared, id: "where", kind: "task_plan", state: "needs_project", trackerTaskId: "ACME-456", trackerId: "acme", url: "https://acme.example/browse/ACME-456", trackerProject: "Northwind Connector" },
+  { ...prepared, id: "broken", kind: "task_plan", state: "failed", error: "The model gave no plan.", trackerTaskId: "ACME-789", trackerId: "acme", url: "https://acme.example/browse/ACME-789" },
+  { ...prepared, id: "reply", kind: "mail_draft", state: "ready", messageId: "m1", from: "Alice from the platform team", url: "https://outlook.office.com/mail/id/1", draft: { text: `Hi Alice,\n\nI'll look at ${PATH} today.\n\nSam`, to: ["alice@example.com"], all: ["alice@example.com", "northwind-platform-team@example.com"], elsewhere: true } },
+];
 
 /** The tasks the cards are about, in the state that shows all of a card's buttons. */
 export const phoneTasks: Task[] = [
@@ -154,6 +176,9 @@ const STATES: CardStates = {
     { server: "Acme Cloud", status: "ready", revision: 2, startedAt: at, endedAt: at, attempts: { proposed: 2, loaded: 1, tried: 1 }, draft: { text: "{}", id: "acme", label: "Acme Tracker", file: "acme.json", hash: "c003d432", reads: ["list_my_issues"], reserved: ["add_worklogs"], taskLink: "https://acme.example/browse/{id}" }, exists: { file: "acme.json", existingHash: "abcd1234", active: true } },
   ],
   outlook_mail: [{ messageId: "m1", subject: LONG, fromName: "Alice from the platform team", fromAddress: "alice@example.com", receivedAt: at, urgency: "urgent", reason: "She asks for a decision before noon.", preview: `Hi Sam, can you look at ${PATH}?`, trackerTaskId: "ACME-123", webLink: "https://outlook.office.com/mail/id/1" }],
+  filter_rule: [{ source: "mail", why: "You hid 3 emails from this sender.", rule: { conditions: [{ field: "from", value: "northwind-build-notifications@example.com" }, { field: "subject", value: LONG }], outcome: "hide" }, aiText: `Hide mails about ${LONG}`, status: "open" }],
+  suggestions: [{ ids: phoneSuggestions.map((s) => s.id) }],
+  inbox_batch: [{ status: "open", items: [1, 2, 3].map((n) => ({ threadId: `${n}`, title: LONG, repo: "northwind/customer-portal", number: 1230 + n, url: `https://github.com/northwind/customer-portal/pull/${1230 + n}`, reason: "Merged, and you only follow the repository", by: "rule" as const })) }],
   whats_new: [{ fromVersion: "0.5.0", toVersion: "0.6.0", releases: [{ version: "0.6.0", date: "2026-10-23", headline: "A phone layout", features: [{ title: LONG, description: "One screen at a time.", action: { kind: "view", view: "customize", customizePage: "general", label: "Open Customize" } }], fixes: ["A fix"] }] }],
 };
 

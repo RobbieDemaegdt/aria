@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { awayGroups, awaySummary, lineStatus } from "../away";
+import { preparedText } from "../proactive";
 import { useAria, useTracker } from "../store";
 import { trackerLabel } from "../tracker";
 import { Markdown } from "./Markdown";
@@ -172,6 +173,7 @@ export function MorningBriefCardView({ card }: { card: Extract<CardItem, { cardT
   const openTimeView = useAria((s) => s.openTimeView);
   const openTask = useAria((s) => s.openTask);
   const focusCard = useAria((s) => s.focusCard);
+  const openMyWork = useAria((s) => s.openMyWork);
   const [expanded, setExpanded] = useState(true);
   const p = card.payload;
   const isWeekly = p.variant === "weekly_time_overview";
@@ -181,7 +183,8 @@ export function MorningBriefCardView({ card }: { card: Extract<CardItem, { cardT
     p.unregisteredDays.length > 0 ||
     p.tasks.length > 0 ||
     p.github.length > 0 ||
-    p.reminders.length > 0;
+    p.reminders.length > 0 ||
+    p.prepared !== undefined;
 
   return (
     <Shell
@@ -247,6 +250,13 @@ export function MorningBriefCardView({ card }: { card: Extract<CardItem, { cardT
                 ))}
               </div>
             </div>
+          )}
+
+          {p.prepared && (
+            <button type="button" data-testid="morning-brief-prepared" onClick={() => openMyWork()} className="flex w-full items-center justify-between gap-2 rounded border border-accent/40 bg-accent/5 px-2.5 py-1 text-left hover:border-accent">
+              <span className="font-medium text-fg">Prepared for you</span>
+              <span className="text-muted">{preparedText(p.prepared)}</span>
+            </button>
           )}
 
           {p.unregisteredDays.length > 0 && (

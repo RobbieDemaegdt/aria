@@ -15,6 +15,7 @@ import { Chat } from "./Chat";
 import { Customize } from "./Customize";
 import { Inspector } from "./Inspector";
 import { MyWork } from "./MyWork";
+import { NewSessionPage } from "./NewSessionPage";
 import { SearchView } from "./SearchView";
 import { SessionView } from "./SessionView";
 import { ChatsSection, ProjectsSection, SessionRow } from "./Sidebar";
@@ -29,15 +30,18 @@ export function PhoneApp({ boundary }: { boundary: (key: string, back: () => voi
   const inspecting = useAria((s) => s.inspecting);
   const setView = useAria((s) => s.setView);
   const setPhoneTab = useAria((s) => s.setPhoneTab);
+  const newSession = useAria((s) => s.newSessionPage !== null);
   const closeTask = useAria((s) => s.closeTask);
+  const closeNewSession = useAria((s) => s.closeNewSession);
   const customizeOpen = useAria((s) => s.phoneCustomizeOpen);
   const closeCustomizePage = useAria((s) => s.closeCustomizePage);
   const typing = useKeyboardUp();
-  const over = openTaskId !== null || inspecting;
+  const over = openTaskId !== null || inspecting || newSession;
+  const closeOver = newSession ? closeNewSession : closeTask;
   useBackLayer(screen !== "chat", () => setView("chat"));
   useBackLayer(isUnderMore(screen), () => setPhoneTab("more"));
   useBackLayer(screen === "customize" && customizeOpen, closeCustomizePage);
-  useBackLayer(over, closeTask);
+  useBackLayer(over, closeOver);
   const layer = "absolute inset-0 bg-canvas";
   return (
     <div className="flex h-full flex-col pt-[env(safe-area-inset-top)]" data-testid="phone" data-screen={screen}>
@@ -52,7 +56,7 @@ export function PhoneApp({ boundary }: { boundary: (key: string, back: () => voi
             {boundary(screen, () => setView("chat"), SCREENS[screen]())}
           </div>
         )}
-        {over && <div className={layer}>{boundary(`over:${openTaskId ?? ""}`, closeTask, openTaskId !== null ? <SessionView /> : <Inspector />)}</div>}
+        {over && <div className={layer}>{boundary(`over:${newSession}:${openTaskId ?? ""}`, closeOver, newSession ? <NewSessionPage /> : openTaskId !== null ? <SessionView /> : <Inspector />)}</div>}
       </div>
       {!typing && !over && <PhoneBar screen={screen} />}
       {over && !typing && <div className="h-[env(safe-area-inset-bottom)] shrink-0" />}

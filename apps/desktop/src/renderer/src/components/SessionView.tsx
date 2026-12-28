@@ -28,6 +28,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { readDraft, saveDraft } from "../drafts";
 import { diffPreviewContent, extractJsonStringField, extractToolFilePreview, parseDiff, previewKind, type DiffFile } from "../filePreview";
 import { offerFor, refusedBy, yourWordsIn } from "../flow";
+import { offeredTo } from "../models";
 import { isPhone, usePhone } from "../phone";
 import { errorText, selectAgents, useHasTracker, useAria, useTracker, type SessionTab } from "../store";
 import { onThePc } from "../pc";
@@ -786,7 +787,7 @@ function ModelSwitcher({ task }: { task: Task }) {
       <select aria-label="Model" data-testid="task-model" className={select} value={model} onChange={(e) => setModel(e.target.value)}>
         {!models.some((m) => m.id === task.model && m.enabled) && <option value={task.model}>{models.find((m) => m.id === task.model)?.name ?? task.model}</option>}
         {models
-          .filter((m) => m.enabled)
+          .filter((m) => m.enabled && offeredTo(m, "worker"))
           .map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
@@ -1155,15 +1156,10 @@ function BudgetBar({
 const sessionDrafts = new Map<string, string>();
 const sessionDraft = (taskId: string) => sessionDrafts.get(taskId) ?? readDraft(taskId);
 
+/** Keyed by its task where it's drawn, so switching sessions starts from that session's own draft and files. */
 function SessionFooter({ task }: { task: Task }) {
   const [draft, setDraftState] = useState(() => sessionDraft(task.id));
-  const attachments = useAttachments();
-  useEffect(() => {
-    setDraftState(sessionDraft(task.id));
-    attachments.clear();
-    // Reset draft and staged attachments when switching between tasks.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task.id]);
+  const attachments = useAttachments(`session:${task.id}`);
   const setDraft = (update: (current: string) => string) => {
     setDraftState((current) => {
       const next = update(current);

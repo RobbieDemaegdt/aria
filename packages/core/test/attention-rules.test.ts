@@ -61,6 +61,7 @@ describe("which toasts show (D25)", () => {
     tracker_update: { priority: "milestone", away: 1, awayFocus: 0 },
     outlook_urgent: { priority: "blocking", away: 1, awayFocus: 1 },
     outlook_important: { priority: "milestone", away: 1, awayFocus: 0 },
+    suggestion: { priority: "milestone", away: 1, awayFocus: 0 },
   };
 
   it.each(Object.keys(EXPECTED) as AttentionKind[])("%s: nothing while you're there; while you're away as the table says", (kind) => {

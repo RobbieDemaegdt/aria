@@ -78,6 +78,8 @@ const SENSITIVE: ActionName[] = [
   "savePolicyRules",
   "savePrompt",
   "setActiveTracker",
+  "setAnthropicApiKey",
+  "setAriaSignInApp",
   "setIntegrationRule",
   "setMcpKeepInSync",
   "setMcpServerToken",
@@ -98,6 +100,7 @@ const SENSITIVE: ActionName[] = [
 
 const LOOK: ActionName[] = [
   "checkRule",
+  "filterLog",
   "getAttachmentPreview",
   "getConductorTranscript",
   "getDataState",
@@ -145,7 +148,7 @@ describe("the action table", () => {
     expect(setAttention.level({ focusMode: true, awayMinutes: 10 })).toBe("act");
     expect(setAttention.level({ whisperExecutablePath: "C:\\x.exe" })).toBe("sensitive");
     expect(setAttention.level({ focusMode: true, telegramChatId: "1" })).toBe("sensitive");
-    for (const input of [{ ntfyServerUrl: "https://x.example" }, { ntfyTopic: "t" }, { voiceCloudEndpoint: "https://x.example" }, { telegramEnabled: true }]) {
+    for (const input of [{ ntfyServerUrl: "https://x.example" }, { ntfyTopic: "t" }, { voiceCloudEndpoint: "https://x.example" }, { telegramEnabled: true }, { nativeRuntimeKinds: ["conductor"] }]) {
       expect(setAttention.level(input), JSON.stringify(input)).toBe("sensitive");
     }
   });

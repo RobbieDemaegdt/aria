@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { readDraft, saveDraft } from "../drafts";
 import { createFollow } from "../follow";
 import { dayLabel, fullDateTime, sameCalendarDay, turnTime } from "../inspector";
+import { ENGINE_LABELS, engineOf, offeredTo } from "../models";
 import { isPhone, usePhone } from "../phone";
 import { watchChips } from "../rows";
 import { SidebarToggle } from "../sidebar";
@@ -21,6 +22,15 @@ import { CopilotErrorTroubleshooter, WelcomeSetupBanner } from "./Onboarding";
 import { mentionCandidates, slashCandidates, type SlashSpec } from "./QuickPromptBar";
 import { byAttention, isActive, needsYou, StateIcon } from "./tasks";
 
+/** ARIA Preview's engine for this conversation (D96): where the setting puts it, and where the model it runs on now is. */
+function useChatEngine() {
+  const model = useAria((s) => s.status.model);
+  const edition = useAria((s) => s.appEdition);
+  const nativeRuntime = useAria((s) => s.nativeRuntime);
+  const chosenEngine = edition === "preview" && nativeRuntime.available ? nativeRuntime.kinds.find((k) => k.kind === "conductor")?.runtime : undefined;
+  return { chosenEngine, engine: chosenEngine && model ? engineOf(model) : undefined };
+}
+
 /** ARIA's chat model and effort, and your task profiles: in the header's dropdown, and in the phone's menu. */
 function ModelMenu({ close }: { close: () => void }) {
   const status = useAria((s) => s.status);
@@ -29,10 +39,43 @@ function ModelMenu({ close }: { close: () => void }) {
   const saveConductorModel = useAria((s) => s.saveConductorModel);
   const setDefaultProfile = useAria((s) => s.setDefaultProfile);
   const setCustomizePage = useAria((s) => s.setCustomizePage);
-  const enabledModels = models.filter((m) => m.enabled);
+  const nativeRuntime = useAria((s) => s.nativeRuntime);
+  const setNativeRuntimeKind = useAria((s) => s.setNativeRuntimeKind);
+  const [switchingEngine, setSwitchingEngine] = useState(false);
+  const { chosenEngine, engine } = useChatEngine();
+  const enabledModels = models.filter((m) => m.enabled && offeredTo(m, "conductor"));
   const activeModelObj = enabledModels.find((m) => m.id === status.model);
   return (
     <>
+      {chosenEngine && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">ARIA chat engine</div>
+          <select
+            data-testid="header-conductor-engine"
+            aria-label="ARIA chat engine"
+            value={chosenEngine}
+            disabled={nativeRuntime.fromEnvironment || switchingEngine}
+            onChange={async (e) => {
+              setSwitchingEngine(true);
+              try {
+                await setNativeRuntimeKind("conductor", e.target.value === "native");
+              } finally {
+                setSwitchingEngine(false);
+              }
+            }}
+            className="w-full rounded border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent disabled:opacity-60"
+          >
+            <option value="copilot">{ENGINE_LABELS.copilot}</option>
+            <option value="native">{ENGINE_LABELS.native}</option>
+          </select>
+          <div className="text-[11px] text-muted" data-testid="header-conductor-engine-note">
+            {engine && engine.runtime !== chosenEngine
+              ? `This conversation is still on ${engine.name}: ARIA moves before its next answer.`
+              : "Switching starts a fresh conversation: ARIA doesn't remember this one."}
+          </div>
+        </div>
+      )}
+
       <div className="space-y-1.5">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">ARIA chat model</div>
         <div className="flex items-center gap-1.5">
@@ -239,7 +282,9 @@ function StatusPill() {
 
   const dot = STATE_DOT[status.state];
   const label = { starting: status.detail ?? "Starting", ready: "Ready", busy: "Working", error: "Not connected" }[status.state];
-  const model = status.model ? `${status.model}${status.reasoningEffort ? ` · ${status.reasoningEffort}` : ""}` : undefined;
+  const { engine } = useChatEngine();
+  const modelName = engine ? `${engine.name} · ${engine.model}` : status.model;
+  const model = modelName ? `${modelName}${status.reasoningEffort ? ` · ${status.reasoningEffort}` : ""}` : undefined;
 
   return (
     <div ref={menuRef} className="relative flex min-w-0 items-center gap-2 text-xs text-muted" data-testid="status" data-state={status.state} title={model ? `${label} · ${model}` : label}>
@@ -571,6 +616,9 @@ function EmptyState() {
   );
 }
 
+/** What you typed and haven't sent. Kept here because the chat isn't drawn while the session pane has the full width. */
+let chatDraft = "";
+
 function Composer({ onSent }: { onSent?: () => void }) {
   const status = useAria((s) => s.status);
   const send = useAria((s) => s.send);
@@ -583,15 +631,21 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const composerFocus = useAria((s) => s.composerFocus);
   const tasks = useAria((s) => s.tasks);
   const tracker = useTracker();
-  const [text, setText] = useState(() => readDraft("chat"));
-  useEffect(() => saveDraft("chat", text), [text]);
+  // On another device they're kept for when the browser drops the page (drafts.ts).
+  const [text, setShownText] = useState(() => (chatDraft ||= readDraft("chat")));
+  // `chatDraft` first: a failed send puts your words back also when the chat isn't drawn anymore.
+  const setText = useCallback((update: string | ((current: string) => string)) => {
+    chatDraft = typeof update === "function" ? update(chatDraft) : update;
+    saveDraft("chat", chatDraft);
+    setShownText(chatDraft);
+  }, []);
   const [picked, setPicked] = useState(0);
   // Escape closes the @mention or /slash list for what's typed so far; typing on opens it again.
   const [mentionsClosedFor, setMentionsClosedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const phone = usePhone();
-  const attachments = useAttachments();
+  const attachments = useAttachments("chat");
   const hasAttachments = attachments.items.length > 0;
   const isSlash = !replyTo && !hasAttachments && text.trimStart().startsWith("/");
   // A reply goes straight to its task, and deterministic /slash commands run in plain code, so both work while ARIA itself isn't ready.
@@ -604,7 +658,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
     setText((current) => prefilledText(tracker, current, prefill));
     setPrefill(null);
     input.current?.focus();
-  }, [prefill, setPrefill, tracker]);
+  }, [prefill, setPrefill, setText, tracker]);
 
   useEffect(() => {
     if (composerFocus > 0) input.current?.focus();
@@ -615,14 +669,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
   }, [mentions.length, slashes.length]);
 
   useEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, phone ? window.innerHeight / 3 : 192)}px`;
-  }, [text, phone]);
-
-  // Not on a phone, where the focus brings the keyboard up.
-  useEffect(() => {
+    // Not on a phone, where the focus brings the keyboard up.
     if (!disabled && !isPhone()) input.current?.focus();
   }, [disabled]);
 
@@ -837,7 +884,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
                 void submit();
               }
             }}
-            className="max-h-48 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none phone:max-h-[33dvh] phone:py-2.5 placeholder:text-muted disabled:opacity-60"
+            className="field-sizing-content max-h-48 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none phone:max-h-[33dvh] phone:py-2.5 placeholder:text-muted disabled:opacity-60"
           />
           <button
             type="button"

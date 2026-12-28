@@ -25,7 +25,7 @@ let cdp: CDPSession | undefined;
 const mock = new MockGitHub();
 
 const SIZES = { small: [360, 740], usual: [390, 844], sideways: [740, 360] } as const;
-const PAGES: CustomizePage[] = ["general", "models", "permissions", "notifications", "integrations", "plugins", "prompts", "memory", "data"];
+const PAGES: CustomizePage[] = ["general", "models", "permissions", "notifications", "proactive", "integrations", "plugins", "prompts", "memory", "data"];
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", [...GIT_NO_FSMONITOR, "-c", "user.name=ARIA E2E", "-c", "user.email=e2e@example.invalid", ...args], { cwd, encoding: "utf8" }).trim();
 const aria = <T>(run: (api: AriaApi) => Promise<T>) => page.evaluate(`(${run.toString()})(window.aria)`) as Promise<T>;

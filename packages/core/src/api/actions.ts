@@ -25,6 +25,7 @@ import {
   ContinueBudgetInput,
   CreateProjectInput,
   CreateReminderInput,
+  DecideFilterRuleInput,
   DecidePairingInput,
   DecidePermissionInput,
   DeleteRegisteredEntriesInput,
@@ -33,7 +34,11 @@ import {
   DeviceIdInput,
   DirectoryPathInput,
   DismissPrInput,
+  DraftReplyInput,
   DraftTrackerInput,
+  FilterFeedbackInput,
+  FilterLogInput,
+  FinishDraftInput,
   FixInput,
   GetAttachmentPreviewInput,
   ImportCliMcpInput,
@@ -45,6 +50,7 @@ import {
   IntegrationServerInput,
   ListActivitiesInput,
   ListPcFoldersInput,
+  MarkInboxBatchInput,
   MemoryIdInput,
   MessageTaskInput,
   MoveIntegrationRulesInput,
@@ -53,6 +59,7 @@ import {
   OpenExternalInput,
   OpenPairingInput,
   PcFolderInput,
+  PlanTrackerTaskInput,
   PrepareTimesheetInput,
   ProfileIdInput,
   PromptNameInput,
@@ -67,6 +74,7 @@ import {
   ResolveFilePathsInput,
   ReviewPlanInput,
   RevokeGrantInput,
+  RewriteDraftInput,
   RollbackPromptInput,
   RoutineIdInput,
   SaveMcpServerInput,
@@ -80,11 +88,13 @@ import {
   SearchQueryInput,
   SendMessageInput,
   SetActiveTrackerInput,
+  SetAnthropicApiKeyInput,
+  SetAriaSignInAppInput,
   SetAttentionInput,
   SetBudgetSettingsInput,
   SetConductorModelInput,
-  SetInboxWatchInput,
   SetDeviceAccessInput,
+  SetInboxWatchInput,
   SetIntegrationRuleInput,
   SetLanAccessInput,
   SetLanPinInput,
@@ -94,6 +104,7 @@ import {
   SetPhonePushSecretsInput,
   SetPluginEnabledInput,
   SetPrAccountInput,
+  SetProactiveInput,
   SetProfilePolicyInput,
   SetProjectGitHubAccountInput,
   SetProjectSandboxInput,
@@ -109,10 +120,14 @@ import {
   SetUtilitySettingsInput,
   SetVoiceCloudApiKeyInput,
   SetWorkflowDispatchAccountInput,
+  SignInInput,
   SnoozeReminderInput,
   StartFixProposalInput,
+  StartSuggestionInput,
   StartTaskInput,
   SubmitTimesheetInput,
+  SuggestionIdInput,
+  SuggestionProjectInput,
   SynthesizeSpeechInput,
   TaskFileInput,
   TaskIdInput,
@@ -122,6 +137,7 @@ import {
   ToggleRoutineInput,
   TranscribeAudioInput,
   TranscriptPageInput,
+  TryFilterRulesInput,
   TryTrackerInput,
   UiPatchInput,
   UninstallPluginInput,
@@ -259,8 +275,6 @@ const EVERYDAY_ATTENTION: ReadonlySet<string> = new Set<keyof z.output<typeof Se
   "outlookWatchEnabled",
   "outlookPollMinutes",
   "outlookTriageMode",
-  "outlookVipSenders",
-  "outlookIgnoreSenders",
   "autoUpdateCheck",
 ]);
 
@@ -283,6 +297,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
 
   const decisions = new Decisions();
   const byCard = (input: { cardId: string }) => ({ card: input.cardId });
+  const bySuggestion = (input: { id: string }) => ({ card: input.id });
   /**
    * An answer to something that waits on a card, by the id of what waits (a question, a request, a plan: answered once) or of the
    * card. What you answer on a device gets its name on the card.
@@ -394,12 +409,13 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     deleteMemory: take("act", MemoryIdInput, (input) => engine.deleteMemory(input.id)),
     refreshIntegrations: call("act", () => engine.refreshIntegrations()),
     setIntegrationRule: take("sensitive", SetIntegrationRuleInput, (input) => engine.setIntegrationRule(input)),
-    signIn: take("sensitive", IntegrationServerInput, async (input) => {
-      const started = await engine.signIn(input.server);
+    signIn: take("sensitive", SignInInput, async (input) => {
+      const started = await engine.signIn(input.server, input.as);
       if (started.url) shell.openSignInPage(started.url);
-      // The window gets the page's host only.
-      return { ...(started.host ? { host: started.host } : {}), ...(started.connected ? { connected: true } : {}) };
+      // The window gets the page's host only (and a code to enter there, signing in with one).
+      return { ...(started.host ? { host: started.host } : {}), ...(started.connected ? { connected: true } : {}), ...(started.userCode ? { userCode: started.userCode } : {}) };
     }),
+    setAriaSignInApp: take("sensitive", SetAriaSignInAppInput, (input) => engine.setAriaSignInApp(input)),
     cancelSignIn: call("act", () => engine.cancelSignIn()),
     moveIntegrationRules: take("sensitive", MoveIntegrationRulesInput, (input) => engine.moveIntegrationRules(input)),
     forgetIntegrationServer: take("sensitive", IntegrationServerInput, (input) => engine.forgetIntegrationServer(input)),
@@ -465,6 +481,21 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     dismissWorkflowDispatch: decides("act", CardIdInput, byCard, (input) => engine.dismissWorkflowDispatch(input.cardId)),
     setTaskTracker: take("act", SetTaskTrackerInput, (input) => engine.setTaskTracker(input.taskId, input.trackerTaskId)),
     listActivities: takeOptional("look", ListActivitiesInput, (input) => engine.listActivities(input)),
+    // What ARIA prepares by itself (docs/proactive-plan.md): everyday, as routines and reminders are. Sending waits for a click.
+    setProactive: take("act", SetProactiveInput, (input) => engine.proactive.set(input)),
+    tryFilterRules: take("act", TryFilterRulesInput, (input) => engine.proactive.tryRules(input)),
+    filterFeedback: take("act", FilterFeedbackInput, (input) => engine.proactive.feedback(input.source, input.itemId, input.forMe)),
+    filterLog: take("look", FilterLogInput, (input) => engine.proactive.log(input.source, input.decision)),
+    decideFilterRule: decides("act", DecideFilterRuleInput, byCard, (input) => engine.proactive.decideRule(input.cardId, input.save)),
+    draftReply: take("act", DraftReplyInput, (input) => engine.proactive.draftReply(input.messageId)),
+    rewriteDraft: take("act", RewriteDraftInput, (input) => engine.proactive.rewriteDraft(input)),
+    finishDraft: decides("act", FinishDraftInput, bySuggestion, (input) => engine.proactive.finishDraft(input)),
+    planTrackerTask: take("act", PlanTrackerTaskInput, (input) => engine.proactive.planTask(input.trackerTaskId)),
+    setSuggestionProject: take("act", SuggestionProjectInput, (input) => engine.proactive.setSuggestionProject(input.id, input.repoId, input.remember)),
+    startSuggestion: decides("act", StartSuggestionInput, bySuggestion, (input) => engine.proactive.startSuggestion(input)),
+    dismissSuggestion: decides("act", SuggestionIdInput, bySuggestion, (input) => engine.proactive.dismissSuggestion(input.id)),
+    retrySuggestion: take("act", SuggestionIdInput, (input) => engine.proactive.retrySuggestion(input.id)),
+    markInboxBatch: decides("act", MarkInboxBatchInput, byCard, (input) => engine.proactive.markInboxBatch(input.cardId, input.threadIds)),
     saveTimeRule: take("act", SaveTimeRuleInput, (input) => engine.saveTimeRule(input)),
     deleteTimeRule: take("act", DeleteTimeRuleInput, (input) => engine.deleteTimeRule(input.id)),
     setTimekeeperSettings: take("act", SetTimekeeperSettingsInput, (input) => engine.setTimekeeperSettings(input)),
@@ -508,6 +539,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     transcribeAudio: take("act", TranscribeAudioInput, (input) => engine.transcribeAudio(input)),
     synthesizeSpeech: take("act", SynthesizeSpeechInput, (input) => engine.synthesizeSpeech(input)),
     setVoiceCloudApiKey: take("sensitive", SetVoiceCloudApiKeyInput, (input) => engine.setVoiceCloudApiKey(input.apiKey)),
+    setAnthropicApiKey: take("sensitive", SetAnthropicApiKeyInput, (input) => engine.setAnthropicApiKey(input.apiKey)),
     setPhonePushSecrets: takeOptional("sensitive", SetPhonePushSecretsInput, (input) => engine.setPhonePushSecrets(input)),
     testPhonePush: call("act", () => engine.testPhonePush()),
     setTelegramBotToken: take("sensitive", SetTelegramBotTokenInput, (input) => engine.setTelegramBotToken(input.botToken)),

@@ -42,7 +42,11 @@ export class TaskStarts {
     brief: string;
     title?: string | undefined;
     profileId?: string | undefined;
-    agent?: string | undefined;
+    /** This session's own model and effort, over the profile's (D106). */
+    model?: string | undefined;
+    reasoningEffort?: string | undefined;
+    /** null: the default coding agent, whatever the profile or the task it reruns has. */
+    agent?: string | null | undefined;
     mode?: TaskMode | undefined;
     baseBranch?: string | undefined;
     trackerTaskId?: string | undefined;
@@ -66,7 +70,8 @@ export class TaskStarts {
     const rollout = this.deps.rollout?.();
     const elsewhere = project.id === 0 && rollout?.codeLinks !== false ? chatsRefusal(input.brief, this.deps.db().listRepos(), "you", { fetches: rollout?.fetchForTasks !== false }) : undefined;
     if (elsewhere) throw new Error(elsewhere);
-    const { profile } = this.deps.profiles().forTask({ ...(input.profileId ? { requested: input.profileId } : {}), startedBy: "you" });
+    const chosen = this.deps.profiles().forTask({ ...(input.profileId ? { requested: input.profileId } : {}), startedBy: "you" }).profile;
+    const { profile, note } = this.deps.profiles().onModel(chosen, input);
     const effectiveMode: TaskMode | undefined = input.mode ?? (project.id === 0 ? "interactive" : undefined);
     let rerunOf: string | undefined;
     let baseCommit: string | undefined;
@@ -105,7 +110,7 @@ export class TaskStarts {
         baseCommit = source.baseCommit;
       }
     }
-    const effectiveAgent = input.agent?.trim() || profile.agent?.trim() || sourceAgent;
+    const effectiveAgent = input.agent === null ? null : input.agent?.trim() || profile.agent?.trim() || sourceAgent;
     const extraContext = input.extraContext !== undefined ? input.extraContext : sourceExtraContext;
     const rawFiles = input.files !== undefined ? input.files : (sourceFiles.length ? sourceFiles : undefined);
     const attachments = cleanAttachments !== undefined ? cleanAttachments : sourceAttachments;
@@ -131,7 +136,8 @@ export class TaskStarts {
       brief: input.brief,
       ...(input.title ? { title: input.title } : {}),
       profile,
-      ...(effectiveAgent ? { agent: effectiveAgent } : {}),
+      ...(note ? { profileNote: note } : {}),
+      ...(effectiveAgent !== undefined ? { agent: effectiveAgent } : {}),
       ...(effectiveMode ? { mode: effectiveMode } : {}),
       ...(baseBranch ? { baseBranch } : {}),
       ...(baseCommit ? { baseCommit } : {}),
@@ -147,11 +153,34 @@ export class TaskStarts {
     });
     if (rerunOf) {
       this.deps.digest(
-        `You reran "${sourceTitle ?? task.title}" (${task.repoName}) in a fresh worktree with the ${task.profileName} profile.`,
+        `You reran "${sourceTitle ?? task.title}" (${task.repoName}) in a fresh worktree with the ${task.profileName} profile.${note ? ` ${note}` : ""}`,
       );
     } else {
-      this.deps.digest(`You started "${task.title}" (${task.repoName}) yourself, with the ${task.profileName} profile.`);
+      this.deps.digest(`You started "${task.title}" (${task.repoName}) yourself, with the ${task.profileName} profile.${note ? ` ${note}` : ""}`);
     }
+    return task;
+  }
+
+  /**
+   * Start with this plan (D101): your click, on a brief a model wrote from a tracker task's text, which you may have
+   * edited. So the paths it names give no access (they aren't all your words), and its PR gets the wider check (D52).
+   */
+  async startPlan(input: { repoId: number; title: string; brief: string; trackerTaskId: string; profileId?: string | undefined }): Promise<Task> {
+    const project = this.resolveProjectById(input.repoId);
+    if (!project) throw new Error("That project doesn't exist anymore.");
+    const { profile } = this.deps.profiles().forTask({ ...(input.profileId ? { requested: input.profileId } : {}), startedBy: "you" });
+    const task = await this.deps.tasks().start({
+      project,
+      brief: input.brief,
+      title: input.title,
+      profile,
+      ...(profile.agent?.trim() ? { agent: profile.agent.trim() } : {}),
+      ...(project.id === 0 ? { mode: "interactive" as const } : {}),
+      trackerTaskId: input.trackerTaskId,
+      fromText: "tracker",
+      startedBy: "you",
+    });
+    this.deps.digest(`You started "${task.title}" (${task.repoName}) from ARIA's plan for ${this.deps.tracker().label} #${input.trackerTaskId}, with the ${task.profileName} profile.`);
     return task;
   }
 
@@ -233,7 +262,8 @@ export class TaskStarts {
         brief: payload.brief,
         title: payload.title,
         profile,
-        ...(effectiveAgent ? { agent: effectiveAgent } : {}),
+        // Default coding agent picked on the card: not the profile's instead.
+        ...(effectiveAgent ? { agent: effectiveAgent } : agent !== undefined ? { agent: null } : {}),
         profileNote: picked ? `You picked ${profile.name}.` : (payload.reason ?? `ARIA proposed ${profile.name}.`),
         ...(payload.mode ? { mode: payload.mode } : {}),
         ...(payload.baseBranch ? { baseBranch: payload.baseBranch } : {}),

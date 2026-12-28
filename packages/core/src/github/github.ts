@@ -8,6 +8,7 @@ import type { WatchToolDeps } from "../conductor/tools.ts";
 import type { EngineOptions } from "../engine-options.ts";
 import { EMPTY_MCP_CONFIG } from "../integrations/config.ts";
 import { isSeen, type Catalog } from "../integrations/rules.ts";
+import type { Proactive } from "../proactive/proactive.ts";
 import type { Integrations } from "../integrations/integrations.ts";
 import { readRepoInfo, type RepoInfo } from "../memory/repos.ts";
 import type { UtilitySummaryRequest, UtilitySummaryResult } from "../runtime/types.ts";
@@ -24,7 +25,9 @@ import type { TaskTracker } from "../trackers/types.ts";
 import { TrackerWatcher } from "../watchers/tracker.ts";
 import { Watchers } from "../watchers/watchers.ts";
 import { findGh, GitHubAccess, GitHubAccountPool } from "./access.ts";
-import { resolveAccountForRepo, type ResolvedAccount } from "./accounts.ts";
+import { otherAccounts, resolveAccountForRepo, type ResolvedAccount } from "./accounts.ts";
+import { markThreadRead } from "./write.ts";
+import type { InboxGitHub } from "../proactive/inbox-sorter.ts";
 import { digestText, login as asLogin, repoKey, validName } from "./text.ts";
 
 export interface GitHubDeps {
@@ -43,6 +46,8 @@ export interface GitHubDeps {
   attentionSettings?: () => AttentionSettings;
   utilitySettings?: () => UtilitySettings;
   runUtilityTriage?: (request: UtilitySummaryRequest) => Promise<UtilitySummaryResult>;
+  /** Your rules for emails and notifications, and what they filtered (Customize › Proactive). */
+  proactive: () => Proactive;
   tasks: () => TaskManager;
   profiles: () => Profiles;
   resolveProject: (ref: string) => Project;
@@ -91,6 +96,14 @@ export class GitHub {
   }
 
   /**
+   * The accounts to try after a resolved one that can't see the repository: the other signed-in ones, only while
+   * nothing says which account it is (`default`). An account you chose, or one its owner says, is the only one used.
+   */
+  otherAccountsFor(resolved: ResolvedAccount): string[] {
+    return resolved.source === "default" ? otherAccounts(resolved.login, this.githubPool?.availableLogins() ?? []) : [];
+  }
+
+  /**
    * Your projects' repositories on github.com, lowercased "owner/name" → the project: each project's origin, then a
    * fork's upstream; a repository two projects claim goes to the one whose origin it is, else the lower id. Hidden
    * projects aren't yours to see. This is D38's "your projects" (My work searches these) and how a watch finds its row.
@@ -128,6 +141,20 @@ export class GitHub {
       }
     }
     return map;
+  }
+
+  /** What sorting the inbox may do on GitHub as its account: read, and mark one notification as read. None for one signed out of gh. */
+  inboxAccess(account: string | undefined): InboxGitHub | undefined {
+    if (account && this.githubPool && !this.githubPool.hasAccount(account)) return undefined;
+    const access = this.githubPool?.forAccount(account) ?? this.githubAccess;
+    if (!access) return undefined;
+    return {
+      get: async (route, params) => {
+        const answer = await access.get(route, params, {});
+        return answer.status === 304 ? undefined : answer.data;
+      },
+      markRead: (threadId) => access.write((ctx) => markThreadRead({ ...ctx, threadId })),
+    };
   }
 
   startWatchers(): void {
@@ -181,6 +208,7 @@ export class GitHub {
         return project ? { repoName: project.name, repoId: project.id } : { repoName: `${owner}/${repo}` };
       },
       log: (line) => this.deps.log(line),
+      inboxRead: () => this.deps.proactive().inboxRead(),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),
       ...(this.deps.options.watchTickMs !== undefined ? { tickMs: this.deps.options.watchTickMs } : {}),
     });
@@ -216,6 +244,7 @@ export class GitHub {
       addCard: (card) => this.deps.addToTimeline(card),
       attention: (event) => this.deps.attention(event),
       digest: (line) => this.deps.digest.add(line),
+      updated: (updates, assigned) => this.deps.proactive().trackerUpdated(updates, assigned),
       onStateChanged: () => this.myWorkList?.trackerChanged(),
       log: (line) => this.deps.log(line),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),
@@ -235,7 +264,14 @@ export class GitHub {
       addCard: (card) => this.deps.addToTimeline(card),
       attention: (event) => this.deps.attention(event),
       digest: (line) => this.deps.digest.add(line),
-      onStateChanged: () => this.myWorkList?.outlookChanged(),
+      filters: () => this.deps.proactive().settings().mail,
+      aiOn: () => this.deps.proactive().mailAi() === "on",
+      decided: (mails) => this.deps.proactive().mailDecided(mails),
+      arrived: (mails) => this.deps.proactive().mailArrived(mails),
+      onStateChanged: () => {
+        this.myWorkList?.outlookChanged();
+        this.deps.proactive().changed();
+      },
       log: (line) => this.deps.log(line),
       ...(this.deps.options.watchJitter !== undefined ? { jitter: this.deps.options.watchJitter } : {}),
     });
@@ -434,7 +470,7 @@ export class GitHub {
         if (!found) throw new Error(`There's no watch matching "${ref}": list_watches has them.`);
         const ended = this.watch.end(found.id, "aria");
         // A watch ARIA didn't start (yours, the inbox, a task's) stopped by ARIA is said in the chat, so it's never silent.
-        if (found.createdBy !== "aria") this.deps.notice("info", `ARIA stopped watching ${found.shortId}: ${found.kind === "inbox" ? "your GitHub inbox" : `${found.title}${found.repoName ? ` (${found.repoName})` : ""}`}.`, "watch_stopped");
+        if (found.createdBy !== "aria") this.deps.notice("info", `ARIA stopped watching ${found.shortId}: ${found.kind === "inbox" ? `your GitHub inbox${found.account ? ` (@${found.account})` : ""}` : `${found.title}${found.repoName ? ` (${found.repoName})` : ""}`}.`, "watch_stopped");
         return ended;
       },
       forAria: (watch) => this.watch.forAria(watch),
@@ -568,7 +604,7 @@ export class GitHub {
   /** Stop watching, from the window. */
   unwatch(watchId: number): void {
     const watch = this.watch.end(watchId, "you");
-    this.deps.digest.addGitHub(`${watchId}:watch`, `[watch] You stopped watching ${watch.kind === "inbox" ? "the GitHub inbox" : digestText(watch.title, 80)}${watch.repoName ? ` on ${watch.repoName}` : ""} (${watch.shortId}).`);
+    this.deps.digest.addGitHub(`${watchId}:watch`, `[watch] You stopped watching ${watch.kind === "inbox" ? `the GitHub inbox${watch.account ? ` of @${watch.account}` : ""}` : digestText(watch.title, 80)}${watch.repoName ? ` on ${watch.repoName}` : ""} (${watch.shortId}).`);
   }
 
   async retryGitHub(): Promise<GitHubState> {

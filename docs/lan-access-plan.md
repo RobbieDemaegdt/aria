@@ -141,8 +141,8 @@ care which device you use. Secrets still never leave the main process: a device 
 | Level | Actions | From a device |
 |---|---|---|
 | Look | State, transcripts, diffs, search, My work | Yes |
-| Act | Chat, tasks, answers, approvals, action cards, pull requests, timesheet, reminders, routines, everyday settings | Yes, with **Full control** |
-| Sensitive | What loosens safety or adds code: rules and *Always allow*, the sandbox, MCP servers, plugins, trackers, prompts, API keys and tokens, program paths, updating ARIA | Yes, with **Full control** and your **PIN** (then 10 minutes without asking) |
+| Act | Chat, tasks, answers, approvals, action cards, pull requests, timesheet, reminders, routines, everyday settings, and what ARIA [prepares by itself](proactive-plan.md): its rules, its plans and its reply drafts | Yes, with **Full control** |
+| Sensitive | What loosens safety or adds code: rules and *Always allow*, the sandbox, MCP servers, plugins, trackers, prompts, API keys and tokens, the app ARIA signs in as, which engine it runs on, program paths, updating ARIA | Yes, with **Full control** and your **PIN** (then 10 minutes without asking) |
 | Only at the PC | Turning this on, adding a device, changing a device's level or the PIN | No |
 
 A device is **Full control** (the default) or **Look only**, for a wall tablet. You set the PIN on the PC when you turn this on. Five wrong
@@ -294,7 +294,7 @@ Built · 2026-12-26, for what you do most from a phone:
   one entry in the browser's history, added when a tap opens it: Chrome skips entries that no tap led to.
 - The touch rules are in [styles.css](../apps/desktop/src/renderer/src/styles.css), for every button and field at once, so the screens of
   Phase D have most of them already.
-- The chat with its message box and every card, Tasks, New session, and a session with its transcript, diff and details.
+- The chat with its message box and every card, Tasks, New session ([its page](new-session-page-plan.md), with Start at the top and a new line on Enter), and a session with its transcript, diff and details.
 - [phone-checks.ts](../apps/desktop/e2e/phone-checks.ts) measures a screen (see [Testing](#testing)), and
   [phone-cards.ts](../apps/desktop/e2e/phone-cards.ts) has every card at its busiest. Its type asks for each kind of card.
 

@@ -348,7 +348,7 @@ function PrConfirmForm({
           {extended.length > 0 && (
             <div data-testid="pr-confirm-extended">
               <div className="flex items-center gap-1.5 text-warn">
-                <TriangleAlert className="h-3.5 w-3.5 shrink-0" /> The task worked from someone else's text ({p.extended!.from === "ci_log" ? "a CI log" : "a review"}), and these change builds, CI, packages or tests:
+                <TriangleAlert className="h-3.5 w-3.5 shrink-0" /> The task worked from someone else's text ({{ ci_log: "a CI log", review: "a review", tracker: "a tracker task" }[p.extended!.from]}), and these change builds, CI, packages or tests:
               </div>
               <ul className="ml-5 font-mono text-[11px]">
                 {extended.map((f) => (

@@ -38,6 +38,8 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 - **GitHub awareness.** Watches on pull requests and CI, a My work view, and flows for opening a pull request and fixing a red CI.
 - **Integrations.** MCP servers, plugins and skills, each session getting only the servers and tools in its scope.
 - **Work tracking.** A task tracker you configure (none is needed), and a daily timesheet draft you check and submit with a click.
+- **Proactive.** Rules you can read say which emails and notifications matter; ARIA plans new tracker tasks and drafts replies, and
+  waits for your click before anything is sent or changed.
 - **Everyday helpers.** Memory and search, routines, reminders and a morning brief.
 - **From your phone.** Optional: [use ARIA in a phone's browser](#use-it-from-your-phone) on your own network, the same chat and cards.
 - **Optional extras.** Push to your phone (ntfy, Pushover or Telegram) and voice input (`whisper.cpp`).
@@ -46,7 +48,8 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 
 - Windows 11 on x64, which is what ARIA is built and checked on. The installer is Windows-only, and the sandbox, the worktrees
   under `C:\wt` and the PowerShell commands the workers run are Windows features: ARIA is Windows first.
-- Git, and the GitHub CLI signed in (`gh auth login`) for My work, pull requests and CI watches.
+- Git, and the GitHub CLI signed in (`gh auth login`) for My work, pull requests and CI watches. For a personal and a work
+  account, run it once for each: ARIA uses both, and a project's menu in the sidebar says which one is its own.
 - A GitHub Copilot subscription. Copilot bills model use in AI credits, and ARIA's tasks spend them.
 - To build from source: Node 24 or newer.
 - Optional: the Work IQ plugin (Microsoft 365 mail, calendar and Teams), a phone push service, `whisper.cpp`.

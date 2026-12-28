@@ -41,6 +41,7 @@ import type {
   TaskGrant,
   TaskLocation,
   TaskMode,
+  TextSource,
   TaskPr,
   TaskState,
   TranscriptEntry,
@@ -58,7 +59,7 @@ import { commandParts, insideWorktree } from "./policy.ts";
 import { profileModelProblem } from "./profiles.ts";
 import { fetchRef, isRefLike, resolveStart, type RefFetchOptions, type StartPoint } from "./refs.ts";
 import { hostName, refusedHost, workerTools } from "./worker-tools.ts";
-import { isIntegratorRefusal, modelName } from "../runtime/models.ts";
+import { checkedModel, isIntegratorRefusal, modelName } from "../runtime/models.ts";
 import type {
   AgentRuntime,
   AnyAriaTool,
@@ -305,7 +306,8 @@ export interface StartTaskOptions {
   title?: string;
   profile: Profile;
   profileNote?: string;
-  agent?: string;
+  /** Unset: the profile's. null: the default coding agent, also when the profile has another one. */
+  agent?: string | null;
   mode?: TaskMode;
   baseBranch?: string;
   /** Optional tracker task ID or task URL linked to this task (Phase 5B, PLAN.md §4.14). */
@@ -318,7 +320,7 @@ export interface StartTaskOptions {
    * rendered brief. Kept apart from `brief`: never in ARIA's views, never "your words".
    */
   untrusted?: string;
-  fromText?: "ci_log" | "review";
+  fromText?: TextSource;
   fixing?: { kind: "ci" | "review"; cardId: string; label: string };
   /** D46: take over this task's branch (a new worktree on it, its PR), instead of a new branch. */
   adopt?: string;
@@ -880,7 +882,7 @@ export class TaskManager {
       trackerId = trackerTaskId ? this.deps.tracker().id : undefined;
     }
     const now = Date.now();
-    const agent = options.agent?.trim() || profile.agent?.trim() || from?.agent;
+    const agent = options.agent === null ? undefined : options.agent?.trim() || profile.agent?.trim() || from?.agent;
     const attachmentPaths = (options.attachments ?? []).map((a) => a.path);
     const resolvedAllowedPaths = sanitizeAllowedPaths([...(options.allowedPaths ?? []), ...attachmentPaths, ...(from?.allowedPaths ?? [])]);
     const record: TaskRecord = {
@@ -2391,7 +2393,7 @@ export class TaskManager {
    * Item 4: what a fix (Fix it, Address comments) records on the task it goes to. `fromText` stays once set (D52):
    * the commits it makes from here may come from that text.
    */
-  markFixing(id: string, fixing: { kind: "ci" | "review"; cardId: string; label: string }, fromText: "ci_log" | "review"): void {
+  markFixing(id: string, fixing: { kind: "ci" | "review"; cardId: string; label: string }, fromText: TextSource): void {
     this.update(id, { fixing: { ...fixing, at: Date.now() }, fromText: this.record(id).fromText ?? fromText });
   }
 
@@ -2486,11 +2488,7 @@ export class TaskManager {
   }
 
   async setModel(id: string, model: string, reasoningEffort?: string): Promise<void> {
-    const option = this.deps.models().find((m) => m.id === model);
-    if (!option || !option.enabled) throw new Error(`${model} isn't an available model.`);
-    let effort = reasoningEffort;
-    if (option.efforts.length === 0) effort = undefined;
-    else if (!effort || !option.efforts.includes(effort)) throw new Error(`${option.name} supports these effort levels: ${option.efforts.join(", ")}.`);
+    const effort = checkedModel(this.deps.models(), model, reasoningEffort).reasoningEffort;
     const live = this.liveOf(id);
     if (live.handle) {
       live.switchingTo = model;

@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { ariaActions, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
+import { AnthropicProvider, ariaActions, AriaSignIns, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, NATIVE_KINDS, NativeRuntime, nativeSwitch, parseCreditsPerUsd, RoutingRuntime, type AnthropicKeyStore, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type PhonePushSecrets, type PhoneSecretStore, type StoredAriaSignIn, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
 import { ACTION_NAMES, CHANNELS, type AttentionSettings, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
 import { fakeRuntime } from "./fake-runtime.ts";
 import { fakeUpdateFetch } from "./fake-update.ts";
@@ -196,8 +196,24 @@ const secretSlots: SecretSlots = {
 };
 const voiceKey = secretValue(safeStorage, secretSlots, "voiceCloudApiKey", "the cloud voice API key");
 const mcpSecrets = secretRecord<Record<string, McpServerSecrets>>(safeStorage, secretSlots, "mcpSecrets", "MCP secrets", console.warn);
+/**
+ * ARIA's own sign-ins to remote MCP servers, as apps your organization registered (docs/standalone-harness-plan.md,
+ * Phase 2): kept in the OS keychain, and the same for the engine (its MCP client, Customize › Integrations) and the
+ * native runtime's sessions.
+ */
+const ariaSignIns = new AriaSignIns({
+  store: secretRecord<Record<string, StoredAriaSignIn>>(safeStorage, secretSlots, "ariaSignIns", "ARIA's own sign-ins", console.warn),
+  log: (line) => console.warn(line),
+});
 const phoneSecrets = secretRecord<PhonePushSecrets>(safeStorage, secretSlots, "phonePushSecrets", "phone push credentials", console.warn);
 const telegramToken = secretValue(safeStorage, secretSlots, "telegramBotToken", "the Telegram bot token");
+/** The Anthropic API key ARIA Preview's own runtime signs in with (Customize › Models & budget, D96). */
+const anthropicKey = secretValue(safeStorage, secretSlots, "anthropicApiKey", "the Anthropic API key");
+const anthropicKeyStore: AnthropicKeyStore = {
+  hasKey: () => anthropicKey.has(),
+  getKey: () => anthropicKey.read(),
+  setKey: (key) => anthropicKey.write(key),
+};
 
 const lanCertificates = secretValue(safeStorage, secretSlots, "lanCertificates", "the certificate for other devices");
 
@@ -325,8 +341,33 @@ const updateOpts = updateOptions();
 /** Update now installs in the app (an installed build, or the made-up release): the tray offers it too. */
 const canInstallUpdates = updateOpts.updateInstaller !== undefined;
 
-const activeRuntime = fakeScenario ? fakeRuntime(fakeScenario) : new CopilotRuntime();
-if (hooks) hooks.runtime = activeRuntime;
+const copilotRuntime = fakeScenario ? fakeRuntime(fakeScenario) : new CopilotRuntime();
+// The UI tests reach the scripted runtime itself, not the routing in front of it.
+if (hooks) hooks.runtime = copilotRuntime;
+// ARIA_NATIVE_RUNTIME=utility: the kinds of session that start on ARIA's own runtime instead of Copilot's
+// (docs/standalone-harness-plan.md, D92). It runs them on Anthropic's models, with the key ARIA Preview keeps in the OS
+// keychain or else the credentials the Anthropic SDK finds itself (ANTHROPIC_API_KEY, or the profile `ant auth login`
+// saved); a scripted run keeps everything on its script. Its costs count in AI credits at the rate Copilot's prices
+// give, or at ARIA_NATIVE_CREDITS_PER_USD. Both switches are for development: a packaged build drops them.
+// ARIA Preview has a switch of its own for those kinds, in Customize › Models & budget (D96), so it always has ARIA's own
+// runtime to move them to: that costs nothing until a session starts on it. ARIA_NATIVE_RUNTIME, when set, wins over it.
+const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, fakeScenario ? [] : NATIVE_KINDS);
+for (const warning of nativeKinds.warnings) console.warn(warning);
+const nativeFromEnvironment = Boolean(process.env.ARIA_NATIVE_RUNTIME?.trim());
+const creditsPerUsd = parseCreditsPerUsd(process.env.ARIA_NATIVE_CREDITS_PER_USD);
+const nativeRuntime =
+  nativeKinds.kinds.length > 0 || identity.edition === "preview"
+    ? new NativeRuntime({
+        providers: [new AnthropicProvider(undefined, identity.edition === "preview" ? () => anthropicKeyStore.getKey() : undefined)],
+        copilotModels: () => copilotRuntime.listModels(),
+        ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}),
+        log: (line) => console.warn(line),
+        mcpAccessToken: (server, url) => ariaSignIns.tokenFor(server, url),
+        // GitHub's own MCP server, read-only, with the account gh has active: none in a test run (github-options.ts).
+        githubToken: () => engine.githubMcpToken(),
+      })
+    : undefined;
+const activeRuntime = new RoutingRuntime({ copilot: copilotRuntime, ...(nativeRuntime ? { native: nativeRuntime } : {}), nativeKinds: nativeKinds.kinds });
 
 engine = new AriaEngine({
   dataDir: app.getPath("userData"),
@@ -345,6 +386,9 @@ engine = new AriaEngine({
   ...(fakeScenario && process.env.ARIA_FAKE_TRACKER ? { trackerConfig: process.env.ARIA_FAKE_TRACKER } : {}),
   voiceSecretStore,
   mcpSecretStore,
+  ariaSignIns,
+  nativeRuntimeFromEnvironment: nativeFromEnvironment,
+  ...(identity.edition === "preview" ? { anthropicKeyStore } : {}),
   phoneSecretStore,
   telegramSecretStore,
   ...(devBuild && process.env.ARIA_FAKE_PUSHOVER_URL ? { pushoverEndpoint: process.env.ARIA_FAKE_PUSHOVER_URL } : {}),

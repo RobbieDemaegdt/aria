@@ -125,6 +125,26 @@ export async function createWorktree(options: {
 }
 
 /**
+ * A copy of the project's code to read, at `base`'s commit and on no branch (docs/proactive-plan.md: a plan reads the committed code,
+ * not what you're in the middle of). Removed with `removeWorktree`.
+ */
+export async function createReadingCopy(options: { repoPath: string; root: string; repoName: string; name: string; base: string }): Promise<{ path: string; commit: string }> {
+  const { repoPath, root, base } = options;
+  if (!SAFE_REF.test(base)) throw new Error(`${base} isn't a branch name ARIA can use.`);
+  const resolve = (ref: string) => git(repoPath, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then((sha) => sha.trim(), () => "");
+  const commit = (await resolve(`refs/heads/${base}`)) || (await resolve(`refs/remotes/origin/${base}`));
+  if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new Error(`There's no branch ${base} in ${repoPath}, nor origin/${base}.`);
+  return oneAtATime(repoPath, async () => {
+    const parent = path.join(root, slugify(options.repoName, 30));
+    const dir = path.join(parent, options.name);
+    if (existsSync(dir)) throw new Error(`${dir} is there already.`);
+    mkdirSync(parent, { recursive: true });
+    await git(repoPath, ["worktree", "add", "--quiet", "--detach", dir, commit]);
+    return { path: dir, commit };
+  });
+}
+
+/**
  * A new worktree on an existing `aria/` branch (item 4, D46: a task adopting another's branch). Stale registrations
  * go first (`worktree prune`: a cleaned-up task's folder that's gone). `force`: the branch is still checked out in the
  * adopted-from task's worktree (it's held at its budget and stopped; it never continues on it again).

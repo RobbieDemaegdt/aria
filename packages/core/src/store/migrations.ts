@@ -26,6 +26,8 @@ export const BASELINE: Migration = { name: "baseline", run: createBaselineSchema
 export const MIGRATIONS: readonly Migration[] = [
   { name: "tracker ids", backup: true, run: migrateTrackerIds },
   { name: "project github account", run: migrateProjectGitHubAccount },
+  { name: "filter log", run: migrateFilterLog },
+  { name: "suggestions", run: migrateSuggestions },
 ];
 
 /** The version a database ends at. */
@@ -330,3 +332,41 @@ function migrateProjectGitHubAccount(db: DatabaseSync): void {
   db.exec("ALTER TABLE repos ADD COLUMN github_account TEXT");
 }
 
+/** What the rules filtered (docs/proactive-plan.md, Part 1): one row per item, the latest decision about it. */
+function migrateFilterLog(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE filter_log (
+      source TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      decision TEXT NOT NULL,
+      decided_by TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      title TEXT NOT NULL,
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      feedback TEXT,
+      feedback_at INTEGER,
+      PRIMARY KEY (source, item_id)
+    );
+    CREATE INDEX filter_log_recent ON filter_log (source, decision, at);
+  `);
+}
+
+/** What ARIA prepares by itself (docs/proactive-plan.md, Part 2): a queue that outlives a restart, and what became of each. */
+function migrateSuggestions(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE suggestions (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      source_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      state TEXT NOT NULL,
+      made_by TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX suggestions_source ON suggestions (kind, source_key, created_at);
+    CREATE INDEX suggestions_state ON suggestions (state, created_at);
+  `);
+}
