@@ -1,0 +1,330 @@
+/**
+ * Using ARIA from other devices on the network (docs/lan-access-plan.md, D109): the switch, the devices, and the server that
+ * follows them. Off, nothing listens. No Electron in here: the shell gives it a place for its secrets, the web client's
+ * folder and what it needs of Windows.
+ */
+import os from "node:os";
+import type { DeviceAccess, EngineEvent, LanCheckItem, LanState } from "@aria/protocol";
+import type { ActionTable, LanControl } from "../api/actions.ts";
+import type { Logger } from "../util/logger.ts";
+import { currentCertificates, fingerprint, type LanCertificates } from "./certificates.ts";
+import { LanDevices, type LanSettings } from "./devices.ts";
+import { allowScript, checkScript, localName, privateAddresses, readCheck } from "./network.ts";
+import { Pairing } from "./pairing.ts";
+import { forDevices, LanServer } from "./server.ts";
+import { EventStream } from "./stream.ts";
+
+/** ARIA's port, and ARIA Preview's next to it: fixed, since the address in a phone's browser has it. */
+export const LAN_PORT = 47_800;
+export const LAN_PREVIEW_PORT = 47_801;
+/** How often ARIA looks whether this PC's addresses changed (another Wi-Fi, a cable). */
+const LOOK_MS = 30_000;
+
+/** Encrypted: these hold the keys. Throws without a keychain. */
+export interface LanSecretStore {
+  read(): LanCertificates | undefined;
+  write(certificates: LanCertificates): void;
+}
+
+/** What Check needs of Windows. */
+export interface LanSystem {
+  /** ARIA's own program, which the firewall's rules are about. */
+  program: string;
+  /** Runs a script in PowerShell and gives its output. */
+  run(script: string): Promise<string>;
+  /** The same as administrator: Windows asks. Rejects when it's refused. */
+  runElevated(script: string): Promise<void>;
+}
+
+export interface LanAccessOptions {
+  settings: LanSettings;
+  secrets: LanSecretStore;
+  actions: () => ActionTable;
+  webRoot: string;
+  /** ARIA, or ARIA Preview. */
+  appName?: string;
+  port: number;
+  /** To the PC's window. */
+  emit: (event: EngineEvent) => void;
+  /** Whether the PC should stay awake, whenever that changes: a sleeping PC can't answer. */
+  keepAwake?: (on: boolean) => void;
+  /** Someone looks at ARIA on another device, or nobody does anymore. */
+  watched: (watched: boolean) => void;
+  log: () => Logger | undefined;
+  system?: LanSystem | undefined;
+  now?: () => number;
+  /** For tests: which addresses to listen on, and to answer this PC itself. */
+  addresses?: () => string[];
+  hostname?: string;
+  allowOwnAddress?: boolean;
+}
+
+export class LanAccess implements LanControl {
+  private readonly devices: LanDevices;
+  private readonly pairing: Pairing;
+  private readonly stream = new EventStream();
+  private readonly server: LanServer;
+  private readonly now: () => number;
+  private listening: { address: string; port: number }[] = [];
+  /** The addresses it listens on, or "off"; nothing before the first look. */
+  private listeningFor: string | undefined;
+  private authorityCert: string | undefined;
+  private problem: string | undefined;
+  private wasWatched = false;
+  private wasAwake = false;
+  private look: NodeJS.Timeout | undefined;
+  /** One change of the server at a time. */
+  private busy: Promise<unknown> = Promise.resolve();
+  private stopped = false;
+
+  constructor(private readonly options: LanAccessOptions) {
+    this.now = options.now ?? Date.now;
+    this.devices = new LanDevices(options.settings, this.now);
+    this.pairing = new Pairing(this.now, () => this.tell());
+    this.server = new LanServer({
+      actions: options.actions,
+      devices: this.devices,
+      pairing: this.pairing,
+      stream: this.stream,
+      webRoot: options.webRoot,
+      appName: options.appName ?? "ARIA",
+      authorityCert: () => this.authorityCert ?? "",
+      names: () => this.names(),
+      ...(options.allowOwnAddress ? { allowOwnAddress: true } : {}),
+      changed: () => this.changed(),
+      log: options.log,
+      now: this.now,
+    });
+  }
+
+  /** Once ARIA's settings can be read. */
+  async start(): Promise<void> {
+    this.look = setInterval(() => void this.follow(), LOOK_MS);
+    this.look.unref();
+    await this.follow();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    clearInterval(this.look);
+    await this.follow();
+  }
+
+  /** Whether ARIA is open on a device now, so what's said aloud there is worth making. */
+  anyone(): boolean {
+    return this.server.anyone();
+  }
+
+  /** Opens a card on your phone, at the address the phone was added with. Nothing when no device can open it. */
+  link({ cardId, taskId }: { cardId?: string | undefined; taskId?: string | undefined }): string | undefined {
+    const port = this.listening[0]?.port;
+    const host = this.devices.linkHost(this.names());
+    if (port === undefined || host === undefined) return undefined;
+    const target = new URLSearchParams({ ...(cardId ? { card: cardId } : {}), ...(taskId ? { task: taskId } : {}) }).toString();
+    return `https://${host}:${port}/${target ? `#${target}` : ""}`;
+  }
+
+  /** Each event of the engine, for the devices. */
+  publish(event: EngineEvent): void {
+    if (this.listening.length > 0) this.stream.publish(event);
+  }
+
+  // ── what the window asks ───────────────────────────────────────────────────────────────────────────────────────
+
+  state(): LanState {
+    const { enabled, keepAwake = false } = this.options.settings.read();
+    const pairing = this.pairing.view((code) => this.links(code));
+    return {
+      enabled,
+      addresses: this.urls(),
+      ...(enabled && this.problem ? { problem: this.problem } : {}),
+      hasPin: this.devices.hasPin(),
+      keepAwake,
+      devices: this.devices.list((id) => this.server.connected(id)),
+      ...(pairing ? { pairing } : {}),
+      ...(this.authorityCert ? { certificate: { name: `ARIA on ${this.pcName}`, fingerprint: fingerprint(this.authorityCert) } } : {}),
+    };
+  }
+
+  async set({ enabled, keepAwake }: { enabled?: boolean | undefined; keepAwake?: boolean | undefined }): Promise<LanState> {
+    this.options.settings.write({ ...this.options.settings.read(), ...(enabled === undefined ? {} : { enabled }), ...(keepAwake === undefined ? {} : { keepAwake }) });
+    if (enabled === false) this.pairing.close();
+    await this.follow();
+    return this.told();
+  }
+
+  setPin(pin: string | null): LanState {
+    this.devices.setPin(pin);
+    return this.told();
+  }
+
+  openPairing(): LanState {
+    if (this.listening.length === 0) throw new Error(this.problem ?? "Turn on access from other devices first.");
+    this.pairing.open();
+    return this.state();
+  }
+
+  closePairing(): LanState {
+    this.pairing.close();
+    return this.state();
+  }
+
+  decidePairing(requestId: string, allow: boolean, access: DeviceAccess): LanState {
+    this.pairing.decide(requestId, allow, (name) => this.devices.add(name, access));
+    return this.state();
+  }
+
+  setAccess(deviceId: string, access: DeviceAccess): LanState {
+    this.devices.setAccess(deviceId, access);
+    return this.told();
+  }
+
+  allowPin(deviceId: string): LanState {
+    this.devices.allowPin(deviceId);
+    return this.told();
+  }
+
+  remove(deviceId: string): LanState {
+    this.devices.remove(deviceId);
+    // After the answer, when the device removes itself.
+    setImmediate(() => this.server.drop(deviceId));
+    return this.told();
+  }
+
+  private listeningItem(): LanCheckItem {
+    return this.listening.length > 0
+      ? { id: "listening", ok: true, text: `ARIA answers at ${this.urls().join(" and ")}.` }
+      : { id: "listening", ok: false, text: this.problem ?? "Access from other devices is off." };
+  }
+
+  async check(): Promise<LanCheckItem[]> {
+    const listening = this.listeningItem();
+    const { system } = this.options;
+    if (!system) return [listening];
+    let said: LanCheckItem[] | undefined;
+    try {
+      said = readCheck(await system.run(checkScript(system.program)));
+    } catch (error) {
+      this.options.log()?.warn(`Checking the network and the firewall failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return [listening, ...(said ?? [{ id: "firewall" as const, ok: false, text: "ARIA couldn't read Windows' network and firewall settings.", fix: "firewall" as const }])];
+  }
+
+  /** The same for the doctor, which doesn't wait long for Windows. */
+  async view(waitMs = 10_000): Promise<{ enabled: boolean; added: number; hasPin: boolean; items: LanCheckItem[] }> {
+    const { enabled, devices, hasPin } = this.state();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<LanCheckItem[]>((resolve) => {
+      timer = setTimeout(() => resolve([this.listeningItem()]), waitMs);
+    });
+    const items = enabled ? await Promise.race([this.check(), late]) : [];
+    clearTimeout(timer);
+    return { enabled, added: devices.length, hasPin, items };
+  }
+
+  async allowFirewall(): Promise<LanCheckItem[]> {
+    const { system } = this.options;
+    if (!system) throw new Error("ARIA only knows Windows' firewall.");
+    await system.runElevated(allowScript(system.program, this.options.port));
+    return this.check();
+  }
+
+  // ── the server ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private get hostname(): string {
+    return this.options.hostname ?? os.hostname();
+  }
+
+  private get pcName(): string {
+    return this.hostname.split(".")[0]!;
+  }
+
+  private get host(): string | undefined {
+    return localName(this.hostname);
+  }
+
+  /** Makes the server fit the switch and this PC's addresses. */
+  private follow(): Promise<void> {
+    const next = this.busy.then(() => this.fit());
+    this.busy = next;
+    return next;
+  }
+
+  private async fit(): Promise<void> {
+    const settings = this.options.settings.read();
+    const on = !this.stopped && settings.enabled;
+    const awake = on && settings.keepAwake === true;
+    if (awake !== this.wasAwake) {
+      this.wasAwake = awake;
+      this.options.keepAwake?.(awake);
+    }
+    const addresses = on ? (this.options.addresses?.() ?? privateAddresses()) : [];
+    const wanted = on ? addresses.join(",") : "off";
+    // Again after a problem, which can be over by now.
+    if (wanted === this.listeningFor && !this.problem) return;
+    const before = JSON.stringify([this.urls(), this.problem]);
+    await this.server.close();
+    this.listening = [];
+    this.problem = undefined;
+    this.listeningFor = wanted;
+    if (on) {
+      try {
+        if (addresses.length === 0) throw new Error("This PC isn't on a network.");
+        this.listening = await this.server.listen(addresses, this.options.port, this.certificates(addresses));
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        this.problem =
+          code === "EADDRINUSE" ? `Another program uses port ${this.options.port} on this PC.` : code === "EACCES" ? `Windows doesn't let ARIA use port ${this.options.port}.` : error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (JSON.stringify([this.urls(), this.problem]) === before) return;
+    this.options.log()?.info(this.listening.length > 0 ? `Other devices reach ARIA at ${this.urls().join(", ")}` : (this.problem ?? "Access from other devices is off"));
+    this.changed();
+  }
+
+  private certificates(addresses: readonly string[]): LanCertificates {
+    const { certificates, changed, newAuthority } = currentCertificates(this.options.secrets.read(), { name: this.pcName, host: this.host, addresses }, this.now());
+    if (changed) this.options.secrets.write(certificates);
+    if (newAuthority) this.options.log()?.info("Made this PC's certificate authority for other devices");
+    this.authorityCert = certificates.authority.cert;
+    return certificates;
+  }
+
+  /** What this PC is called on the network: its name and its addresses. */
+  private names(): string[] {
+    return [...(this.host ? [this.host] : []), ...this.listening.map((l) => l.address)];
+  }
+
+  private urls(): string[] {
+    const port = this.listening[0]?.port;
+    if (port === undefined) return [];
+    return this.names().map((name) => `https://${name}:${port}`);
+  }
+
+  private links(code: string): { link: string; addressLink?: string } {
+    const [first = "", second] = this.urls();
+    const link = (url: string) => `${url}/#add=${code}`;
+    return { link: link(first), ...(this.host && second ? { addressLink: link(second) } : {}) };
+  }
+
+  /** The window and the devices learn how things are. The code for adding a device stays on the PC. */
+  private tell(): void {
+    const lan = this.state();
+    this.options.emit({ type: "lan", lan });
+    this.publish({ type: "lan", lan: forDevices(lan) });
+  }
+
+  private told(): LanState {
+    this.tell();
+    return this.state();
+  }
+
+  private changed(): void {
+    const watched = this.server.watched();
+    if (watched !== this.wasWatched) {
+      this.wasWatched = watched;
+      this.options.watched(watched);
+    }
+    if (!this.stopped) this.tell();
+  }
+}

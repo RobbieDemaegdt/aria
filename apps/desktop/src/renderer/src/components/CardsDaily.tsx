@@ -127,7 +127,7 @@ export function ReminderCardView({ card }: { card: Extract<CardItem, { cardType:
       cardId={card.id}
       icon={<Bell className={`h-4 w-4 ${p.status === "fired" ? "text-bad" : p.status === "done" ? "text-ok" : "text-muted"}`} />}
       title={
-        <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5 phone:gap-2">
           <ShortId id={p.shortId} />
           <span>Reminder</span>
         </span>
@@ -152,7 +152,7 @@ export function ReminderCardView({ card }: { card: Extract<CardItem, { cardType:
       )}
 
       {p.status !== "done" && (
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <div className="mt-2.5 flex flex-wrap gap-1.5 phone:gap-2">
           <Button testId="reminder-snooze-15m" disabled={busy} onClick={() => void act(() => snoozeReminder(p.reminderId, 15))}>
             <Clock className="h-3 w-3" /> Snooze 15m
           </Button>
@@ -228,7 +228,7 @@ export function MorningBriefCardView({ card }: { card: Extract<CardItem, { cardT
           {isWeekly && p.weekDays && p.weekDays.length > 0 && (
             <div className="space-y-1" data-testid="morning-brief-weekdays">
               <div className="text-[11px] font-medium text-muted">Monday – Friday</div>
-              <div className="grid grid-cols-1 gap-1 sm:grid-cols-5">
+              <div className="grid grid-cols-1 gap-1 sm:grid-cols-5 phone:gap-2">
                 {p.weekDays.map((d) => (
                   <button
                     key={d.date}

@@ -72,7 +72,7 @@ export function CustomizeModels() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-2xl space-y-5 p-6">
+      <div className="mx-auto max-w-2xl space-y-5 p-6 phone:p-3">
         <SettingsSection id="chat-model" testId="conductor-model" className="space-y-4">
           <div>
             <div className="font-medium">ARIA (the chat)</div>
@@ -764,7 +764,7 @@ function TimekeeperSlot({ groups }: { groups: ModelGroups }) {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 phone:grid-cols-2">
         <label className="block space-y-1">
           <span className="text-xs text-muted">Expected hours / day</span>
           <input
@@ -1120,7 +1120,7 @@ function WorkerProfiles({ groups }: { groups: ModelGroups }) {
           editing === p.id ? (
             <ProfileForm key={p.id} initial={p} groups={groups} onDone={finishEditing} />
           ) : (
-            <div key={p.id} className="flex items-start gap-2 rounded-md border border-line px-3 py-2" data-testid="profile" data-profile={p.name}>
+            <div key={p.id} className="flex items-start gap-2 rounded-md border border-line px-3 py-2 phone:flex-wrap" data-testid="profile" data-profile={p.name}>
               <button
                 title={p.isDefault ? "The default profile" : "Make this the default"}
                 data-testid="profile-default"
@@ -1129,7 +1129,7 @@ function WorkerProfiles({ groups }: { groups: ModelGroups }) {
               >
                 <Star className={`h-4 w-4 ${p.isDefault ? "fill-current" : ""}`} />
               </button>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 phone:order-first phone:basis-full">
                 <div className="text-sm font-medium">
                   {p.name}
                   {p.isDefault && <span className="ml-2 text-xs font-normal text-muted">default</span>}

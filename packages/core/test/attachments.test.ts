@@ -141,6 +141,23 @@ describe("core attachment utilities", () => {
 });
 
 describe("AriaEngine end-to-end attachment support", () => {
+  it("starts no task that would get to read ARIA's own data or your credentials, however it's asked", async () => {
+    const { base, engine } = setupEngine();
+    await engine.start();
+    const repoId = engine.getState().projects[0]!.id;
+    const own = engine.logDir();
+    const near = path.join(base, "notes.txt");
+    writeFileSync(near, "notes");
+    for (const secret of [own, path.dirname(own)]) {
+      await expect(engine.startTask({ repoId, brief: "Read it", allowedPaths: [near, secret] }), secret).rejects.toThrow("ARIA's own data");
+      await expect(engine.startTask({ repoId, brief: "Read it", files: ["README.md", secret] }), secret).rejects.toThrow("ARIA's own data");
+      await expect((async () => engine.addPcRoot(secret))(), secret).rejects.toThrow("holds passwords or keys");
+    }
+    expect(engine.getState().tasks).toEqual([]);
+    const task = await engine.startTask({ repoId, brief: "Read it", allowedPaths: [near] });
+    expect(task.allowedPaths).toEqual([near]);
+  });
+
   it("supports attachment-only ARIA chat messages, preview security gating, and clean Inspector digest splitting", async () => {
     const { base, runtime, engine } = setupEngine();
     await engine.start();

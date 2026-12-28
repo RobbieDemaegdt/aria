@@ -128,7 +128,7 @@ export function TrackerDraftCard({ card }: { card: Extract<CardItem, { cardType:
         </div>
       )}
 
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {p.status === "ready" && !p.exists && (
           <Button primary testId="tracker-draft-import" disabled={busy} onClick={() => void importIt(false)}>
             Import

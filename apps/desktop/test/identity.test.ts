@@ -3,6 +3,7 @@
  * `scripts/dist.mjs`, the installer workflow. There are two apps (D94): ARIA, and ARIA Preview, built from a pre-release.
  * These tests read the files, so a name changed in one place and not the others fails here, whatever the name is.
  */
+import { LAN_PORT, LAN_PREVIEW_PORT } from "@aria/core";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { installerNameFor } from "@aria/core";
@@ -57,8 +58,8 @@ describe("what each app is called, in every place that says it", () => {
   });
 
   it("knows which app a version is, and gives each its own download folder", () => {
-    expect(appIdentity("0.5.0")).toEqual({ edition: "stable", productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update" });
-    expect(appIdentity("0.5.0-beta.1")).toEqual({ edition: "preview", productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update" });
+    expect(appIdentity("0.5.0")).toEqual({ edition: "stable", productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update", lanPort: LAN_PORT });
+    expect(appIdentity("0.5.0-beta.1")).toEqual({ edition: "preview", productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update", lanPort: LAN_PREVIEW_PORT });
   });
 
   it("uses the identity of the running version in index.ts, and nowhere sets the data folder or the id another way", () => {

@@ -128,7 +128,7 @@ export function PrConfirmCard({ card }: { card: Extract<CardItem, { cardType: "p
       </details>
       {p.flagged.length > 0 && (
         <div className="mt-1.5 text-xs text-warn" data-testid="pr-confirm-flagged">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 phone:gap-2">
             <TriangleAlert className="h-3.5 w-3.5 shrink-0" /> These files run code in builds or CI: look at them in the diff.
           </div>
           <ul className="ml-5 font-mono text-[11px]">
@@ -168,7 +168,7 @@ export function PrConfirmCard({ card }: { card: Extract<CardItem, { cardType: "p
           {error}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {p.status === "done" && p.result && (
           <Button testId="pr-confirm-open" onClick={() => openPage(p.result!.url)}>
             <ExternalLink className="h-3 w-3" /> Open PR #{p.result.number}
@@ -259,7 +259,7 @@ function PrConfirmForm({
             />
             Always use the selected account for {p.repoName}
           </label>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 phone:gap-2">
             {p.accountPrompt.candidates.map((candidate) => (
               <Button
                 key={candidate}
@@ -357,13 +357,13 @@ function PrConfirmForm({
               </ul>
             </div>
           )}
-          <label className="mt-1 inline-flex items-center gap-1.5">
+          <label className="mt-1 inline-flex items-center gap-1.5 phone:gap-2">
             <input type="checkbox" data-testid="pr-confirm-workflows-checked" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
             {extended.length > 0 ? "I've checked these changes" : "I've checked these workflow changes"}
           </label>
         </div>
       )}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 phone:gap-2">
         <Button testId="pr-confirm-push" type="submit" primary disabled={busy || blocked} title={blocked && needsTick && !checked ? "Tick that you've checked the changes listed above first" : `Push to ${repoText(p.pushTo)} as @${p.login}, then open it`}>
           <GitPullRequest className="h-3 w-3" /> {busy ? "On its way…" : p.existing ? "Push the commits" : draft ? "Push and open as draft" : "Push and open"}
         </Button>

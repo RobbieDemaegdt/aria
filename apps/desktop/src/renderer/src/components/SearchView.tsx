@@ -97,7 +97,7 @@ function ProjectHitRow({ hit, query }: { hit: SearchProjectHit; query: string })
       <button
         type="button"
         onClick={() => (hit.latestTaskId ? openTask(hit.latestTaskId) : openNewSession(hit.id))}
-        className="min-w-0 flex-1 text-left"
+        className="min-w-0 flex-1 text-left phone:basis-full"
       >
         <div className="flex flex-wrap items-center gap-2">
           <Folder className="h-4 w-4 shrink-0 text-accent" />
@@ -126,7 +126,7 @@ function ProjectHitRow({ hit, query }: { hit: SearchProjectHit; query: string })
           </div>
         )}
       </button>
-      <div className="flex shrink-0 items-center gap-1.5 text-xs">
+      <div className="flex shrink-0 items-center gap-1.5 text-xs phone:shrink phone:flex-wrap">
         {hit.latestTaskId && (
           <button
             type="button"
@@ -172,7 +172,7 @@ function TaskHitRow({ hit, query }: { hit: SearchTaskHit; query: string }) {
       <button
         type="button"
         onClick={() => openTask(hit.taskId)}
-        className="min-w-0 flex-1 text-left"
+        className="min-w-0 flex-1 text-left phone:basis-full"
       >
         <div className="flex flex-wrap items-center gap-2">
           <StateIcon state={hit.state} />
@@ -207,7 +207,7 @@ function TaskHitRow({ hit, query }: { hit: SearchTaskHit; query: string }) {
           </div>
         )}
       </button>
-      <div className="flex shrink-0 items-center gap-1.5 text-xs">
+      <div className="flex shrink-0 items-center gap-1.5 text-xs phone:shrink phone:flex-wrap">
         <button
           type="button"
           data-testid="search-open-session"
@@ -247,7 +247,7 @@ function TranscriptHitRow({ hit, query }: { hit: SearchTranscriptHit; query: str
       data-task-id={hit.taskId ?? ""}
       className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-line bg-panel p-3 hover:border-accent/60"
     >
-      <button type="button" onClick={openSession} className="min-w-0 flex-1 text-left">
+      <button type="button" onClick={openSession} className="min-w-0 flex-1 text-left phone:basis-full">
         <div className="flex flex-wrap items-center gap-2">
           {hit.taskState ? <StateIcon state={hit.taskState} /> : <MessageSquare className="h-3.5 w-3.5 shrink-0 text-accent" />}
           <span className="font-medium text-fg">
@@ -270,7 +270,7 @@ function TranscriptHitRow({ hit, query }: { hit: SearchTranscriptHit; query: str
           </div>
         )}
       </button>
-      <div className="flex shrink-0 items-center gap-1.5 text-xs">
+      <div className="flex shrink-0 items-center gap-1.5 text-xs phone:shrink phone:flex-wrap">
         <button
           type="button"
           data-testid="search-open-session"
@@ -302,7 +302,7 @@ function MemoryHitRow({ hit, query }: { hit: SearchMemoryHit; query: string }) {
       data-memory-id={hit.id}
       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3 py-2 text-xs hover:border-accent/60"
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 phone:basis-full">
         <span className="mr-2 rounded border border-line px-1.5 py-px text-[11px] text-muted">
           {hit.scope === "global" ? "Every project" : (hit.repoName ?? "Project")}
         </span>
@@ -359,11 +359,11 @@ export function SearchView() {
           <h1 className="font-semibold">Search</h1>
         </div>
         <div className="text-xs text-muted">
-          Search across session transcripts, tasks and projects · <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[11px]">Ctrl+K</kbd>
+          Search across session transcripts, tasks and projects<span className="phone:hidden"> · </span><kbd className="phone:hidden rounded border border-line px-1 py-0.5 font-mono text-[11px]">Ctrl+K</kbd>
         </div>
       </header>
 
-      <div className="border-b border-line bg-panel/50 px-6 py-3">
+      <div className="border-b border-line bg-panel/50 px-6 py-3 phone:px-4">
         <div className="mx-auto max-w-4xl space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex min-w-60 flex-1 items-center">
@@ -446,7 +446,7 @@ export function SearchView() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 py-4">
+      <div className="flex-1 overflow-y-auto px-6 py-4 phone:px-4">
         <div className="mx-auto max-w-4xl space-y-6">
           {error && (
             <div className="rounded-lg border border-bad/40 bg-bad/10 px-3 py-2 text-xs text-bad" data-testid="search-error">

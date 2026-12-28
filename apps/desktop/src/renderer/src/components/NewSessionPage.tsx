@@ -2,13 +2,15 @@ import type { TaskLocation, TaskMode } from "@aria/protocol";
 import { ChevronDown, ChevronRight, Maximize2, Minimize2, Paperclip, Plus, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { canStart, FILES_KEY, hasContent, resolveDraft, withProfile, withProject, type NewSessionKind, type SessionDraft } from "../newSession";
+import { isPhone, usePhone } from "../phone";
 import { selectAgents, useAria, useHasTracker, useTracker } from "../store";
 import { trackerLabel, trackerTaskRefPlaceholder } from "../tracker";
 import { AgentSelectOptions } from "./AgentOptions";
 import { AttachmentStrip, useAttachments } from "./AttachmentStrip";
+import { BackButton } from "./PhoneParts";
 
 const field = "w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-60";
-const chipBase = "max-w-[18rem] truncate rounded-md border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-accent/60 focus:border-accent disabled:opacity-60";
+const chipBase = "max-w-[18rem] phone:w-full phone:max-w-none truncate rounded-md border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-accent/60 focus:border-accent disabled:opacity-60";
 const chip = `${chipBase} border-line`;
 /** Your own pick over the profile's. */
 const ownChip = `${chipBase} border-accent/60`;
@@ -39,6 +41,7 @@ function Page({ kind }: { kind: NewSessionKind }) {
   const start = useAria((s) => s.startNewSession);
   const attachments = useAttachments(FILES_KEY[kind]);
   const input = useRef<HTMLTextAreaElement>(null);
+  const phone = usePhone();
 
   const files = attachments.items.length;
   const { starting } = draft;
@@ -52,12 +55,14 @@ function Page({ kind }: { kind: NewSessionKind }) {
 
   // Each time it's opened, also when it was open already (another project's +).
   useEffect(() => {
-    input.current?.focus();
+    // Not on a phone, where the focus brings the keyboard up over the rest.
+    if (!isPhone()) input.current?.focus();
   }, [page]);
 
   return (
     <div className="flex h-full flex-col bg-canvas" data-testid="new-session" {...(starting ? {} : attachments.dragProps)}>
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 phone:h-auto phone:min-h-14 phone:gap-1 phone:px-4">
+        {phone && <BackButton label="Close: what you filled in stays" testId="new-session-back" onClick={close} />}
         <div className="min-w-0 flex-1 truncate font-semibold" data-testid="new-session-heading">
           {draft.rerunTaskId ? `Rerun “${sourceTitle ?? draft.title}”` : isChat ? "New chat" : "New session"}
         </div>
@@ -77,16 +82,16 @@ function Page({ kind }: { kind: NewSessionKind }) {
             {draft.rerunTaskId ? "Reset" : "Clear"}
           </button>
         )}
-        <button type="button" aria-label={full ? "Show the chat" : "Full width"} title={full ? "Show the chat" : "Full width"} onClick={() => setFull(!full)} className="rounded p-1 text-muted hover:bg-raised hover:text-fg">
+        <button type="button" aria-label={full ? "Show the chat" : "Full width"} title={full ? "Show the chat" : "Full width"} onClick={() => setFull(!full)} className="phone:hidden rounded p-1 text-muted hover:bg-raised hover:text-fg">
           {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
         </button>
-        <button type="button" data-testid="new-session-close" aria-label="Close this page" title="Close (Esc): what you filled in stays" onClick={close} className="rounded p-1 text-muted hover:bg-raised hover:text-fg">
+        <button type="button" data-testid="new-session-close" aria-label="Close this page" title="Close (Esc): what you filled in stays" onClick={close} className="phone:hidden rounded p-1 text-muted hover:bg-raised hover:text-fg">
           <X className="h-3.5 w-3.5" />
         </button>
       </header>
 
       <div className="@container min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-3xl space-y-3 px-4 pb-8 pt-[max(1.5rem,14vh)]">
+        <div className="mx-auto w-full max-w-3xl space-y-3 px-4 pb-8 pt-[max(1.5rem,14vh)] phone:pt-4">
           <h1 id="new-session-question" className="text-center text-lg font-semibold">
             {isChat ? "What do you want to talk about?" : "What should it do?"}
           </h1>
@@ -106,7 +111,8 @@ function Page({ kind }: { kind: NewSessionKind }) {
               onChange={(e) => edit({ brief: e.target.value })}
               onPaste={attachments.onPaste}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !isPhone()) {
+                  // On a phone, Enter starts a new line, as in the chat.
                   e.preventDefault();
                   submit();
                 }
@@ -169,12 +175,12 @@ function Page({ kind }: { kind: NewSessionKind }) {
                 <option value={0}>Chats (general questions)</option>
               </select>
               {isGit && (
-                <label className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus-within:border-accent hover:border-accent/60">
+                <label className="inline-flex items-center gap-1 phone:w-full rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus-within:border-accent hover:border-accent/60">
                   from
                   <input
                     aria-label="Start from branch"
                     data-testid="new-session-base"
-                    className="w-36 bg-transparent text-fg outline-none placeholder:text-fg/70"
+                    className="w-36 phone:w-auto phone:flex-1 bg-transparent text-fg outline-none placeholder:text-fg/70"
                     value={draft.base}
                     onChange={(e) => edit({ base: e.target.value })}
                     placeholder={project?.defaultBranch ?? "default branch"}

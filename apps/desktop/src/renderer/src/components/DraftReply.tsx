@@ -77,7 +77,7 @@ export function DraftReplyView({ suggestion }: { suggestion: DraftSuggestion }) 
         </div>
       )}
       {suggestion.draft.error && !writing && <div className="text-warn">It couldn't be written again: {suggestion.draft.error}</div>}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 phone:gap-2">
         <Button testId="draft-send" primary disabled={blocked || gap !== undefined || cannot?.reply !== undefined} title={cannot?.reply ?? `Send to ${addressLine(to)}`} onClick={() => void go("reply")}>
           <Send className="h-3 w-3" /> Send
         </Button>
@@ -96,7 +96,7 @@ export function DraftReplyView({ suggestion }: { suggestion: DraftSuggestion }) 
       {everyone && <div className="truncate text-muted" title={all.join(", ")}>Reply all goes to {addressLine(all)}</div>}
       {(cannot?.reply ?? cannot?.draft) && <div className="text-muted" data-testid="draft-cannot">{cannot.reply ?? cannot.draft}</div>}
       <form
-        className="flex flex-wrap items-center gap-1.5"
+        className="flex flex-wrap items-center gap-1.5 phone:gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void ask(wish);

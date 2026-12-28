@@ -34,6 +34,11 @@ export default [
     languageOptions: { globals: { ...globals.browser, ...globals.node } },
   },
   {
+    // A service worker, served as it is.
+    files: ["apps/desktop/src/renderer/public/sw.js"],
+    languageOptions: { globals: { ...globals.serviceworker } },
+  },
+  {
     // Stubs and loose fixtures are fine in tests.
     files: ["**/test/**/*.{ts,tsx}", "**/e2e/**/*.ts"],
     rules: {

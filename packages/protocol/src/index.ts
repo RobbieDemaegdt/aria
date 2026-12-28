@@ -3,6 +3,7 @@
  * connected over typed IPC). Inputs that cross the boundary are validated with these zod schemas in the main process.
  */
 import { z } from "zod";
+import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
 import type {
   FilterDecider,
@@ -74,6 +75,8 @@ export interface ChatItem {
   digest?: string;
   /** Set when a user message arrived through the two-way Telegram relay (Phase 8B). */
   via?: "telegram";
+  /** Set when you sent it from another device: the name you gave it (D110). */
+  device?: string;
   /** Routine ID when this message was triggered by a scheduled or manual prompt routine. */
   routineId?: string;
 }
@@ -102,6 +105,8 @@ export interface NoticeItem {
 interface CardBase {
   kind: "card";
   id: string;
+  /** Set when you answered it on another device: the name you gave it (D110). */
+  answeredOn?: string;
   createdAt: number;
   updatedAt?: number;
 }
@@ -191,7 +196,9 @@ export type DoctorCheckId =
   | "task_github"
   | "mcp_integrations"
   /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
-  | "task_tracker";
+  | "task_tracker"
+  /** Whether other devices can reach ARIA, when that's on (D109). */
+  | "devices";
 
 export interface DoctorCheck {
   id: DoctorCheckId;
@@ -210,6 +217,7 @@ export interface DoctorCheck {
     | "open_models"
     | "open_integrations"
     | "open_permissions"
+    | "open_devices"
     | "open_logs";
 }
 
@@ -892,6 +900,8 @@ export interface AttentionSettings {
   phonePushProvider?: PhonePushProvider;
   /** Which events push to your phone while away: "blocking" (default) or "all" (blocking + milestones when Focus mode is off). */
   phonePushScope?: PhonePushScope;
+  /** A tap on a push opens its card in ARIA on the phone (D111). Off by default: the PC's address then goes through the push service. */
+  phonePushLinks?: boolean;
   /** ntfy server base URL (default "https://ntfy.sh"). */
   ntfyServerUrl?: string;
   /** ntfy topic name (e.g. "aria-alerts"). */
@@ -2258,6 +2268,8 @@ export type EngineEvent =
   /** A short spoken announcement for a blocking or milestone event (Phase 6D, PLAN.md §4.7, §10 Phase 6D). */
   | {
       type: "speak";
+      /** Only for the devices: the PC's own setting doesn't want it said here (D110). */
+      elsewhere?: true;
       id: string;
       priority: "blocking" | "milestone";
       text: string;
@@ -2277,7 +2289,9 @@ export type EngineEvent =
   /** Update now's download or install moved on (D80). */
   | { type: "update_status"; updateStatus: UpdateStatus }
   /** System & Copilot CLI doctor report updated. */
-  | { type: "doctor"; doctor: DoctorReport };
+  | { type: "doctor"; doctor: DoctorReport }
+  /** Other devices on the network: the server, the list, or Add a device moved on (D109). */
+  | { type: "lan"; lan: LanState };
 
 // ── Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14, §8) ──────────────────────────────
 
@@ -2801,6 +2815,7 @@ export const SetAttentionInput = z.object({
   ttsCloudModel: z.string().trim().max(200).optional(),
   phonePushProvider: z.enum(["off", "ntfy", "pushover"]).optional(),
   phonePushScope: z.enum(["blocking", "all"]).optional(),
+  phonePushLinks: z.boolean().optional(),
   ntfyServerUrl: z.string().trim().max(500).optional(),
   ntfyTopic: z.string().trim().max(200).optional(),
   pushoverDevice: z.string().trim().max(100).optional(),
@@ -3517,7 +3532,7 @@ export const ReminderIdInput = z.object({ reminderId: itemId });
 
 // ── IPC channels and the API the preload script exposes as `window.aria` ─────────────────────────────────────
 
-export { CHANNELS } from "./channels.ts";
+export { ACTION_NAMES, CHANNELS, type ActionName } from "./channels.ts";
 
 export interface AriaApi {
   /** Everything the window shows, including the model catalog. Later changes arrive as events (`onEvent`). */
@@ -3834,6 +3849,30 @@ export interface AriaApi {
   checkForUpdates(): Promise<UpdateCheckResult>;
   openCliTerminal(input: z.infer<typeof OpenCliTerminalInput>): Promise<{ launched: boolean; error?: string }>;
   openLogsFolder(): Promise<void>;
+
+  // Customize › General › Devices: other devices on the network (D109)
+  /** Changes arrive as `lan` events. */
+  /** For another device, where the PC's own dialogs can't open: its folders, adding one as a project, a config file's text. */
+  listPcFolders(input: z.infer<typeof ListPcFoldersInput>): Promise<PcFolders>;
+  addPcFolder(input: z.infer<typeof PcFolderInput>): Promise<Project>;
+  importTrackerText(input: z.infer<typeof ImportTrackerTextInput>): Promise<TrackerImportResult | { status: "exists"; file: string; active: boolean }>;
+  getLanState(): Promise<LanState>;
+  /** Turns the server on or off. How it went is in the state (`problem`). */
+  setLanAccess(input: z.infer<typeof SetLanAccessInput>): Promise<LanState>;
+  setLanPin(input: z.infer<typeof SetLanPinInput>): Promise<LanState>;
+  /** Add a device: opens it for five minutes, with a new code. */
+  openPairing(): Promise<LanState>;
+  closePairing(): Promise<LanState>;
+  /** Allow or refuse the device that waits. */
+  decidePairing(input: z.infer<typeof DecidePairingInput>): Promise<LanState>;
+  setDeviceAccess(input: z.infer<typeof SetDeviceAccessInput>): Promise<LanState>;
+  /** Lets a device try the PIN again after too many wrong ones. */
+  allowDevicePin(input: z.infer<typeof DeviceIdInput>): Promise<LanState>;
+  removeDevice(input: z.infer<typeof DeviceIdInput>): Promise<LanState>;
+  /** Whether other devices can reach this PC, and what to do when they can't. */
+  checkLanAccess(): Promise<LanCheckItem[]>;
+  /** Adds ARIA's rule to Windows Firewall; Windows asks for an administrator. */
+  allowLanFirewall(): Promise<LanCheckItem[]>;
 }
 
 export const SetOnboardingStateInput = z.object({
@@ -3847,3 +3886,7 @@ export const SetOnboardingStateInput = z.object({
 export const OpenCliTerminalInput = z.object({
   target: z.enum(["copilot", "gh_login"]),
 });
+
+// ── other devices on the network (D109) ─────────────────────────────────────────────────────────────────────────
+
+export * from "./lan.ts";

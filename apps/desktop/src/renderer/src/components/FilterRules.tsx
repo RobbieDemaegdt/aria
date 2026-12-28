@@ -32,7 +32,7 @@ function RuleForm({ source, rule, onDone, onCancel }: { source: FilterSource; ru
       {draft.conditions.map((condition, i) => {
         const info = fields.find((f) => f.field === condition.field) ?? fields[0]!;
         return (
-          <div key={i} className="flex flex-wrap items-center gap-1.5">
+          <div key={i} className="flex flex-wrap items-center gap-1.5 phone:gap-2">
             <span className="w-8 text-muted">{i === 0 ? "If" : "and"}</span>
             <select
               aria-label="What to look at"
@@ -76,7 +76,7 @@ function RuleForm({ source, rule, onDone, onCancel }: { source: FilterSource; ru
           </div>
         );
       })}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 phone:gap-2">
         <button
           type="button"
           data-testid="rule-add-condition"
@@ -301,9 +301,11 @@ export function FilterRulesSections({ source, onSaved }: { source: FilterSource;
                 />
               </li>
             ) : (
-              <li key={rule.id} data-testid={`${source}-rule`} data-outcome={rule.outcome} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-line bg-canvas/40 px-2 py-1.5 text-xs ${rule.enabled ? "" : "opacity-60"}`}>
+              <li key={rule.id} data-testid={`${source}-rule`} data-outcome={rule.outcome} className={`flex flex-wrap items-center gap-x-2 gap-y-1 phone:gap-y-2 rounded border border-line bg-canvas/40 px-2 py-1.5 text-xs ${rule.enabled ? "" : "opacity-60"}`}>
                 <span className="w-4 shrink-0 text-right text-muted">{i + 1}</span>
-                <input type="checkbox" aria-label={`Use rule ${i + 1}`} checked={rule.enabled} onChange={(e) => change(rules.map((r) => (r.id === rule.id ? { ...r, enabled: e.target.checked } : r)))} />
+                <label className="inline-flex items-center justify-center phone:min-w-11">
+                  <input type="checkbox" aria-label={`Use rule ${i + 1}`} checked={rule.enabled} onChange={(e) => change(rules.map((r) => (r.id === rule.id ? { ...r, enabled: e.target.checked } : r)))} />
+                </label>
                 <span className="min-w-0 flex-1 basis-64 break-words">
                   {conditionsText(source, rule)}
                   <span className="text-muted"> → </span>
@@ -350,7 +352,7 @@ export function FilterRulesSections({ source, onSaved }: { source: FilterSource;
         <p className="text-xs text-muted">Sentences in your own words, for what no hard rule decides. The model that reads them has no tools: it can only sort.</p>
         {aiText && (
           <div className="flex flex-wrap items-center gap-2 rounded border border-warn/50 px-2 py-1.5 text-xs text-warn" data-testid={`${source}-ai-status`} data-status={ai}>
-            <span className="min-w-0 flex-1">{aiText}</span>
+            <span className="min-w-0 flex-1 phone:basis-full">{aiText}</span>
             {ai === "utility_off" && (
               <button type="button" data-testid={`${source}-ai-turn-on`} className={SMALL} onClick={() => void setUtility({ enabled: true })}>
                 Turn on the Utility model
@@ -362,7 +364,9 @@ export function FilterRulesSections({ source, onSaved }: { source: FilterSource;
           {aiRules.map((rule, i) => (
             <li key={rule.id} data-testid={`${source}-ai-rule`} className={`flex items-center gap-2 rounded border border-line bg-canvas/40 px-2 py-1.5 text-xs ${rule.enabled ? "" : "opacity-60"}`}>
               <span className="w-4 shrink-0 text-right text-muted">{i + 1}</span>
-              <input type="checkbox" aria-label={`Use AI rule ${i + 1}`} checked={rule.enabled} onChange={(e) => changeAi(aiRules.map((r) => (r.id === rule.id ? { ...r, enabled: e.target.checked } : r)))} />
+              <label className="inline-flex items-center justify-center phone:min-w-11">
+                <input type="checkbox" aria-label={`Use AI rule ${i + 1}`} checked={rule.enabled} onChange={(e) => changeAi(aiRules.map((r) => (r.id === rule.id ? { ...r, enabled: e.target.checked } : r)))} />
+              </label>
               <input
                 aria-label={`AI rule ${i + 1}`}
                 value={rule.text}
@@ -538,7 +542,7 @@ export function RuleOffers({ source, picked, onDone }: { source: FilterSource; p
           {picked.error || (source === "github" && picked.forMe) ? "Close" : "Just this one"}
         </button>
       </div>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 phone:gap-2">
         {picked.offers
           .filter((o) => o.rule)
           .map((offer) => (
@@ -548,7 +552,7 @@ export function RuleOffers({ source, picked, onDone }: { source: FilterSource; p
           ))}
       </div>
       {aiOffer && (
-        <div className="flex gap-1.5">
+        <div className="flex gap-1.5 phone:gap-2">
           <input aria-label="AI rule" data-testid="rule-offer-ai-text" value={text} maxLength={MAX_AI_RULE_TEXT} onChange={(e) => setText(e.target.value)} className={`${INPUT} min-w-0 flex-1`} />
           <button type="button" data-testid="rule-offer-ai" disabled={busy || text.trim().length < 3} className={SMALL} onClick={() => void accept(aiOffer)}>
             {aiOffer.label}

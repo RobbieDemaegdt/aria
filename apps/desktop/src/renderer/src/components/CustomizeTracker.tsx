@@ -2,6 +2,8 @@ import type { MyWorkTrackerState, TrackerChangePreview, TrackerImportResult, Tra
 import { FlaskConical, FolderOpen, Link2, TriangleAlert, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAria } from "../store";
+import { onThePc } from "../pc";
+import { useBackLayer } from "../phone";
 import {
   activeText,
   choiceFor,
@@ -386,7 +388,7 @@ export function TrackerPanel({
           </button>
         )}
         <button data-testid="tracker-open-folder" className={button} title="Opens ARIA's trackers folder" onClick={onOpenFolder}>
-          <FolderOpen className="h-3 w-3" /> Open folder
+          <FolderOpen className="h-3 w-3" /> Open folder{onThePc()}
         </button>
       </div>
       {link}
@@ -711,6 +713,7 @@ export function TrackerChoice({
 
 /** The "Use as task tracker" dialog of a server card (or of the panel's next step, with its config): pick a config, see its tools on the server, Try it, Use. */
 export function UseAsTrackerDialog({ server, config, onClose }: { server: string; config?: string | undefined; onClose: () => void }) {
+  useBackLayer(true, onClose);
   const setup = useAria((s) => s.integrations.tracker);
   const previewTrackerChange = useAria((s) => s.previewTrackerChange);
   const setActiveTracker = useAria((s) => s.setActiveTracker);

@@ -48,6 +48,7 @@ import type {
   PolicySettings,
   Profile,
   ProfilePolicy,
+  PcFolders,
   Project,
   PromptInfo,
   PromptVersion,
@@ -107,7 +108,7 @@ import {
   TelegramRelay,
   type TelegramWaitingContext,
 } from "./relay/telegram.ts";
-import { ConductorPolicy } from "./conductor/policy.ts";
+import { ConductorPolicy, insideDir } from "./conductor/policy.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
 import { conductorPrompt } from "./conductor/prompt.ts";
 import { conductorSettingsFrom, patchedTimekeeperSettings, patchedUtilitySettings, timekeeperSettingsFrom, utilitySettingsFrom } from "./conductor/model-settings.ts";
@@ -172,6 +173,7 @@ import { Integrations } from "./integrations/integrations.ts";
 import { Plugins } from "./integrations/plugins.ts";
 import { serverWirePrefix } from "./integrations/scope.ts";
 import { assertForgetGrounded, assertMemoryGrounded, briefNotes, conductorMemoryBlock, conductorNotes, MEMORIES_MAX, memoryBlock, memoryProblem } from "./memory/memories.ts";
+import { listPcFolders, pcProjectFolder, pcRootFolder, type FolderPlaces } from "./memory/folders.ts";
 import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, parseRemote, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
 import {
   assertReminderGrounded,
@@ -218,6 +220,7 @@ import { runDoctor } from "./doctor/doctor.ts";
 import { DEFAULT_APP_VERSION, RELEASES, resolveOnboardingStartup } from "./releases/releases.ts";
 import { AppUpdates, UPDATE_SNOOZE_MS } from "./releases/updates.ts";
 import type { EngineOptions } from "./engine-options.ts";
+import type { LanSettings, LanStored } from "./lan/devices.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "./util/ignore.ts";
 
 export const DEFAULT_CONDUCTOR_SESSION_ID = "aria-conductor";
@@ -505,6 +508,7 @@ export class AriaEngine {
       addToTimeline: (item) => this.addToTimeline(item),
       digest: (line) => this.digest.add(line),
       yourPaths: (text) => this.yourPaths(text),
+      holdsSecrets: (target) => reachesSecrets(target, [this.options.dataDir]),
       sanitizeAttachments: (items) => this.sanitizeAttachments(items),
       chatProject: () => this.chatProject(),
       rollout: () => this.policyStore.rollout(),
@@ -645,6 +649,7 @@ export class AriaEngine {
       settings: () => this.attentionSettings(),
       ...(options.phoneSecretStore ? { secretStore: options.phoneSecretStore } : {}),
       ...(options.pushoverEndpoint ? { pushoverEndpoint: options.pushoverEndpoint } : {}),
+      ...(options.deviceLink ? { link: options.deviceLink } : {}),
       ...(options.phoneFetch ? { fetch: options.phoneFetch } : {}),
       log: (msg) => this.log(msg),
     });
@@ -671,6 +676,7 @@ export class AriaEngine {
       settings: () => this.attentionSettings(),
       emit: (event) => this.emit(event),
       addCard: (card) => this.addToTimeline(card),
+      heardElsewhere: () => options.heardElsewhere?.() ?? false,
       waiting: () => this.taskManager?.waitingOnYou() ?? [],
       taskState: (taskId) => this.taskManager?.get(taskId)?.state,
       reminderActive: (cardId) => this.scheduler?.isReminderCardActive(cardId) ?? false,
@@ -1645,8 +1651,8 @@ export class AriaEngine {
    * Your message in the chat. `@slug text` goes straight to that task (PLAN.md §4.5); anything else goes to ARIA, with
    * what happened since your last message and what tasks wait for in front of it (the digest, §4.3).
    */
-  async sendMessage(text: string, options?: { via?: "telegram"; attachments?: AttachmentItem[] }): Promise<void> {
-    const via = options?.via;
+  async sendMessage(text: string, options?: { via?: "telegram"; device?: string; attachments?: AttachmentItem[] }): Promise<void> {
+    const from = { ...(options?.via ? { via: options.via } : {}), ...(options?.device ? { device: options.device } : {}) };
     const cleanAttachments = this.sanitizeAttachments(options?.attachments);
     if (!text.trim() && cleanAttachments.length === 0) {
       throw new Error("Write a message or attach a file first.");
@@ -1663,7 +1669,7 @@ export class AriaEngine {
         taskId: targets[0].id,
         text: (mention[2] ?? "").trim(),
         ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
-        ...(via ? { via } : {}),
+        ...from,
       });
       return;
     }
@@ -1673,7 +1679,7 @@ export class AriaEngine {
       const slash = await executeSlashCommand(text, this.slashDeps());
       if (slash.handled) {
         const now = Date.now();
-        this.addToTimeline({ kind: "chat", id: randomUUID(), role: "user", content: text.trim(), createdAt: now, ...(via ? { via } : {}) });
+        this.addToTimeline({ kind: "chat", id: randomUUID(), role: "user", content: text.trim(), createdAt: now, ...from });
         this.addToTimeline({ kind: "chat", id: randomUUID(), role: "assistant", content: slash.reply, model: "slash", createdAt: now });
         if (slash.digestLine) this.digest.add(slash.digestLine);
         return;
@@ -1714,7 +1720,7 @@ export class AriaEngine {
       createdAt: Date.now(),
       ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
       ...(digest.text ? { digest: digest.text } : {}),
-      ...(via ? { via } : {}),
+      ...from,
     });
     const sent: SentPrompt = {
       prompt,
@@ -1905,6 +1911,7 @@ ${digest.text}` : note, note } : digest;
     text: string;
     attachments?: AttachmentItem[] | undefined;
     via?: "telegram" | undefined;
+    device?: string | undefined;
   }): Promise<void> {
     const task = this.tasks.get(input.taskId);
     if (!task) throw new Error("That task doesn't exist anymore.");
@@ -1945,6 +1952,7 @@ ${digest.text}` : note, note } : digest;
       ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
       routedTo: { taskId: task.id, title: task.title, ...routed },
       ...(input.via ? { via: input.via } : {}),
+      ...(input.device ? { device: input.device } : {}),
     });
     if (input.via === "telegram") {
       const confirmText =
@@ -2214,6 +2222,14 @@ ${digest.text}` : note, note } : digest;
     }
   }
 
+  /** What the access from other devices keeps (lan/lan.ts, D109): the switch, the devices and the PIN's hash. */
+  lanSettings(): LanSettings {
+    return {
+      read: () => (this.store ? this.db.getSetting<LanStored>("lan") : undefined) ?? { enabled: false, devices: [] },
+      write: (next) => this.db.setSetting("lan", next),
+    };
+  }
+
   setVoiceCloudApiKey(apiKey: string | null): AttentionSettings {
     this.voice.setCloudApiKey(apiKey);
     const settings = this.attentionSettings();
@@ -2261,13 +2277,13 @@ ${digest.text}` : note, note } : digest;
    * The last `turns` of your messages and what followed each. `reload` reads the session again (the inspector opens);
    * otherwise what's held is used ("Show more"). While the conversation reopens (a new prompt), what's held is kept.
    */
-  conductorTranscript(input: { turns?: number | undefined; reload?: boolean | undefined } = {}): Promise<ConductorTranscript> {
-    return this.inspector.conductorTranscript(this.conductor, input);
+  conductorTranscript(input: { turns?: number | undefined; reload?: boolean | undefined } = {}, viewer?: string): Promise<ConductorTranscript> {
+    return this.inspector.conductorTranscript(this.conductor, input, viewer);
   }
 
-  /** The inspector closed: nothing is held anymore. */
-  releaseConductorTranscript(): void {
-    this.inspector.release();
+  /** The inspector closed, in the window or on a device (`viewer`): once nobody has it open, nothing is held anymore. */
+  releaseConductorTranscript(viewer?: string): void {
+    this.inspector.release(viewer);
   }
 
   private log(text: string): void {
@@ -2725,6 +2741,40 @@ ${digest.text}` : note, note } : digest;
     return next;
   }
 
+  private folderPlaces(): FolderPlaces {
+    return { roots: this.projectRoots, protectedDirs: [this.options.dataDir] };
+  }
+
+  /** The PC's folders, for picking one on another device (memory/folders.ts). */
+  listPcFolders(folder?: string): PcFolders {
+    return listPcFolders(folder, this.folderPlaces());
+  }
+
+  /** A folder picked there, as a project. */
+  addPcFolder(folder: string): Promise<Project> {
+    return this.addProjectFolder(pcProjectFolder(folder, this.folderPlaces()));
+  }
+
+  /** A project root that's added there: never where your credentials or ARIA's own data are. */
+  addPcRoot(folder: string): Promise<string[]> {
+    return this.addProjectRoot(pcRootFolder(folder, this.folderPlaces()));
+  }
+
+  /** You answered this card, or what it asks (`id`: the card's, or the question's, the request's or the plan's), on a device. */
+  answeredOn(id: string, device: string | undefined): void {
+    if (!this.store) return;
+    const byId = this.db.getTimelineItem(id);
+    const card =
+      byId?.kind === "card"
+        ? byId
+        : this.db
+            .listCards("task_question", "task_permission", "task_plan")
+            .find((c) => (c.cardType === "task_question" ? c.payload.questionId : c.cardType === "task_permission" ? c.payload.permissionId : c.payload.planId) === id);
+    if (!card || card.answeredOn === device) return;
+    const { answeredOn: _before, ...rest } = card;
+    this.addToTimeline({ ...rest, ...(device ? { answeredOn: device } : {}) } as CardItem);
+  }
+
   async addProjectFolder(folder: string): Promise<Project> {
     const resolved = path.resolve(folder);
     if ((this.options.excludePaths ?? []).some((x) => samePath(x, resolved))) throw new Error("That's ARIA's own repository.");
@@ -2870,6 +2920,12 @@ ${digest.text}` : note, note } : digest;
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
   }
 
+  /** The same without looking at the disk: the path as it's written. */
+  private writtenKey(target: string): string {
+    const resolved = path.resolve(target);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+
   private hydrateKnownAttachments(): void {
     if (!this.store) return;
     for (const item of this.db.listTimeline()) {
@@ -2885,6 +2941,7 @@ ${digest.text}` : note, note } : digest;
     for (const task of this.db.listTasks()) {
       for (const p of task.allowedPaths ?? []) {
         this.knownPreviewPaths.add(this.normalizeAttachmentKey(p));
+        this.knownPreviewPaths.add(this.writtenKey(p));
       }
       for (const att of task.attachments ?? []) {
         this.knownPreviewPaths.add(this.normalizeAttachmentKey(att.path));
@@ -2933,14 +2990,19 @@ ${digest.text}` : note, note } : digest;
   getAttachmentPreview(targetPath: string): string | null {
     const trimmed = targetPath.trim();
     if (!trimmed || !path.isAbsolute(trimmed)) return null;
-    if (reachesSecrets(trimmed, [this.options.dataDir])) return null;
-    const real = realPath(trimmed);
-    if (reachesSecrets(real, [this.options.dataDir])) return null;
-    const key = process.platform === "win32" ? real.toLowerCase() : real;
     const allowedRoots = [
       this.attachmentsDir(),
       ...(this.store ? this.db.listRepos().map((r) => r.path) : []),
     ];
+    // By its name first. Only looking at a path like \\other-pc\share makes Windows sign in to that other PC as you, and a
+    // device that may only look can ask for any path (D109).
+    const asked = path.resolve(trimmed);
+    const named = allowedRoots.some((root) => insideDir(asked, root) || insideDir(asked, realPath(root)));
+    if (!named && !this.knownPreviewPaths.has(this.writtenKey(asked))) return null;
+    if (reachesSecrets(trimmed, [this.options.dataDir])) return null;
+    const real = realPath(trimmed);
+    if (reachesSecrets(real, [this.options.dataDir])) return null;
+    const key = process.platform === "win32" ? real.toLowerCase() : real;
     const inRoot = allowedRoots.some((root) => {
       const rel = path.relative(realPath(root), real);
       return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel));
@@ -4294,6 +4356,11 @@ ${digest.text}` : note, note } : digest;
     return profile;
   }
 
+  /** A profile's own instructions; nothing for one that isn't there yet. */
+  profileInstructions(profileId: string | undefined): string {
+    return (profileId ? this.profiles.get(profileId)?.instructions : undefined) ?? "";
+  }
+
   async deleteProfile(profileId: string): Promise<void> {
     this.profiles.delete(profileId);
     this.emitProfiles();
@@ -5055,6 +5122,7 @@ ${digest.text}` : note, note } : digest;
       github: () => this.watchers?.githubState() ?? { status: "off", inbox: false },
       integrations: () => this.integrationsState(),
       trackerRead: () => this.trackerWatcher?.view(),
+      ...(this.options.devices ? { devices: this.options.devices } : {}),
       logDir: this.logDir(),
     });
     this.latestDoctorReport = report;
