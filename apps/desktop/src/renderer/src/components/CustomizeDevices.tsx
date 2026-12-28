@@ -92,7 +92,7 @@ function SaveCertificate() {
       </button>
       {said && (
         <span role="status" data-testid="lan-certificate-saved" className={`min-w-0 basis-full wrap-anywhere text-xs ${"file" in said ? "text-muted" : "text-bad"}`}>
-          {"file" in said ? `Saved as ${said.file}. Send it to the device by cable, Quick Share or mail. There's nothing secret in it.` : said.error}
+          {"file" in said ? `Saved as ${said.file}. Send it to the device by cable, Quick Share or mail: there's nothing secret in it. On an Android phone, don't open the file. Install it from the phone's Settings, as ARIA there shows.` : said.error}
         </span>
       )}
     </>

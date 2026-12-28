@@ -1,8 +1,8 @@
 # Plan: a phone that trusts the PC
 
-> Status: parts 1 to 4 built · 2026-12-28 (D113 in [the decisions log](../PLAN.md#03-decisions-log)). On the first real phone, with
-> v0.6.0-beta.13, the download works now, and installing stops at *Can't install CA certificates*: [part 7](#7-the-way-through-settings-s) is
-> for that. Parts 5 to 7 aren't built. Follows [ARIA from any device on your network](lan-access-plan.md) (D109) and
+> Status: parts 1 to 4 and 7 built · 2026-12-28 (D113 in [the decisions log](../PLAN.md#03-decisions-log)). On the first real phone, with
+> v0.6.0-beta.13, the download worked, and installing stopped at *Can't install CA certificates*: [part 7](#7-the-way-through-settings-s) is
+> for that, and isn't tried on a phone yet. Parts 5 and 6 aren't built. Follows [ARIA from any device on your network](lan-access-plan.md) (D109) and
 > [a phone that always finds the PC](lan-address-plan.md) (D112).
 
 **In short:** the phone connects now, but its browser says the connection isn't secure. It's encrypted; what's missing is proof that the
@@ -136,19 +136,20 @@ installed this way, and the menu names above come from Google's and a Samsung gu
 
 **What happens.** Since Android 11 only the phone's own Settings may install an authority. Its installer checks who asks, and refuses
 everyone else with this message ([a description](https://httptoolkit.com/blog/android-11-trust-ca-certificates/)). The *null* is the name of
-the app that asked, which it doesn't know. ARIA's page has the right steps, but it doesn't say that opening the file can't work, and the
+the app that asked, which it doesn't know. ARIA's page had the right steps, but it didn't say that opening the file can't work, and the
 message looks like the end of the road.
 
 **What ARIA can't do.** Open that page of Settings: a browser only opens what an app offers to web pages, and Settings offers nothing there.
 Or install the certificate in another way: only a company that manages the phone can.
 
-**What changes**, for Android and Samsung:
+**What changed**, for Android and Samsung:
 
 - **Before the tap**, under the button: *Only download it. Don't open it: Android installs it from Settings.*
 - **After the tap** the page goes on to the next step by itself: *Saved. Now open the phone's Settings.* At the top is what the phone may be
   showing: *Does it say "Can't install CA certificates"? That's normal. Close it; the file is saved.*
-- **One step at a time**, with **Next** and **Back**: download, find *CA certificate* in Settings, pick the file, close the browser. The page
-  keeps its place while you're in Settings, also when the browser loads it again.
+- **One step at a time**, with **Next** and **Back**: download, find *CA certificate* in Settings, pick the file, close the browser. The step is
+  kept until the browser recognizes the PC. The page after adding a phone is there again too when the browser loads it again meanwhile, until
+  you say **Later** or close the tab.
 - **It looks again when you come back** from Settings, as it does since part 3. When it's trusted it says so. When it isn't, the last step
   has **It still warns**, with the list below.
 - **What the phone says, and what to do**, behind *Something else happens?*:
@@ -185,7 +186,7 @@ Settings goes by the type too, and greys out what it doesn't know. Then the mess
 
 ## Order
 
-Parts 1 to 4 are in v0.6.0-beta.13. Part 7 comes next, since that's where the first real phone stopped. Parts 5 and 6 can follow. Whether
+Parts 1 to 4 are in v0.6.0-beta.13, and part 7 goes in the next preview. Parts 5 and 6 can follow. Whether
 Chrome on that phone takes the certificate, once it's installed from Settings, is still open: the steps above show it without a new version.
 
 If the phone doesn't let you install a certificate (a company may forbid it on a work phone), ARIA goes on working behind the warning. The

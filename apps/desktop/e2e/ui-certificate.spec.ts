@@ -101,7 +101,9 @@ test("a phone whose browser warns gets one more step, and the certificate also w
   const step = phone.getByTestId("recognize");
   await expect(step).toBeVisible({ timeout: 15_000 });
   await expect(step.getByTestId("certificate-steps")).toHaveAttribute("data-kind", "android");
+  const guide = step.getByTestId("certificate-guide");
   await expect(step.getByTestId("certificate-download")).toBeVisible();
+  await expect(guide).toContainText("don't open it");
   await expect.poll(() => phone.evaluate(phoneProblems), { message: "the step after adding a phone" }).toEqual([]);
   await phone.screenshot({ path: path.join(shots, "ui-certificate-step.png") });
   await expect.poll(async () => (await onPc((api) => api.getLanState())).devices[0]?.trusts).toBe(false);
@@ -117,6 +119,25 @@ test("a phone whose browser warns gets one more step, and the certificate also w
   expect(certificate).toMatch(/^-----BEGIN CERTIFICATE-----[\w+/=\s]+-----END CERTIFICATE-----\s*$/);
   await wifi.plug(ariaPort);
 
+  // The guide went on by itself, and explains what Android says when the file is opened.
+  await expect(guide).toHaveAttribute("data-step", "1");
+  await expect(guide.getByTestId("certificate-normal")).toContainText("Can't install CA certificates");
+  await expect.poll(() => phone.evaluate(phoneProblems), { message: "the guide, in Settings" }).toEqual([]);
+  await phone.screenshot({ path: path.join(shots, "ui-certificate-settings.png") });
+  await guide.getByTestId("certificate-next").tap();
+  // The browser drops the page while you're in Settings: it's back at the same step.
+  await phone.reload();
+  await expect(guide).toHaveAttribute("data-step", "2", { timeout: 15_000 });
+  await guide.getByTestId("certificate-back").tap();
+  await expect(guide).toHaveAttribute("data-step", "1");
+  await guide.getByTestId("certificate-next").tap();
+  await guide.getByTestId("certificate-next").tap();
+  await expect(guide.getByTestId("certificate-next")).toHaveCount(0);
+  await guide.getByTestId("certificate-still-warns").tap();
+  await expect(guide.getByTestId("certificate-help")).toContainText("Trusted credentials");
+  await expect.poll(() => phone.evaluate(phoneProblems), { message: "the guide, with its help" }).toEqual([]);
+  await phone.screenshot({ path: path.join(shots, "ui-certificate-help.png") });
+
   await step.getByTestId("recognize-later").tap();
   await expect(step).toHaveCount(0);
   await expect(phone.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
@@ -127,7 +148,8 @@ test("a phone whose browser warns gets one more step, and the certificate also w
   await expect(phone.getByTestId("phone-more-device")).toContainText("doesn't recognize this PC yet");
   await expect(phone.getByTestId("recognize")).toHaveCount(0);
   await phone.getByTestId("phone-more-device").tap();
-  await expect(phone.getByTestId("certificate-steps")).toBeVisible();
+  // Where you were.
+  await expect(phone.getByTestId("certificate-guide")).toHaveAttribute("data-step", "3");
   await expect.poll(() => phone.evaluate(phoneProblems), { message: "This device" }).toEqual([]);
 });
 
@@ -157,6 +179,7 @@ test("once it's installed the warning is gone, and both sides say so", async () 
   await phone.getByTestId("phone-more-device").tap();
   await expect(phone.getByTestId("certificate-trusted")).toBeVisible();
   await expect(phone.getByTestId("certificate-steps")).toHaveCount(0);
+  expect(await phone.evaluate(() => localStorage.getItem("aria.certificate.step"))).toBeNull();
   await expect.poll(() => phone.evaluate(phoneProblems), { message: "This device, recognized" }).toEqual([]);
   await phone.screenshot({ path: path.join(shots, "ui-certificate-done.png") });
 });

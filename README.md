@@ -127,8 +127,9 @@ it on, and nothing goes over the internet.
    Windows lets devices through, and can allow it. Set a PIN if you want to make sensitive changes from a device.
 2. Choose **Add a device…** and scan the code with the phone's camera. The browser warns about ARIA's own certificate: choose Advanced and
    go on. Then click Allow on the PC, once both show the same four digits. When nothing arrives, the dialog says what may be in the way.
-3. The phone then shows how to install ARIA's certificate, once, which ends the warning. Later is fine too: More › **This device** has it, and
-   puts ARIA on the home screen. If the phone doesn't download it, **Save the certificate…** on the PC's Devices page gives you the file to send.
+3. The phone then takes you through installing ARIA's certificate, once, which ends the warning. On Android that's done in the phone's
+   Settings, not by opening the file. Later is fine too: More › **This device** has it, and puts ARIA on the home screen. If the phone
+   doesn't download it, **Save the certificate…** on the PC's Devices page gives you the file to send.
 
 The code leads to the PC's IP address. If your router ever gives the PC another one, the device's row on that page says so and has **Add
 again**; reserving the address in the router prevents it.

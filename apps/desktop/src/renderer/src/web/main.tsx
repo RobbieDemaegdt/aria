@@ -7,7 +7,7 @@ import { App } from "../App";
 import { useAria } from "../store";
 import "../styles.css";
 import { webApi } from "./api";
-import { Recognize } from "./Certificate";
+import { forgetStep, Recognize } from "./Certificate";
 import { PcConnection, type LinkState } from "./connection";
 import { FolderDialog } from "./FolderDialog";
 import { Pair } from "./Pair";
@@ -17,6 +17,8 @@ import { watchTarget } from "./target";
 import { checkTrust, onTrust, trusts, useTrust, watchTrust } from "./trust";
 
 const TOKEN_KEY = "aria.token";
+/** For this tab only: it's there again when the browser drops the page while you're in the phone's Settings. */
+const FRESH_KEY = "aria.recognize";
 /** A connection that's gone for less than this isn't worth a word. */
 const QUIET_MS = 1_500;
 /** After this it's more than a nap. */
@@ -89,7 +91,12 @@ function Device() {
   const [picking, setPicking] = useState<Picking>(null);
   const [connection, setConnection] = useState<PcConnection | null>(null);
   /** Added just now, and not told to do that later: the only time it's asked. */
-  const [fresh, setFresh] = useState(false);
+  const [fresh, setFreshHere] = useState(() => sessionStorage.getItem(FRESH_KEY) === "1");
+  const setFresh = useCallback((next: boolean) => {
+    if (next) sessionStorage.setItem(FRESH_KEY, "1");
+    else sessionStorage.removeItem(FRESH_KEY);
+    setFreshHere(next);
+  }, []);
   const trust = useTrust();
 
   useEffect(() => {
@@ -131,6 +138,13 @@ function Device() {
     };
   }, [token]);
 
+  // Done: a next time, with another certificate, starts at the first step.
+  useEffect(() => {
+    if (trust !== "yes") return;
+    forgetStep();
+    setFresh(false);
+  }, [trust, setFresh]);
+
   // Without the PC there was no answer.
   useEffect(() => {
     if (link === "online") void checkTrust();
@@ -149,7 +163,7 @@ function Device() {
     setLink("connecting");
     setFresh(true);
     setToken(next);
-  }, []);
+  }, [setFresh]);
 
   if (!token) return <Pair code={code} removed={removed} onPaired={paired} />;
   if (!connection) return null;
