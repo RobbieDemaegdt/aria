@@ -1109,6 +1109,36 @@ export interface Project {
   hidden: boolean;
 }
 
+/** A branch a session can start from (docs/branch-picker-plan.md). */
+export interface BranchOption {
+  name: string;
+  /** What Start sends for it: `feature/login` for a branch on this PC, `origin/feature/login` for origin's. */
+  base: string;
+  /** The remote it's on; without one it's a branch on this PC. */
+  remote?: string;
+  /** When its last commit was made. Unset: that commit isn't on this PC yet. */
+  committedAt?: number;
+  /** A remote's: the branch of this name on this PC is at the same commit. */
+  sameHere?: boolean;
+  /** One on this PC that isn't up to date with the branch it follows (`origin/feature/login`). */
+  follows?: string;
+  /** By how many commits, as of the last fetch. */
+  behind?: number;
+  /** The branch it follows has moved since the last fetch. */
+  changed?: boolean;
+  /** Its name has something ARIA doesn't take (`#`, `+`, `@`, accents): a session can't start from it. */
+  unusable?: boolean;
+}
+
+export interface BranchList {
+  /** Those on this PC first, then each remote's; the newest first. */
+  branches: BranchOption[];
+  /** How many more there are. */
+  omitted?: number;
+  /** Which remote didn't answer, and why: its branches are as of the last fetch. */
+  problem?: string;
+}
+
 export interface ConductorSettings {
   model?: string;
   reasoningEffort?: string;
@@ -2680,6 +2710,8 @@ const branchName = z
   .min(1)
   .max(200)
   .regex(/^(?!-)(?!.*\.\.)(?!.*\/\/)[\w./-]+(?<![./])$/, "Not a valid branch name");
+/** The names a session's base can have: git accepts more (`fix/#12-login`), which the branch list shows as unusable. */
+export const BranchNameInput = branchName;
 
 /**
  * A task's base as New session takes it: a branch name (also `<remote>/<branch>`), or what ARIA fetches first
@@ -3062,6 +3094,11 @@ const githubLogin = z
   .regex(/^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?$/, "Invalid GitHub username");
 export const RemoveProjectInput = z.object({
   repoId: z.number().int().positive(),
+});
+export const ListBranchesInput = z.object({
+  repoId: z.number().int().positive(),
+  /** Also asks origin and upstream what they have now. Without it: what git has here. */
+  remotes: z.boolean().optional(),
 });
 export const SetProjectGitHubAccountInput = z.object({
   repoId: z.number().int().positive(),
@@ -3546,6 +3583,8 @@ export interface AriaApi {
   /** Opens a folder picker in the main process; null when cancelled. */
   addProjectFolder(): Promise<Project | null>;
   removeProject(input: z.infer<typeof RemoveProjectInput>): Promise<Project[]>;
+  /** The branches a session in this project can start from. Only reads. */
+  listBranches(input: z.infer<typeof ListBranchesInput>): Promise<BranchList>;
   setProjectGitHubAccount(input: z.infer<typeof SetProjectGitHubAccountInput>): Promise<Project[]>;
   addProjectRoot(input: z.infer<typeof DirectoryPathInput>): Promise<string[]>;
   removeProjectRoot(input: z.infer<typeof DirectoryPathInput>): Promise<string[]>;

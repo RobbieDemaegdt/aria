@@ -49,6 +49,7 @@ import {
   InstallUpdateInput,
   IntegrationServerInput,
   ListActivitiesInput,
+  ListBranchesInput,
   ListPcFoldersInput,
   MarkInboxBatchInput,
   MemoryIdInput,
@@ -329,6 +330,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
       return folder ? engine.addProjectFolder(folder) : null;
     }),
     removeProject: take("act", RemoveProjectInput, (input) => engine.removeProject(input.repoId)),
+    listBranches: take("look", ListBranchesInput, (input) => engine.listBranches(input.repoId, input.remotes)),
     setProjectGitHubAccount: take("act", SetProjectGitHubAccountInput, (input) => engine.setProjectGitHubAccount(input.repoId, input.githubAccount)),
     addProjectRoot: take("act", DirectoryPathInput, (input, asker) => (asker ? engine.addPcRoot(input.path) : engine.addProjectRoot(input.path))),
     removeProjectRoot: take("act", DirectoryPathInput, (input) => engine.removeProjectRoot(input.path)),
