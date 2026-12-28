@@ -136,7 +136,7 @@ export function TaskReplyForm({ task }: { task: Task }) {
         onDismissError={attachments.clearError}
         compact
       />
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 phone:gap-2">
         <AttachmentButton
           compact
           disabled={busy || attachments.busy}
@@ -242,7 +242,7 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
               data-testid="task-agent-edit"
               onClick={() => setEditingAgent(true)}
               title={task.agent ? "Change or clear this session's agent" : "Select an agent for this session"}
-              className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-fg"
+              className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-fg phone:hidden"
             >
               <UserRoundCog className="h-3 w-3" />
               {task.agent ? "Change agent" : "+ Agent"}
@@ -312,7 +312,7 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
             #{task.trackerTaskId}
           </span>
         )}
-        <span className="ml-auto flex gap-1.5">
+        <span className="ml-auto flex gap-1.5 phone:ml-0 phone:w-full phone:flex-wrap phone:gap-2">
           {(task.where === "cloud" || task.remote) && task.missionControlUrl && (
             <Button
               testId="task-mission-control"
@@ -385,7 +385,7 @@ export function QuestionForm({ task, question }: { task: Task; question: Pending
       }`}
     >
       {question.choices && question.choices.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5 phone:flex-col phone:gap-2">
           {question.choices.map((choice) => (
             <Button key={choice} testId="question-choice" disabled={busy || attachments.busy} onClick={() => void submit(choice, false)}>
               {choice}
@@ -409,7 +409,7 @@ export function QuestionForm({ task, question }: { task: Task; question: Pending
             onDismissError={attachments.clearError}
             compact
           />
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 phone:gap-2">
             <AttachmentButton
               compact
               disabled={busy || attachments.busy}
@@ -530,7 +530,7 @@ export function BudgetCard({ card }: { card: Extract<CardItem, { cardType: "task
         {outcome}
       </div>
       {paused && task && (
-        <div className="mt-2 flex gap-1.5">
+        <div className="mt-2 flex gap-1.5 phone:gap-2">
           <Button testId="budget-continue" primary onClick={() => void continueBudget(task.id, add)}>
             Continue (+{credits(add)})
           </Button>
@@ -681,7 +681,7 @@ export function DoneCard({ card }: { card: Extract<CardItem, { cardType: "task_d
       )}
       {encodingDamage && <EncodingDamageNote damage={encodingDamage} task={task} testId="done-encoding" />}
       {task && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
           {(task.where === "cloud" || task.remote) && task.missionControlUrl && (
             <Button testId="done-mission-control" onClick={() => openPage(task.missionControlUrl!)}>
               <ExternalLink className="h-3 w-3" /> Mission Control
@@ -719,7 +719,7 @@ export function FailedCard({ card }: { card: Extract<CardItem, { cardType: "task
     <Shell testId="card-failed" cardId={card.id} tone="border-bad/50" icon={<CircleAlert className="h-4 w-4 text-bad" />} title={`${task?.title ?? "A task"} failed`} right={task && <StateChip state={task.state} />}>
       <div className="mt-1 whitespace-pre-wrap wrap-anywhere text-xs text-muted">{card.payload.error}</div>
       {task && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
           {(task.where === "cloud" || task.remote) && task.missionControlUrl && (
             <Button testId="failed-mission-control" onClick={() => openPage(task.missionControlUrl!)}>
               <ExternalLink className="h-3 w-3" /> Mission Control
@@ -758,7 +758,7 @@ export function InterruptedCard({ card }: { card: Extract<CardItem, { cardType: 
         ))}
       </ul>
       {waiting.length > 0 && (
-        <div className="mt-2 flex gap-1.5">
+        <div className="mt-2 flex gap-1.5 phone:gap-2">
           <Button testId="interrupted-resume" primary onClick={() => void resume()}>
             Resume {waiting.length === 1 ? "it" : "all"}
           </Button>
@@ -911,7 +911,7 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
             </label>
           </div>
           {p.reason && profileId === p.profileId && <div className="text-xs text-muted">Why {p.profileName}: {p.reason}</div>}
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 phone:gap-2">
             <Button
               testId="proposal-start"
               primary

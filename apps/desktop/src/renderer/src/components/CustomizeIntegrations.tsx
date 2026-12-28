@@ -11,6 +11,7 @@ import { useFocusLater } from "../focus";
 import { accessText, canRetry, inboxLines } from "../github";
 import { canSignIn, effectLabel, filterTools, noteShown, orderedServers, runningTasks, shortDate, sourceLabel, statusLabel, workDataWarning, yourRules } from "../integrations";
 import { useAria, useTracker } from "../store";
+import { isRemote, onThePc } from "../pc";
 import { stopChoice } from "../trackerSetup";
 import { TrackerSection, UseAsTrackerDialog } from "./CustomizeTracker";
 import { SettingsSection } from "./Settings";
@@ -113,7 +114,7 @@ function SignIn({ server }: { server: IntegrationServer }) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="sign-in-state" data-state={mine!.state}>
         <span className="text-muted">
-          {mine!.state === "starting" ? "Starting the sign-in…" : `Finish signing in in your browser${mine!.host ? ` (${mine!.host})` : ""}.`}
+          {mine!.state === "starting" ? "Starting the sign-in…" : `Finish signing in in your browser${onThePc()}${mine!.host ? ` (${mine!.host})` : ""}.`}
         </span>
         <button data-testid="sign-in-cancel" className={button} disabled={cancelling} onClick={() => void cancel()}>
           Cancel
@@ -143,11 +144,12 @@ function SignIn({ server }: { server: IntegrationServer }) {
         data-testid="sign-in"
         className={button}
         disabled={busy || busyElsewhere || !runtimeUp}
-        title={busyElsewhere ? "Another sign-in is waiting" : "Opens the sign-in page in your browser"}
+        title={busyElsewhere ? "Another sign-in is waiting" : `Opens the sign-in page in your browser${onThePc()}`}
         onClick={() => void act(() => signIn(server.name))}
       >
         <LogIn className="h-3 w-3" /> {ended ? "Try again" : "Sign in"}
       </button>
+      {isRemote() && <span className="text-muted">The sign-in page opens on the PC.</span>}
       {error && <span className="text-bad">{error}</span>}
     </div>
   );
@@ -674,7 +676,7 @@ export function CustomizeIntegrations() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-5xl space-y-5 p-6">
+      <div className="mx-auto max-w-5xl space-y-5 p-6 phone:p-3">
         <GitHubSection />
 
         <SettingsSection id="tracker" card={false}>

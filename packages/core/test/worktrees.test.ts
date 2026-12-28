@@ -161,6 +161,22 @@ describe("worktrees", () => {
     expect(text).toContain("+croissant");
   });
 
+  it("doesn't show a file that holds credentials, though a folder worked in directly can have one", () => {
+    const dir = path.join(base, "with-credentials");
+    const session = path.join(dir, "session");
+    mkdirSync(path.join(dir, "home", ".ssh"), { recursive: true });
+    mkdirSync(session);
+    writeFileSync(path.join(dir, "home", ".ssh", "id"), "key");
+    writeFileSync(path.join(dir, "home", "notes.md"), "notes");
+    writeFileSync(path.join(session, "plan.md"), "plan");
+    const holds = (target: string) => /\.ssh|session/.test(target);
+    const read = (file: string) => readWorktreeFile(path.join(dir, "home"), file, [session], holds);
+    expect(() => read(".ssh/id")).toThrow(/holds passwords or keys/);
+    expect(read("notes.md")?.content).toBe("notes");
+    // The session's own folder is ARIA's to show, wherever it is.
+    expect(read("plan.md")?.content).toBe("plan");
+  });
+
   it("reads files inside the worktree for preview and refuses path traversal or symlink escapes", async () => {
     const repo = repoWithCommit("PreviewRepo");
     const wt = await createWorktree({ repoPath: repo, root, repoName: "PreviewRepo", slug: "preview", base: "main" });

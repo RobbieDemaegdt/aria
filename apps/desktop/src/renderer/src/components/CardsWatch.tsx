@@ -81,7 +81,7 @@ export function CiCard({ card }: { card: Extract<CardItem, { cardType: "ci" }> }
       {p.failed && p.failed.length > 0 && (
         <ul className="mt-1.5 space-y-0.5 text-xs" data-testid="ci-failed">
           {p.failed.map((f, i) => (
-            <li key={`${f.name}-${i}`} className="flex items-center gap-1.5">
+            <li key={`${f.name}-${i}`} className="flex items-center gap-1.5 phone:gap-2">
               <CircleAlert className="h-3 w-3 shrink-0 text-bad" />
               <span className="truncate">{f.name}</span>
               <span className="text-muted">· {f.conclusion.replace(/_/g, " ")}</span>
@@ -95,7 +95,7 @@ export function CiCard({ card }: { card: Extract<CardItem, { cardType: "ci" }> }
         </ul>
       )}
       {!ok && <FixItRow card={card} />}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         <Button testId="ci-open" onClick={() => openPage(p.url)}>
           <ExternalLink className="h-3 w-3" /> {p.source === "checks" ? "Open PR checks" : "Open on GitHub"}
         </Button>
@@ -183,7 +183,7 @@ function FixItRow({ card }: { card: Extract<CardItem, { cardType: "ci" }> }) {
   return (
     <div className="mt-1.5">
       {p.fix && <FixRecordLine fix={p.fix} testId="ci-fix" />}
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 phone:gap-2">
         <Button
           testId="ci-fix-it"
           primary={!p.fix}
@@ -224,7 +224,7 @@ function AddressRow({ card }: { card: Extract<CardItem, { cardType: "pr" }> }) {
   return (
     <div className="mt-1.5">
       {p.fix && <FixRecordLine fix={p.fix} testId="pr-address" />}
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 phone:gap-2">
         <Button
           testId="pr-address-comments"
           primary={!p.fix}
@@ -313,7 +313,7 @@ export function FixProposalCard({ card }: { card: Extract<CardItem, { cardType: 
           {error ?? p.error}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {p.status === "pending" && (
           <Button testId="fix-proposal-start" primary disabled={busy || (plan.needsTick !== undefined && !ticked)} onClick={() => void act(() => start(card.id, p.revision, ticked))}>
             Start
@@ -365,7 +365,7 @@ export function PrCard({ card }: { card: Extract<CardItem, { cardType: "pr" }> }
         </div>
       )}
       {(p.event === "changes_requested" || p.event === "commented") && p.reviewId !== undefined && <AddressRow card={card} />}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         <Button testId="pr-open" onClick={() => openPage(p.url)}>
           <ExternalLink className="h-3 w-3" /> Open PR
         </Button>
@@ -409,7 +409,7 @@ export function GitHubAccountCard({ card }: { card: Extract<CardItem, { cardType
           </div>
         )}
         {actionable && (
-          <div className="mt-2 flex flex-wrap gap-1.5">
+          <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
             <Button
               testId="github-account-switch"
               primary
@@ -447,7 +447,7 @@ export function GitHubAccountCard({ card }: { card: Extract<CardItem, { cardType
       </div>
       {stillPaused > 0 && !p.rebound && login === p.to && (
         <div className="mt-2 space-y-1">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 phone:gap-2">
             <Button
               testId="github-account-use"
               primary
@@ -561,7 +561,7 @@ export function TrackerUpdateCard({ card }: { card: Extract<CardItem, { cardType
           {p.comment}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {/* A card of another tracker (its ID starts with that tracker's id) has no link from this tracker's template. */}
         {tracker && card.id.startsWith(`${tracker.id}-`) && (
           <Button testId="tracker-update-open" onClick={() => openPage(p.url)}>
@@ -650,7 +650,7 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
           )}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {!p.reply && (!draft || draft.state === "failed") && (
           <Button testId="outlook-mail-draft" primary onClick={() => void draftReply(p.messageId).then(setError)}>
             <MessageSquareReply className="h-3 w-3" /> Draft reply

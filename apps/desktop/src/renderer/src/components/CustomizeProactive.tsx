@@ -12,7 +12,7 @@ import { SettingsSection, SettingsStatus } from "./Settings";
 
 type OnSaved = (text: string | null) => void;
 
-const FIELD = "rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent";
+const FIELD = "max-w-full rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent";
 
 /** Saves a part of the settings and says so. */
 function useSave(onSaved: OnSaved) {
@@ -63,14 +63,14 @@ function OverviewSection({ onSaved }: { onSaved: OnSaved }) {
         </button>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-        <label className="flex items-center gap-1.5">
+        <label className="flex items-center gap-1.5 phone:gap-2">
           <input type="checkbox" data-testid="proactive-hours" checked={limits?.hours !== undefined} onChange={(e) => void save({ limits: { hours: e.target.checked ? hours : null } }, e.target.checked ? "Only in your working hours." : "At any time.")} />
           Only between
         </label>
         <input type="time" aria-label="From" disabled={!limits?.hours} value={hours.from} onChange={(e) => e.target.value && setHour({ ...hours, from: e.target.value })} className={`${FIELD} disabled:opacity-50`} />
         and
         <input type="time" aria-label="To" disabled={!limits?.hours} value={hours.to} onChange={(e) => e.target.value && setHour({ ...hours, to: e.target.value })} className={`${FIELD} disabled:opacity-50`} />
-        <label className="flex items-center gap-1.5">
+        <label className="flex items-center gap-1.5 phone:gap-2">
           <input type="checkbox" disabled={!limits?.hours} checked={hours.workdaysOnly} onChange={(e) => setHour({ ...hours, workdaysOnly: e.target.checked })} />
           on workdays only
         </label>
@@ -249,7 +249,7 @@ function AddressesSection({ onSaved }: { onSaved: OnSaved }) {
           )}
         </div>
       )}
-      <ul className="flex flex-wrap gap-1.5 text-xs">
+      <ul className="flex flex-wrap gap-1.5 phone:gap-2 text-xs">
         {detected.map((a) => (
           <li key={a} className="rounded bg-raised px-2 py-1" data-testid="mail-address" title="From Microsoft 365">
             {a} <span className="text-muted">· found</span>
@@ -363,7 +363,7 @@ export function CustomizeProactive() {
   const [saved, setSaved] = useState<string | null>(null);
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-2xl space-y-5 p-6 text-sm">
+      <div className="mx-auto max-w-2xl space-y-5 p-6 phone:p-3 text-sm">
         <SettingsStatus saved={saved} error={actionError} savedTestId="proactive-saved">
           <OverviewSection onSaved={setSaved} />
           <PlansSection onSaved={setSaved} />

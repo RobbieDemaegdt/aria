@@ -1,5 +1,6 @@
 // The transcript helpers' own entry point: the protocol's main one would bundle zod and the IPC schemas.
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, startsTurn, writesPlan } from "@aria/protocol/transcript";
+import { isPhone, type PhoneTab } from "./phone";
 import type {
   Activity,
   AppEdition,
@@ -20,6 +21,7 @@ import type {
   InstalledPluginItem,
   IntegrationScope,
   IntegrationsState,
+  LanState,
   IntegrationTestResult,
   ListActivitiesInput,
   MarketplaceCatalogPlugin,
@@ -94,14 +96,17 @@ import type {
 import { compareVersions } from "@aria/protocol";
 import type { z } from "zod";
 import { create } from "zustand";
+import { isRemote } from "./pc";
 import { speakAnnouncement } from "./voice";
+import { isSaidHere } from "./web/speech";
 import type { SettingTarget } from "./settingsIndex";
 import { watchTarget } from "./rows";
 import { pathKey, seedAttachmentsFromPaths } from "./attachments";
 import { canStart, EMPTY_DRAFT, FILES_KEY, hasContent, rerunDraft, startInput, suggestedProject, withProject, type NewSessionKind, type SessionDraft } from "./newSession";
 import { isActive } from "./components/tasks";
 
-export type SessionTab = "transcript" | "plan" | "diff";
+/** `details`: what the session's header holds, as a tab of its own on a phone. */
+export type SessionTab = "transcript" | "plan" | "diff" | "details";
 
 /** Where your next chat message goes instead of ARIA (reply-to, PLAN.md §4.5): a task, or the question it asks. */
 export interface ReplyTarget {
@@ -348,6 +353,12 @@ interface AriaStore {
   sessionTab: SessionTab;
   /** The session view takes the whole width (the chat is hidden). */
   sessionFull: boolean;
+  /** What the phone layout shows in place of `ui.view` (phone.ts); the window ignores it. */
+  phoneTab: PhoneTab | null;
+  /** On a phone, Customize shows its list of pages first; true: a page is open over it. */
+  phoneCustomizeOpen: boolean;
+  /** Other devices on the network (D109): read when Customize › General › Devices opens, then kept up to date by events. */
+  lan: LanState | null;
   /** A task whose session composer should take the focus (Continue on a Done card), until it has. */
   composeFor: string | null;
   /** A task whose approved grants list in the session header should open ("Undo in the task's view"), until it has. */
@@ -380,6 +391,8 @@ interface AriaStore {
   composerFocus: number;
 
   load(): Promise<void>;
+  /** Reads everything that's shown again: another device was away for too long to be told what it missed (D109). */
+  reload(): Promise<void>;
   apply(event: EngineEvent): void;
   send(text: string, attachments?: AttachmentItem[]): Promise<boolean>;
   setView(view: UiState["view"]): void;
@@ -399,6 +412,10 @@ interface AriaStore {
   createProject(input: CreateProjectInput): Promise<boolean>;
   cloneProject(url: string): Promise<boolean>;
   setPrefill(text: string | null): void;
+  /** A tab of the phone layout's bar that isn't one of the window's views. */
+  setPhoneTab(tab: PhoneTab): void;
+  /** Back to the list of Customize's pages, on a phone. */
+  closeCustomizePage(): void;
   clearError(): void;
 
   openTask(taskId: string, tab?: SessionTab, entryId?: string): void;
@@ -885,6 +902,15 @@ export const useAria = create<AriaStore>((set, get) => {
     set({ ...forget(get(), openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: false, transcriptFocus: null, newSessionPage: { kind, back }, sessionFull: true, actionError: null });
   }
   /**
+   * Goes with every change of view: the phone layout shows one screen at a time, so what's open over the last one goes. In
+   * the window a session stays open next to the new view.
+   */
+  function alone(): Partial<AriaStore> {
+    if (!isPhone()) return { phoneTab: null };
+    leavePane();
+    return { ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: false, transcriptFocus: null, phoneTab: null, phoneCustomizeOpen: false };
+  }
+  /**
    * Adds the chunks collected since the last frame in one update. Chunks of a message that's already final (e.g.
    * replayed after the snapshot) change nothing. Called first by anything that changes the timeline or what's
    * streaming, so each chunk is checked against the timeline it arrived with and events keep their order.
@@ -964,6 +990,9 @@ export const useAria = create<AriaStore>((set, get) => {
     inspectorFocus: 0,
     sessionTab: "transcript",
     sessionFull: false,
+    phoneTab: null,
+    phoneCustomizeOpen: false,
+    lan: null,
     composeFor: null,
     grantsOpenFor: null,
     transcripts: {},
@@ -1008,6 +1037,13 @@ export const useAria = create<AriaStore>((set, get) => {
       const replay = early;
       early = null;
       for (const event of replay) get().apply(event);
+    },
+
+    async reload() {
+      await get().load();
+      const { openTaskId, inspecting } = get();
+      if (openTaskId) void get().loadTranscript(openTaskId);
+      if (inspecting) void get().loadInspector({ reload: true });
     },
 
     apply(event) {
@@ -1200,7 +1236,10 @@ export const useAria = create<AriaStore>((set, get) => {
           get().promptUpdate();
           break;
         case "speak":
-          void speakAnnouncement(event, get().attention);
+          if (isRemote() ? isSaidHere(event.priority) : !event.elsewhere) void speakAnnouncement(event, get().attention);
+          break;
+        case "lan":
+          set({ lan: event.lan });
           break;
         case "toast":
           // Toasts are the desktop shell's job; the card itself is already in the timeline.
@@ -1221,7 +1260,7 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     setView(view) {
-      set({ ui: { ...get().ui, view }, sessionFull: false });
+      set({ ...alone(), ui: { ...get().ui, view }, sessionFull: false });
       void window.aria.setUiState({ view });
     },
 
@@ -1232,7 +1271,7 @@ export const useAria = create<AriaStore>((set, get) => {
         customizePage: page,
         ...(editingProfileId !== undefined ? { editingProfileId } : {}),
       };
-      set({ ui: nextUi, sessionFull: false });
+      set({ ...alone(), ui: nextUi, sessionFull: false, phoneCustomizeOpen: true });
       void window.aria.setUiState({
         view: "customize",
         customizePage: page,
@@ -1338,6 +1377,7 @@ export const useAria = create<AriaStore>((set, get) => {
         prefill: text,
         ...(text
           ? {
+              ...alone(),
               ui: { ...get().ui, view: "chat" as const },
               sessionFull: false,
               composerFocus: get().composerFocus + 1,
@@ -1348,6 +1388,14 @@ export const useAria = create<AriaStore>((set, get) => {
 
     clearError() {
       set({ actionError: null });
+    },
+
+    closeCustomizePage() {
+      set({ phoneCustomizeOpen: false });
+    },
+
+    setPhoneTab(tab) {
+      set({ ...alone(), phoneTab: tab });
     },
 
     openTask(taskId, tab = "transcript", entryId) {
@@ -1429,6 +1477,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openSearch() {
       set({
+        ...alone(),
         ui: { ...get().ui, view: "search" },
         sessionFull: false,
         searchFocus: get().searchFocus + 1,
@@ -1565,7 +1614,7 @@ export const useAria = create<AriaStore>((set, get) => {
         return;
       }
       const seenWatchCards = cardId ? [...get().seenWatchCards.filter((c) => c !== cardId), cardId].slice(-200) : get().seenWatchCards;
-      set({ focus: { ...(cardId ? { cardId } : {}), ...(taskId ? { taskId } : {}), at: Date.now() }, seenWatchCards, ui: { ...get().ui, view: "chat" }, sessionFull: false });
+      set({ ...alone(), focus: { ...(cardId ? { cardId } : {}), ...(taskId ? { taskId } : {}), at: Date.now() }, seenWatchCards, ui: { ...get().ui, view: "chat" }, sessionFull: false });
       void window.aria.setUiState?.({ view: "chat" });
     },
 
@@ -2277,6 +2326,7 @@ export const useAria = create<AriaStore>((set, get) => {
     openTimeView(date) {
       const nextDate = date ?? get().ui.selectedTimeDate ?? get().todayTime?.date;
       set({
+        ...alone(),
         ui: {
           ...get().ui,
           view: "time",
@@ -2326,6 +2376,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openAutomations() {
       set({
+        ...alone(),
         ui: { ...get().ui, view: "automations" },
         sessionFull: false,
       });
@@ -2394,7 +2445,7 @@ export const useAria = create<AriaStore>((set, get) => {
 
     openMyWork(focus) {
       leavePane();
-      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
+      set({ ...forget(get(), get().openTaskId), openTaskId: null, composeFor: null, grantsOpenFor: null, myWorkOpen: true, phoneTab: "work", ...(focus ? { myWorkFocus: { watchId: focus.watchId, at: Date.now() } } : {}) });
     },
 
     async loadMyWork(refresh) {

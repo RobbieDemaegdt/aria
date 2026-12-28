@@ -14,7 +14,9 @@ import {
 import { useEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { useAria } from "../store";
+import { isRemote } from "../pc";
 import { listSystemVoices, speakAnnouncement } from "../voice";
+import { DevicesSection } from "./CustomizeDevices";
 import { SettingsSection, SettingsStatus } from "./Settings";
 
 /** Start at login, start minimized, and the quick prompt's global hotkey (Phase 6C, PLAN.md §4.1, §5.5). */
@@ -28,6 +30,7 @@ function DesktopSection({ onSaved }: { onSaved: (msg: string | null) => void }) 
   return (
     <SettingsSection id="desktop" testId="desktop-section" className="space-y-2">
       <div className="font-medium">Desktop & shortcuts</div>
+      {isRemote() && <p className="text-xs text-muted">These are about ARIA on your PC, not on this device.</p>}
       <label className="flex items-center gap-2 font-medium">
         <input
           type="checkbox"
@@ -517,9 +520,10 @@ export function CustomizeGeneral() {
   const [saved, setSaved] = useState<string | null>(null);
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-2xl space-y-5 p-6 text-sm">
+      <div className="mx-auto max-w-2xl space-y-5 p-6 phone:p-3 text-sm">
         <SettingsStatus saved={saved} error={actionError} savedTestId="general-saved">
           <DesktopSection onSaved={setSaved} />
+          <DevicesSection onSaved={setSaved} />
           <VoiceSection onSaved={setSaved} />
           <UpdatesSection onSaved={setSaved} />
         </SettingsStatus>

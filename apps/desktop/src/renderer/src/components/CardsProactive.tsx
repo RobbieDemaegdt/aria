@@ -27,20 +27,22 @@ export function InboxBatchCard({ card }: { card: Extract<CardItem, { cardType: "
         {items.map((item) => (
           <li key={item.threadId} data-testid="inbox-batch-item" data-thread-id={item.threadId} className="flex items-center gap-2 rounded px-1 py-0.5 hover:bg-raised">
             {open && (
-              <input
-                type="checkbox"
-                aria-label={`Mark “${item.title}” as read`}
-                checked={!left.has(item.threadId)}
-                onChange={(e) => {
-                  const next = new Set(left);
-                  if (e.target.checked) next.delete(item.threadId);
-                  else next.add(item.threadId);
-                  setLeft(next);
-                }}
-              />
+              <label className="inline-flex items-center justify-center phone:min-w-11">
+                <input
+                  type="checkbox"
+                  aria-label={`Mark “${item.title}” as read`}
+                  checked={!left.has(item.threadId)}
+                  onChange={(e) => {
+                    const next = new Set(left);
+                    if (e.target.checked) next.delete(item.threadId);
+                    else next.add(item.threadId);
+                    setLeft(next);
+                  }}
+                />
+              </label>
             )}
             <span className="min-w-0 flex-1">
-              <span className="block truncate" title={item.title}>
+              <span className="block truncate phone:line-clamp-2 phone:whitespace-normal" title={item.title}>
                 {item.title}
                 <span className="text-muted">
                   {" "}
@@ -48,7 +50,7 @@ export function InboxBatchCard({ card }: { card: Extract<CardItem, { cardType: "
                   {item.number !== undefined ? ` #${item.number}` : ""}
                 </span>
               </span>
-              <span className="block truncate text-muted" title={item.reason}>
+              <span className="block truncate phone:line-clamp-2 phone:whitespace-normal text-muted" title={item.reason}>
                 {item.reason}
               </span>
             </span>
@@ -69,7 +71,7 @@ export function InboxBatchCard({ card }: { card: Extract<CardItem, { cardType: "
         </div>
       )}
       {open && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 phone:gap-2">
           <Button
             testId="inbox-batch-mark"
             primary
@@ -129,7 +131,7 @@ export function FilterRuleCard({ card }: { card: Extract<CardItem, { cardType: "
         )}
       </div>
       {preview && status !== "declined" && <div className="mt-1 text-xs text-muted">It starts in preview: turn it on in Customize › Proactive to let ARIA mark them by itself.</div>}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {status === "open" ? (
           <>
             <Button testId="filter-rule-save" primary onClick={() => void decide(card.id, true).then(setError)}>

@@ -68,6 +68,7 @@ describe("Phase 6D: Spoken announcements & Attention (D69)", () => {
     let settings = { ...DEFAULT_ATTENTION };
     const emitted: EngineEvent[] = [];
     const waitingItems: WaitingItem[] = [];
+    let elsewhere = false;
 
     const attention = new Attention({
       tracker: () => acmeTracker,
@@ -78,6 +79,7 @@ describe("Phase 6D: Spoken announcements & Attention (D69)", () => {
       waiting: () => waitingItems,
       taskState: () => "running",
       reminderActive: () => true,
+      heardElsewhere: () => elsewhere,
     });
 
     attention.setPresence(true, clock.now());
@@ -101,6 +103,14 @@ describe("Phase 6D: Spoken announcements & Attention (D69)", () => {
     attention.event(doneEvent);
     attention.event(questionEvent);
     expect(emitted.filter((e) => e.type === "speak")).toHaveLength(0);
+
+    // Another device that's open decides for itself: it hears of both, marked as not for this PC.
+    elsewhere = true;
+    attention.event({ ...doneEvent, cardId: "card-done-elsewhere" });
+    attention.event({ ...questionEvent, cardId: "card-q-elsewhere" });
+    expect(emitted.flatMap((e) => (e.type === "speak" ? [[e.priority, e.elsewhere]] : []))).toEqual([["milestone", true], ["blocking", true]]);
+    elsewhere = false;
+    emitted.length = 0;
 
     // 2. "blocking": speaks blocking items even while present, ignores milestones
     settings = { ...settings, spokenAnnouncements: "blocking" };

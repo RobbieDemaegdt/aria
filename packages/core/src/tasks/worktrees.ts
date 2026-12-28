@@ -581,12 +581,13 @@ export async function diff(worktree: string, baseCommit: string): Promise<{ text
 /**
  * Reads a file from a task's worktree for previewing (e.g. `.md` or `.html` files), confined strictly inside `worktree`
  * (including after resolving symlinks) and capped at `MAX_FILE_PREVIEW_BYTES`. Returns `null` when the file or worktree
- * is no longer on disk.
+ * is no longer on disk. `holdsSecrets`: what isn't shown even when it is in there.
  */
 export function readWorktreeFile(
   worktree: string,
   filePath: string,
   extraRoots: readonly string[] = [],
+  holdsSecrets: (target: string) => boolean = () => false,
 ): { path: string; content: string; truncated: boolean } | null {
   const trimmed = filePath.trim();
   if (!trimmed || trimmed.includes("\0")) throw new Error("Invalid file path.");
@@ -604,6 +605,8 @@ export function readWorktreeFile(
   if (!insideDir(realTarget, realWorktree) || pathKey(realTarget) === pathKey(realWorktree)) {
     throw new Error("That file points outside the task's worktree.");
   }
+  // A folder that isn't a repository is worked in directly, and it can be one with credentials in it.
+  if (root === worktree && holdsSecrets(realTarget)) throw new Error("That file holds passwords or keys, or it's ARIA's own data: ARIA doesn't show it.");
   const stat = statSync(realTarget);
   if (!stat.isFile()) return null;
   const truncated = stat.size > MAX_FILE_PREVIEW_BYTES;

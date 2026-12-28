@@ -459,6 +459,8 @@ export function usePushToTalk(onTranscribed: (transcript: string) => void): UseP
       }
     };
     const onWindowBlur = () => {
+      // The browser asks whether ARIA may use the microphone: that isn't you leaving.
+      if (startingRef.current) return;
       cancel();
     };
     window.addEventListener("pointerup", onWindowPointerUp);

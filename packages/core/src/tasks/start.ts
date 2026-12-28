@@ -16,6 +16,8 @@ export interface TaskStartsDeps {
   addToTimeline: (item: TimelineItem) => void;
   digest: (line: string) => void;
   yourPaths: (text: string) => string[];
+  /** Your credentials or ARIA's own data are in there, or it's in theirs: never opened to a task. */
+  holdsSecrets?: (target: string) => boolean;
   sanitizeAttachments?: (items: readonly AttachmentItem[] | undefined) => AttachmentItem[];
   chatProject?: () => Project;
   /** docs/sandbox-access-plan.md's rollout switches (Phase D). Unset: all on. */
@@ -113,15 +115,19 @@ export class TaskStarts {
     const rawFiles = input.files !== undefined ? input.files : (sourceFiles.length ? sourceFiles : undefined);
     const attachments = cleanAttachments !== undefined ? cleanAttachments : sourceAttachments;
     const extraContextPaths = extraContext ? this.deps.yourPaths(extraContext) : [];
-    const filePaths = (rawFiles ?? []).filter((p) => path.isAbsolute(p));
+    const filePaths = (rawFiles ?? []).filter((p) => path.isAbsolute(p) && !this.deps.holdsSecrets?.(p));
     const attachmentPaths = (attachments ?? []).map((a) => a.path).filter((p) => path.isAbsolute(p));
     const mergedFiles = [...new Set([...(rawFiles ?? []), ...attachmentPaths])];
     const files = mergedFiles.length > 0 ? mergedFiles : undefined;
+    const holdsSecrets = this.deps.holdsSecrets ?? (() => false);
+    const refused = [...(input.allowedPaths ?? []), ...(input.files ?? []).filter((p) => path.isAbsolute(p))].find(holdsSecrets);
+    if (refused) throw new Error(`ARIA doesn't open ${refused} to a task: it holds passwords or keys, or ARIA's own data.`);
     const allowedPaths = [
       ...(input.allowedPaths ?? []),
       ...filePaths,
       ...attachmentPaths,
-      ...sourcePaths,
+      // What an earlier task was given before that was refused doesn't come along.
+      ...sourcePaths.filter((p) => !holdsSecrets(p)),
       ...this.deps.yourPaths(input.brief).filter((p) => !namesPath(sourceBrief, p)),
       ...extraContextPaths,
     ];

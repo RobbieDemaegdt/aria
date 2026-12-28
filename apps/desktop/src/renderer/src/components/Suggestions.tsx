@@ -30,7 +30,7 @@ function PickProject({ suggestion, onError }: { suggestion: PlanSuggestion; onEr
   const [remember, setRemember] = useState(true);
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="suggestion-pick-project">
-      <label className="flex items-center gap-1.5">
+      <label className="flex items-center gap-1.5 phone:gap-2">
         Which project is it about?
         <select data-testid="suggestion-project" value={repoId} onChange={(e) => setRepoId(e.target.value)} className="rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent">
           <option value="" disabled>
@@ -47,7 +47,7 @@ function PickProject({ suggestion, onError }: { suggestion: PlanSuggestion; onEr
         </select>
       </label>
       {suggestion.trackerProject && (
-        <label className="flex items-center gap-1.5 text-muted">
+        <label className="flex items-center gap-1.5 phone:gap-2 text-muted">
           <input type="checkbox" data-testid="suggestion-remember" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
           Always for “{suggestion.trackerProject}”
         </label>
@@ -110,7 +110,7 @@ function PlanView({ suggestion, onError }: { suggestion: PlanSuggestion; onError
           <textarea data-testid="suggestion-brief" value={brief} rows={14} maxLength={MAX_BRIEF} onChange={(e) => setBrief(e.target.value)} className="block w-full rounded border border-line bg-canvas p-2 font-mono text-fg outline-none focus:border-accent" />
         </label>
       )}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 phone:gap-2">
         <Button testId="suggestion-start" primary disabled={busy || (brief !== null && !brief.trim())} onClick={() => void run(() => start(suggestion.id, brief ?? suggestion.brief ?? p.approach, profileId || undefined))}>
           Start with this plan
         </Button>
@@ -170,18 +170,20 @@ export function SuggestionItem({ suggestion, startOpen = false }: { suggestion: 
   const ref = suggestion.kind === "task_plan" ? suggestion.trackerTaskId : suggestion.from;
   return (
     <li data-testid="suggestion" data-state={state} data-kind={suggestion.kind} data-task-id={ref} className="rounded px-2 py-1 text-xs hover:bg-raised/50">
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center phone:flex-wrap gap-1.5 phone:gap-2">
         <StateIcon state={state} kind={suggestion.kind} />
-        <button type="button" data-testid="suggestion-open" disabled={!opens} aria-expanded={opens ? open : undefined} onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 items-center gap-1 text-left">
-          <span className="min-w-0 flex-1 truncate" title={suggestion.title}>
+        <button type="button" data-testid="suggestion-open" disabled={!opens} aria-expanded={opens ? open : undefined} onClick={() => setOpen(!open)} className="flex min-w-0 phone:min-w-[8rem] flex-1 items-center gap-1 text-left">
+          <span className="min-w-0 flex-1 truncate phone:line-clamp-2 phone:whitespace-normal" title={suggestion.title}>
             <span className={suggestion.kind === "task_plan" ? "font-mono text-muted" : "text-muted"}>{ref}</span> <span className="font-medium text-fg">{suggestion.title}</span>
           </span>
           {opens && (open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted" />)}
         </button>
         {state === "failed" && (
-          <Button testId="suggestion-retry" onClick={() => void retry(suggestion.id).then(setError)}>
-            Try again
-          </Button>
+          <span className="phone:order-last phone:w-full phone:pl-5">
+            <Button testId="suggestion-retry" onClick={() => void retry(suggestion.id).then(setError)}>
+              Try again
+            </Button>
+          </span>
         )}
         {suggestion.url && (
           <button type="button" aria-label={`Open ${ref}`} title={suggestion.kind === "task_plan" ? "Open the task" : "Open in Outlook"} onClick={() => openPage(suggestion.url!)} className="shrink-0 rounded p-0.5 text-muted hover:text-fg">
