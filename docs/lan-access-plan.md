@@ -263,6 +263,7 @@ one try of the real thing settles what's left. Answered so far, on Linux:
 From source, start it with `npm run start`: `npm run dev` doesn't build the page for other devices.
 
 1. Does the phone find the PC by its name (`<pc-name>.local`), also with Private DNS on? If not, *use its address* in Add a device.
+   **No**, on the first phone (2026-12-28, v0.6.0-beta.11): `DNS_PROBE_FINISHED_NXDOMAIN`. [The plan for that](lan-address-plan.md).
 2. Does Chrome on the phone take the certificate after installing it?
 3. What happens when the screen locks for a minute, and for an hour? Does the message box stay above the keyboard, and does back close a
    session instead of leaving ARIA?
