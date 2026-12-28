@@ -241,7 +241,7 @@ describe("the baseline and the numbering", () => {
     expect(MIGRATIONS.map((m) => [m.name, m.backup])).toEqual([
       ["tracker ids", true],
       ["project github account", undefined],
-      ["filter log", undefined],
+      ["filter log", true],
       ["suggestions", undefined],
     ]);
     expect(LATEST_VERSION).toBe(18);
@@ -278,7 +278,7 @@ describe("the baseline and the numbering", () => {
     expect(describeSchema(file)).toEqual(SCHEMA_LATEST);
   });
 
-  it("migrates a version-15 database to 16 without creating a pre-v16 backup, adding github_account on repos", () => {
+  it("migrates a version-15 database to 16 without a backup of its own, adding github_account on repos", () => {
     const dir = tempDir();
     const file = path.join(dir, "aria.db");
     const repoPath = path.join(dir, "acme");
@@ -294,12 +294,33 @@ describe("the baseline and the numbering", () => {
     expect(userVersion(file)).toBe(LATEST_VERSION);
     expect(describeSchema(file)).toEqual(SCHEMA_LATEST);
     expect(existsSync(`${file}.pre-v16.bak`)).toBe(false);
-    expect(store.migrationNotes).toEqual([]);
+    // The one before the next step has it.
+    expect(store.migrationNotes).toEqual([`Backed up the database to ${file}.pre-v17.bak before migration 17.`]);
     const repo = store.listRepos()[0]!;
     expect(repo.githubAccount).toBeUndefined();
     expect(store.setRepoGitHubAccount(repo.id, "octocat-work")?.githubAccount).toBe("octocat-work");
     expect(store.upsertRepo({ name: "acme", path: repoPath, addedVia: "scan" }).githubAccount).toBe("octocat-work");
     expect(store.setRepoGitHubAccount(repo.id, null)?.githubAccount).toBeUndefined();
+  });
+
+  it("copies the database of 0.5.3 (version 16) before it updates it, since 0.5.3 can't open it after", () => {
+    const file = path.join(tempDir(), "aria.db");
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA journal_mode = WAL");
+    BASELINE.run(db, []);
+    for (const step of MIGRATIONS.slice(0, 2)) step.run(db, []);
+    db.exec(`INSERT INTO settings (key, value_json) VALUES ('kept', '{"yes":true}'); PRAGMA user_version = 16`);
+    db.close();
+    const before = dump(file);
+    const store = open(file);
+    expect(userVersion(file)).toBe(LATEST_VERSION);
+    expect(store.getSetting("kept")).toEqual({ yes: true });
+    // What going back needs: the version 0.5.3 knows, with everything in it and none of the new tables.
+    const backup = `${file}.pre-v17.bak`;
+    expect(userVersion(backup)).toBe(16);
+    expect(dump(backup)).toEqual(before);
+    expect(Object.keys(dump(backup))).not.toContain("suggestions");
+    expect(store.migrationNotes).toEqual([`Backed up the database to ${backup} before migration 17.`]);
   });
 
   it.each([1, 3, 7, 13])("refuses a version-%i database, which this version can't update, naming no release, and leaves it as it was", (version) => {

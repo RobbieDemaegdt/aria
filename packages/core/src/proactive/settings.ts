@@ -15,11 +15,12 @@ export const starterInboxRules = (): FilterRule[] => [
   { id: "starter-bots", enabled: true, live: false, outcome: "read", conditions: [{ field: "reason", value: "subscribed" }, { field: "bot", value: "yes" }] },
 ];
 
+/** Whoever starts ARIA for the first time, or updates from before 0.6: nothing here spends credits by itself until it's turned on (D114). */
 export const defaultProactiveSettings = (): ProactiveSettings => ({
   enabled: true,
   mail: { addresses: [], rules: [], aiRules: [], autoDraft: false, writingNotes: "" },
   github: { sort: true, rules: starterInboxRules(), aiRules: [] },
-  plans: { mode: "auto", statuses: [], types: [], dailyLimit: 5, projects: [] },
+  plans: { mode: "manual", statuses: [], types: [], dailyLimit: 5, projects: [] },
   limits: { creditsPerDay: 10, hours: { from: "07:00", to: "19:00", workdaysOnly: true } },
 });
 

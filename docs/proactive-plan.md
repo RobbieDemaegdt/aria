@@ -245,7 +245,8 @@ These can't be seen from the repository, and Phase 1, 3 or 4 depends on them:
 
 I'd start with these. Each is a setting:
 
-- 5 automatic plans a day, and 10 credits a day for everything proactive. Both are guesses until check 5.
+- 5 automatic plans a day, and 10 credits a day for everything proactive. Both are guesses until check 5. Until then *Plan by itself* is off
+  by default ([D114](../PLAN.md#03-decisions-log)): the **Plan** button works, and turning it on brings back what the table above says.
 - Preparing only on workdays, 07:00 to 19:00.
 - Plans use your Default worker profile's model, sorting uses the Utility model, and drafts use the chat's model.
 - The AI check for email asks you once whether to turn on the Utility model.

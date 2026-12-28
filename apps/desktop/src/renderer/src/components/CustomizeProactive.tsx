@@ -103,7 +103,7 @@ function PlansSection({ onSaved }: { onSaved: OnSaved }) {
       </p>
       <label className="block text-xs text-muted">
         Plan by itself
-        <select data-testid="plans-mode" value={plans?.mode ?? "auto"} onChange={(e) => void save({ plans: { mode: e.target.value as "auto" | "manual" } }, e.target.value === "auto" ? "New and changed tasks get a plan." : "Only on your click.")} className={`${FIELD} mt-1 block`}>
+        <select data-testid="plans-mode" value={plans?.mode ?? "manual"} onChange={(e) => void save({ plans: { mode: e.target.value as "auto" | "manual" } }, e.target.value === "auto" ? "New and changed tasks get a plan." : "Only on your click.")} className={`${FIELD} mt-1 block`}>
           <option value="auto">Tasks new to me, and ones with a new comment</option>
           <option value="manual">Never: only when I press Plan</option>
         </select>
