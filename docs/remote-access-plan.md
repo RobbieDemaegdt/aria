@@ -1,33 +1,64 @@
 # Plan: ARIA from outside your home
 
-> Status: proposed · 2026-12-28. Nothing built yet. Follows [ARIA from any device on your network](lan-access-plan.md) (D109), which leaves
-> this out.
+> Status: decided · 2026-12-28. **WireGuard, which runs at home already, and nothing built into ARIA for it.** [How to use it](#with-wireguard-at-home),
+> not tried yet. Tailscale and the reverse proxy below aren't built; they stay here as the ideas they were. Follows
+> [ARIA from any device on your network](lan-access-plan.md) (D109), which leaves this out.
 
-**In short:** yes, it's possible, and without putting ARIA on the internet. Your phone and your PC join a small private network of their own (a
-VPN), and ARIA goes on answering private addresses only. Some of those work with ARIA as it is. The one to build in is **Tailscale**: it's the
-least to set up, one address then works at home and away, and it brings a certificate every browser trusts, so there's nothing to install on
-the phone.
+**In short:** yes, it's possible, and without putting ARIA on the internet. With a VPN into your home network the phone reaches the PC as if it
+were at home, and ARIA goes on answering private addresses only. WireGuard does that with ARIA as it is.
+
+## With WireGuard at home
+
+Away from home, switch WireGuard on and open ARIA at the **same address as at home** (`https://192.168.1.20:47801`, with your PC's address). The
+phone is known at that address already and its certificate covers it, so there's nothing to add or install again.
+
+1. **On the phone**, *Allowed IPs* of the WireGuard connection has to have your home network in it, such as `192.168.1.0/24`, or everything
+   (`0.0.0.0/0`).
+2. **On the PC**, turn on **Keep this PC awake**. A PC that sleeps doesn't answer.
+3. **Try it on mobile data**, with Wi-Fi off.
+
+**When it takes too long and nothing comes**, it's most likely Windows' firewall. *Allow in Windows Firewall* lets in your home network only.
+What the PC sees depends on where WireGuard runs:
+
+| WireGuard gives the phone | The PC sees | Windows' firewall |
+|---|---|---|
+| An address in the home network, or it translates to its own (NAT) | A device at home | Lets it in |
+| An address of its own network, such as `10.8.0.2`, and passes it on | That address. ARIA answers it, as it's private | ARIA's rule keeps it out |
+
+For the second, one rule more, in PowerShell as administrator, with WireGuard's own network in place of `10.8.0.0/24`:
+
+```powershell
+New-NetFirewallRule -DisplayName "ARIA over WireGuard" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 47801 -RemoteAddress 10.8.0.0/24 -Profile Private
+```
+
+Port 47801 is ARIA Preview's; ARIA itself has 47800.
+
+**Somewhere else's Wi-Fi with the same addresses as yours** (often `192.168.1.x` or `192.168.0.x`) can be in the way, since the phone then looks for
+your PC there. Use mobile data, or let everything go through WireGuard.
+
+**When WireGuard runs on this PC itself**, use the PC's WireGuard address: **Add a device…**, and choose it under *The code leads to*. The phone has
+to be added once more for that address. Windows may see that network as public; the rule above then needs `-Profile Any`.
+
+**If the extra rule turns out to be needed**, ARIA could make it itself: a small change to *Allow in Windows Firewall*. Not planned until then.
+
+The rest of this page is what was compared before that.
 
 ## The ideas
 
 | | What you do | ARIA today | Who could get at it |
 |---|---|---|---|
-| **A. Tailscale** (recommended) | Install it on the PC and the phone, sign in on both | Doesn't answer it yet: [the plan below](#the-plan-tailscale-in-aria) | Only devices signed in to your Tailscale account |
-| **B. The VPN in your router** (WireGuard, such as a FRITZ!Box has) | Turn it on in the router, add the phone | Works, when the phone gets an address in the home network | Only devices you added in the router |
+| **A. Tailscale** | Install it on the PC and the phone, sign in on both | Doesn't answer it: [what it would take](#not-built-tailscale-in-aria) | Only devices signed in to your Tailscale account |
+| **B. WireGuard at home** (chosen), in the router or on a machine of its own | It runs already | Works, maybe with [a firewall rule](#with-wireguard-at-home) | Only devices you added in the router |
 | **C. ZeroTier, or WireGuard on the PC** | Install it on both, make a network | Works, with a setting in Windows | Only devices you let into that network |
 | **D. Telegram** | Set it up in Customize › Notifications | Works: messages, questions and answers, without the screens | Your own Telegram chat |
 | **E. A tunnel** (Cloudflare, ngrok) | Run its program on the PC | Refused: it comes from the PC itself | Anyone who finds the address reaches the sign-in page, and the service can read along |
-| **F. A reverse proxy of your own** | A domain, and a proxy (Caddy, nginx) at home or on a rented server | Works from another machine at home, not from the PC itself: [more below](#a-reverse-proxy) | Everyone on the internet reaches the proxy, and ARIA's page behind it |
+| **F. A reverse proxy of your own** | A domain, and a proxy (Caddy, nginx) at home or on a rented server | Works from another machine at home, not from the PC itself: [more below](#not-built-a-reverse-proxy) | Everyone on the internet reaches the proxy, and ARIA's page behind it |
 | **G. A forwarded port in the router** | – | Refused: ARIA answers no public address | Everyone on the internet knocks. **Don't** |
 
-## To use now, without a new version
+## Other ways without a new version
 
-Not tried with real devices yet. ARIA's part was checked with its own code: it offers such an address, answers devices from it, and its
-certificate covers it, so a phone that has the certificate doesn't need another one.
-
-**With the router (B).** Turn on its WireGuard server and add the phone with the QR code it shows. Away from home, switch that VPN on and open
-ARIA at the address you use at home. It needs a router that can do this and an internet connection that can be reached from outside, which
-some providers don't give.
+Not tried with real devices. ARIA's part was checked with its own code: it offers such an address, answers devices from it, and its certificate
+covers it, so a phone that has the certificate doesn't need another one.
 
 **With ZeroTier (C).** Install it on the PC and the phone, join both to one network and allow both there. Then:
 
@@ -36,10 +67,10 @@ some providers don't give.
 2. In ARIA: Customize › General › Devices › **Check**, then **Add a device…**, and under *The code leads to* choose ZeroTier's address.
 3. Add the phone again with that code. A browser keeps its access per address. This address works at home too, so you can use only this one.
 
-**For both:** turn on **Keep this PC awake**. A PC that sleeps can't be woken from outside. An Android phone has one VPN at a time, so this
+Turn on **Keep this PC awake** here too. A PC that sleeps can't be woken from outside. An Android phone has one VPN at a time, so this
 one and one from your work take turns.
 
-## The plan: Tailscale in ARIA
+## Not built: Tailscale in ARIA
 
 ### Why it doesn't work today
 
@@ -93,10 +124,10 @@ certificate of Let's Encrypt.
 | From adding a phone to a change with the PIN, by the other name | `ui-lan` |
 | By hand | Phase 4's list |
 
-## A reverse proxy
+## Not built: a reverse proxy
 
 A reverse proxy stands on the internet with a name and a real certificate, and passes what comes in on to ARIA. It can be done, and ARIA could
-help with it. It's the second choice, for when an app on the phone isn't possible, or when you want ARIA in any browser.
+help with it. It's for when an app on the phone isn't possible, or when you want ARIA in any browser.
 
 **What ARIA does with one today** (tried with a small proxy in front of ARIA's real server):
 
@@ -139,13 +170,10 @@ So someone with a home server could do it now, but shouldn't: ARIA was made for 
 - **A work PC or a company network**: a VPN of your own may be against its rules. Ask first.
 - **The PC has to be on**, awake and signed in, with ARIA running.
 
-## To decide
+## Decided
 
-1. **Which way?** Tailscale built in (A) is the recommendation. If your router has a VPN, B may be enough and needs nothing built. A reverse
-   proxy (F) only when an app on the phone isn't possible.
-2. **What may a device do from outside?** Proposed: the same as at home, with the PIN for each sensitive change. The careful choice is *Look
-   only* from outside, and full control at home.
-3. **Is this PC for work, or used for it?** That decides whether Tailscale's free plan fits, and whether you may do this at all.
+- **WireGuard, and no VPN built into ARIA** (2026-12-28): it runs at home already, so there's nothing to add but a firewall rule at most.
+- From outside, a device may do what it may at home. *Look only* is there for one you may lose.
 
 ## Not chosen
 
