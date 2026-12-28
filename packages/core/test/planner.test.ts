@@ -152,7 +152,7 @@ async function until(check: () => boolean, what = "it"): Promise<void> {
   throw new Error(`${what} never happened`);
 }
 
-async function rig(options: { engine?: Partial<EngineOptions>; dir?: string; issues?: Array<Record<string, unknown>> } = {}) {
+async function rig(options: { byItself?: false; engine?: Partial<EngineOptions>; dir?: string; issues?: Array<Record<string, unknown>> } = {}) {
   const dir = options.dir ?? tempDir();
   const projects = path.join(dir, "projects");
   if (!options.dir) {
@@ -183,6 +183,8 @@ async function rig(options: { engine?: Partial<EngineOptions>; dir?: string; iss
   engine.onEvent((e) => events.push(e));
   await engine.start();
   await until(() => engine.getState().status.state === "ready", "the start");
+  // Off until you turn it on (D114): most of these are about plans ARIA makes by itself.
+  if (options.byItself !== false) engine.proactive.set({ plans: { mode: "auto" } });
   await until(() => runtime.actionCalls.some((c) => c.tool === "list_my_issues"), "the first check");
   await new Promise((r) => setTimeout(r, 30));
   const suggestions = (): PlanSuggestion[] => engine.getState().proactive!.suggestions.filter((s) => s.kind === "task_plan");
@@ -310,9 +312,9 @@ describe("a task that changes", () => {
     expect(r.cards()).toEqual([]);
   });
 
-  it("only marks the plan as out of date when plans are made on your click", async () => {
-    const r = await rig();
-    r.engine.proactive.set({ plans: { mode: "manual" } });
+  it("only marks the plan as out of date when plans are made on your click, which is how it starts", async () => {
+    const r = await rig({ byItself: false });
+    expect(r.engine.getState().proactive!.settings.plans.mode).toBe("manual");
     await r.news([...r.issues(), acmeIssue("ACME-2", "CSV export", { project: "Ledger" })]);
     expect(r.suggestions()).toEqual([]);
     r.engine.proactive.planTask("ACME-2");

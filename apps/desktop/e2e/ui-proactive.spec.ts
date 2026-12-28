@@ -235,6 +235,10 @@ test("Task plans: Plan on a task, start from it; a new task planned by itself, i
   await openProactive(page);
   await page.getByTestId("proactive-hours").uncheck();
   await expect(page.getByTestId("proactive-saved")).toHaveText("At any time.");
+  // Off until you turn it on (D114).
+  await expect(page.getByTestId("plans-mode")).toHaveValue("manual");
+  await page.getByTestId("plans-mode").selectOption("auto");
+  await expect(page.getByTestId("proactive-saved")).toHaveText("New and changed tasks get a plan.");
 
   await page.getByTestId("nav-my-work").click();
   const task = (id: string) => page.locator(`[data-testid="my-work-tracker-item"][data-task-id="${id}"]`);

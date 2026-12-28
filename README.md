@@ -38,8 +38,8 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 - **GitHub awareness.** Watches on pull requests and CI, a My work view, and flows for opening a pull request and fixing a red CI.
 - **Integrations.** MCP servers, plugins and skills, each session getting only the servers and tools in its scope.
 - **Work tracking.** A task tracker you configure (none is needed), and a daily timesheet draft you check and submit with a click.
-- **Proactive.** Rules you can read say which emails and notifications matter; ARIA plans new tracker tasks and drafts replies, and
-  waits for your click before anything is sent or changed.
+- **Proactive.** Rules you can read say which emails and notifications matter; ARIA plans tracker tasks and drafts replies when you
+  ask (or by itself, if you turn that on), and waits for your click before anything is sent or changed.
 - **Everyday helpers.** Memory and search, routines, reminders and a morning brief.
 - **From your phone.** Optional: [use ARIA in a phone's browser](#use-it-from-your-phone) on your own network, the same chat and cards.
 - **Optional extras.** Push to your phone (ntfy, Pushover or Telegram) and voice input (`whisper.cpp`).
@@ -67,6 +67,11 @@ After that, ARIA looks for a new release at start and every 6 hours. When there 
 the new version, or **Later**, which hides the bar for a day. While tasks are running, **Update when they're done** downloads
 it now and restarts once they finish. The tray menu offers the update too. Customize > General > Updates has **Check
 now** and a switch to turn the automatic check off.
+
+**Going back to an older ARIA.** An older ARIA can't open a newer one's database, so ARIA copies it before an update that changes it. From
+0.6 back to 0.5.3: quit ARIA (tray menu), and in `%APPDATA%\ARIA` move `aria.db`, `aria.db-wal` and `aria.db-shm` somewhere else and rename
+`aria.db.pre-v17.bak` to `aria.db`. Then install the older version. What you did in ARIA since the update isn't in that copy. The older ARIA
+will offer the update again: choose Later, or turn the automatic check off.
 
 **ARIA Preview.** To try new features before they're in a release, install **ARIA Preview** from a pre-release on
 GitHub (such as `v0.5.0-beta.1`, or Get ARIA Preview under Customize > General > Updates). It's a separate app next to
@@ -139,8 +144,9 @@ again**; reserving the address in the router prevents it.
 
 Add a device as **Look only** when it should read and change nothing. With full control, a device can do nearly all you can at the PC, so
 treat it as you treat the PC, and remove it from the list when it's lost. [`SECURITY.md`](SECURITY.md) says what this does and doesn't
-protect, and [`docs/lan-access-plan.md`](docs/lan-access-plan.md) how it works. It's new, and has mostly been tried in automated tests so
-far.
+protect, and [`docs/lan-access-plan.md`](docs/lan-access-plan.md) how it works. It's new: tried on one Android
+phone so far, next to automated tests. From outside your home it works over a VPN of your own, such as WireGuard
+([how](docs/remote-access-plan.md#with-wireguard-at-home)).
 
 ## Safety in one paragraph
 

@@ -4,7 +4,8 @@ import { dataTrackerIdRaw } from "../trackers/data-id.ts";
 /**
  * One step of the schema. It runs in its own transaction; `notes` says what it did, for the log. `backup`: an existing
  * database is copied before the first pending step that has it (`Store.migrate`), because the step rewrites data that
- * going back would need.
+ * going back would need, or because it's the first one that a release brings: an older ARIA refuses the database after it,
+ * whatever the step did, so going back always means restoring the copy.
  */
 export interface Migration {
   name: string;
@@ -26,7 +27,8 @@ export const BASELINE: Migration = { name: "baseline", run: createBaselineSchema
 export const MIGRATIONS: readonly Migration[] = [
   { name: "tracker ids", backup: true, run: migrateTrackerIds },
   { name: "project github account", run: migrateProjectGitHubAccount },
-  { name: "filter log", run: migrateFilterLog },
+  // The first step after 0.5.3 (version 16).
+  { name: "filter log", backup: true, run: migrateFilterLog },
   { name: "suggestions", run: migrateSuggestions },
 ];
 
