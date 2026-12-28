@@ -4,12 +4,12 @@
  * folder and what it needs of Windows.
  */
 import os from "node:os";
-import type { DeviceAccess, EngineEvent, LanCheckItem, LanState } from "@aria/protocol";
+import type { DeviceAccess, EngineEvent, LanCheckItem, LanLink, LanState } from "@aria/protocol";
 import type { ActionTable, LanControl } from "../api/actions.ts";
 import type { Logger } from "../util/logger.ts";
 import { currentCertificates, fingerprint, type LanCertificates } from "./certificates.ts";
 import { LanDevices, type LanSettings } from "./devices.ts";
-import { allowScript, checkScript, localName, privateAddresses, readCheck } from "./network.ts";
+import { allowScript, checkScript, localName, pcAddresses, readCheck, type PcAddress } from "./network.ts";
 import { Pairing } from "./pairing.ts";
 import { forDevices, LanServer } from "./server.ts";
 import { EventStream } from "./stream.ts";
@@ -54,7 +54,7 @@ export interface LanAccessOptions {
   system?: LanSystem | undefined;
   now?: () => number;
   /** For tests: which addresses to listen on, and to answer this PC itself. */
-  addresses?: () => string[];
+  addresses?: () => PcAddress[];
   hostname?: string;
   allowOwnAddress?: boolean;
 }
@@ -66,7 +66,9 @@ export class LanAccess implements LanControl {
   private readonly server: LanServer;
   private readonly now: () => number;
   private listening: { address: string; port: number }[] = [];
-  /** The addresses it listens on, or "off"; nothing before the first look. */
+  /** This PC's addresses at the last look, the likeliest first. */
+  private found: PcAddress[] = [];
+  /** The addresses it listens on, in no order that means anything, or "off"; nothing before the first look. */
   private listeningFor: string | undefined;
   private authorityCert: string | undefined;
   private problem: string | undefined;
@@ -140,7 +142,7 @@ export class LanAccess implements LanControl {
       ...(enabled && this.problem ? { problem: this.problem } : {}),
       hasPin: this.devices.hasPin(),
       keepAwake,
-      devices: this.devices.list((id) => this.server.connected(id)),
+      devices: this.devices.list((id) => this.server.connected(id), this.listening.length > 0 ? this.names() : undefined),
       ...(pairing ? { pairing } : {}),
       ...(this.authorityCert ? { certificate: { name: `ARIA on ${this.pcName}`, fingerprint: fingerprint(this.authorityCert) } } : {}),
     };
@@ -158,9 +160,12 @@ export class LanAccess implements LanControl {
     return this.told();
   }
 
-  openPairing(): LanState {
+  /** `replaces`: a device that's added again, because it can't find the PC anymore. */
+  openPairing(replaces?: string): LanState {
     if (this.listening.length === 0) throw new Error(this.problem ?? "Turn on access from other devices first.");
-    this.pairing.open();
+    const device = replaces === undefined ? undefined : this.devices.byId(replaces);
+    if (replaces !== undefined && !device) throw new Error("That device isn't on the list anymore. Add it as a new one.");
+    this.pairing.open(device && { id: device.id, name: device.name, access: device.access });
     return this.state();
   }
 
@@ -169,9 +174,10 @@ export class LanAccess implements LanControl {
     return this.state();
   }
 
-  decidePairing(requestId: string, allow: boolean, access: DeviceAccess): LanState {
-    this.pairing.decide(requestId, allow, (name) => this.devices.add(name, access));
-    return this.state();
+  decidePairing(requestId: string, allow: boolean, access?: DeviceAccess): LanState {
+    const { replaces } = this.pairing;
+    this.pairing.decide(requestId, allow, (name) => this.devices.add(name, access ?? replaces?.access ?? "full"));
+    return allow && replaces ? this.remove(replaces.id) : this.state();
   }
 
   setAccess(deviceId: string, access: DeviceAccess): LanState {
@@ -258,11 +264,17 @@ export class LanAccess implements LanControl {
       this.wasAwake = awake;
       this.options.keepAwake?.(awake);
     }
-    const addresses = on ? (this.options.addresses?.() ?? privateAddresses()) : [];
-    const wanted = on ? addresses.join(",") : "off";
-    // Again after a problem, which can be over by now.
-    if (wanted === this.listeningFor && !this.problem) return;
+    const found = on ? await (this.options.addresses?.() ?? pcAddresses()) : [];
+    const addresses = found.map((f) => f.address);
+    const wanted = on ? [...addresses].sort().join(",") : "off";
     const before = JSON.stringify([this.urls(), this.problem]);
+    this.found = found;
+    // Again after a problem, which can be over by now.
+    if (wanted === this.listeningFor && !this.problem) {
+      // Another order (a VPN that came or went) changes what's shown first, and cuts nobody off.
+      if (JSON.stringify([this.urls(), this.problem]) !== before) this.tell();
+      return;
+    }
     await this.server.close();
     this.listening = [];
     this.problem = undefined;
@@ -290,9 +302,14 @@ export class LanAccess implements LanControl {
     return certificates;
   }
 
-  /** What this PC is called on the network: its name and its addresses. */
+  /** The addresses it listens on, the likeliest first. */
+  private reachable(): PcAddress[] {
+    return this.found.filter(({ address }) => this.listening.some((l) => l.address === address));
+  }
+
+  /** What this PC is called on the network: its addresses, then its name, which many phones can't find (D112). */
   private names(): string[] {
-    return [...(this.host ? [this.host] : []), ...this.listening.map((l) => l.address)];
+    return [...this.reachable().map((r) => r.address), ...(this.host ? [this.host] : [])];
   }
 
   private urls(): string[] {
@@ -301,10 +318,11 @@ export class LanAccess implements LanControl {
     return this.names().map((name) => `https://${name}:${port}`);
   }
 
-  private links(code: string): { link: string; addressLink?: string } {
-    const [first = "", second] = this.urls();
-    const link = (url: string) => `${url}/#add=${code}`;
-    return { link: link(first), ...(this.host && second ? { addressLink: link(second) } : {}) };
+  private links(code: string): LanLink[] {
+    const port = this.listening[0]?.port;
+    if (port === undefined) return [];
+    const link = (host: string) => ({ link: `https://${host}:${port}/#add=${code}`, host });
+    return [...this.reachable().map(({ address, adapter }) => ({ ...link(address), adapter })), ...(this.host ? [link(this.host)] : [])];
   }
 
   /** The window and the devices learn how things are. The code for adding a device stays on the PC. */

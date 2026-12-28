@@ -3,7 +3,7 @@
  * connected over typed IPC). Inputs that cross the boundary are validated with these zod schemas in the main process.
  */
 import { z } from "zod";
-import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput } from "./lan.ts";
+import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, OpenPairingInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
 import type {
   FilterDecider,
@@ -3860,8 +3860,8 @@ export interface AriaApi {
   /** Turns the server on or off. How it went is in the state (`problem`). */
   setLanAccess(input: z.infer<typeof SetLanAccessInput>): Promise<LanState>;
   setLanPin(input: z.infer<typeof SetLanPinInput>): Promise<LanState>;
-  /** Add a device: opens it for five minutes, with a new code. */
-  openPairing(): Promise<LanState>;
+  /** Add a device: opens it for five minutes, with a new code. With a device, the new one takes its place. */
+  openPairing(input?: z.infer<typeof OpenPairingInput>): Promise<LanState>;
   closePairing(): Promise<LanState>;
   /** Allow or refuse the device that waits. */
   decidePairing(input: z.infer<typeof DecidePairingInput>): Promise<LanState>;

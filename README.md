@@ -129,8 +129,11 @@ it on, and nothing goes over the internet.
 1. On the PC, open Customize › General › Devices and turn on **Use ARIA from other devices on this network**. **Check** says whether
    Windows lets devices through, and can allow it. Set a PIN if you want to make sensitive changes from a device.
 2. Choose **Add a device…** and scan the code with the phone's camera. The browser warns about ARIA's own certificate: choose Advanced and
-   go on. Then click Allow on the PC, once both show the same four digits.
+   go on. Then click Allow on the PC, once both show the same four digits. When nothing arrives, the dialog says what may be in the way.
 3. On the phone, More › **This device** says how to install the certificate, which ends the warning, and puts ARIA on the home screen.
+
+The code leads to the PC's IP address. If your router ever gives the PC another one, the device's row on that page says so and has **Add
+again**; reserving the address in the router prevents it.
 
 Add a device as **Look only** when it should read and change nothing. With full control, a device can do nearly all you can at the PC, so
 treat it as you treat the PC, and remove it from the list when it's lost. [`SECURITY.md`](SECURITY.md) says what this does and doesn't

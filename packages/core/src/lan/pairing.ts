@@ -3,7 +3,7 @@
  * on the PC, next to four digits that both show. Outside of an open Add a device dialog there is nothing to try.
  */
 import { randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import type { LanClaimAnswer, LanPairAnswer, LanPairing } from "@aria/protocol";
+import type { LanClaimAnswer, LanLink, LanPairAnswer, LanPairing } from "@aria/protocol";
 
 export const PAIRING_MS = 5 * 60_000;
 const TRIES = 5;
@@ -31,6 +31,8 @@ interface Open {
   shortCode: string;
   expiresAt: number;
   wrong: number;
+  replaces?: LanPairing["replaces"];
+  reached?: boolean;
   request?: Request;
   ended?: LanPairing["ended"];
   added?: LanPairing["added"];
@@ -49,11 +51,25 @@ export class Pairing {
     private readonly changed: () => void,
   ) {}
 
-  open(): void {
+  /** `replaces`: the device whose place the new one takes. */
+  open(replaces?: LanPairing["replaces"]): void {
     const short = Array.from({ length: SHORT_LENGTH }, () => LETTERS[randomInt(LETTERS.length)]!).join("");
     this.handing = undefined;
-    this.current = { code: randomBytes(24).toString("base64url"), shortCode: `${short.slice(0, 4)}-${short.slice(4)}`, expiresAt: this.now() + PAIRING_MS, wrong: 0 };
+    this.current = { code: randomBytes(24).toString("base64url"), shortCode: `${short.slice(0, 4)}-${short.slice(4)}`, expiresAt: this.now() + PAIRING_MS, wrong: 0, ...(replaces ? { replaces } : {}) };
     this.changed();
+  }
+
+  /** A device connected. Nothing more is known of it, and a browser that stops at its warning gets no further than this. */
+  reached(): void {
+    const open = this.live();
+    if (!open || open.reached || open.request) return;
+    open.reached = true;
+    this.changed();
+  }
+
+  /** Whose place the device that's being added takes. */
+  get replaces(): LanPairing["replaces"] {
+    return this.current?.replaces;
   }
 
   close(): void {
@@ -62,15 +78,17 @@ export class Pairing {
     this.changed();
   }
 
-  /** What the dialog shows; `link` makes the address with the code in it. */
-  view(link: (code: string) => Pick<LanPairing, "link" | "addressLink">): LanPairing | undefined {
+  /** What the dialog shows; `links` makes the addresses with the code in them. */
+  view(links: (code: string) => LanLink[]): LanPairing | undefined {
     const open = this.live() ?? this.current;
     if (!open) return undefined;
     const { request } = open;
     return {
-      ...link(open.code),
+      links: links(open.code),
       shortCode: open.shortCode,
       expiresAt: open.expiresAt,
+      ...(open.replaces ? { replaces: open.replaces } : {}),
+      ...(open.reached ? { reached: true } : {}),
       ...(request ? { request: { id: request.id, name: request.name, digits: request.digits } } : {}),
       ...(open.ended ? { ended: open.ended } : {}),
       ...(open.added ? { added: open.added } : {}),

@@ -5,6 +5,7 @@
 import { randomUUID, X509Certificate } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import https from "node:https";
+import { connect, createServer, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { ACTION_NAMES, type ActionName, type EngineEvent, type LanState, type LanStreamMessage } from "@aria/protocol";
@@ -14,7 +15,7 @@ import type { Logger } from "../src/util/logger.ts";
 import { currentCertificates, isPrivateAddress, type LanCertificates } from "../src/lan/certificates.ts";
 import { LanDevices, type LanStored } from "../src/lan/devices.ts";
 import { LanAccess } from "../src/lan/lan.ts";
-import { allowScript, checkScript, localName, privateAddresses, readCheck } from "../src/lan/network.ts";
+import { allowScript, checkScript, localName, privateAddresses, readCheck, routedAddress, type PcAddress } from "../src/lan/network.ts";
 import { Pairing, PAIRING_MS } from "../src/lan/pairing.ts";
 import { EventStream } from "../src/lan/stream.ts";
 
@@ -73,8 +74,34 @@ describe("the network", () => {
 
   it("puts Wi-Fi and cables before virtual adapters, and leaves out what isn't private or isn't a network", () => {
     const info = (address: string, internal = false) => [{ address, internal, family: "IPv4" as const, netmask: "", mac: "", cidr: null }];
-    expect(privateAddresses({ "vEthernet (WSL)": info("172.20.0.1"), Ethernet: info("192.168.1.5"), "Wi-Fi": info("192.168.1.6"), Loopback: info("127.0.0.1", true), Public: info("81.2.3.4"), Bluetooth: info("169.254.1.1") })).toEqual(["192.168.1.6", "192.168.1.5", "172.20.0.1"]);
-    expect(privateAddresses({ Ethernet: info("169.254.1.1") })).toEqual(["169.254.1.1"]);
+    expect(privateAddresses({ "vEthernet (WSL)": info("172.20.0.1"), Ethernet: info("192.168.1.5"), "Wi-Fi": info("192.168.1.6"), Loopback: info("127.0.0.1", true), Public: info("81.2.3.4"), Bluetooth: info("169.254.1.1") })).toEqual([
+      { address: "192.168.1.6", adapter: "Wi-Fi" },
+      { address: "192.168.1.5", adapter: "Ethernet" },
+      { address: "172.20.0.1", adapter: "vEthernet (WSL)" },
+    ]);
+    expect(privateAddresses({ Ethernet: info("169.254.1.1") })).toEqual([{ address: "169.254.1.1", adapter: "Ethernet" }]);
+  });
+
+  it("puts the address a phone can use first, whatever Windows calls the others and lists first (D112)", () => {
+    const at = (address: string, { mac = "3c:7c:3f:11:22:33", netmask = "255.255.255.0" } = {}) => [{ address, internal: false, family: "IPv4" as const, netmask, mac, cidr: null }];
+    const lan = "192.168.1.20";
+    const cases: Array<[what: string, adapters: Parameters<typeof privateAddresses>[0], routed: string | undefined]> = [
+      ["Wi-Fi and WSL", { "vEthernet (WSL)": at("172.28.0.1", { mac: "00:15:5d:01:02:03" }), "Wi-Fi": at(lan) }, lan],
+      ["a cable and a VPN that only takes the company's traffic", { "Ethernet 2": at("10.8.0.6"), Ethernet: at(lan) }, lan],
+      ["a cable and VirtualBox", { "Ethernet 3": at("192.168.56.1", { mac: "0a:00:27:00:00:0b" }), Ethernet: at(lan) }, lan],
+      ["a cable and Windows' mobile hotspot", { "Local Area Connection* 10": at("192.168.137.1"), Ethernet: at(lan) }, lan],
+      ["a VPN that takes all traffic, alone in its network", { "Ethernet 2": at("10.8.0.6", { netmask: "255.255.255.255" }), Ethernet: at(lan) }, "10.8.0.6"],
+      ["a VPN that takes all traffic, known by its hardware address", { "Ethernet 2": at("10.8.0.6", { mac: "00:ff:aa:bb:cc:dd" }), Ethernet: at(lan) }, "10.8.0.6"],
+      ["a tunnel, which has no hardware address", { Work: at("10.8.0.6", { mac: "00:00:00:00:00:00" }), Ethernet: at(lan) }, "10.8.0.6"],
+      ["a cable that's in use, and Wi-Fi to another network", { "Wi-Fi": at("192.168.8.4"), Ethernet: at(lan) }, lan],
+      ["Hyper-V's own switch in the cable's place, and WSL", { "vEthernet (WSL)": at("172.28.0.1", { mac: "00:15:5d:01:02:03" }), "vEthernet (External)": at(lan) }, lan],
+      ["VirtualBox, without the internet", { "Ethernet 3": at("192.168.56.1", { mac: "0a:00:27:00:00:0b" }), Ethernet: at(lan) }, undefined],
+    ];
+    for (const [what, adapters, routed] of cases) expect(privateAddresses(adapters, routed)[0]?.address, what).toBe(lan);
+  });
+
+  it("asks the PC's routes for its own address", async () => {
+    expect(await routedAddress("127.0.0.1")).toBe("127.0.0.1");
   });
 
   it("makes a name of the PC's name when it can be one", () => {
@@ -163,14 +190,14 @@ describe("adding a device", () => {
   const setup = () => {
     now = 1_000;
     const pairing = new Pairing(() => now, () => {});
-    const view = () => pairing.view((code) => ({ link: code }))!;
+    const view = () => pairing.view((code) => [{ link: code, host: "pc" }])!;
     return { pairing, view, add: (name: string) => ({ id: "d1", token: `token of ${name}` }) };
   };
 
   it("takes the code from the PC's screen and a click there, and gives the token once", () => {
     const { pairing, view, add } = setup();
     pairing.open();
-    const asked = pairing.ask(view().link, "Sam's\nphone");
+    const asked = pairing.ask(view().links[0]!.link, "Sam's\nphone");
     if (!asked.ok) throw new Error(asked.error);
     expect(view().request).toMatchObject({ name: "Sam's phone", digits: asked.digits });
     expect(JSON.stringify(view())).not.toContain(asked.request);
@@ -193,13 +220,13 @@ describe("adding a device", () => {
     const { pairing, view, add } = setup();
     expect(pairing.ask("x", "A").ok).toBe(false);
     pairing.open();
-    const { link } = view();
+    const { link } = view().links[0]!;
     now += PAIRING_MS;
     expect(pairing.ask(link, "A").ok).toBe(false);
     expect(view().ended).toBe("expired");
     pairing.open();
     expect(pairing.ask(link, "A").ok).toBe(false);
-    const code = view().link;
+    const code = view().links[0]!.link;
     expect(pairing.ask(code, "A").ok).toBe(true);
     expect(pairing.ask(code, "B").ok).toBe(false);
     pairing.decide(view().request!.id, true, add);
@@ -209,7 +236,7 @@ describe("adding a device", () => {
   it("ends after five wrong codes, also for the right one", () => {
     const { pairing, view } = setup();
     pairing.open();
-    const code = view().link;
+    const code = view().links[0]!.link;
     for (let i = 0; i < 5; i++) expect(pairing.ask("AAAA-AAAA", "A").ok).toBe(false);
     expect(view().ended).toBe("tries");
     expect(pairing.ask(code, "A").ok).toBe(false);
@@ -218,7 +245,7 @@ describe("adding a device", () => {
   it("refuses the device you don't allow", () => {
     const { pairing, view, add } = setup();
     pairing.open();
-    const asked = pairing.ask(view().link, "A");
+    const asked = pairing.ask(view().links[0]!.link, "A");
     pairing.decide(view().request!.id, false, add);
     expect(pairing.claim(asked.ok ? asked.request : "")).toEqual({ state: "refused" });
     expect(() => pairing.decide("other", true, add)).toThrow(/isn't waiting/);
@@ -342,7 +369,7 @@ describe("the server", () => {
       emit: (event) => void (event.type === "lan" && events.push(event.lan)),
       watched: (on) => notes.push(on),
       log: () => undefined,
-      addresses: () => ["127.0.0.1"],
+      addresses: () => [{ address: "127.0.0.1", adapter: "Wi-Fi" }],
       hostname: "MY-PC",
       allowOwnAddress: own,
       ...over,
@@ -410,7 +437,7 @@ describe("the server", () => {
   /** Adds a device the whole way: the code, Allow, the token. */
   const add = async (access: "full" | "look" = "full") => {
     lan.openPairing();
-    const code = /#add=(.+)$/.exec(lan.state().pairing!.link)![1]!;
+    const code = /#add=(.+)$/.exec(lan.state().pairing!.links[0]!.link)![1]!;
     const asked = (await ask({ path: "/api/pair", body: { code, name: "Phone" } })).json();
     lan.decidePairing(lan.state().pairing!.request!.id, true, access);
     const { token } = (await ask({ path: "/api/claim", body: { request: asked.request } })).json();
@@ -444,17 +471,17 @@ describe("the server", () => {
     expect(() => lan.openPairing()).toThrow(/Turn on/);
     const on = await lan.set({ enabled: true });
     port = Number(new URL(on.addresses[0]!).port);
-    expect(on.addresses).toEqual([`https://my-pc.local:${port}`, `https://127.0.0.1:${port}`]);
+    expect(on.addresses).toEqual([`https://127.0.0.1:${port}`, `https://my-pc.local:${port}`]);
     expect((await ask({ path: "/" })).status).toBe(200);
     expect((await lan.set({ enabled: false })).addresses).toEqual([]);
     await expect(ask({ path: "/" })).rejects.toThrow();
   });
 
   it("says what's wrong when it can't listen, and tries again", async () => {
-    let addresses: string[] = [];
+    let addresses: PcAddress[] = [];
     await start({ addresses: () => addresses });
     expect(lan.state()).toMatchObject({ enabled: true, addresses: [], problem: "This PC isn't on a network." });
-    addresses = ["127.0.0.1"];
+    addresses = [{ address: "127.0.0.1", adapter: "Ethernet" }];
     expect((await lan.set({ enabled: true })).problem).toBeUndefined();
   });
 
@@ -510,6 +537,104 @@ describe("the server", () => {
     for (const close of gone) close();
     await lan.set({ enabled: false });
     expect(link()).toBeUndefined();
+  });
+
+  // Linux and Windows answer at all of 127.x.x.x, so these two are the PC's cable and its Wi-Fi.
+  const CABLE = { address: "127.0.0.1", adapter: "Ethernet" };
+  const WIFI = { address: "127.0.0.2", adapter: "Wi-Fi" };
+  /** ARIA looks at the PC's addresses again, as it does every 30 seconds. */
+  const look = () => lan.set({});
+  /** One for all addresses, as in real life: 0 would give each its own. */
+  const freePort = () =>
+    new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, "127.0.0.1", () => {
+        const { port: free } = probe.address() as AddressInfo;
+        probe.close(() => resolve(free));
+      });
+    });
+
+  it("leads a phone to the PC's address, and has the others and the name to choose from (D112)", async () => {
+    await start({ addresses: () => [CABLE, WIFI], port: await freePort() });
+    const { links } = lan.openPairing().pairing!;
+    expect(links.map(({ host, adapter }) => [host, adapter])).toEqual([["127.0.0.1", "Ethernet"], ["127.0.0.2", "Wi-Fi"], ["my-pc.local", undefined]]);
+    // The same code each way.
+    expect(new Set(links.map(({ link }) => new URL(link).hash)).size).toBe(1);
+    expect(links.map(({ link }) => new URL(link).host)).toEqual([`127.0.0.1:${port}`, `127.0.0.2:${port}`, `my-pc.local:${port}`]);
+  });
+
+  it("cuts nobody off when only the order of the addresses changes", async () => {
+    let addresses = [CABLE, WIFI];
+    await start({ addresses: () => addresses, port: await freePort() });
+    const { token } = await add();
+    const stream = await listen(token);
+    await until(() => lan.state().devices[0]!.connected);
+    events.length = 0;
+    addresses = [WIFI, CABLE];
+    expect((await look()).addresses[0]).toContain("https://127.0.0.2:");
+    expect(events.length).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stream.ended()).toBe(false);
+    addresses = [CABLE];
+    await look();
+    await until(stream.ended);
+  });
+
+  it("says when a device knows the PC by an address it doesn't have anymore, and adds it again in its place", async () => {
+    let addresses = [CABLE];
+    await start({ addresses: () => addresses, port: await freePort() });
+    const phone = await add("look");
+    const laptop = await add();
+    const came = async (token: string, host: string, page: string) => (await open({ path: "/api/events", token, headers: { "x-aria-page": page, host: `${host}:${port}` } })).on("error", () => undefined).destroy();
+    await came(phone.token, "127.0.0.1", "page-phone");
+    await came(laptop.token, "my-pc.local", "page-laptop");
+    const lost = () => lan.state().devices.map((d) => d.lostHost);
+    expect(lost()).toEqual([undefined, undefined]);
+    addresses = [WIFI];
+    await look();
+    // The laptop came by name, and the name is still there.
+    expect(lost()).toEqual(["127.0.0.1", undefined]);
+    await lan.set({ enabled: false });
+    expect(lost()).toEqual([undefined, undefined]);
+    // This test's own requests go to the cable's address, so that's there again.
+    addresses = [WIFI, CABLE];
+    await lan.set({ enabled: true });
+
+    expect(() => lan.openPairing("nobody")).toThrow(/isn't on the list/);
+    expect(lan.openPairing(phone.id).pairing!.replaces).toEqual({ id: phone.id, name: "Phone", access: "look" });
+    const again = async (allow: boolean) => {
+      const asked = (await ask({ path: "/api/pair", body: { code: lan.state().pairing!.shortCode, name: "Pixel 9" } })).json();
+      lan.decidePairing(lan.state().pairing!.request!.id, allow);
+      return (await ask({ path: "/api/claim", body: { request: asked.request } })).json();
+    };
+    // Refused, nothing changes.
+    expect(await again(false)).toEqual({ state: "refused" });
+    expect(lan.state().devices.map((d) => d.id)).toEqual([phone.id, laptop.id]);
+    lan.openPairing(phone.id);
+    const { token } = await again(true);
+    // In its place, with what it could do before and no more.
+    expect(lan.state().devices.map((d) => [d.name, d.access])).toEqual([["Phone", "full"], ["Pixel 9", "look"]]);
+    expect(lan.state().devices.some((d) => d.id === phone.id)).toBe(false);
+    expect(await call(phone.token, "getState")).toMatchObject({ status: 401 });
+    expect(await call(token as string, "startTask", {})).toMatchObject({ refused: "look" });
+  });
+
+  it("notices a device that connects while you add one, and not the ones that have ARIA open", async () => {
+    await start();
+    const { token } = await add();
+    const reached = () => lan.state().pairing!.reached;
+    const stream = await listen(token);
+    await until(() => lan.state().devices[0]!.connected);
+    lan.openPairing();
+    await call(token, "getState");
+    expect(reached()).toBeUndefined();
+    stream.close();
+    await until(() => !lan.state().devices[0]!.connected);
+    // As a browser that stops at its warning: it connects, and asks for nothing.
+    const socket = connect(port, "127.0.0.1");
+    await until(() => reached() === true);
+    socket.destroy();
+    // A new code starts over.
+    expect(lan.openPairing().pairing!.reached).toBeUndefined();
   });
 
   it("adds a device only with the code and your click, and removes it at once", async () => {

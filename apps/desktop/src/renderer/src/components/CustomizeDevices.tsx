@@ -1,11 +1,11 @@
 /**
  * Customize › General › Devices (docs/lan-access-plan.md, D109): using ARIA from a phone or another PC on the network. The switch,
  * the PIN for sensitive changes, adding a device with its code, and the devices with what each may do. On another device only the
- * list is there: the rest is decided at the PC.
+ * list is there: the rest is decided at the PC. The code has the PC's address, and says what's wrong when no device comes (D112).
  */
 import type { LanCheckItem, LanDevice, LanPairing, LanState } from "@aria/protocol";
 import { Check, LoaderCircle, Smartphone, TriangleAlert, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { encode } from "uqr";
 import { errorText, useAria } from "../store";
 import { CertificateSteps, HomeScreen, SpeakHereSetting } from "../web/ThisDevice";
@@ -36,18 +36,91 @@ function QrCode({ text }: { text: string }) {
   );
 }
 
+/** What Check says about the network and Windows' firewall, and asking it again or having it allow ARIA. */
+function useChecks() {
+  const [items, setItems] = useState<LanCheckItem[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = useCallback(async (what: () => Promise<LanCheckItem[]>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setItems(await what());
+    } catch (e) {
+      setError(errorText(e));
+    }
+    setBusy(false);
+  }, []);
+  return { items, busy, error, run };
+}
+
+function CheckList({ items, busy, run, testId }: { items: LanCheckItem[]; busy: boolean; run: (what: () => Promise<LanCheckItem[]>) => Promise<void>; testId: string }) {
+  return (
+    <ul className="space-y-1 text-xs" data-testid={testId}>
+      {items.map((item) => (
+        <li key={item.id} className={`flex items-start gap-2 ${item.ok ? "text-muted" : "text-warn"}`} data-check={item.id} data-ok={item.ok}>
+          {item.ok ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ok" /> : <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+          <span>
+            {item.text}
+            {item.fix === "firewall" && (
+              <button type="button" data-testid="lan-allow-firewall" className={`${small} ml-2`} disabled={busy} title="Windows asks for an administrator" onClick={() => void run(() => window.aria.allowLanFirewall())}>
+                Allow in Windows Firewall
+              </button>
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Without a device for this long, something is probably in its way. */
+const SILENT_MS = 20_000;
+
+/** How far the device is, as far as the PC can tell: it only hears of one that finds it. */
+export function Progress({ reached, waitedMs, byName, several }: { reached: boolean; waitedMs: number; byName: boolean; several: boolean }) {
+  if (reached) {
+    return (
+      <p className="flex items-start gap-2 text-xs text-ok" role="status" data-testid="add-device-reached">
+        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />A device reached this PC. On it, go on past the browser&apos;s warning (Advanced), then tap Add this device.
+      </p>
+    );
+  }
+  if (waitedMs < SILENT_MS) return null;
+  return (
+    <div className="space-y-1 rounded border border-line bg-canvas px-3 py-2 text-xs" role="status" data-testid="add-device-silent">
+      <p className="text-warn">No device has reached this PC yet. If its browser shows an error:</p>
+      <ul className="list-disc space-y-1 pl-4 text-muted">
+        {byName && <li>It can&apos;t find the PC (DNS_PROBE_FINISHED_NXDOMAIN): choose an address above instead of the name, and scan again.</li>}
+        <li>It takes too long, or can&apos;t be reached: put it on the same network as this PC. Not on a guest Wi-Fi, mobile data or a VPN.</li>
+        {several && !byName && <li>Still nothing: choose the next address above, and scan again.</li>}
+      </ul>
+    </div>
+  );
+}
+
 /** Add a device: the code, then the question whether to let it in. */
 function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => void; act: (what: () => Promise<LanState>) => Promise<void> }) {
   const element = useRef<HTMLDialogElement>(null);
-  const [byAddress, setByAddress] = useState(false);
+  const [host, setHost] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  /** Since when this code is on the screen. */
+  const [since, setSince] = useState(now);
+  const checks = useChecks();
+  const { run } = checks;
   useEffect(() => {
     if (element.current && !element.current.open) element.current.showModal();
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, []);
-  const link = byAddress && pairing.addressLink ? pairing.addressLink : pairing.link;
-  const address = link.replace(/\/#.*$/, "");
+  // What's wrong on this side shows here, before you wonder at the phone.
+  useEffect(() => void run(() => window.aria.checkLanAccess()), [run]);
+  useEffect(() => setSince(Date.now()), [pairing.shortCode, host]);
+  const shown = pairing.links.find((l) => l.host === host) ?? pairing.links[0];
+  const byName = shown !== undefined && shown.adapter === undefined;
+  const { replaces } = pairing;
+  const wrong = checks.items?.filter((item) => !item.ok) ?? [];
+  const address = shown?.link.replace(/\/#.*$/, "") ?? "";
   const left = Math.max(0, Math.ceil((pairing.expiresAt - now) / 1_000));
   const over = pairing.ended ?? (left === 0 && !pairing.added ? "expired" : undefined);
   return (
@@ -63,7 +136,7 @@ function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => 
     >
       <div className="mb-3 flex items-center justify-between">
         <h2 id="add-device-title" className="text-base font-semibold">
-          Add a device
+          {replaces ? `Add ${replaces.name} again` : "Add a device"}
         </h2>
         <button type="button" aria-label="Close" data-testid="add-device-close" onClick={close} className="rounded p-1 text-muted hover:bg-raised hover:text-fg">
           <X className="h-4 w-4" />
@@ -84,7 +157,11 @@ function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => 
       ) : pairing.request ? (
         <div className="space-y-4" data-testid="add-device-request">
           <p>
-            Let <span className="font-semibold">{pairing.request.name}</span> use ARIA? It can do everything you can here; sensitive changes ask for your PIN. Allow it only if it shows this number:
+            Let <span className="font-semibold">{pairing.request.name}</span> use ARIA?{" "}
+            {replaces
+              ? `It takes the place of ${replaces.name} on the list, and ${replaces.access === "look" ? "can only look, as before" : "has full control, as before"}.`
+              : "It can do everything you can here; sensitive changes ask for your PIN."}{" "}
+            Allow it only if it shows this number:
           </p>
           <div className="rounded-lg border border-line bg-canvas py-4 text-center font-mono text-3xl tracking-[0.3em]" data-testid="add-device-digits">
             {pairing.request.digits}
@@ -93,9 +170,11 @@ function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => 
             <button type="button" data-testid="add-device-allow" className={primary} onClick={() => void act(() => window.aria.decidePairing({ requestId: pairing.request!.id, allow: true }))}>
               Allow
             </button>
-            <button type="button" data-testid="add-device-allow-look" className={small} title="It can read everything, and change nothing" onClick={() => void act(() => window.aria.decidePairing({ requestId: pairing.request!.id, allow: true, access: "look" }))}>
-              Allow, look only
-            </button>
+            {!replaces && (
+              <button type="button" data-testid="add-device-allow-look" className={small} title="It can read everything, and change nothing" onClick={() => void act(() => window.aria.decidePairing({ requestId: pairing.request!.id, allow: true, access: "look" }))}>
+                Allow, look only
+              </button>
+            )}
             <button type="button" data-testid="add-device-refuse" className={`${small} ml-auto`} onClick={() => void act(() => window.aria.decidePairing({ requestId: pairing.request!.id, allow: false }))}>
               Don&apos;t allow
             </button>
@@ -104,14 +183,16 @@ function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => 
       ) : over ? (
         <div className="space-y-3" data-testid="add-device-over">
           <p className="text-warn">{over === "tries" ? "Too many wrong codes came in, so this one doesn't work anymore." : "This code's five minutes are over."}</p>
-          <button type="button" className={primary} onClick={() => void act(() => window.aria.openPairing())}>
+          <button type="button" className={primary} onClick={() => void act(() => window.aria.openPairing(replaces ? { deviceId: replaces.id } : {}))}>
             Make a new code
           </button>
         </div>
       ) : (
         <div className="space-y-3">
+          {wrong.length > 0 && <CheckList items={wrong} busy={checks.busy} run={run} testId="add-device-checks" />}
+          {checks.error && <p className="text-xs text-bad">{checks.error}</p>}
           <div className="flex gap-4">
-            <QrCode text={link} />
+            {shown && <QrCode text={shown.link} />}
             <div className="min-w-0 flex-1 space-y-2 text-xs text-muted">
               <p className="text-sm text-fg">Scan this with the phone&apos;s camera. It has to be on the same network as this PC.</p>
               <p>The browser warns about ARIA&apos;s certificate the first time: choose Advanced, then go on to the page.</p>
@@ -126,12 +207,26 @@ function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => 
               {pairing.shortCode}
             </span>
           </p>
-          {pairing.addressLink && (
-            <label className="flex items-center gap-2 text-xs text-muted">
-              <input type="checkbox" data-testid="add-device-by-address" checked={byAddress} onChange={(e) => setByAddress(e.target.checked)} />
-              The phone can&apos;t find the PC: use its address instead of its name. (You add the phone again when the address changes.)
-            </label>
+          {shown && pairing.links.length > 1 && (
+            <div className="space-y-1 text-xs text-muted">
+              <label className="flex items-center gap-2">
+                The code leads to
+                <select data-testid="add-device-host" value={shown.host} onChange={(e) => setHost(e.target.value)} className="min-w-0 rounded border border-line bg-canvas px-1.5 py-0.5 text-fg outline-none focus:border-accent">
+                  {pairing.links.map((l) => (
+                    <option key={l.host} value={l.host}>
+                      {l.adapter ?? "This PC's name"} · {l.host}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>
+                {byName
+                  ? "The name stays the same when the PC's address changes, but many phones can't find it."
+                  : "If your router ever gives this PC another address, you add the device again. Reserving the address in the router prevents that."}
+              </p>
+            </div>
           )}
+          <Progress reached={pairing.reached === true} waitedMs={now - since} byName={byName} several={pairing.links.filter((l) => l.adapter !== undefined).length > 1} />
         </div>
       )}
     </dialog>
@@ -237,6 +332,19 @@ function DeviceRow({ device, now, remote, act }: { device: LanDevice; now: numbe
           )}
         </span>
       </div>
+      {device.lostHost && (
+        <div className="flex flex-wrap items-center gap-2 text-warn" data-testid="lan-device-lost">
+          <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">
+            It knows this PC as <span className="font-mono">{device.lostHost}</span>, and the PC isn&apos;t there now. On another network that&apos;s normal: it works again back on the old one. Otherwise, add it again.
+          </span>
+          {!remote && (
+            <button type="button" data-testid="lan-device-again" className={small} onClick={() => void act(() => window.aria.openPairing({ deviceId: device.id }))}>
+              Add again…
+            </button>
+          )}
+        </div>
+      )}
       {device.pinLocked && (
         <div className="flex flex-wrap items-center gap-2 text-warn" data-testid="lan-device-locked">
           <TriangleAlert className="h-3.5 w-3.5 shrink-0" /> Five wrong PINs came from it, so it can&apos;t make sensitive changes.
@@ -254,8 +362,7 @@ function DeviceRow({ device, now, remote, act }: { device: LanDevice; now: numbe
 export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => void }) {
   const lan = useAria((s) => s.lan);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [checks, setChecks] = useState<LanCheckItem[] | null>(null);
+  const checks = useChecks();
   const [now, setNow] = useState(Date.now());
   const remote = window.ariaRemote === true;
 
@@ -277,16 +384,6 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
     } catch (e) {
       setError(errorText(e));
     }
-  };
-  const runChecks = async (what: () => Promise<LanCheckItem[]>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      setChecks(await what());
-    } catch (e) {
-      setError(errorText(e));
-    }
-    setBusy(false);
   };
 
   return (
@@ -335,28 +432,12 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
           <button type="button" data-testid="lan-add" className={primary} disabled={lan.addresses.length === 0} onClick={() => void act(() => window.aria.openPairing())}>
             Add a device…
           </button>
-          <button type="button" data-testid="lan-check" className={small} disabled={busy} title="Whether other devices can reach this PC" onClick={() => void runChecks(() => window.aria.checkLanAccess())}>
-            {busy ? "Checking…" : "Check"}
+          <button type="button" data-testid="lan-check" className={small} disabled={checks.busy} title="Whether other devices can reach this PC" onClick={() => void checks.run(() => window.aria.checkLanAccess())}>
+            {checks.busy ? "Checking…" : "Check"}
           </button>
         </div>
       )}
-      {checks && lan?.enabled && (
-        <ul className="space-y-1 text-xs" data-testid="lan-checks">
-          {checks.map((item) => (
-            <li key={item.id} className={`flex items-start gap-2 ${item.ok ? "text-muted" : "text-warn"}`} data-check={item.id} data-ok={item.ok}>
-              {item.ok ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ok" /> : <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
-              <span>
-                {item.text}
-                {item.fix === "firewall" && (
-                  <button type="button" data-testid="lan-allow-firewall" className={`${small} ml-2`} disabled={busy} title="Windows asks for an administrator" onClick={() => void runChecks(() => window.aria.allowLanFirewall())}>
-                    Allow in Windows Firewall
-                  </button>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {checks.items && lan?.enabled && <CheckList items={checks.items} busy={checks.busy} run={checks.run} testId="lan-checks" />}
       {remote && (
         <>
           <SpeakHereSetting />
@@ -375,9 +456,9 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
         </>
       )}
       {!lan && !error && <LoaderCircle className="h-4 w-4 animate-spin text-muted" />}
-      {error && (
+      {(error ?? checks.error) && (
         <div className="text-xs text-bad" data-testid="lan-error">
-          {error}
+          {error ?? checks.error}
         </div>
       )}
       {lan?.pairing && !remote && <AddDevice pairing={lan.pairing} act={act} close={() => void act(() => window.aria.closePairing())} />}

@@ -82,7 +82,7 @@ test.beforeAll(async () => {
   phone = context.pages()[0] ?? (await context.newPage());
 
   const { pairing } = await onPc((api) => api.openPairing());
-  await phone.goto(`${home}${new URL(pairing!.link).hash}`);
+  await phone.goto(`${home}${new URL(pairing!.links[0]!.link).hash}`);
   await phone.getByTestId("pair-add").tap();
   await expect.poll(async () => (await onPc((api) => api.getLanState())).pairing?.request?.name).toBe("Pixel 9");
   await pc.evaluate(async () => {

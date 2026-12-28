@@ -48,7 +48,7 @@ describe("a device's connection to the PC", () => {
       emit: () => {},
       watched: () => {},
       log: () => undefined,
-      addresses: () => ["127.0.0.1"],
+      addresses: () => [{ address: "127.0.0.1", adapter: "Wi-Fi" }],
       hostname: "my-pc",
       allowOwnAddress: true,
     });

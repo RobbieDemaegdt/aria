@@ -206,7 +206,7 @@ export function ariaClient({ call, ...rest }: AriaConnection): AriaApi {
     getLanState: () => call("getLanState"),
     setLanAccess: (input) => call("setLanAccess", input),
     setLanPin: (input) => call("setLanPin", input),
-    openPairing: () => call("openPairing"),
+    openPairing: (input) => call("openPairing", input ?? {}),
     closePairing: () => call("closePairing"),
     decidePairing: (input) => call("decidePairing", input),
     setDeviceAccess: (input) => call("setDeviceAccess", input),

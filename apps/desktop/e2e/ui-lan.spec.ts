@@ -101,9 +101,26 @@ test("turning it on, and adding a phone with the code and the number on both scr
 
   await devices.getByTestId("lan-add").click();
   const dialog = pc.getByTestId("add-device");
-  await dialog.getByTestId("add-device-by-address").check();
-  await pc.screenshot({ path: path.join(shots, "ui-lan-add.png") });
   const shown = (await dialog.getByTestId("lan-qr").getAttribute("data-link"))!;
+  // The PC's address, without choosing it (D112). The name is there to choose, with what it can't do.
+  await dialog.getByTestId("add-device-host").selectOption({ index: 1 });
+  await expect(dialog.getByTestId("lan-qr")).toHaveAttribute("data-link", /^https:\/\/[a-z0-9-]+\.local:\d+\/#add=/);
+  await expect(dialog).toContainText("many phones can't find it");
+  await expect(dialog.getByTestId("add-device-silent")).toHaveCount(0);
+  // Nothing comes for a while (the window's clock jumps ahead): it says what may be wrong. Then the address again, and it starts over.
+  await pc.evaluate(() => {
+    const now = Date.now.bind(Date);
+    Object.assign(window, { realNow: now });
+    Date.now = () => now() + 21_000;
+  });
+  await expect(dialog.getByTestId("add-device-silent")).toContainText("DNS_PROBE_FINISHED_NXDOMAIN");
+  await pc.screenshot({ path: path.join(shots, "ui-lan-silent.png") });
+  await dialog.getByTestId("add-device-host").selectOption({ index: 0 });
+  await expect(dialog.getByTestId("add-device-silent")).toHaveCount(0);
+  await expect(dialog.getByTestId("lan-qr")).toHaveAttribute("data-link", shown);
+  await pc.evaluate(() => void (Date.now = (window as unknown as { realNow: () => number }).realNow));
+  await pc.screenshot({ path: path.join(shots, "ui-lan-add.png") });
+  await expect(dialog.getByTestId("add-device-reached")).toHaveCount(0);
   expect(shown).toMatch(/^https:\/\/127\.0\.0\.1:\d+\/#add=[\w-]{32}$/);
   ariaPort = Number(new URL(shown).port);
   await wifi.plug(ariaPort);
@@ -112,6 +129,7 @@ test("turning it on, and adding a phone with the code and the number on both scr
   // A page without a code asks for the short one, and a wrong one lets nobody in.
   await phone.goto(link.replace(/#.*/, ""));
   await usable("the page to add a device");
+  await expect(dialog.getByTestId("add-device-reached")).toBeVisible();
   await phone.getByTestId("pair-code").fill("AAAA-AAAA");
   await phone.getByTestId("pair-add").tap();
   await expect(phone.getByTestId("pair-error")).toContainText("isn't the code");
@@ -350,7 +368,6 @@ test("a removed phone is out at once", async () => {
 test("a laptop gets the window's layout", async () => {
   const link = async () => {
     await pc.getByTestId("lan-add").click();
-    await pc.getByTestId("add-device-by-address").check();
     return (await pc.getByTestId("lan-qr").getAttribute("data-link"))!;
   };
   const laptop = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
