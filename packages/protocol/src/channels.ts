@@ -185,6 +185,7 @@ export const CHANNELS = {
   removeDevice: "aria:remove-device",
   checkLanAccess: "aria:check-lan-access",
   allowLanFirewall: "aria:allow-lan-firewall",
+  saveLanCertificate: "aria:save-lan-certificate",
   event: "aria:event",
 } as const;
 

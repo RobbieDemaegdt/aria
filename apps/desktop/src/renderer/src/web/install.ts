@@ -26,8 +26,6 @@ export function watchInstall(): void {
     offer = undefined;
     tell();
   });
-  // A certificate the browser doesn't trust: ARIA works without this, it just isn't kept on the device.
-  navigator.serviceWorker?.register("/sw.js").catch(() => undefined);
 }
 
 export function useInstall(): { state: InstallState; install: () => Promise<void> } {

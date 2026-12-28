@@ -18,6 +18,8 @@ export interface StoredDevice {
   host?: string;
   /** A phone or a tablet, as its browser says. */
   mobile?: boolean;
+  /** Whether its browser trusts ARIA's certificate, as it says. */
+  trusts?: boolean;
   pinLocked?: boolean;
 }
 
@@ -62,7 +64,7 @@ export class LanDevices {
   list(connected: (id: string) => boolean, names?: readonly string[]): LanDevice[] {
     return this.current().map((d) => {
       const lost = d.host !== undefined && names !== undefined && !names.includes(d.host);
-      return { id: d.id, name: d.name, access: d.access, addedAt: d.addedAt, lastSeenAt: d.lastSeenAt, connected: connected(d.id), pinLocked: d.pinLocked === true, ...(lost ? { lostHost: d.host! } : {}) };
+      return { id: d.id, name: d.name, access: d.access, addedAt: d.addedAt, lastSeenAt: d.lastSeenAt, connected: connected(d.id), pinLocked: d.pinLocked === true, ...(lost ? { lostHost: d.host! } : {}), ...(d.trusts === undefined ? {} : { trusts: d.trusts }) };
     });
   }
 
@@ -88,6 +90,18 @@ export class LanDevices {
   cameBy(id: string, host: string, mobile: boolean): void {
     const device = this.byId(id);
     if (device && (device.host !== host || device.mobile !== mobile)) this.update(id, { host, mobile });
+  }
+
+  /** It says whether its browser trusts the certificate. True: that's news. */
+  says(id: string, trusts: boolean): boolean {
+    if (this.byId(id)?.trusts === trusts) return false;
+    this.update(id, { trusts });
+    return true;
+  }
+
+  /** The certificate is another one now, so nobody trusts it yet. */
+  forgetTrust(): void {
+    if (this.current().some((d) => d.trusts !== undefined)) this.change((devices) => devices.map(({ trusts: _old, ...rest }) => rest));
   }
 
   /** Where a link for your phone should go: as the phone that was here last came in, or else as any device did. */

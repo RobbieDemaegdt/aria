@@ -412,8 +412,9 @@ export class LanServer {
   }
 
   private async presence(req: IncomingMessage, res: ServerResponse, device: StoredDevice): Promise<void> {
-    const { visible } = await this.body(req);
+    const { visible, trusts } = await this.body(req);
     const page = this.pages.get(String(req.headers["x-aria-page"] ?? ""));
+    if (typeof trusts === "boolean" && this.deps.devices.says(device.id, trusts)) this.deps.changed();
     if (page && page.deviceId === device.id && page.visible !== (visible === true)) {
       page.visible = visible === true;
       this.deps.changed();
@@ -431,6 +432,8 @@ export class LanServer {
     req.socket.setNoDelay(true);
     res.writeHead(200, { "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
     this.deps.devices.cameBy(device.id, hostOf(req), /Android|iPhone|iPad|Mobile/.test(req.headers["user-agent"] ?? ""));
+    const trusts = query.get("trusts");
+    if (trusts === "1" || trusts === "0") this.deps.devices.says(device.id, trusts === "1");
     const after = Number(query.get("after") ?? Number.NaN);
     const page: Page = { deviceId: device.id, from: req.socket.remoteAddress, visible: query.get("visible") === "1", close: () => res.destroy() };
     this.pages.set(id, page);
@@ -465,8 +468,9 @@ export class LanServer {
   private async file(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
     if (req.method !== "GET" && req.method !== "HEAD") throw new Refusal(405, REFUSED.refused);
     if (pathname === "/aria-ca.crt") {
-      res.writeHead(200, { "Content-Type": "application/x-x509-ca-cert", "Content-Disposition": 'attachment; filename="aria-ca.crt"' });
-      res.end(req.method === "HEAD" ? undefined : this.deps.authorityCert());
+      const certificate = Buffer.from(this.deps.authorityCert());
+      res.writeHead(200, { "Content-Type": "application/x-x509-ca-cert", "Content-Disposition": 'attachment; filename="aria-ca.crt"', "Content-Length": certificate.length });
+      res.end(req.method === "HEAD" ? undefined : certificate);
       return;
     }
     if (pathname === "/manifest.webmanifest") {

@@ -7,12 +7,14 @@ import { App } from "../App";
 import { useAria } from "../store";
 import "../styles.css";
 import { webApi } from "./api";
+import { Recognize } from "./Certificate";
 import { PcConnection, type LinkState } from "./connection";
 import { FolderDialog } from "./FolderDialog";
 import { Pair } from "./Pair";
 import { watchInstall } from "./install";
 import { PinDialog } from "./PinDialog";
 import { watchTarget } from "./target";
+import { checkTrust, onTrust, trusts, useTrust, watchTrust } from "./trust";
 
 const TOKEN_KEY = "aria.token";
 /** A connection that's gone for less than this isn't worth a word. */
@@ -86,6 +88,9 @@ function Device() {
   const [asking, setAsking] = useState<Asking>(null);
   const [picking, setPicking] = useState<Picking>(null);
   const [connection, setConnection] = useState<PcConnection | null>(null);
+  /** Added just now, and not told to do that later: the only time it's asked. */
+  const [fresh, setFresh] = useState(false);
+  const trust = useTrust();
 
   useEffect(() => {
     if (!token) return;
@@ -98,6 +103,7 @@ function Device() {
       // Two changes that need it at once ask once.
       askPin: () => (pin ??= new Promise<boolean>((answer) => setAsking({ answer })).finally(() => (pin = undefined))),
       visible: () => document.visibilityState === "visible",
+      trusts,
     });
     window.aria = webApi(made, localStorage, {
       folder: (title, list) => new Promise((answer) => setPicking({ title, list: (path) => list(path === undefined ? {} : { path }), answer })),
@@ -111,10 +117,12 @@ function Device() {
       if (document.visibilityState === "visible") made.look();
     };
     const look = () => made.look();
+    const known = onTrust(() => made.shown(document.visibilityState === "visible"));
     document.addEventListener("visibilitychange", shown);
     window.addEventListener("online", look);
     window.addEventListener("pageshow", look);
     return () => {
+      known();
       document.removeEventListener("visibilitychange", shown);
       window.removeEventListener("online", look);
       window.removeEventListener("pageshow", look);
@@ -122,6 +130,11 @@ function Device() {
       setConnection(null);
     };
   }, [token]);
+
+  // Without the PC there was no answer.
+  useEffect(() => {
+    if (link === "online") void checkTrust();
+  }, [link]);
 
   useEffect(() => {
     if (link !== "unpaired") return;
@@ -134,6 +147,7 @@ function Device() {
     localStorage.setItem(TOKEN_KEY, next);
     setRemoved(false);
     setLink("connecting");
+    setFresh(true);
     setToken(next);
   }, []);
 
@@ -142,6 +156,7 @@ function Device() {
   return (
     <>
       <Connected connection={connection} link={link} asking={asking} setAsking={setAsking} />
+      {fresh && trust === "no" && <Recognize onLater={() => setFresh(false)} />}
       {picking && (
         <FolderDialog
           title={picking.title}
@@ -157,6 +172,7 @@ function Device() {
 }
 
 watchInstall();
+watchTrust();
 watchTarget();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

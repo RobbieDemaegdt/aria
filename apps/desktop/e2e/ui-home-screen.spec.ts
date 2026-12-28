@@ -111,6 +111,8 @@ test("Chromium finds nothing in the way of installing it", async () => {
   expect(installabilityErrors.map((e) => e.errorId)).toEqual([]);
   await phone.getByTestId("phone-tab-more").tap();
   await phone.getByTestId("phone-more-device").tap();
+  // It trusts the PC already, so nobody asked it to install anything.
+  await expect(phone.getByTestId("certificate-trusted")).toBeVisible();
   await expect(phone.getByTestId("home-screen")).toBeVisible();
   await expect.poll(() => phone.evaluate(phoneProblems), { message: "This device" }).toEqual([]);
   await phone.screenshot({ path: path.join(shots, "ui-home-screen.png") });

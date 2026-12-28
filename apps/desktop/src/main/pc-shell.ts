@@ -7,7 +7,8 @@ import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { MAX_CONFIG_BYTES, type AriaEngine, type Shell } from "@aria/core";
 import type { ResolvedAttachment, TrackerImportResult } from "@aria/protocol";
-import { clipboard, dialog, shell, type BrowserWindow } from "electron";
+import { app, clipboard, dialog, shell, type BrowserWindow } from "electron";
+import { saveBeside } from "./save-file.ts";
 
 export interface PcShellDeps {
   engine: AriaEngine;
@@ -45,6 +46,12 @@ export function pcShell(deps: PcShellDeps): Shell {
       }
       mkdirSync(folder, { recursive: true });
       await shell.openPath(folder);
+    },
+    async saveCertificate(certificate) {
+      const file = saveBeside(app.getPath("downloads"), "aria-ca.crt", certificate);
+      if (hooks) hooks.opened.push(`file:${file}`);
+      else shell.showItemInFolder(file);
+      return { file };
     },
     openCliTerminal(target) {
       if (hooks) {

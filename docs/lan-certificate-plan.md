@@ -1,6 +1,7 @@
 # Plan: a phone that trusts the PC
 
-> Status: proposed · 2026-12-28. Nothing built yet. Follows [ARIA from any device on your network](lan-access-plan.md) (D109) and
+> Status: parts 1 to 4 built · 2026-12-28 (D113 in [the decisions log](../PLAN.md#03-decisions-log)), not tried yet on a real phone. Parts 5
+> and 6 aren't built. Follows [ARIA from any device on your network](lan-access-plan.md) (D109) and
 > [a phone that always finds the PC](lan-address-plan.md) (D112).
 
 **In short:** the phone connects now, but its browser says the connection isn't secure. It's encrypted; what's missing is proof that the
@@ -8,7 +9,7 @@ other side is your PC. ARIA makes its own certificate for that, and the phone ha
 stopped at the first step: the certificate's download stays *paused*. The steps are also hidden, nothing says whether they worked, and
 there's no way to check that it's the right certificate. This plan fixes those, the download first.
 
-## What to do today, in v0.6.0-beta.12
+## What to do in v0.6.0-beta.12, without this
 
 On an Android phone, on your home Wi-Fi:
 
@@ -25,7 +26,7 @@ You do this once per phone. Android then says that your network may be monitored
 
 ### When the download stays paused
 
-Cancel it first; it can't go on by itself. Then, until part 1 is built:
+Cancel it first; it can't go on by itself. Then:
 
 1. Type the certificate's address in the phone's browser: the PC's address as ARIA shows it, with `/aria-ca.crt` behind it, such as
    `https://192.168.1.20:47801/aria-ca.crt`. The browser then opens it as a page, which your *go on* counts for. This may pause too.
@@ -94,14 +95,18 @@ installed this way, and the menu names above come from Google's and a Samsung gu
 
 ### 3. ARIA says whether it worked (S)
 
-- The page tries its service worker at the start, as it does now, and keeps the answer: trusted, or not yet.
+- The page tries its service worker at the start, when you come back to it and when the PC answers again, until it's trusted. So installing the
+  certificate while ARIA is open can be enough, on a browser that notices.
+- Trusted is only what the browser confirmed just now. A service worker that's kept from before says nothing when the PC is gone or has
+  another certificate: then it isn't known, and the steps stay.
 - This device shows *This browser recognizes your PC* with a check mark, or the steps. The step from part 2 goes by itself once it worked.
-- The phone tells the PC, so its row on the Devices page says *certificate installed* or *not yet*. It's only a hint: no permission
-  depends on it.
+- The phone tells the PC, so its row on the Devices page says *certificate installed* or *no certificate yet*. It's only a hint: no
+  permission depends on it, and it's cleared when ARIA makes a new authority.
 
 ### 4. The right steps for the phone in your hand (S)
 
-- Pixel and other Androids, Samsung, iPhone, and Windows each get their own steps, by what the browser says it is. Every version names the
+- Pixel and other Androids, Samsung, iPhone, Windows and Mac each get their own steps, by what the browser says it is. Chrome names every
+  phone alike in its user agent, so it's asked for the model. Every version names the
   exact choice (*CA certificate*) and closing the browser at the end.
 - Firefox on Android has a store of its own and may go on warning. It gets a line that says so and suggests Chrome.
 
@@ -125,19 +130,17 @@ installed this way, and the menu names above come from Google's and a Samsung gu
 |---|---|
 | The certificate is saved from the page, also when the PC is gone at the tap, and past a warning instead of with it switched off | The new `ui-certificate` spec, as in the check above |
 | Save the certificate on the PC: only the certificate, never a key, and refused from a device | `lan.test.ts`, `api-actions.test.ts`, `ui-lan` |
-| Trusted or not, as the page sees it | A browser with and without the authority installed, as in the check above, in `ui-certificate` (Linux: `certutil`; skipped where it's missing) |
-| The step after Allow, Later, and that it goes by itself | `ui-lan` (not trusted), `ui-home-screen` (trusted) |
-| The steps per device, and the fingerprint on both sides | `devices.test.tsx` |
-| What a device says about itself changes no permission, and only its own row | `lan.test.ts` |
-| A rename with and without devices | `lan.test.ts` |
-| The phone checks on the new page | `ui-phone-screens` |
-| By hand | Your phone: today's steps first, then the new ones |
+| Trusted or not, as the page sees it | A browser with and without the authority installed, as in the check above, in `ui-certificate` (Linux: `certutil`; skipped where it's missing); every answer a browser can give in `certificate.test.tsx` |
+| The step after Allow, and Later | `ui-certificate`, `ui-lan` (not trusted), `ui-home-screen` (trusted) |
+| The steps per device | `certificate.test.tsx` |
+| What a device says about itself changes no permission, and only its own row; a new authority clears it | `lan.test.ts` |
+| The phone checks on the new page | `ui-certificate`, `ui-lan` |
+| By hand | Your phone: does the file arrive, does Chrome take it, and does ARIA say so? With parts 5 and 6: the fingerprint on both sides, and a rename |
 
 ## Order
 
-Part 1 comes first: without the file nothing else matters. Parts 2 to 4 make the steps easy, and go in the same preview. Parts 5 and 6 can
-follow. Whether the phone then saves the file and Chrome takes the certificate can't be checked here: that needs your phone. It takes D113 in
-[the decisions log](../PLAN.md#03-decisions-log).
+Parts 1 to 4 go in the next preview together. Parts 5 and 6 can follow. Whether the phone then saves the file and Chrome takes the certificate
+can't be checked here: that needs your phone.
 
 If the phone doesn't let you install a certificate (a company may forbid it on a work phone), ARIA goes on working behind the warning. The
 way out is then Tailscale, below.

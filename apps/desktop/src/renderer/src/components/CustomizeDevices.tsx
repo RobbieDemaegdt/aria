@@ -8,7 +8,8 @@ import { Check, LoaderCircle, Smartphone, TriangleAlert, X } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react";
 import { encode } from "uqr";
 import { errorText, useAria } from "../store";
-import { CertificateSteps, HomeScreen, SpeakHereSetting } from "../web/ThisDevice";
+import { Certificate } from "../web/Certificate";
+import { HomeScreen, SpeakHereSetting } from "../web/ThisDevice";
 import { SettingsSection } from "./Settings";
 
 const small = "rounded border border-line px-2 py-1 text-xs text-fg hover:border-accent disabled:opacity-40";
@@ -74,6 +75,30 @@ function CheckList({ items, busy, run, testId }: { items: LanCheckItem[]; busy: 
   );
 }
 
+/** The certificate as a file on this PC, for a phone that can't download it (D113). */
+function SaveCertificate() {
+  const [said, setSaid] = useState<{ file: string } | { error: string } | null>(null);
+  const save = async () => {
+    try {
+      setSaid(await window.aria.saveLanCertificate());
+    } catch (e) {
+      setSaid({ error: errorText(e) });
+    }
+  };
+  return (
+    <>
+      <button type="button" data-testid="lan-save-certificate" className={small} title="For a phone that can't download it" onClick={() => void save()}>
+        Save the certificate…
+      </button>
+      {said && (
+        <span role="status" data-testid="lan-certificate-saved" className={`min-w-0 basis-full wrap-anywhere text-xs ${"file" in said ? "text-muted" : "text-bad"}`}>
+          {"file" in said ? `Saved as ${said.file}. Send it to the device by cable, Quick Share or mail. There's nothing secret in it.` : said.error}
+        </span>
+      )}
+    </>
+  );
+}
+
 /** Without a device for this long, something is probably in its way. */
 const SILENT_MS = 20_000;
 
@@ -100,7 +125,7 @@ export function Progress({ reached, waitedMs, byName, several }: { reached: bool
 }
 
 /** Add a device: the code, then the question whether to let it in. */
-function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => void; act: (what: () => Promise<LanState>) => Promise<void> }) {
+function AddDevice({ pairing, devices, close, act }: { pairing: LanPairing; devices: LanDevice[]; close: () => void; act: (what: () => Promise<LanState>) => Promise<void> }) {
   const element = useRef<HTMLDialogElement>(null);
   const [host, setHost] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -119,6 +144,7 @@ function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => 
   const shown = pairing.links.find((l) => l.host === host) ?? pairing.links[0];
   const byName = shown !== undefined && shown.adapter === undefined;
   const { replaces } = pairing;
+  const trusts = devices.find((d) => d.id === pairing.added?.id)?.trusts === true;
   const wrong = checks.items?.filter((item) => !item.ok) ?? [];
   const address = shown?.link.replace(/\/#.*$/, "") ?? "";
   const left = Math.max(0, Math.ceil((pairing.expiresAt - now) / 1_000));
@@ -147,12 +173,19 @@ function AddDevice({ pairing, close, act }: { pairing: LanPairing; close: () => 
           <p className="flex items-center gap-2 text-ok">
             <Check className="h-4 w-4" /> {pairing.added.name} is added.
           </p>
-          <p className="text-muted">
-            To stop the browser&apos;s warning, install ARIA&apos;s certificate on it: on the device, More › This device says how. The same page puts ARIA on its home screen.
-          </p>
-          <button type="button" className={primary} onClick={close}>
-            Done
-          </button>
+          {trusts ? (
+            <p className="text-muted">Its browser recognizes this PC, so there&apos;s nothing more to do.</p>
+          ) : (
+            <p className="text-muted" data-testid="add-device-certificate">
+              One more step, on the device: its screen says how to let it recognize this PC. Then its browser stops warning. Doesn&apos;t the certificate download there? Save it here and send it.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={primary} onClick={close}>
+              Done
+            </button>
+            {!trusts && <SaveCertificate />}
+          </div>
         </div>
       ) : pairing.request ? (
         <div className="space-y-4" data-testid="add-device-request">
@@ -300,7 +333,10 @@ function DeviceRow({ device, now, remote, act }: { device: LanDevice; now: numbe
       <div className="flex flex-wrap items-center gap-2">
         <Smartphone className={`h-4 w-4 shrink-0 ${device.connected ? "text-ok" : "text-muted"}`} />
         <span className="min-w-0 truncate text-sm font-medium">{device.name}</span>
-        <span className="text-muted">{seenText(device, now)}</span>
+        <span className="text-muted">
+          {seenText(device, now)}
+          {device.trusts !== undefined && <span data-testid="lan-device-trusts">{device.trusts ? " · certificate installed" : " · no certificate yet"}</span>}
+        </span>
         <span className="ml-auto flex items-center gap-2">
           {remote ? (
             <span className="text-muted">{device.access === "full" ? "Full control" : "Look only"}</span>
@@ -435,6 +471,7 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
           <button type="button" data-testid="lan-check" className={small} disabled={checks.busy} title="Whether other devices can reach this PC" onClick={() => void checks.run(() => window.aria.checkLanAccess())}>
             {checks.busy ? "Checking…" : "Check"}
           </button>
+          {lan.certificate && <SaveCertificate />}
         </div>
       )}
       {checks.items && lan?.enabled && <CheckList items={checks.items} busy={checks.busy} run={checks.run} testId="lan-checks" />}
@@ -448,9 +485,9 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
             </div>
           </details>
           <details className="text-sm">
-            <summary className="cursor-pointer font-medium">Install ARIA&apos;s certificate on this device</summary>
+            <summary className="cursor-pointer font-medium">ARIA&apos;s certificate on this device</summary>
             <div className="pt-2">
-              <CertificateSteps />
+              <Certificate />
             </div>
           </details>
         </>
@@ -461,7 +498,7 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
           {error ?? checks.error}
         </div>
       )}
-      {lan?.pairing && !remote && <AddDevice pairing={lan.pairing} act={act} close={() => void act(() => window.aria.closePairing())} />}
+      {lan?.pairing && !remote && <AddDevice pairing={lan.pairing} devices={lan.devices} act={act} close={() => void act(() => window.aria.closePairing())} />}
     </SettingsSection>
   );
 }

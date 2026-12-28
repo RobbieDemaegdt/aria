@@ -18,6 +18,8 @@ export interface PcConnectionOptions {
   /** Asks you for the PIN and gives it to the PC. False: you didn't. */
   askPin: () => Promise<boolean>;
   visible: () => boolean;
+  /** Whether the browser trusts ARIA's certificate, once that's known: the PC shows it. */
+  trusts?: () => boolean | undefined;
   /** For tests. */
   waitMs?: number;
 }
@@ -77,10 +79,10 @@ export class PcConnection {
     this.hurry?.();
   }
 
-  /** Whether you're looking at ARIA here: then the PC doesn't send you messages about it. */
+  /** Whether you're looking at ARIA here: then the PC doesn't send you messages about it. It also says whether the browser trusts the PC. */
   shown(visible: boolean): void {
     if (this.state !== "online") return;
-    void this.post("presence", { visible }, { keepalive: true }).catch(() => {
+    void this.post("presence", { visible, trusts: this.options.trusts?.() }, { keepalive: true }).catch(() => {
       // The next connection says it.
     });
   }
@@ -184,6 +186,8 @@ export class PcConnection {
     }, 5_000);
     try {
       const query = new URLSearchParams({ visible: this.options.visible() ? "1" : "0", tasks: [...this.tasks].join(","), inspecting: this.inspecting ? "1" : "0" });
+      const trusts = this.options.trusts?.();
+      if (trusts !== undefined) query.set("trusts", trusts ? "1" : "0");
       if (this.run !== undefined) {
         query.set("run", this.run);
         query.set("after", String(this.seen));

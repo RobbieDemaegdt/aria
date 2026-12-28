@@ -19,6 +19,8 @@ export interface LanDevice {
   pinLocked: boolean;
   /** The address (or name) it knows this PC by, when the PC doesn't have it now: from there it can't get in. */
   lostHost?: string;
+  /** Whether its browser trusts ARIA's certificate, as the device itself says: something to show, never a reason to allow anything. */
+  trusts?: boolean;
 }
 
 /** One way to reach this PC, as a link with the code for adding a device in it. */

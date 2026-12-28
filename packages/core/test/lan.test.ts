@@ -501,6 +501,9 @@ describe("the server", () => {
     const certificate = await ask({ path: "/aria-ca.crt" });
     expect(certificate.text).toBe(kept!.authority.cert);
     expect(certificate.headers["content-type"]).toBe("application/x-x509-ca-cert");
+    expect(certificate.headers["content-length"]).toBe(String(certificate.text.length));
+    // The PC saves the same, and never the key.
+    expect(lan.certificate()).toBe(certificate.text);
     expect(certificate.text).not.toContain("PRIVATE");
   });
 
@@ -788,6 +791,47 @@ describe("the server", () => {
     expect(JSON.stringify([value, stream.got])).not.toContain(code);
     expect(events.at(-1)!.pairing!.shortCode).toBe(code);
     stream.close();
+  });
+
+  it("shows what a device says of its browser, and gives it nothing for that (D113)", async () => {
+    actions = fakeActions({ savePolicyRules: "sensitive" });
+    await start();
+    const phone = await add("look");
+    const laptop = await add();
+    const trusts = () => lan.state().devices.map((d) => d.trusts);
+    const says = (token: string, value: unknown) => ask({ path: "/api/presence", body: { visible: true, trusts: value }, token, headers: { "x-aria-page": "page-0001" } });
+    expect(trusts()).toEqual([undefined, undefined]);
+    const stream = await listen(phone.token, "page-0001", "visible=1&trusts=0");
+    expect(trusts()).toEqual([false, undefined]);
+    events.length = 0;
+    await says(phone.token, true);
+    expect(trusts()).toEqual([true, undefined]);
+    // The PC's window hears it once.
+    expect(events).toHaveLength(1);
+    await says(phone.token, true);
+    for (const nothing of [undefined, null, "yes", 1]) await says(phone.token, nothing);
+    expect(events).toHaveLength(1);
+    expect(trusts()).toEqual([true, undefined]);
+    expect(await call(phone.token, "startTask", {})).toMatchObject({ refused: "look" });
+    await says(laptop.token, true);
+    expect(await call(laptop.token, "savePolicyRules", {})).toMatchObject({ refused: "no_pin" });
+    expect((await ask({ path: "/api/presence", body: { visible: true, trusts: true } })).status).toBe(401);
+    stream.close();
+  });
+
+  it("takes nobody's word for a certificate that's new", async () => {
+    await start();
+    const { token } = await add();
+    await ask({ path: "/api/presence", body: { visible: true, trusts: true }, token });
+    expect(lan.state().devices[0]!.trusts).toBe(true);
+    await lan.stop();
+    // The same PC and the same certificate.
+    await start();
+    expect(lan.state().devices[0]!.trusts).toBe(true);
+    await lan.stop();
+    await start({ hostname: "NEW-NAME" });
+    expect(lan.state().devices[0]).toMatchObject({ name: "Phone" });
+    expect(lan.state().devices[0]!.trusts).toBeUndefined();
   });
 
   it("knows whether someone looks at ARIA on a device", async () => {
