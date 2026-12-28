@@ -51,6 +51,7 @@ import {
   MyWorkInput,
   OpenCliTerminalInput,
   OpenExternalInput,
+  OpenPairingInput,
   PcFolderInput,
   PrepareTimesheetInput,
   ProfileIdInput,
@@ -193,9 +194,10 @@ export interface LanControl {
   state(): LanState;
   set(change: { enabled?: boolean | undefined; keepAwake?: boolean | undefined }): Promise<LanState>;
   setPin(pin: string | null): LanState;
-  openPairing(): LanState;
+  openPairing(replaces?: string): LanState;
   closePairing(): LanState;
-  decidePairing(requestId: string, allow: boolean, access: DeviceAccess): LanState;
+  /** Without an access: that of the device it replaces, or else full. */
+  decidePairing(requestId: string, allow: boolean, access?: DeviceAccess): LanState;
   setAccess(deviceId: string, access: DeviceAccess): LanState;
   allowPin(deviceId: string): LanState;
   remove(deviceId: string): LanState;
@@ -534,9 +536,9 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     getLanState: call("look", () => lan.state()),
     setLanAccess: take("pc", SetLanAccessInput, (input) => lan.set(input)),
     setLanPin: take("pc", SetLanPinInput, (input) => lan.setPin(input.pin)),
-    openPairing: call("pc", () => lan.openPairing()),
+    openPairing: takeOptional("pc", OpenPairingInput, (input) => lan.openPairing(input.deviceId)),
     closePairing: call("pc", () => lan.closePairing()),
-    decidePairing: take("pc", DecidePairingInput, (input) => lan.decidePairing(input.requestId, input.allow, input.access ?? "full")),
+    decidePairing: take("pc", DecidePairingInput, (input) => lan.decidePairing(input.requestId, input.allow, input.access)),
     setDeviceAccess: take("pc", SetDeviceAccessInput, (input) => lan.setAccess(input.deviceId, input.access)),
     allowDevicePin: take("pc", DeviceIdInput, (input) => lan.allowPin(input.deviceId)),
     removeDevice: take("sensitive", DeviceIdInput, (input) => lan.remove(input.deviceId)),

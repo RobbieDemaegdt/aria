@@ -111,6 +111,8 @@ const manifest = (name: string) => ({
 
 interface Page {
   deviceId: string;
+  /** The device's own address. */
+  from: string | undefined;
   visible: boolean;
   close(): void;
 }
@@ -155,6 +157,8 @@ export class LanServer {
         }
         this.sockets.add(socket);
         socket.on("close", () => this.sockets.delete(socket));
+        // Not a device that has ARIA open already: that's not the one you're adding.
+        if (![...this.pages.values()].some((page) => page.from === socket.remoteAddress)) this.deps.pairing.reached();
       });
       // A browser that doesn't take the certificate, or a port scan: nothing to say.
       server.on("tlsClientError", (_error, socket) => socket.destroy());
@@ -428,7 +432,7 @@ export class LanServer {
     res.writeHead(200, { "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
     this.deps.devices.cameBy(device.id, hostOf(req), /Android|iPhone|iPad|Mobile/.test(req.headers["user-agent"] ?? ""));
     const after = Number(query.get("after") ?? Number.NaN);
-    const page: Page = { deviceId: device.id, visible: query.get("visible") === "1", close: () => res.destroy() };
+    const page: Page = { deviceId: device.id, from: req.socket.remoteAddress, visible: query.get("visible") === "1", close: () => res.destroy() };
     this.pages.set(id, page);
     const leave = this.deps.stream.connect(
       id,

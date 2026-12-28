@@ -402,7 +402,7 @@ const lan: LanAccess = new LanAccess({
     presence.recompute();
   },
   log: () => engine.logger("lan"),
-  ...(hooks ? { addresses: () => ["127.0.0.1"], allowOwnAddress: true } : {}),
+  ...(hooks ? { addresses: () => [{ address: "127.0.0.1", adapter: "Wi-Fi" }], allowOwnAddress: true } : {}),
   ...(process.platform === "win32" && !hooks ? { system: { program: process.execPath, run: (script) => runPowerShell(script), runElevated } } : {}),
 });
 

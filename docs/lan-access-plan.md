@@ -12,7 +12,7 @@ safe, and making the PC-only actions work from elsewhere.
 ## What you get
 
 1. In **Customize › General › Devices** you turn on **Use ARIA from other devices on this network**. The page shows the address, such as
-   `https://my-pc.local:47800`, and **Add a device**.
+   `https://192.168.1.20:47800`, and **Add a device**.
 2. **Add a device** shows a QR code. You scan it with the phone, both screens show the same 4 digits, and you click **Allow** on the PC.
 3. The phone shows ARIA in a [layout made for it](#on-a-phone): one screen at a time, with the navigation under your thumb. You chat, start
    tasks, answer questions, approve or reject, read transcripts and diffs, submit the timesheet and change settings. The PC's window
@@ -263,7 +263,8 @@ one try of the real thing settles what's left. Answered so far, on Linux:
 From source, start it with `npm run start`: `npm run dev` doesn't build the page for other devices.
 
 1. Does the phone find the PC by its name (`<pc-name>.local`), also with Private DNS on? If not, *use its address* in Add a device.
-   **No**, on the first phone (2026-12-28, v0.6.0-beta.11): `DNS_PROBE_FINISHED_NXDOMAIN`. [The plan for that](lan-address-plan.md).
+   **No**, on the first phone (2026-12-28, v0.6.0-beta.11): `DNS_PROBE_FINISHED_NXDOMAIN`. Since then the code leads to the
+   PC's address (D112, [its plan](lan-address-plan.md)). Does that work on the same phone?
 2. Does Chrome on the phone take the certificate after installing it?
 3. What happens when the screen locks for a minute, and for an hour? Does the message box stay above the keyboard, and does back close a
    session instead of leaving ARIA?

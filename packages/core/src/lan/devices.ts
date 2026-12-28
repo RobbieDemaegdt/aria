@@ -58,8 +58,12 @@ export class LanDevices {
     private readonly now: () => number,
   ) {}
 
-  list(connected: (id: string) => boolean): LanDevice[] {
-    return this.current().map((d) => ({ id: d.id, name: d.name, access: d.access, addedAt: d.addedAt, lastSeenAt: d.lastSeenAt, connected: connected(d.id), pinLocked: d.pinLocked === true }));
+  /** `names`: what the PC is called on the network now; nothing while ARIA doesn't listen, when no device gets in anyway. */
+  list(connected: (id: string) => boolean, names?: readonly string[]): LanDevice[] {
+    return this.current().map((d) => {
+      const lost = d.host !== undefined && names !== undefined && !names.includes(d.host);
+      return { id: d.id, name: d.name, access: d.access, addedAt: d.addedAt, lastSeenAt: d.lastSeenAt, connected: connected(d.id), pinLocked: d.pinLocked === true, ...(lost ? { lostHost: d.host! } : {}) };
+    });
   }
 
   /** Adds a device. Its token is given out here, once. */

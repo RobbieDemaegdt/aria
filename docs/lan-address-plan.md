@@ -1,12 +1,13 @@
 # Plan: a phone that always finds the PC
 
-> Status: proposed · 2026-12-28. Nothing built yet. Follows [ARIA from any device on your network](lan-access-plan.md) (D109).
+> Status: all four parts built · 2026-12-28 (D112 in [the decisions log](../PLAN.md#03-decisions-log)). Not tried yet on a real phone or
+> Windows: [the list](#to-try-by-hand). Follows [ARIA from any device on your network](lan-access-plan.md) (D109).
 
 **In short:** ARIA's QR code points at the PC's *name* (`https://my-pc.local:47801`). On the first real phone that name didn't resolve:
-`DNS_PROBE_FINISHED_NXDOMAIN`, scanned and typed. The code should point at the PC's *IP address*, with the name as the option. For that to
-be dependable, ARIA also has to pick the right address when the PC has several, and say so when the address changes.
+`DNS_PROBE_FINISHED_NXDOMAIN`, scanned and typed. Now the code points at the PC's *IP address*, with the name as an option. To make that
+dependable, ARIA also picks the right address when the PC has several, and says so when the address changes.
 
-## What to do today, in v0.6.0-beta.11
+## What to do in v0.6.0-beta.11, without this
 
 1. Customize › General › Devices › **Add a device…**
 2. Tick **The phone can't find the PC: use its address instead of its name.** The QR code and the address under it change to
@@ -22,7 +23,7 @@ What the phone's browser says next tells what's wrong:
 | `ERR_CONNECTION_TIMED_OUT`, `ERR_ADDRESS_UNREACHABLE` | The address is right but blocked, or it's the wrong address or network | **Check** on the Devices page, then *Allow in Windows Firewall*. Phone on the same Wi-Fi: not the guest one, no mobile data, no VPN. Compare the address with `ipconfig` |
 | `ERR_CONNECTION_REFUSED` | The PC answers, ARIA doesn't | Is ARIA Preview running, with the switch on? The port is 47801 for Preview, 47800 for ARIA |
 
-## Why it fails
+## Why it failed
 
 `links()` in [lan.ts](../packages/core/src/lan/lan.ts) makes the QR code from the first of `names()`, and that's always `<pc-name>.local`.
 No DNS server knows such a name. The phone has to ask the whole network for it (multicast DNS), and Windows has to answer. The error says
@@ -57,61 +58,62 @@ On the code of v0.6.0-beta.11, on Linux:
 
 Not checked: a real phone, a real Wi-Fi and Windows. What's said above about Android comes from excerpts of Google's documentation.
 
-## The fix
+## What changed
 
-### 1. The address first (S)
+### 1. The address first
 
-- `links()` gives the address as `link`, and the name as an optional `nameLink` (now it's `link` and `addressLink`).
-- `urls()` puts the addresses before the name, so the Devices page, **Check** and `/doctor` show what works.
-- The checkbox in Add a device turns around: *Use the PC's name instead. It stays the same when the address changes, but many phones can't
-  find it.*
+- The pairing has `links`, one per way to reach the PC: its addresses with the name of their adapter, then its name. The QR code is the
+  first, and a choice below it (*The code leads to*) has the others.
+- The Devices page, **Check** and `/doctor` show the address first too.
 - Devices that were added by name keep working: the server goes on answering to both.
 
-### 2. The right address (S)
+### 2. The right address
 
-- Order them by what Windows itself uses to reach the internet. A UDP socket that's connected to an outside address, without sending
-  anything, says which of the PC's addresses that is.
-- Put last: adapters that can't have neighbours (netmask `255.255.255.255`, as many VPNs have), and those with the hardware address of
-  VirtualBox, VMware, Hyper-V or a TAP adapter. The names stay as a hint.
-- With more than one address, Add a device lists them with their adapter (*Wi-Fi · 192.168.1.20*) and changes the code when you pick another.
-  A VPN that takes all traffic can still fool the order, so the choice is needed.
-- `fit()` restarts the server when the list changes. It should compare the addresses without their order, or a VPN that connects would cut
-  every device off.
+`privateAddresses()` in [network.ts](../packages/core/src/lan/network.ts) orders them:
 
-### 3. When the address changes (S)
+1. What isn't virtual, before what is. That goes by the adapter's name as before, and now also by the hardware address: VirtualBox, VMware,
+   Hyper-V, OpenVPN, Cisco, Palo Alto, and tunnels, which have none.
+2. Then the one Windows reaches the internet by. A UDP socket that's connected to an outside address says which that is, and sends nothing.
+3. Then Wi-Fi. An adapter that's alone in its network (netmask `255.255.255.255`, as many VPNs have) comes last.
 
-This is the price of using the address. A phone's browser keeps its token for one address, so after a change it has to be added again. Most
+A VPN that takes all traffic and shows none of these signs still comes first. That's what the choice in the dialog is for. Another order
+doesn't restart the server, so a VPN whose address was already there can't cut a device off by becoming the way out.
+
+### 3. When the address changes
+
+This is the price of using the address: a phone's browser keeps its token for one address, so after a change it has to be added again. Most
 routers give a PC the same address for a long time, but not forever.
 
-- ARIA already keeps the address each device came in by. When the PC no longer has it, the device's row says so: *Added at 192.168.1.20,
-  but this PC is now at 192.168.1.34.*
-- **Add again** on that row opens the dialog. After Allow, the device replaces its old entry and keeps its level.
+- The device's row says that the PC isn't at the address it knows. That's also so while a laptop is on another network, and it says that.
+- **Add again** opens the dialog for that device. After Allow, the new one takes its place and keeps its access: a Look only device can't
+  come back with full control. Refused, the old one stays.
 - The dialog and the README mention the lasting cure: reserve the PC's address in the router.
 
-### 4. A dialog that says what's wrong (S)
+### 4. A dialog that says what's wrong
 
-Today it waits for five minutes, whatever goes wrong on the phone.
-
-- Opening it runs **Check**, and shows a problem (firewall, public network) above the code, with its button.
-- When a device connects, it says *A device reached this PC. Go on past the browser's warning.* So a certificate warning looks like progress.
-- After 20 seconds without one, it shows the table from the top of this page, in short.
+- It runs **Check** when it opens, and shows a problem (firewall, public network) above the code, with its button.
+- *A device reached this PC* appears as soon as one connects, so a certificate warning on the phone looks like progress. Devices that have
+  ARIA open don't count. One that was added before and comes back at that moment does; the message then is wrong, and harmless.
+- After 20 seconds without one, it says what the phone's error means.
 
 ### Tests
 
-| What | How |
+| What | Where |
 |---|---|
-| The code has the address, `nameLink` the name | `lan.test.ts`, `devices.test.tsx` |
-| The order, for each row of the adapter table, plus a `/32` VPN and a VPN with all traffic | `lan.test.ts`, with the outside address given by the test: tests never reach the network |
-| A new order doesn't restart the server, a new address does | `lan.test.ts` |
-| Another address: the row says so, Add again replaces the entry and keeps its level | `lan.test.ts`, `devices.test.tsx` |
-| The whole way without touching the checkbox, and the dialog's messages | `ui-lan` |
-| By hand | Your phone: scan the code, on Wi-Fi with the PC on Wi-Fi and on a cable, with a VPN on the PC on and off |
+| The order, for each row of the table above, VPNs with all traffic, a tunnel, and Hyper-V's own switch | `lan.test.ts` |
+| Every way to reach the PC with the same code; another order cuts nobody off, another address does | `lan.test.ts` |
+| A lost address, Add again (allowed, refused, with the access it had), the old token's end | `lan.test.ts`, `devices.test.tsx` |
+| A device that connects and says nothing is noticed; one that has ARIA open isn't | `lan.test.ts` |
+| Adding a phone without choosing anything, the name's hint, and the dialog's messages | `ui-lan` |
 
-## Order
+`no-network.ts` now lets tests use all of 127.x.x.x, so one can give the PC several addresses.
 
-Parts 1 and 2 together are the fix, and go to ARIA Preview first: part 1 alone would send some PCs' phones to a VPN's address. Parts 3 and 4
-can follow in the next preview. The change belongs on the branch of RobbieDemaegdt/aria#50, before that goes to `main`, and then in `preview`.
-It takes D112 in [the decisions log](../PLAN.md#03-decisions-log).
+### To try by hand
+
+1. Scan the code with the phone that failed. Nothing to tick.
+2. The same with the PC on Wi-Fi, on a cable, and with a VPN on. Does *The code leads to* start with the right one?
+3. Block ARIA in Windows' firewall. Does the dialog say so, and does its button fix it?
+4. Give the PC another address (in the router, or by another network). Does the row say so, and does **Add again** work?
 
 ## Not chosen
 

@@ -1,23 +1,64 @@
 /** This PC on the local network: its name, its private addresses, and what Windows' firewall lets through (D109). */
+import dgram from "node:dgram";
 import os from "node:os";
 import type { LanCheckItem } from "@aria/protocol";
 import { isPrivateAddress } from "./certificates.ts";
 
-/** Adapters of virtual machines, containers and VPNs: they work, but a phone is rarely on the other side. */
-const VIRTUAL = /vethernet|virtualbox|vmware|vmnet|hyper-v|wsl|docker|br-|veth|virbr|tailscale|zerotier|wireguard|tun|tap|vpn/i;
+/** Adapters of virtual machines, containers and VPNs, and the ones Windows makes for a hotspot (with a `*`): they work, but a phone is rarely on the other side. */
+const VIRTUAL = /vethernet|virtualbox|vmware|vmnet|hyper-v|wsl|docker|br-|veth|virbr|tailscale|zerotier|wireguard|tun|tap|vpn|\*/i;
+/**
+ * The same by hardware address, since Windows calls many of them "Ethernet 2": VirtualBox and VMware on the PC itself, Hyper-V,
+ * and the VPNs of OpenVPN, Cisco and Palo Alto. All zeros: a tunnel, which has none.
+ */
+const VIRTUAL_MAC = /^(?:0a:00:27|00:50:56:c0|00:15:5d|00:ff|00:05:9a|02:50:41|00:00:00:00:00:00)/i;
 
-/** This PC's private IPv4 addresses, the likeliest first. 169.254.x.x only when there's no other: it means "no network yet". */
-export function privateAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
-  const found: Array<{ address: string; rank: number }> = [];
-  for (const [name, infos] of Object.entries(interfaces)) {
+/** One of this PC's addresses, and what Windows calls the adapter that has it. */
+export interface PcAddress {
+  address: string;
+  adapter: string;
+}
+
+/**
+ * This PC's private IPv4 addresses, the likeliest one for a phone first (D112): what isn't virtual, then the one Windows reaches the
+ * internet by (`routed`), then Wi-Fi. An adapter whose network is itself alone, as many VPNs have, comes last. 169.254.x.x only when
+ * there's no other: it means "no network yet".
+ */
+export function privateAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces(), routed?: string): PcAddress[] {
+  const found: Array<PcAddress & { rank: number }> = [];
+  for (const [adapter, infos] of Object.entries(interfaces)) {
     for (const info of infos ?? []) {
-      if (info.family !== "IPv4" || info.internal || !isPrivateAddress(info.address)) continue;
-      found.push({ address: info.address, rank: (VIRTUAL.test(name) ? 2 : 0) + (/wi-?fi|wlan|wl/i.test(name) ? 0 : 1) + (info.address.startsWith("169.254.") ? 10 : 0) });
+      const { address } = info;
+      if (info.family !== "IPv4" || info.internal || !isPrivateAddress(address)) continue;
+      const alone = info.netmask === "255.255.255.255";
+      const virtual = VIRTUAL.test(adapter) || VIRTUAL_MAC.test(info.mac);
+      const wifi = /wi-?fi|wlan|wl/i.test(adapter);
+      found.push({ address, adapter, rank: (address.startsWith("169.254.") ? 100 : 0) + (alone ? 20 : 0) + (virtual ? 10 : 0) + (address === routed ? 0 : 5) + (wifi ? 0 : 1) });
     }
   }
-  const usable = found.some((f) => f.rank < 10) ? found.filter((f) => f.rank < 10) : found;
-  return usable.sort((a, b) => a.rank - b.rank).map((f) => f.address);
+  const usable = found.some((f) => f.rank < 100) ? found.filter((f) => f.rank < 100) : found;
+  return usable.sort((a, b) => a.rank - b.rank).map(({ address, adapter }) => ({ address, adapter }));
 }
+
+/**
+ * The address this PC goes out by, as its routes say. Connecting a UDP socket only picks the route: nothing is sent. (The address
+ * is one that's kept for examples, and no computer has it.)
+ */
+export function routedAddress(to = "192.0.2.1"): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket("udp4");
+    const done = (address?: string) => {
+      resolve(address);
+      socket.close();
+    };
+    // Without a network there's no route.
+    socket.once("error", () => done());
+    socket.once("connect", () => done(socket.address().address));
+    socket.connect(9, to);
+  });
+}
+
+/** This PC's addresses now, the likeliest first. */
+export const pcAddresses = async (): Promise<PcAddress[]> => privateAddresses(os.networkInterfaces(), await routedAddress());
 
 /** The name other devices find this PC by (Windows answers for it), or none when the PC's name can't be one. */
 export function localName(hostname: string = os.hostname()): string | undefined {

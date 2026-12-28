@@ -17,17 +17,30 @@ export interface LanDevice {
   connected: boolean;
   /** Too many wrong PINs: sensitive changes stay off for it until you allow them again at the PC. */
   pinLocked: boolean;
+  /** The address (or name) it knows this PC by, when the PC doesn't have it now: from there it can't get in. */
+  lostHost?: string;
+}
+
+/** One way to reach this PC, as a link with the code for adding a device in it. */
+export interface LanLink {
+  link: string;
+  /** The address or the name in it. */
+  host: string;
+  /** What Windows calls the network adapter with this address. None: it's the PC's name. */
+  adapter?: string;
 }
 
 /** Add a device, while its dialog is open on the PC. */
 export interface LanPairing {
-  /** The link in the QR code: the address, with a code that works once. */
-  link: string;
-  /** The same with this PC's IP address, for a phone that can't find the PC by its name. */
-  addressLink?: string;
-  /** For a device without a camera: typed on the page at `link`'s address. */
+  /** For the QR code: the PC's addresses, the likeliest first, then its name, which many phones can't find (D112). */
+  links: LanLink[];
+  /** For a device without a camera: typed on the page at the link's address. */
   shortCode: string;
   expiresAt: number;
+  /** Add again: the device whose place the new one takes, and what it may do then. */
+  replaces?: { id: string; name: string; access: DeviceAccess };
+  /** A device connected since the code is there. Its browser may still be at the warning about the certificate. */
+  reached?: boolean;
   /** A device that gave the code and waits for your Allow. */
   request?: { id: string; name: string; digits: string };
   /** Why the dialog can't go on: the code's time is over, or too many wrong ones came in. */
@@ -38,7 +51,7 @@ export interface LanPairing {
 
 export interface LanState {
   enabled: boolean;
-  /** Listening, and where; the first is the one to use. Without `enabled`, neither. */
+  /** Listening, and where: by address, the likeliest first, then by name. Without `enabled`, neither. */
   addresses: string[];
   /** Why it isn't listening although it's on. */
   problem?: string;
@@ -63,6 +76,8 @@ export interface LanCheckItem {
 const deviceId = z.string().min(1).max(100);
 export const PIN_PATTERN = /^\d{6,12}$/;
 export const DeviceIdInput = z.object({ deviceId });
+/** With a device: the new one takes its place. */
+export const OpenPairingInput = z.object({ deviceId: deviceId.optional() });
 export const SetLanAccessInput = z.object({ enabled: z.boolean().optional(), keepAwake: z.boolean().optional() });
 export const SetLanPinInput = z.object({ pin: z.string().regex(PIN_PATTERN, "A PIN has 6 to 12 digits").nullable() });
 export const SetDeviceAccessInput = z.object({ deviceId, access: z.enum(["full", "look"]) });
