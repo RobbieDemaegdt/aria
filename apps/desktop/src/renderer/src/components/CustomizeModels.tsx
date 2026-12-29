@@ -246,7 +246,7 @@ function NativeRuntimeSlot() {
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+      <div className="flex items-center justify-between gap-3 border-b border-line pb-3 phone:flex-col phone:items-stretch phone:gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium">Everything</div>
           <div className="text-xs text-muted" data-testid="native-runtime-all-note">
@@ -269,7 +269,7 @@ function NativeRuntimeSlot() {
                   setBusy(null);
                 }
               }}
-              className={`rounded px-2 py-0.5 disabled:opacity-60 ${everyKind === runtime ? "bg-accent text-white" : "text-muted hover:text-fg"}`}
+              className={`rounded px-2 py-0.5 disabled:opacity-60 phone:flex-1 ${everyKind === runtime ? "bg-accent text-white" : "text-muted hover:text-fg"}`}
             >
               {ENGINE_LABELS[runtime]}
             </button>
@@ -282,7 +282,7 @@ function NativeRuntimeSlot() {
           const label = NATIVE_KIND_LABELS[k.kind];
           return (
             <li key={k.kind} className="space-y-1" data-testid={`native-runtime-kind-${k.kind}`}>
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start justify-between gap-3 phone:flex-col phone:items-stretch phone:gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm">{label.title}</div>
                   <div className="text-xs text-muted">{label.detail}</div>
@@ -300,7 +300,7 @@ function NativeRuntimeSlot() {
                       setBusy(null);
                     }
                   }}
-                  className="w-44 shrink-0 rounded border border-line bg-canvas px-2 py-1 text-xs text-fg outline-none focus:border-accent disabled:opacity-60"
+                  className="w-44 shrink-0 rounded border border-line bg-canvas px-2 py-1 text-xs text-fg outline-none focus:border-accent disabled:opacity-60 phone:w-full"
                 >
                   <option value="copilot">{ENGINE_LABELS.copilot}</option>
                   <option value="native">{ENGINE_LABELS.native}</option>
