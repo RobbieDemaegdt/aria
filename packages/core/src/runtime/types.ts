@@ -315,7 +315,8 @@ export interface WorkerSandbox {
 
 /** A command of ARIA's own for the sandbox (`AgentRuntime.runSandboxed`). */
 export interface SandboxedCommand {
-  sandbox: WorkerSandbox;
+  /** Unset: outside any sandbox, to ask about the runtime itself. */
+  sandbox?: WorkerSandbox;
   workingDirectory: string;
   command: string;
   timeoutMs?: number;

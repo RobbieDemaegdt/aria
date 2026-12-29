@@ -747,7 +747,8 @@ describe("the sandbox (D20)", () => {
     runtime.workerScripts.push({ steps: [{ complete: "ok" }] });
     const engine = make();
     await engine.start();
-    expect(commands).toHaveLength(1);
+    // The trial, and then which program it is, for what to do about it.
+    expect(commands).toEqual([expect.stringContaining("> ran"), "readlink /proc/$PPID/exe"]);
     // What the runtime gets as environment is the list, not ARIA's own.
     expect(runtime.startOptions?.environment).toMatchObject({ HOME: process.env.HOME, COPILOT_DISABLE_LOGIN_SHELL_ENV: "1" });
     expect(runtime.startOptions?.environment).not.toHaveProperty("VITEST");

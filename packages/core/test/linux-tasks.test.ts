@@ -9,7 +9,7 @@ import path from "node:path";
 import { execa } from "execa";
 import { afterAll, describe, expect, it } from "vitest";
 import { workerBuiltins } from "../src/integrations/scope.ts";
-import { explainSandbox, trySandbox } from "../src/policy/sandbox-trial.ts";
+import { allowOnUbuntu, explainSandbox, trySandbox } from "../src/policy/sandbox-trial.ts";
 import { ariaDirs, mountNames, prepareAriaDirs, reachesSecrets, sandboxSpec, toolchainPaths } from "../src/policy/sandbox.ts";
 import { loginEnvironment, runtimeEnv } from "../src/runtime/environment.ts";
 import type { SandboxedCommand } from "../src/runtime/types.ts";
@@ -184,18 +184,29 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
     [policy("Bubblewrap: sandbox networking requires 'iptables' on PATH to enforce proxy-only egress: No such file or directory (os error 2)."), /^`iptables`.*isn't installed$/, /sudo apt install/],
     [policy("Bubblewrap: sandbox networking requires util-linux 'unshare' on PATH: No such file or directory (os error 2)"), /^`unshare`.*isn't installed$/, /util-linux/],
     ["requires 'bwrap' on PATH", /^Bubblewrap, which makes the sandbox, isn't installed$/, /sudo apt install bubblewrap/],
-    ["bwrap: setting up uid map: Permission denied", /doesn't let programs make sandboxes for normal users/, /bwrap-userns-restrict/],
+    ["bwrap: setting up uid map: Permission denied", /doesn't let programs make sandboxes for normal users/, /profile aria-copilot-runtime "\/opt\/x\/copilot-runtime"/],
+    ["Bubblewrap: slirp4netns startup and network rule installation exited during startup (exit status: 1): stderr: setns(CLONE_NEWNET): Operation not permitted", /doesn't let programs make sandboxes/, /for no other program/],
     ["bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces.", /doesn't let programs make sandboxes/, /AppArmor/],
     ['Bubblewrap: slirp4netns startup and network rule installation exited during startup (exit status: 1): stderr: open("/dev/net/tun"): Permission denied', /no network: `\/dev\/net\/tun` is closed/, /Open it to the user/],
   ])("%s", (said, reason, fix) => {
-    expect(explainSandbox(said, apt)).toMatchObject({ supported: false, reason: expect.stringMatching(reason), fix: expect.stringMatching(fix) });
+    expect(explainSandbox(said, { exists: apt, program: "/opt/x/copilot-runtime" })).toMatchObject({ supported: false, reason: expect.stringMatching(reason), fix: expect.stringMatching(fix) });
   });
 
   it("names the command of the system it's on, and none for one ARIA doesn't know", () => {
-    const fix = (file: string) => explainSandbox("requires 'bwrap' on PATH", (f) => f === file).fix;
+    const fix = (file: string) => explainSandbox("requires 'bwrap' on PATH", { exists: (f) => f === file }).fix;
     expect(fix("/usr/bin/dnf")).toContain("sudo dnf install");
     expect(fix("/usr/bin/pacman")).toContain("sudo pacman -S");
     expect(fix("none")).toMatch(/^Install Bubblewrap, slirp4netns and iptables/);
+  });
+
+  it.runIf(linux)("writes a profile for the runtime's own file, whatever that's called, and for its next version", async () => {
+    const profile = async (program: string) => {
+      const line = allowOnUbuntu(program);
+      expect(line).toMatch(/ \| sudo tee \/etc\/apparmor\.d\/aria-copilot-runtime && sudo systemctl reload apparmor$/);
+      return (await execa("/bin/bash", ["-c", line.split(" | sudo")[0]!])).stdout.split("\n");
+    };
+    expect(await profile("/home/sam/it's {mine}/copilot-runtime")).toEqual(["abi <abi/4.0>,", "include <tunables/global>", 'profile aria-copilot-runtime "/home/sam/it\'s \\{mine\\}/copilot-runtime" flags=(unconfined) { userns, }']);
+    expect((await profile("/home/sam/.copilot/pkg/linux-x64/1.0.98/copilot"))[2]).toContain('"/home/sam/.copilot/pkg/linux-x64/*/copilot"');
   });
 
   it("says what was said when it has no better words", () => {

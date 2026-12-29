@@ -20,6 +20,18 @@ export interface SandboxSupport {
   detail?: string;
 }
 
+const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+
+/** The file of the runtime's own program: the one that starts its commands. Undefined when it can't be told. */
+export async function runtimeProgram(run: (request: SandboxedCommand) => Promise<SandboxedResult>, workingDirectory: string): Promise<string | undefined> {
+  try {
+    const { output } = await run({ workingDirectory, command: "readlink /proc/$PPID/exe", timeoutMs: 5000 });
+    return output.split("\n").find((line) => line.startsWith("/"))?.trim();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The commands that install programs, by what this system has. Undefined when ARIA doesn't know it. */
 function installCommand(exists: (file: string) => boolean = existsSync): string | undefined {
   const packages = "bubblewrap slirp4netns iptables util-linux";
@@ -31,12 +43,23 @@ function installCommand(exists: (file: string) => boolean = existsSync): string 
   return undefined;
 }
 
-/** Ubuntu's own profiles for Bubblewrap and `unshare`, which it installs but doesn't turn on. The CI job for the sandbox runs this line. */
-export const ALLOW_ON_UBUNTU =
-  "sudo apt install apparmor-profiles && sudo ln -sf /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /usr/share/apparmor/extra-profiles/unshare-userns-restrict /etc/apparmor.d/ && sudo systemctl reload apparmor";
+/**
+ * The line that lets Copilot's runtime make sandboxes on Ubuntu, whose AppArmor doesn't let programs do that unless it knows them (as it
+ * knows Flatpak). It's for this one program, and holds for what it starts: the runtime has `unshare` set up a sandbox's network, and
+ * Ubuntu's own profiles for `unshare` and Bubblewrap don't allow that. A folder named by a version stands for every version, so an update
+ * doesn't undo it. The CI job for the sandbox runs this line on a real Ubuntu.
+ */
+export function allowOnUbuntu(program: string): string {
+  const file = program
+    .split("/")
+    .map((part) => (/^v?\d+\.\d+\.\d+(?:[-+.][\w.-]+)?$/.test(part) ? "*" : part.replace(/[\\*?[\]{}^",]/g, "\\$&")))
+    .join("/");
+  const profile = ["abi <abi/4.0>,", "include <tunables/global>", `profile aria-copilot-runtime "${file}" flags=(unconfined) { userns, }`];
+  return `printf '%s\\n' ${profile.map(quote).join(" ")} | sudo tee /etc/apparmor.d/aria-copilot-runtime && sudo systemctl reload apparmor`;
+}
 
 /** What a sandbox that doesn't work here means, from what the runtime or Bubblewrap said. */
-export function explainSandbox(said: string, exists?: (file: string) => boolean): SandboxSupport {
+export function explainSandbox(said: string, { exists, program }: { exists?: (file: string) => boolean; program?: string | undefined } = {}): SandboxSupport {
   const detail = said.replace(/\s+/g, " ").trim().slice(0, 600);
   const no = (reason: string, fix?: string): SandboxSupport => ({ supported: false, reason, ...(fix ? { fix } : {}), ...(detail ? { detail } : {}) });
   const install = installCommand(exists);
@@ -50,10 +73,10 @@ export function explainSandbox(said: string, exists?: (file: string) => boolean)
   if (/\/dev\/net\/tun/.test(said)) {
     return no("The sandbox has no network: `/dev/net/tun` is closed to you, which is usual in a container", `Open it to the user ARIA runs as, ${again}.`);
   }
-  if (/uid map|gid map|user namespace|new namespace|unshare|max_user_namespaces|RTM_NEWADDR|apparmor|userns/i.test(said)) {
+  if (/uid map|gid map|user namespace|new namespace|unshare|setns|max_user_namespaces|RTM_NEWADDR|apparmor|userns/i.test(said)) {
     return no(
       "This system doesn't let programs make sandboxes for normal users",
-      `On Ubuntu that's AppArmor. Its own profiles allow it for the two programs the sandbox uses, and no others: \`${ALLOW_ON_UBUNTU}\`, ${again}.`,
+      program ? `On Ubuntu that's AppArmor. This allows it for Copilot's runtime, and for no other program: \`${allowOnUbuntu(program)}\`, ${again}.` : "On Ubuntu that's AppArmor, which can allow it for a single program.",
     );
   }
   return no(detail ? `A command in the sandbox didn't run: ${detail.slice(0, 200)}` : "A command in the sandbox didn't run");
@@ -63,13 +86,13 @@ export function explainSandbox(said: string, exists?: (file: string) => boolean)
  * Why no sandbox can be made here, asked of Bubblewrap itself: the runtime only says that its network didn't start when Bubblewrap ended
  * before that. Undefined when Bubblewrap works and the network's device is open, so something else is wrong.
  */
-export async function diagnoseSandbox(env: NodeJS.ProcessEnv = process.env): Promise<SandboxSupport | undefined> {
+export async function diagnoseSandbox(env: NodeJS.ProcessEnv = process.env, program?: string): Promise<SandboxSupport | undefined> {
   const said = await new Promise<string | undefined>((resolve) => {
     execFile("bwrap", ["--unshare-user", "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"], { env, timeout: 10_000 }, (error, _stdout, stderr) =>
       resolve(error ? (("code" in error && error.code === "ENOENT") ? "requires 'bwrap' on PATH" : stderr || error.message) : undefined),
     );
   });
-  if (said !== undefined) return explainSandbox(said);
+  if (said !== undefined) return explainSandbox(said, { program });
   try {
     accessSync("/dev/net/tun", constants.R_OK | constants.W_OK);
   } catch {
@@ -77,8 +100,6 @@ export async function diagnoseSandbox(env: NodeJS.ProcessEnv = process.env): Pro
   }
   return undefined;
 }
-
-const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
 /** Runs one command in the sandbox a task gets, next to a file it mustn't read and a folder it mustn't write. */
 export async function trySandbox(
@@ -107,7 +128,8 @@ export async function trySandbox(
     }
     const ran = path.join(inside, "ran");
     if (result.output.includes(mark) && existsSync(ran) && readFileSync(ran, "utf8").trim() === mark) return { supported: true };
-    const why = (await diagnoseSandbox(options.env)) ?? explainSandbox(result.output);
+    const program = await runtimeProgram(run, inside);
+    const why = (await diagnoseSandbox(options.env, program)) ?? explainSandbox(result.output, { program });
     return { ...why, detail: result.output.replace(/\s+/g, " ").trim().slice(0, 600) || why.detail || "" };
   } catch (error) {
     return explainSandbox(error instanceof Error ? error.message : String(error));

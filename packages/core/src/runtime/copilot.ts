@@ -1017,7 +1017,7 @@ export class CopilotRuntime implements AgentRuntime {
     });
     let timer: NodeJS.Timeout | undefined;
     try {
-      await applySandbox(session, sandbox);
+      if (sandbox) await applySandbox(session, sandbox);
       const requestId = randomUUID();
       const late = new Promise<SandboxedResult>((resolve) => {
         timer = setTimeout(() => {

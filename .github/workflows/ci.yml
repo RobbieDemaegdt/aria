@@ -80,15 +80,13 @@ jobs:
       - name: Install what the sandbox needs
         run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
 
-      # The line ARIA shows on an Ubuntu that doesn't allow sandboxes (sandbox-trial.ts), so it's tried here.
-      - name: Allow it as ARIA says
+      # Ubuntu doesn't allow sandboxes at first. ARIA says which line changes that: it's done here as it's said, so the advice is tried too.
+      - name: What ARIA says on a fresh Ubuntu
         run: |
-          sysctl kernel.apparmor_restrict_unprivileged_userns || true
-          ls -l /dev/net/tun
-          export DEBIAN_FRONTEND=noninteractive
-          LINE=$(node --input-type=module -e 'console.log((await import("./packages/core/src/policy/sandbox-trial.ts")).ALLOW_ON_UBUNTU.replace("apt install", "apt-get install -y"))')
-          echo "$LINE"
-          bash -c "$LINE"
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          ARIA_ADVICE="$RUNNER_TEMP/advice.sh" npm run test:sandbox -w @aria/core -- advice
+          cat "$RUNNER_TEMP/advice.sh"
+          bash "$RUNNER_TEMP/advice.sh"
 
       - name: Tasks in the sandbox
         run: npm run test:sandbox -w @aria/core

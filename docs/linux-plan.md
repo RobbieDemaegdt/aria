@@ -268,8 +268,13 @@ set up is Linux's own ([sandbox.ts](../packages/core/src/policy/sandbox.ts)):
 | It says | What's wrong | Fix |
 |---|---|---|
 | Bubblewrap, `slirp4netns`, `iptables` or `unshare` isn't installed | The runtime needs all four | The one line for `apt`, `dnf`, `pacman`, `zypper` or `apk` |
-| The system doesn't allow sandboxes for normal users | Ubuntu 24.04 [limits user namespaces](https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007) with AppArmor | Ubuntu's own profiles for `bwrap` and `unshare`, not the setting that lifts the limit for every program. The CI job runs that line on a real Ubuntu |
+| The system doesn't allow sandboxes for normal users | Ubuntu 24.04 [limits user namespaces](https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007) with AppArmor | One line that allows it for Copilot's runtime and for no other program, as Ubuntu does for Flatpak. ARIA fills in where the runtime is. Not the setting that lifts the limit for every program |
 | No network in the sandbox | `/dev/net/tun` is closed, usual in a container | Open it to ARIA's user |
+
+**Why the runtime, and not Bubblewrap:** in the default mode the runtime has `unshare` make the network, and `unshare`'s children finish it.
+Ubuntu's own profiles for `unshare` and `bwrap` take that right from the children, so with those only Strict works (tried on GitHub's Ubuntu).
+A program that may make sandboxes passes that on to what it starts. The app's package will bring such a profile for ARIA itself
+([Phase D](#phase-d-installing-and-updating-the-app-m)), and then there's nothing to do.
 
 `iptables` is in `/usr/sbin`, which Debian leaves off a normal user's `PATH`. ARIA adds it for the runtime.
 
@@ -584,8 +589,7 @@ and a real cloud task.
    credits, and is ARIA's first test of a real sandbox that runs by itself.
 
 **Done when** that job shows every row of [Testing](#testing) about the sandbox, and a real task, started from source on your Linux PC, commits
-a tested change. In a container on Ubuntu 24.04 the job's tests pass. **Not tried:** Ubuntu's AppArmor limit, which that container doesn't
-have, so whether the fix ARIA gives for it is enough shows when the job runs on GitHub.
+a tested change. The job starts on an Ubuntu 24.04 that doesn't allow sandboxes, asks ARIA what to do, does that, and then runs the tests.
 
 **On your Linux PC**, from source: `npm ci`, `npm run build`, `npm start` in the project's folder. If Electron stops with a message about
 `chrome-sandbox`, do once what it says; the package will bring that in Phase D. ARIA's doctor says whether the sandbox works. Then one small task

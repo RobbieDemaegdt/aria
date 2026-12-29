@@ -224,7 +224,7 @@ describe("a system where it doesn't work", () => {
   });
   it("says that the system doesn't allow it (Ubuntu's AppArmor)", async () => {
     const denied = 'case "$1" in --version) exec /usr/bin/bwrap --version;; esac; echo "bwrap: setting up uid map: Permission denied" >&2; exit 1';
-    expect(await broken({ bwrap: denied })).toMatchObject({ supported: false, reason: expect.stringMatching(/doesn't let programs make sandboxes/), fix: expect.stringMatching(/bwrap-userns-restrict/) });
+    expect(await broken({ bwrap: denied })).toMatchObject({ supported: false, reason: expect.stringMatching(/doesn't let programs make sandboxes/), fix: expect.stringMatching(/profile aria-copilot-runtime "\/[^"]*copilot-runtime"/) });
   });
   it("doesn't count a sandbox that lets things out", async () => {
     // Bubblewrap that runs the command without any of it.
