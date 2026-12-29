@@ -17,6 +17,7 @@ import type {
   AttachmentItem,
   AttentionSettings,
   AvailableUpdateInfo,
+  BranchList,
   BudgetSettings,
   CardItem,
   ChatItem,
@@ -207,9 +208,11 @@ import { CONTEXT_SUMMARY_PROMPT, SUMMARIZE_ACTIVITY } from "./runtime/native/con
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
+import { listBranches, RemoteBranches } from "./tasks/branches.ts";
 import { encodingRepairMessage } from "./tasks/brief.ts";
 import { TaskManager, within, type MessageOutcome } from "./tasks/manager.ts";
 import { Profiles, type ProfileInput, unavailableProfilesNotice } from "./tasks/profiles.ts";
+import type { RefFetchOptions } from "./tasks/refs.ts";
 import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
 import { createReadingCopy, currentBranch, removeWorktree, resolveWorktreeRoot, slugify } from "./tasks/worktrees.ts";
@@ -455,6 +458,8 @@ export class AriaEngine {
   private readonly plugins: Plugins;
   /** GitHub (who ARIA reads it as) and the watchers (PLAN.md §4.6). */
   private readonly github: GitHub;
+  /** What each project's remotes said they have, for a minute (New session's list of branches). */
+  private readonly remoteBranches = new RemoteBranches();
   /** Customize › Proactive: your rules, and what ARIA prepares by itself (docs/proactive-plan.md). */
   readonly proactive: Proactive;
   /** ARIA's own updates: the check for a newer release, and Update now (D80). */
@@ -865,16 +870,7 @@ export class AriaEngine {
       sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
       allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedPaths ?? [])],
       allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedHosts ?? [])],
-      refFetch: (repoId) => {
-        const project = repoId !== undefined ? this.db.getRepo(repoId) : undefined;
-        const resolved = project && this.options.github?.kind === "github.com" ? this.github.resolveAccountForProject(project) : undefined;
-        const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
-        return {
-          hooksPath: this.noHooksDir(),
-          ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}),
-          ...(resolved?.login && ghPath ? { githubAccount: resolved.login, otherAccounts: this.github.otherAccountsFor(resolved), ghPath } : {}),
-        };
-      },
+      refFetch: (repoId) => this.refFetchOptions(repoId),
       fetchForTasks: () => this.policyStore.rollout().fetchForTasks,
       protectedSandboxPaths: () => [this.options.dataDir],
       persistSandboxException: (exception, repoId) => this.persistSandboxException(exception, repoId),
@@ -2784,6 +2780,19 @@ ${digest.text}` : note, note } : digest;
     return project;
   }
 
+  /** The branches a session in this project can start from; `remotes`: also asks origin and upstream (docs/branch-picker-plan.md). */
+  async listBranches(repoId: number, remotes = false): Promise<BranchList> {
+    const project = this.db.getRepo(repoId);
+    if (!project) throw new Error("That project doesn't exist anymore.");
+    if (project.kind === "folder") return { branches: [] };
+    return listBranches({
+      repoPath: project.path,
+      ...(this.policyStore.rollout().fetchForTasks ? { fetch: this.refFetchOptions(repoId) } : {}),
+      ...(remotes ? { remotes: this.remoteBranches } : {}),
+      log: (line) => this.log(line),
+    });
+  }
+
   removeProject(repoId: number): Project[] {
     const project = this.db.getRepo(repoId);
     if (!project) throw new Error("That project doesn't exist.");
@@ -4388,6 +4397,18 @@ ${digest.text}` : note, note } : digest;
       ...(mcpState.agentDirectories ?? []),
     ];
     return copilotExtensionReadonlyPaths(extra);
+  }
+
+  /** How ARIA's git asks a project's remotes: the account it signs in as, and nothing of the repository's runs (refs.ts). */
+  private refFetchOptions(repoId?: number): RefFetchOptions {
+    const project = repoId !== undefined ? this.db.getRepo(repoId) : undefined;
+    const resolved = project && this.options.github?.kind === "github.com" ? this.github.resolveAccountForProject(project) : undefined;
+    const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
+    return {
+      hooksPath: this.noHooksDir(),
+      ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}),
+      ...(resolved?.login && ghPath ? { githubAccount: resolved.login, otherAccounts: this.github.otherAccountsFor(resolved), ghPath } : {}),
+    };
   }
 
   /**

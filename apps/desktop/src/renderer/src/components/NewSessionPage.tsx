@@ -1,12 +1,13 @@
 import type { TaskLocation, TaskMode } from "@aria/protocol";
 import { ChevronDown, ChevronRight, Maximize2, Minimize2, Paperclip, Plus, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
-import { canStart, FILES_KEY, hasContent, resolveDraft, withProfile, withProject, type NewSessionKind, type SessionDraft } from "../newSession";
+import { canStart, FILES_KEY, firstBranch, hasContent, resolveDraft, withProfile, withProject, type NewSessionKind, type SessionDraft } from "../newSession";
 import { isPhone, usePhone } from "../phone";
 import { selectAgents, useAria, useHasTracker, useTracker } from "../store";
 import { trackerLabel, trackerTaskRefPlaceholder } from "../tracker";
 import { AgentSelectOptions } from "./AgentOptions";
 import { AttachmentStrip, useAttachments } from "./AttachmentStrip";
+import { BranchPicker } from "./BranchPicker";
 import { BackButton } from "./PhoneParts";
 
 const field = "w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-60";
@@ -32,7 +33,7 @@ function Page({ kind }: { kind: NewSessionKind }) {
   const projects = useAria((s) => s.projects);
   const profiles = useAria((s) => s.profiles);
   const models = useAria((s) => s.models);
-  const sourceTitle = useAria((s) => s.tasks.find((t) => t.id === draft.rerunTaskId)?.title);
+  const source = useAria((s) => s.tasks.find((t) => t.id === draft.rerunTaskId));
   const full = useAria((s) => s.sessionFull);
   const setFull = useAria((s) => s.setSessionFull);
   const close = useAria((s) => s.closeNewSession);
@@ -64,7 +65,7 @@ function Page({ kind }: { kind: NewSessionKind }) {
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 phone:h-auto phone:min-h-14 phone:gap-1 phone:px-4">
         {phone && <BackButton label="Close: what you filled in stays" testId="new-session-back" onClick={close} />}
         <div className="min-w-0 flex-1 truncate font-semibold" data-testid="new-session-heading">
-          {draft.rerunTaskId ? `Rerun “${sourceTitle ?? draft.title}”` : isChat ? "New chat" : "New session"}
+          {draft.rerunTaskId ? `Rerun “${source?.title ?? draft.title}”` : isChat ? "New chat" : "New session"}
         </div>
         {(draft.rerunTaskId || hasContent(draft, files)) && (
           <button
@@ -175,18 +176,8 @@ function Page({ kind }: { kind: NewSessionKind }) {
                 <option value={0}>Chats (general questions)</option>
               </select>
               {isGit && (
-                <label className="inline-flex items-center gap-1 phone:w-full rounded-md border border-line bg-panel px-2 py-1 text-xs text-muted focus-within:border-accent hover:border-accent/60">
-                  from
-                  <input
-                    aria-label="Start from branch"
-                    data-testid="new-session-base"
-                    className="w-36 phone:w-auto phone:flex-1 bg-transparent text-fg outline-none placeholder:text-fg/70"
-                    value={draft.base}
-                    onChange={(e) => edit({ base: e.target.value })}
-                    placeholder={project?.defaultBranch ?? "default branch"}
-                    title="A branch, a link to a branch or a pull request on GitHub, or pr:<number>"
-                  />
-                </label>
+                // Keyed: another project's branches don't stay behind.
+                <BranchPicker key={projectId} repoId={projectId} where={where} value={draft.base} first={firstBranch(source, project)} onChange={(base) => edit({ base })} />
               )}
               {isGit && (
                 <select aria-label="Where to run" data-testid="new-session-where" className={chip} value={where} onChange={(e) => edit({ where: e.target.value as TaskLocation })}>

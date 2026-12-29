@@ -1,6 +1,7 @@
 import type { ModelOption, Profile, Project, ResolvedAttachment, StartTaskInput, Task, TaskLocation, TaskMode } from "@aria/protocol";
 import type { z } from "zod";
 import { toWireAttachments } from "./attachments";
+import type { FirstBranch } from "./branches";
 import { offeredTo } from "./models";
 
 /** Which New session page is open: yours (+ New session), or the one of "Rerun with…". Each keeps its own draft. */
@@ -161,6 +162,13 @@ export function resolveDraft(draft: SessionDraft, { projects, profiles, models }
   };
 }
 
+/**
+ * What a session starts from when you don't pick a branch. A rerun with the branch of the session it reruns starts from the same
+ * commit as that one (start.ts), however far the branch is by now.
+ */
+export const firstBranch = (source: Pick<Task, "baseBranch"> | undefined, project: Pick<Project, "defaultBranch"> | undefined): FirstBranch =>
+  source?.baseBranch ? { name: source.baseBranch, base: source.baseBranch, note: "same commit as that session" } : { name: project?.defaultBranch ?? "", base: "", note: "project default" };
+
 /** Whether there is something to start, apart from files still on their way. */
 export function canStart(draft: SessionDraft, files: number, context: DraftContext): boolean {
   const { isChat, project, profile } = resolveDraft(draft, context);
@@ -181,7 +189,8 @@ export function startInput(
 ): z.infer<typeof StartTaskInput> {
   const r = resolveDraft(draft, context);
   const title = draft.title.trim();
-  const base = draft.base.trim();
+  // A cloud session takes the name of a branch on GitHub: picked for this PC, it says where it is as well.
+  const base = r.where === "cloud" ? draft.base.trim().replace(/^(?:origin|refs\/heads)\//, "") : draft.base.trim();
   const trackerTaskId = draft.trackerTask.trim();
   const extraContext = draft.extraContext.trim();
   return {

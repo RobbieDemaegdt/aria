@@ -7,6 +7,7 @@ export const CHANNELS = {
   rescanProjects: "aria:rescan-projects",
   addProjectFolder: "aria:add-project-folder",
   removeProject: "aria:remove-project",
+  listBranches: "aria:list-branches",
   setProjectGitHubAccount: "aria:set-project-github-account",
   addProjectRoot: "aria:add-project-root",
   removeProjectRoot: "aria:remove-project-root",

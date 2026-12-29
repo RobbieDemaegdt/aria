@@ -111,6 +111,7 @@ const LOOK: ActionName[] = [
   "getTimeView",
   "getTranscript",
   "listActivities",
+  "listBranches",
   "listPrompts",
   "myWork",
   "previewTrackerChange",

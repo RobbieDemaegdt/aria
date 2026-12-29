@@ -20,6 +20,7 @@ export function ariaClient({ call, ...rest }: AriaConnection): AriaApi {
     rescanProjects: () => call("rescanProjects"),
     addProjectFolder: () => call("addProjectFolder"),
     removeProject: (input) => call("removeProject", input),
+    listBranches: (input) => call("listBranches", input),
     setProjectGitHubAccount: (input) => call("setProjectGitHubAccount", input),
     addProjectRoot: (input) => call("addProjectRoot", input),
     removeProjectRoot: (input) => call("removeProjectRoot", input),

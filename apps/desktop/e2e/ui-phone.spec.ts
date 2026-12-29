@@ -137,6 +137,15 @@ test("the everyday flow, with a thumb: start, answer, approve, read the diff, op
       await tap(form.getByTestId("new-session-more"));
       await check(page, "New session, more options");
       await tap(form.getByTestId("new-session-more"));
+      // The branches open under their field, as wide as the page.
+      await tap(form.getByTestId("new-session-base"));
+      const branches = form.getByTestId("new-session-base-list");
+      await expect(branches.getByTestId("new-session-base-option")).toHaveText([/^main/]);
+      await expect(branches.getByTestId("new-session-base-problem")).toContainText("as of the last fetch");
+      await check(page, "New session, the branches");
+      await page.screenshot({ path: path.join(shots, "phone-branches.png") });
+      await tap(branches.getByTestId("new-session-base-option"));
+      await expect(branches).toHaveCount(0);
     }
     await check(page, "New session");
     await tap(form.getByTestId("new-session-start"));

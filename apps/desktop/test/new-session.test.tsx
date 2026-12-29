@@ -18,7 +18,7 @@ vi.mock("zustand", async (importOriginal) => {
 import { NewSessionPage } from "../src/renderer/src/components/NewSessionPage";
 import { SessionView } from "../src/renderer/src/components/SessionView";
 import { Sidebar } from "../src/renderer/src/components/Sidebar";
-import { EMPTY_DRAFT, rerunDraft, resolveDraft, startInput, suggestedProject, withProfile, withProject } from "../src/renderer/src/newSession";
+import { EMPTY_DRAFT, firstBranch, rerunDraft, resolveDraft, startInput, suggestedProject, withProfile, withProject } from "../src/renderer/src/newSession";
 import { useAria } from "../src/renderer/src/store";
 
 type StartInput = Parameters<AriaApi["startTask"]>[0];
@@ -134,6 +134,20 @@ describe("what a draft comes down to", () => {
       extraContext: "Specs",
       remote: true,
     });
+  });
+
+  it("sends a cloud session the plain name of a branch you picked on origin", () => {
+    const context = { projects: [alpha], profiles: [fast], models, hasTracker: false };
+    const base = (draft: Partial<typeof EMPTY_DRAFT>) => startInput({ ...EMPTY_DRAFT, brief: "Go", ...draft }, [], context).baseBranch;
+    expect(base({ base: "origin/feature/login" })).toBe("origin/feature/login");
+    expect(base({ base: "origin/feature/login", where: "cloud" })).toBe("feature/login");
+    expect(base({ base: "feature/login", where: "cloud" })).toBe("feature/login");
+  });
+
+  it("starts from the project's default branch when you pick none, and a rerun from its session's", () => {
+    expect(firstBranch(undefined, { defaultBranch: "main" })).toEqual({ name: "main", base: "", note: "project default" });
+    expect(firstBranch(undefined, {})).toEqual({ name: "", base: "", note: "project default" });
+    expect(firstBranch(task("t1", { baseBranch: "next" }), { defaultBranch: "main" })).toEqual({ name: "next", base: "next", note: "same commit as that session" });
   });
 
   it("follows the profile's model and effort until you pick one, for this session only", () => {
