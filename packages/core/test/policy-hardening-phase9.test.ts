@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import type { PolicyRule, RuleScope, TaskGrant } from "@aria/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canonicalPath, parseCommand as parse } from "../src/policy/command.ts";
 import { DEFAULT_RULES } from "../src/policy/defaults.ts";
 import { destructive } from "../src/policy/destructive.ts";
@@ -279,9 +279,14 @@ describe("Phase 9: Git 2.53+ and gh CLI hard rules & destructive classification 
     // tooBroad check
     expect(tooBroad("C:\\")).toBe(true);
     expect(tooBroad("/")).toBe(true);
-    // Your own folder, also as Windows reads it without a drive.
     expect(tooBroad(os.homedir())).toBe(true);
-    expect(tooBroad(os.homedir().replace(/^[A-Za-z]:/, ""))).toBe(true);
+    // Without a drive it's a folder of the current one on Windows, not a Linux path: here that's where the user's folder is.
+    const homedir = vi.spyOn(os, "homedir").mockReturnValue(path.resolve("/Users/sam"));
+    expect(tooBroad("/Users/sam")).toBe(true);
+    expect(tooBroad("/Users")).toBe(true);
+    expect(tooBroad("/Users/sam/project")).toBe(false);
+    homedir.mockRestore();
+    expect(sanitizeAllowedPaths(["/exists/folder"], () => true)).toEqual([path.resolve("/exists/folder")]);
 
     // sanitizeAllowedPaths
     const mockExists = (p: string) => p.includes("exists");
