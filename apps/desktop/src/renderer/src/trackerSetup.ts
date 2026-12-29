@@ -2,19 +2,20 @@
  * The task tracker in Customize › Integrations, in words: what the tracker in use
  * is, which of a config's tools a server has, and the choices the buttons make. Pure; the window draws what these say.
  */
-import type {
-  SetActiveTrackerInput,
-  TrackerChangePreview,
-  TrackerConfigListing,
-  TrackerDraftCardPayload,
-  TrackerDraftStatus,
-  TrackerReadSummary,
-  TrackerSetup,
-  TrackerToolPart,
-  TrackerToolStatus,
-  TrackerTryPart,
-  TrackerTryReport,
-  TrackerTryStep,
+import {
+  draftReadsText,
+  type SetActiveTrackerInput,
+  type TrackerChangePreview,
+  type TrackerConfigListing,
+  type TrackerDraftCardPayload,
+  type TrackerDraftStatus,
+  type TrackerReadSummary,
+  type TrackerSetup,
+  type TrackerToolPart,
+  type TrackerToolStatus,
+  type TrackerTryPart,
+  type TrackerTryReport,
+  type TrackerTryStep,
 } from "@aria/protocol";
 import type { z } from "zod";
 
@@ -220,12 +221,14 @@ export const DRAFT_STATUS_LABEL: Record<TrackerDraftStatus, string> = {
 };
 
 /** A tracker draft card's line: what the drafter did so far, and what Import does. */
-export function draftProgressText(p: Pick<TrackerDraftCardPayload, "status" | "server" | "attempts">): string {
+export function draftProgressText(p: Pick<TrackerDraftCardPayload, "status" | "server" | "attempts" | "reads">): string {
   const { proposed, loaded, tried } = p.attempts;
   const tally = `${plural(proposed, "draft")} proposed, ${loaded} loaded, ${tried === 0 ? "none" : tried} tried`;
+  const reads = p.reads ? draftReadsText(p.reads) : "";
   switch (p.status) {
     case "drafting":
-      return proposed === 0 ? `Reading ${p.server} with its read tools…` : `${tally}…`;
+      if (proposed === 0) return `Reading ${p.server} with its read tools${reads ? `: ${reads}` : ""}…`;
+      return `${tally}${reads ? ` · ${reads}` : ""}…`;
     case "ready":
       return `${tally}. This is the best of them. Nothing is in the trackers folder until you click Import.`;
     case "failed":

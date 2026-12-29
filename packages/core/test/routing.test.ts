@@ -110,15 +110,16 @@ describe("RoutingRuntime with only Copilot's runtime (Phase 0: ARIA as today)", 
 
   it("has the optional methods Copilot's runtime has, and no others", () => {
     const routing = new RoutingRuntime({ copilot: new FakeRuntime() });
-    for (const name of ["callMcpToolDirect", "testMcpServerDirect", "runUtilitySummary", "runTrackerDrafter", "readCliMcpConfig", "installPlugin", "runtimeFallback"] as const) {
+    for (const name of ["callMcpToolDirect", "testMcpServerDirect", "runUtilitySummary", "runTrackerDrafter", "runTaskPlanner", "readCliMcpConfig", "installPlugin", "runtimeFallback"] as const) {
       expect(typeof routing[name]).toBe("function");
     }
     // A runtime without them (Copilot's has no callMcpToolDirect: an approved write then starts a session).
-    const bare: AgentRuntime = Object.assign(new FakeRuntime(), { callMcpToolDirect: undefined, testMcpServerDirect: undefined, runUtilitySummary: undefined, installPlugin: undefined });
+    const bare: AgentRuntime = Object.assign(new FakeRuntime(), { callMcpToolDirect: undefined, testMcpServerDirect: undefined, runUtilitySummary: undefined, runTaskPlanner: undefined, installPlugin: undefined });
     const plain = new RoutingRuntime({ copilot: bare });
     expect(plain.callMcpToolDirect).toBeUndefined();
     expect(plain.testMcpServerDirect).toBeUndefined();
     expect(plain.runUtilitySummary).toBeUndefined();
+    expect(plain.runTaskPlanner).toBeUndefined();
     expect(plain.installPlugin).toBeUndefined();
   });
 
@@ -249,6 +250,18 @@ describe("a draft the engine keeps on Copilot's runtime (Phase 2)", () => {
   });
 });
 
+describe("a plan for a tracker task (D101)", () => {
+  it("is written on Copilot's runtime whatever the switch says, as its file readers are", async () => {
+    const { copilot, native, routing } = runtimes(["utility", "drafter", "timekeeper", "conductor"]);
+    const plan = (model: string) => routing.runTaskPlanner!({ sessionId: "aria-plan", model, systemPrompt: "Plan.", prompt: "Plan it.", tools: [], availableTools: [], disabledMcpServers: [], policy: { decide: () => ({ approve: true }) } });
+    await plan("fake-light");
+    expect(copilot.plannerCalls).toHaveLength(1);
+    expect(native.plannerCalls).toHaveLength(0);
+    expect(await plan(NATIVE_MODEL)).toMatchObject({ ok: false, error: expect.stringContaining("Copilot") });
+    expect(copilot.plannerCalls).toHaveLength(1);
+  });
+});
+
 describe("moving kinds of session while ARIA runs (ARIA Preview's switch, D96)", () => {
   const summary = (model: string) => ({ sessionId: "aria-integrations-u", model, systemPrompt: "", prompt: "Facts", disabledMcpServers: [] });
   const draft = (model: string) => ({ sessionId: "aria-integrations-d", systemPrompt: "", prompt: "Draft", tools: [], availableTools: [], disabledMcpServers: [], policy: { decide: () => ({ approve: true as const }) }, model });
@@ -287,6 +300,13 @@ describe("moving kinds of session while ARIA runs (ARIA Preview's switch, D96)",
     await routing.openConductor(conductor("aria-conductor-2", NATIVE_MODEL));
     expect(native.conductorOpens).toBe(1);
     expect(copilot.conductorOpens).toBe(2);
+  });
+
+  it("passes on an approved call that has no model, as a background poll does before one is picked", async () => {
+    const { copilot, routing } = runtimes();
+    const call = { sessionId: "aria-action-1", server: "Acme", tool: "fetch", wireName: "Acme-fetch", disabledMcpServers: [], approvedArgs: {} };
+    expect(await routing.runMcpAction(call)).toMatchObject({ ok: true });
+    expect(copilot.actionCalls).toMatchObject([{ wireName: "Acme-fetch", model: "none" }]);
   });
 
   it("moves nothing without a native runtime, and leaves an approved write and a server's test where they were", () => {

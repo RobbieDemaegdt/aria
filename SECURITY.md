@@ -28,10 +28,24 @@ between the two. In scope:
   not ask;
 - the **prompt-injection guards**: text in a file, a web page, a tracker task or a message that makes ARIA remember, forget,
   schedule or send something the person never asked for;
-- **secret handling**: a token or key stored or written anywhere in plain text, or shown in a card, a log or the chat.
+- **secret handling**: a token or key stored or written anywhere in plain text, or shown in a card, a log or the chat;
+- the **server for other devices** (Customize › General › Devices, off by default): anything it gives to, or does for, a device you
+  didn't add; a **Look only** device that changes something; a Full control device that makes a sensitive change without the PIN, or
+  does what belongs to the PC, such as adding a device; a task on the PC, or a website open on a phone, that gets in; a removed
+  device that still works; or ARIA's certificate vouching for anything but your PC's name and private addresses.
 
 How these are meant to work is written in [`PLAN.md`](PLAN.md) §4.8 and in its decision log. A report of a gap between that text and
 what ARIA does is as welcome as one of a gap in the text.
+
+What the server for other devices doesn't promise, so you can decide what to allow:
+
+- **Full control means control of the PC.** From such a device you can start any task and approve any command that asks, and a command
+  can do almost anything you can. The PIN is for changes that loosen ARIA's rules or bring in code, and it stops a slip or a quick
+  hand. It isn't a wall against someone who holds the phone unlocked. Add a device you don't fully trust as Look only, and remove a
+  lost one: that ends its access at once.
+- **A Look only device reads everything** the window shows, the code in your tasks' diffs included.
+- **Before a device has ARIA's certificate**, its browser can't tell your PC from another machine on the network that poses as it.
+  Add devices on a network you trust, and install the certificate there.
 
 Not in scope: a flaw in Electron, the Copilot SDK, Copilot CLI, Git or a dependency that ARIA only uses (report those to their
 projects), and anything that needs the attacker to already control the PC or the signed-in user's account.

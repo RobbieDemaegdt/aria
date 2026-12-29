@@ -112,4 +112,17 @@ describe("the sessions that borrow the Conductor's model", () => {
     expect(engine.actionModel()).toEqual(engine.conductorSettings());
     expect(engine.actionModel()).toEqual({ model: "fake-strong", reasoningEffort: "medium" });
   });
+
+  it("writes an email reply where Utility summaries run, on the Conductor's model there, or that runtime's default", async () => {
+    const model = (engine: AriaEngine) => (engine.proactive as unknown as { deps: { draftModel(): { model: string; reasoningEffort?: string } | undefined } }).deps.draftModel();
+    const { engine } = await start(["conductor"]);
+    await engine.setConductorModel({ model: "anthropic/fake-strong", reasoningEffort: "high" });
+    expect(model(engine)).toEqual({ model: "fake-strong", reasoningEffort: "high" });
+    await engine.setConductorModel({ model: "anthropic/native-only" });
+    expect(model(engine)?.model).toBe("fake-light");
+    // The other way round: the Conductor on Copilot's, summaries on ARIA's own.
+    const other = await start(["utility"]);
+    await other.engine.setConductorModel({ model: "fake-strong", reasoningEffort: "high" });
+    expect(model(other.engine)).toEqual({ model: "anthropic/fake-strong", reasoningEffort: "high" });
+  });
 });

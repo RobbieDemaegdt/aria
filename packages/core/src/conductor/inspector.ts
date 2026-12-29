@@ -23,6 +23,7 @@ interface InspectorHold {
 
 /** Your messages the inspector shows at first and per "Show more". */
 const INSPECTOR_TURNS = 30;
+const WINDOW = "window";
 /** Your messages looked up to split their digest back out, when the inspector reads the history. */
 const DIGEST_LOOKUP = 2000;
 /** Prompts sent that the session hasn't shown yet, kept to split live entries. */
@@ -50,6 +51,8 @@ export class ConductorInspector {
   private driftLogged = false;
   /** The inspector's view of ARIA's session while it's open. */
   private hold: InspectorHold | undefined;
+  /** Who has it open: the window, and pages on other devices. */
+  private readonly viewers = new Set<string>();
   /** While ARIA's history is being read: the entries saved live meanwhile, which are newer than what the read gives. */
   private readonly savedWhileReading = new Set<Set<string>>();
 
@@ -59,7 +62,8 @@ export class ConductorInspector {
    * The last `turns` of your messages and what followed each. `reload` reads the session again (the inspector opens);
    * otherwise what's held is used ("Show more"). While the conversation reopens (a new prompt), what's held is kept.
    */
-  async conductorTranscript(handle: ConductorHandle | undefined, input: { turns?: number | undefined; reload?: boolean | undefined } = {}): Promise<ConductorTranscript> {
+  async conductorTranscript(handle: ConductorHandle | undefined, input: { turns?: number | undefined; reload?: boolean | undefined } = {}, viewer = WINDOW): Promise<ConductorTranscript> {
+    this.viewers.add(viewer);
     let hold = this.hold;
     if (handle && (input.reload || !hold || hold.sessionId !== handle.sessionId)) hold = this.readConductor(handle);
     else if (!hold) throw new Error("ARIA's conversation isn't open yet. This fills in once ARIA is ready.");
@@ -72,9 +76,10 @@ export class ConductorInspector {
     return Math.min(this.deps.holdTurns ?? CONDUCTOR_TRANSCRIPT_MAX_TURNS, CONDUCTOR_TRANSCRIPT_MAX_TURNS);
   }
 
-  /** The inspector closed: nothing is held anymore. */
-  release(): void {
-    this.hold = undefined;
+  /** The inspector closed there. Nothing is held anymore once nobody has it open. */
+  release(viewer = WINDOW): void {
+    this.viewers.delete(viewer);
+    if (this.viewers.size === 0) this.hold = undefined;
   }
 
   /** What the session reports live. */

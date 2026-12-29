@@ -34,6 +34,7 @@ import { creditsPerUsd, usdToNano } from "./credits.ts";
 import { runTurn } from "./loop.ts";
 import { openMcpTools, type McpToolSet, type McpTransportFactory, type OpenMcpOptions } from "./mcp.ts";
 import type { ModelMessage, ModelProvider, ModelToolCall } from "./model.ts";
+import { nextPrefix, type SessionPrefix } from "./prefix.ts";
 import { conductorPromptParts } from "./prompt.ts";
 import { MemorySessionStore, replay, type NativeSessionStore, type SessionEvent } from "./sessions.ts";
 
@@ -43,7 +44,7 @@ export const NATIVE_KINDS: readonly SessionKind[] = ["utility", "drafter", "time
 /** How long a summary may take, every model call included, when the caller doesn't say. */
 const SUMMARY_TIMEOUT_MS = 60_000;
 /** How long a drafting session may take, as on Copilot's runtime. */
-const DRAFTER_TIMEOUT_MS = 360_000;
+const DRAFTER_TIMEOUT_MS = 600_000;
 /**
  * Model calls a drafting session may make: room for its own limits (30 reads, a few drafts) even one call each, since its
  * policy and its tool stop it, not the loop. Copilot's runtime has no such limit.
@@ -101,6 +102,10 @@ interface NativeSession {
   closed?: string;
   /** How many tokens the conversation filled after its last answer (when to summarize it); unknown after a summary. */
   tokens?: number;
+  /** The system prompt and environment it sends (prefix.ts); none until its next turn: new, or just summarized. */
+  prefix?: SessionPrefix;
+  /** How much earlier thinking its last answer went without, as last logged. */
+  droppedThinking?: number;
 }
 
 /** Where the summary is cut in the transcript's line about it. */
@@ -171,7 +176,12 @@ export class NativeRuntime implements AgentRuntime {
     if (session.closed) return;
     const entries = [...session.transcript.values()].map((entry): SessionEvent => ({ type: "entry", entry }));
     try {
-      this.store.replaceNativeSessionEvents(session.config.sessionId, [{ type: "created" }, ...entries, { type: "history", messages: session.history }]);
+      const after: SessionEvent[] = [
+        ...(session.tokens !== undefined ? [{ type: "tokens" as const, tokens: session.tokens }] : []),
+        ...(session.prefix ? [{ type: "prefix" as const, prefix: session.prefix }] : []),
+      ];
+      // After the history: a history on its own says the conversation starts fresh.
+      this.store.replaceNativeSessionEvents(session.config.sessionId, [{ type: "created" }, ...entries, { type: "history", messages: session.history }, ...after]);
     } catch (error) {
       this.notSaved(error);
     }
@@ -339,6 +349,7 @@ export class NativeRuntime implements AgentRuntime {
         counter: played.counter,
         queue: Promise.resolve(),
         ...(played.tokens !== undefined ? { tokens: played.tokens } : {}),
+        ...(played.prefix ? { prefix: played.prefix } : {}),
       };
       interrupted = played.interrupted;
     } else {
@@ -362,15 +373,21 @@ export class NativeRuntime implements AgentRuntime {
         const mcp = await session.mcp;
         const builtins = builtinTools(current);
         const prompt = conductorPromptParts(current.systemPrompt, { builtins: builtins.map((tool) => tool.name), workingDirectory: current.workingDirectory });
+        const attached = attachments.length ? { attachmentParts: await attachmentParts(attachments), attachments: toTranscriptAttachments(attachments) } : {};
+        // Last, with nothing to wait for before the turn starts: what it keeps as told is what your message then says.
+        const update = this.keepPrefix(session, prompt);
         await runTurn(text, {
           provider,
           model: id,
           // What you attached goes in your message: a picture as a picture, a PDF as a document, a text file as text.
-          ...(attachments.length ? { attachmentParts: await attachmentParts(attachments), attachments: toTranscriptAttachments(attachments) } : {}),
+          ...attached,
           ...(current.reasoningEffort ? { effort: current.reasoningEffort } : {}),
           // ARIA's prompt, with the part Copilot's runtime writes there before it (how tools work, files, safety) and the date after.
-          system: prompt.system,
-          environment: prompt.environment,
+          // As the conversation started with them, so its earlier thinking still counts; what's new goes after your message.
+          system: session.prefix!.system,
+          environment: session.prefix!.environment,
+          ...(update ? { update } : {}),
+          onDroppedThinking: (blocks) => this.droppedThinking(session, blocks),
           // Kept for an hour: your next message often comes minutes after the last, and then reads the conversation back.
           cache: "1h",
           history: session.history,
@@ -431,6 +448,31 @@ export class NativeRuntime implements AgentRuntime {
   }
 
   /**
+   * Brings a session's system prompt and environment up to the current ones without changing what it already sent
+   * (prefix.ts), and gives what this turn's message says about them. When something left the prompt, the conversation
+   * starts from the new one instead, and what earlier messages said about it goes too.
+   */
+  private keepPrefix(session: NativeSession, current: { system: string; environment: string }): string | undefined {
+    const next = nextPrefix(session.prefix, current);
+    const changed = JSON.stringify(next.prefix) !== JSON.stringify(session.prefix);
+    session.prefix = next.prefix;
+    if (next.restarted) {
+      for (const message of session.history) delete message.update;
+      this.rewrite(session);
+    } else if (changed) {
+      this.save(session, [{ type: "prefix", prefix: next.prefix }]);
+    }
+    return next.update;
+  }
+
+  /** Says in the log, when it grows, that the model is answering without some of its earlier thinking. */
+  private droppedThinking(session: NativeSession, blocks: number): void {
+    if (blocks <= (session.droppedThinking ?? 0)) return;
+    session.droppedThinking = blocks;
+    this.options.log?.(`ARIA's own runtime: the model answered without ${blocks} of its earlier thinking blocks, because the prompt or the tools changed since they were written.`);
+  }
+
+  /**
    * Summarizes a session's conversation, before the turn's message, when it fills what its model should take
    * (`compactAt`; context.ts): with the engine's Utility model when it gives one (`summarize`), else the conversation's own.
    * The model then gets the summary and your message, and the log is written again, shorter. When no summary comes, the
@@ -474,6 +516,9 @@ export class NativeRuntime implements AgentRuntime {
     const removed = session.history.length;
     session.history.splice(0, removed, summaryMessage(summary));
     delete session.tokens;
+    // No earlier thinking is left to keep, so the next turn starts from the prompt as it is now.
+    delete session.prefix;
+    delete session.droppedThinking;
     const detail = summary.length > MAX_SUMMARY_DETAIL ? { detail: summary.slice(0, MAX_SUMMARY_DETAIL), detailCut: summary.length - MAX_SUMMARY_DETAIL } : { detail: summary };
     const note: TranscriptEntry = {
       kind: "info",
@@ -549,7 +594,10 @@ export class NativeRuntime implements AgentRuntime {
     });
   }
 
-  /** The tracker drafter's session (D83): one turn with its own tool (`propose_tracker_config`) and the server's read tools. */
+  /**
+   * The tracker drafter's session (D83): one turn with its own tool (`propose_tracker_config`) and the server's read
+   * tools. The loop asks `policy` before every MCP call, so `beforeTool` isn't needed here (D98).
+   */
   async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
     return this.runReadSession(request, { timeoutMs: DRAFTER_TIMEOUT_MS, maxModelCalls: DRAFTER_MODEL_CALLS });
   }
@@ -585,6 +633,7 @@ export class NativeRuntime implements AgentRuntime {
         mcpTools: mcp.tools,
         policy: request.policy,
         ...(limits.onMcpResult ? { onMcpResult: limits.onMcpResult } : {}),
+        ...(request.shapeResult ? { shapeMcpResult: request.shapeResult } : {}),
         timeoutMs: request.timeoutMs ?? limits.timeoutMs,
         maxModelCalls: limits.maxModelCalls,
         ...(request.signal ? { signal: request.signal } : {}),
@@ -599,7 +648,7 @@ export class NativeRuntime implements AgentRuntime {
           ),
       });
       await Promise.all(costs);
-      return result.ok ? { ok: true } : { ok: false, error: result.error };
+      return result.ok ? { ok: true } : { ok: false, error: result.error, ...(result.timedOut ? { timedOut: true } : {}) };
     } finally {
       await mcp.close();
     }

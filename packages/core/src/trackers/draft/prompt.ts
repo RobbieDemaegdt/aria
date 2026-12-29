@@ -67,6 +67,7 @@ How you work
 5. Read the answer. "loaded": false gives the loader's errors as "path: message": fix each and propose again. "loaded": true gives the Try it report: for each read, how many items were read, the items left out with why and the config key to fix, and the fields the config names that were found on none of the items (a wrong path). Fix what it shows and propose again.
 6. When the answer says "done": true, stop: end your turn with one short sentence. Don't call any tool after that.
 Make as few reads as you need: you have at most 30.
+A long answer reaches you shortened: its keys, the first items of each list and the values of short fields across all of them. That is enough to write the config, and ARIA reads the whole answer itself when it tries it, so don't read again to see more.
 
 The config (JSON; every object is strict: a key that isn't listed here is an error)
 - ARIA writes these keys itself; leave them out: ${OWN_KEYS.join(", ")}.

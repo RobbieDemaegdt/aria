@@ -25,6 +25,7 @@ import { CustomizeMemory } from "../src/renderer/src/components/CustomizeMemory"
 import { CustomizeModels } from "../src/renderer/src/components/CustomizeModels";
 import { CustomizeNotifications } from "../src/renderer/src/components/CustomizeNotifications";
 import { CustomizePermissions } from "../src/renderer/src/components/CustomizePermissions";
+import { CustomizeProactive } from "../src/renderer/src/components/CustomizeProactive";
 import { CustomizePlugins } from "../src/renderer/src/components/CustomizePlugins";
 import { CUSTOMIZE_PAGES, normalizeSearch, searchSettings, sectionsIn, SETTINGS, settingDomId, whereText } from "../src/renderer/src/settingsIndex";
 import { useAria } from "../src/renderer/src/store";
@@ -40,6 +41,7 @@ const PAGES: Partial<Record<CustomizePage, ComponentType>> = {
   models: CustomizeModels,
   permissions: CustomizePermissions,
   notifications: CustomizeNotifications,
+  proactive: CustomizeProactive,
   integrations: CustomizeIntegrations,
   plugins: CustomizePlugins,
   memory: CustomizeMemory,
@@ -137,10 +139,15 @@ describe("ARIA's own runtime in ARIA Preview (D96)", () => {
       });
       const html = renderToStaticMarkup(<CustomizeModels />);
       expect(html).toContain('data-testid="native-runtime"');
-      expect(html).toMatch(/data-testid="native-runtime-utility"[^>]*checked=""/);
-      expect(html).not.toMatch(/data-testid="native-runtime-drafter"[^>]*checked=""/);
-      expect(html).toContain("ARIA&#x27;s own runtime");
-      expect(html).toContain("Copilot&#x27;s runtime");
+      // Each kind's dropdown shows the engine it starts on now.
+      const selected = (kind: string) => html.match(new RegExp(`data-testid="native-runtime-${kind}".*?<option value="(\\w+)" selected=""`))?.[1];
+      expect(selected("utility")).toBe("native");
+      expect(selected("drafter")).toBe("copilot");
+      // The kinds differ, so the toggle for everything has neither engine on.
+      expect(html).not.toMatch(/aria-pressed="true"[^>]*>(GitHub Copilot|ARIA)/);
+      expect(html).toContain("Mixed: the ones below are on different engines.");
+      expect(html).toContain("ARIA&#x27;s own runtime</option>");
+      expect(html).toContain("GitHub Copilot");
       expect(html).toContain('data-testid="native-runtime-drafter-note"');
       expect(html).toContain("Timesheet drafts");
       expect(html).not.toContain('data-testid="native-runtime-timekeeper-note"');

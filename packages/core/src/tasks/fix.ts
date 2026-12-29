@@ -7,7 +7,7 @@
  * the new commits go out through item 3's card (Push new commits). ARIA can only propose either (a card, D48).
  */
 import { randomUUID } from "node:crypto";
-import type { CardItem, CiCardPayload, FixPlan, FixProposalPayload, FixRecord, PrCardPayload, Profile, Project, Task, Watch } from "@aria/protocol";
+import type { CardItem, CiCardPayload, FixPlan, FixProposalPayload, FixRecord, PrCardPayload, Profile, Project, Task, TextSource, Watch } from "@aria/protocol";
 import { execa } from "execa";
 import type { GitHubAccess, GitHubAccountPool } from "../github/access.ts";
 import { resolveAccountForRepo } from "../github/accounts.ts";
@@ -36,7 +36,7 @@ export interface FixDeps {
     ownerOf(repoId: number, branch: string): Task | undefined;
     message(taskId: string, text: string, steer: boolean, untrusted?: string): Promise<unknown>;
     start(options: StartTaskOptions): Promise<Task>;
-    markFixing(taskId: string, fixing: { kind: "ci" | "review"; cardId: string; label: string }, fromText: "ci_log" | "review"): void;
+    markFixing(taskId: string, fixing: { kind: "ci" | "review"; cardId: string; label: string }, fromText: TextSource): void;
   };
   /** The CI fix profile (D47): yours for it, else Default. */
   ciFixProfile(): Profile | undefined;
@@ -448,7 +448,7 @@ export class CiFixes {
   private async deliver(
     cardId: string,
     target: Target,
-    what: { kind: "ci" | "review"; fromText: "ci_log" | "review"; brief: string; untrusted: string; title: string },
+    what: { kind: "ci" | "review"; fromText: TextSource; brief: string; untrusted: string; title: string },
     logs: FixRecord["logs"],
     notes: string[],
   ): Promise<FixRecord> {

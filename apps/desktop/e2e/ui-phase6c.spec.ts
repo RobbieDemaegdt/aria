@@ -138,6 +138,7 @@ test("Quick prompt bar (Ctrl+Space), Start at login, slash commands and Rerun wi
   await page.getByTestId("nav-new-session").click();
   const dialog = page.getByTestId("new-session");
   await expect(dialog).toBeVisible();
+  await dialog.getByTestId("new-session-more").click();
   await dialog.getByTestId("new-session-title").fill("Sprint report");
   await dialog.getByTestId("new-session-brief").fill("Preview task: generate sprint report");
   await dialog.getByTestId("new-session-start").click();
@@ -145,6 +146,8 @@ test("Quick prompt bar (Ctrl+Space), Start at login, slash commands and Rerun wi
 
   const sessionView = page.getByTestId("session-view");
   await expect(sessionView).toBeVisible();
+  // It keeps the page's full width: the chat comes next to it on a click.
+  await sessionView.getByRole("button", { name: "Show the chat" }).click();
   await expect(page.getByTestId("card-done").filter({ hasText: "Sprint report" })).toBeVisible();
 
   // Click "Rerun with…" in SessionView header
@@ -152,7 +155,7 @@ test("Quick prompt bar (Ctrl+Space), Start at login, slash commands and Rerun wi
   await expect(rerunBtn).toBeVisible();
   await rerunBtn.click();
 
-  // NewSessionDialog opens in Rerun mode, prefilled with the original brief and title
+  // The New session page opens as a rerun, prefilled with the original brief and title
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId("new-session-heading")).toContainText("Rerun “Sprint report”");
   await expect(dialog.getByTestId("new-session-project")).toBeDisabled();
@@ -174,6 +177,7 @@ test("Quick prompt bar (Ctrl+Space), Start at login, slash commands and Rerun wi
   await expect(switches.nth(1)).toContainText("#2 · Deep");
 
   // Switch to the Diff tab and click between Run #1 and Run #2 -> preserves the Diff tab!
+  await sessionView.getByRole("button", { name: "Show the chat" }).click();
   await expect(page.getByTestId("card-done")).toHaveCount(2);
   await sessionView.getByTestId("session-tab-diff").click();
   await expect(sessionView.getByTestId("diff")).toBeVisible();

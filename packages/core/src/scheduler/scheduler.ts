@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type {
   CardItem,
   MorningBriefCardPayload,
+  PreparedCounts,
   MorningBriefGitHubLine,
   MorningBriefTaskLine,
   MorningBriefUnregisteredDay,
@@ -374,6 +375,8 @@ export interface SchedulerDeps {
   helperId: () => string;
   helperDone: (id: string) => void;
   runUtilitySummary?: (request: UtilitySummaryRequest) => Promise<UtilitySummaryResult>;
+  /** What ARIA prepared by itself that waits for you (docs/proactive-plan.md). */
+  prepared?: () => PreparedCounts;
   prepareTimesheet: (date: string) => Promise<TimesheetCardPayload>;
   getTimeView: (date: string) => TimeViewState;
   getDaySummary: (date: string, today: string) => TimeDaySummary;
@@ -1138,6 +1141,9 @@ export class Scheduler {
     if (remindersToday.length > 0) {
       parts.push(`${remindersToday.length} reminder${remindersToday.length === 1 ? "" : "s"} today`);
     }
+    const prepared = this.deps.prepared?.();
+    const ready = prepared ? prepared.plans + prepared.drafts + prepared.questions : 0;
+    if (ready > 0) parts.push(`${ready} thing${ready === 1 ? "" : "s"} prepared for you`);
     const headline = parts.length > 0 ? parts.join(" · ") : this.tracksTime() ? "All clear: no pending tasks or unregistered workdays." : "All clear: no pending tasks.";
 
     let aiSummary: string | undefined;
@@ -1193,6 +1199,7 @@ export class Scheduler {
       tasks: taskLines.slice(0, 12),
       github: githubLines,
       reminders: remindersToday.slice(0, 10),
+      ...(prepared && (ready > 0 || prepared.notifications > 0) ? { prepared } : {}),
       generatedAt: nowMs,
     };
 

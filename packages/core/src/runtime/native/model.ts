@@ -42,6 +42,11 @@ export interface ModelMessage {
    * again: a provider may refuse a conversation whose earlier answers were changed.
    */
   raw?: { provider: string; content: unknown };
+  /**
+   * On a user message: what's new in the system prompt or the environment since the conversation started (prefix.ts),
+   * for the model to get after this message with the system prompt's authority.
+   */
+  update?: string;
 }
 
 /** Why the model stopped: it answered, it wants tools run, it ran out of room, or it declined. */
@@ -56,7 +61,10 @@ export interface ModelRequest {
   effort?: string;
   /** The system prompt: what stays the same from call to call (cached with the tools). */
   system: string;
-  /** What changes from day to day (the date, the folder): sent after the system prompt, past its cache point. */
+  /**
+   * The date and the folder: sent after the system prompt, past its cache point. A conversation sends the ones it started
+   * with; later ones are in a message's `update`.
+   */
   environment?: string;
   /**
    * Keep the prompt in the provider's cache this long, so the next call reads it back for a fraction of the price: the
@@ -86,6 +94,8 @@ export interface ModelAnswer {
    * to summarize the conversation (`ProviderModel.compactAt`); none when the provider doesn't say.
    */
   tokens?: number;
+  /** Earlier thinking the provider left out because something sent before it changed (the model answered without it). */
+  droppedThinking?: number;
 }
 
 /** A model a provider offers: its own id, and its prices in US dollars per million tokens (none: it costs nothing). */

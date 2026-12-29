@@ -19,7 +19,7 @@ const MAX_TOOL_TEXT = 4_000;
 const MAX_MODEL_CALLS = 25;
 
 /** How a turn changes the conversation: a message added, or parts joined to the last one (both user messages). */
-export type HistoryChange = { type: "message"; message: ModelMessage } | { type: "parts"; parts: ModelPart[] };
+export type HistoryChange = { type: "message"; message: ModelMessage } | { type: "parts"; parts: ModelPart[] } | { type: "update"; text: string };
 
 export interface TurnOptions {
   provider: ModelProvider;
@@ -29,6 +29,8 @@ export interface TurnOptions {
   system: string;
   /** What changes from day to day (`ModelRequest.environment`). */
   environment?: string;
+  /** What's new since the conversation started, said after this turn's message (`ModelMessage.update`). */
+  update?: string;
   /** How long the provider keeps the prompt to read back between this turn's calls and the next turn's (`ModelRequest.cache`). */
   cache?: CacheTime;
   /** What you attached, as the model gets it (attachments.ts): it goes in your message, before its text. */
@@ -56,6 +58,11 @@ export interface TurnOptions {
   policy?: PolicyDecider;
   /** Each MCP call that succeeded: the tool's wire name and the server's whole answer (the model's copy may be cut). */
   onMcpResult?: (wireName: string, result: unknown) => void;
+  /**
+   * Told each MCP call's end, with the answer's whole texts (`failed`: there is none). What it returns is what the model
+   * gets in place of an answer (undefined: the answer as it is). The tracker drafter's `shapeResult` (D98).
+   */
+  shapeMcpResult?: (answer: { tool: string; texts: readonly string[]; failed?: boolean }) => string | undefined;
   maxModelCalls?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -63,11 +70,13 @@ export interface TurnOptions {
   newId: (prefix: string) => string;
   emit: (event: RuntimeEvent) => void;
   record: (entry: TranscriptEntry) => void;
+  /** How much earlier thinking a model call went without (`ModelAnswer.droppedThinking`). */
+  onDroppedThinking?: (blocks: number) => void;
   /** What each model call cost, in US dollars. */
   onCost: (usd: number) => void;
 }
 
-export type TurnResult = { ok: true; text: string; model: string } | { ok: false; error: string; cancelled?: boolean };
+export type TurnResult = { ok: true; text: string; model: string } | { ok: false; error: string; cancelled?: boolean; timedOut?: boolean };
 
 function cut(field: "args" | "result" | "error", value: string): Record<string, string | number> {
   return value.length > MAX_TOOL_TEXT ? { [field]: value.slice(0, MAX_TOOL_TEXT), [`${field}Cut`]: value.length - MAX_TOOL_TEXT } : { [field]: value };
@@ -90,6 +99,11 @@ function addUser(options: Pick<TurnOptions, "history" | "onHistory">, parts: Mod
   }
 }
 
+/** Says what's new after the message just added (a user message): joined to what it already says. */
+export function addUpdate(message: ModelMessage, text: string): void {
+  message.update = message.update ? `${message.update}\n\n${text}` : text;
+}
+
 /** Runs one turn for this message. Emits `turn_start` first and `idle` last, whatever happens in between. */
 export async function runTurn(prompt: string, options: TurnOptions): Promise<TurnResult> {
   const { provider, history, emit, record, newId } = options;
@@ -109,20 +123,24 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
     ...mcpTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   ];
 
-  const fail = (error: string): TurnResult => {
+  const fail = (error: string, timedOut?: boolean): TurnResult => {
     record({ kind: "info", id: newId("error"), at: Date.now(), level: "error", text: error });
     emit({ type: "error", message: error });
-    return { ok: false, error };
+    return { ok: false, error, ...(timedOut ? { timedOut } : {}) };
   };
 
   addUser(options, [...(options.attachmentParts ?? []), { type: "text", text: prompt }]);
+  if (options.update) {
+    addUpdate(history.at(-1)!, options.update);
+    options.onHistory?.({ type: "update", text: options.update });
+  }
   record({ kind: "user", id: newId("user"), at: Date.now(), text: prompt, ...(options.attachments?.length ? { attachments: options.attachments } : {}) });
   emit({ type: "turn_start" });
   try {
     for (let call = 1; call <= (options.maxModelCalls ?? MAX_MODEL_CALLS); call++) {
       // Stopped or out of time while the tools ran: the model isn't asked again.
       if (options.signal?.aborted) return { ok: false, error: "Cancelled.", cancelled: true };
-      if (deadline.signal.aborted) return fail("The model didn't finish in time.");
+      if (deadline.signal.aborted) return fail("The model didn't finish in time.", true);
       const messageId = newId("message");
       let answer: ModelAnswer;
       try {
@@ -139,13 +157,14 @@ export async function runTurn(prompt: string, options: TurnOptions): Promise<Tur
         });
       } catch (error) {
         if (options.signal?.aborted) return { ok: false, error: "Cancelled.", cancelled: true };
-        if (deadline.signal.aborted) return fail("The model didn't finish in time.");
+        if (deadline.signal.aborted) return fail("The model didn't finish in time.", true);
         return fail(error instanceof Error ? error.message : String(error));
       }
       history.push(answer.message);
       options.onHistory?.({ type: "message", message: answer.message });
       options.onCost(answer.costUsd);
       if (answer.tokens !== undefined) options.onTokens?.(answer.tokens);
+      if (answer.droppedThinking) options.onDroppedThinking?.(answer.droppedThinking);
       const served = `${provider.name}/${answer.model}`;
       if (answer.model !== options.model) {
         emit({ type: "warning", warningType: "fallback", message: `${fullModel} declined this request; ${served} answered it.` });
@@ -219,7 +238,15 @@ async function runTool(call: ModelToolCall, options: TurnOptions, builtins: read
         // What the caller makes of a result is its own business: the model still gets it, and the turn goes on.
       }
     }
-    return finish(!result.isError, result.text);
+    let text = result.text;
+    try {
+      const answer = result.isError ? { texts: [], failed: true } : { texts: result.texts ?? [result.text] };
+      const shorter = options.shapeMcpResult?.({ tool: mcp.wireName, ...answer });
+      if (!result.isError) text = shorter ?? text;
+    } catch {
+      // As above: the model still gets the answer.
+    }
+    return finish(!result.isError, text);
   }
 
   if (builtin) {
