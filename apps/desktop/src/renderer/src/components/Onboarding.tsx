@@ -5,6 +5,8 @@ import {
   type DoctorCheck,
   type ReleaseFeatureItem,
   type ReleaseNoteEntry,
+  systemWords,
+  type SystemWords,
   type UiState,
 } from "@aria/protocol";
 import {
@@ -36,6 +38,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { canUpdateNow, useHasTracker, useAria, useTracker } from "../store";
 import { onThePc } from "../pc";
+import { useWords } from "../words";
 import { useBackLayer } from "../phone";
 import { trackerLabel, trackerServerHint } from "../tracker";
 import { Button, Shell } from "./CardParts";
@@ -64,13 +67,13 @@ const myWorkStop = (tracker: string, hasTracker: boolean): Pick<TourStop, "title
         tip: "To read your tasks and register your time, pick a task tracker in Customize › Integrations (optional).",
       };
 
-export const tourStops = (tracker: string, hasTracker = true): readonly TourStop[] => [
+export const tourStops = (tracker: string, hasTracker = true, words: SystemWords = systemWords(undefined)): readonly TourStop[] => [
   {
     id: "chat",
     targetTestId: "composer",
     title: "1. One Chat for Everything",
     summary:
-      "Ask questions or delegate coding work in plain English. ARIA runs coding tasks in the background in isolated git worktrees (under C:\\wt) and reports back here with interactive cards.",
+      `Ask questions or delegate coding work in plain English. ARIA runs coding tasks in the background in isolated git worktrees (${words.worktrees}) and reports back here with interactive cards.`,
     tip: "Type @ to message a running task directly, or / for zero-cost commands (/status, /tasks, /budget, /doctor).",
     view: "chat",
   },
@@ -112,7 +115,7 @@ export const tourStops = (tracker: string, hasTracker = true): readonly TourStop
     targetTestId: "open-quick-prompt",
     title: "6. Quick Prompt Bar & Focus Mode",
     summary:
-      "Press Ctrl+Alt+Space from any application on Windows (or Ctrl+Space inside ARIA) to summon the Spotlight-style Quick Prompt bar without switching windows. Turn on Focus mode when you only want blocking questions to toast.",
+      `Press Ctrl+Alt+Space ${words.hotkeyFrom} (or Ctrl+Space inside ARIA) to summon the Spotlight-style Quick Prompt bar without switching windows. Turn on Focus mode when you only want blocking questions to toast.`,
     tip: "Hold Ctrl+Shift+Space (or the mic button) for push-to-talk voice transcription.",
     view: "chat",
   },
@@ -456,6 +459,11 @@ export function OnboardingModal() {
   const goDevices = () => {
     close();
     openSetting({ view: "customize", page: "general", section: "devices" });
+  };
+
+  const goKeys = () => {
+    close();
+    openSetting({ view: "customize", page: "general", section: "keys" });
   };
 
   const handleImportMcp = async () => {
@@ -837,6 +845,11 @@ export function OnboardingModal() {
                             Devices
                           </Button>
                         )}
+                        {check.action === "open_keys" && (
+                          <Button testId={`doctor-act-${check.id}`} onClick={goKeys}>
+                            Your keys
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -883,7 +896,7 @@ export function OnboardingTour() {
   const nextTourStep = useAria((s) => s.nextTourStep);
   const prevTourStep = useAria((s) => s.prevTourStep);
   const stopTour = useAria((s) => s.stopTour);
-  const stops = tourStops(trackerLabel(useTracker()), useHasTracker());
+  const stops = tourStops(trackerLabel(useTracker()), useHasTracker(), useWords());
 
   const [rect, setRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
   const stop = stops[stepIndex] ?? stops[0]!;

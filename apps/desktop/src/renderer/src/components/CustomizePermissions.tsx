@@ -6,6 +6,7 @@ import { RuleCheckLines, useRuleChecks } from "./Flow";
 import { ProjectSandboxSettings } from "./ProjectSandboxSettings";
 import { SandboxRolloutSettings } from "./SandboxRolloutSettings";
 import { SettingsSection, SettingsStatus } from "./Settings";
+import { useWords } from "../words";
 
 type DraftRule = Omit<PolicyRule, "exact" | "scope"> & { exact?: boolean | undefined; scope?: RuleScope | undefined; fresh?: boolean };
 
@@ -20,6 +21,7 @@ const GITHUB_HOSTS = ["api.github.com", "github.com"];
 
 /** Customize › Permissions (PLAN.md §4.8, D20): the sandbox for tasks, and rules for the commands they run. */
 export function CustomizePermissions() {
+  const words = useWords();
   const policy = useAria((s) => s.policy);
   const projectRoots = useAria((s) => s.projectRoots);
   const addProjectRoot = useAria((s) => s.addProjectRoot);
@@ -162,7 +164,7 @@ export function CustomizePermissions() {
                 data-testid="project-root-input"
                 value={newRootInput}
                 onChange={(e) => setNewRootInput(e.target.value)}
-                placeholder="C:\Users\...\Documents\GitHub"
+                placeholder={words.projectRootExample}
                 className={`${field} min-w-0 flex-1 font-mono text-xs`}
               />
               <button
@@ -240,17 +242,17 @@ export function CustomizePermissions() {
               )}
             </label>
             <label className="block space-y-1">
-              <span className="text-xs text-muted">Local folders or files sandboxed tasks may read (one per line, e.g. C:\Users\sam\Downloads)</span>
+              <span className="text-xs text-muted">Local folders or files sandboxed tasks may read (one per line, e.g. {words.readablePathInWords})</span>
               <textarea
                 data-testid="sandbox-paths"
                 rows={3}
                 className={`${field} w-full resize-y font-mono text-xs`}
                 value={paths}
                 onChange={(e) => setPaths(e.target.value)}
-                placeholder="C:\Users\...\Downloads"
+                placeholder={words.readablePathExample}
               />
               <span className="block text-xs text-muted">
-                Sandboxed tasks can read reference files and schemas from these paths. Drive roots (e.g. C:\) and entire user profile folders are blocked.
+                Sandboxed tasks can read reference files and schemas from these paths. {words.tooBroad}
               </span>
             </label>
             <div className="flex gap-2">

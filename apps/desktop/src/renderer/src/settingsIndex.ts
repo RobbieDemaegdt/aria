@@ -3,7 +3,9 @@
  * search. Pure (no React, no store), so a unit test can hold it to the pages: each section here is on its page, and
  * every section can be found.
  */
-import type { AppEdition, CustomizePage, UiState } from "@aria/protocol";
+import type { AppEdition, CustomizePage, PcState, UiState } from "@aria/protocol";
+
+type Platform = PcState["platform"];
 
 export interface SettingsSectionInfo {
   /** The section's id: its element is `setting-<id>` (`settingDomId`). */
@@ -11,6 +13,8 @@ export interface SettingsSectionInfo {
   title: string;
   /** Only in this app (D94): ARIA Preview's own sections. */
   edition?: AppEdition;
+  /** Only on this system. */
+  platform?: Platform;
 }
 
 export interface SettingsPageInfo {
@@ -28,6 +32,7 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
     description: "How ARIA starts, its shortcuts, other devices, voice and updates.",
     sections: [
       { id: "desktop", title: "Desktop & shortcuts" },
+      { id: "keys", title: "Your keys", platform: "linux" },
       { id: "devices", title: "Devices" },
       { id: "voice", title: "Voice & push-to-talk" },
       { id: "updates", title: "Updates" },
@@ -137,9 +142,9 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
   },
 ];
 
-/** The sections a page has in this app: ARIA Preview's own ones only there (D96). */
-export const sectionsIn = (info: SettingsPageInfo, edition: AppEdition): readonly SettingsSectionInfo[] =>
-  info.sections.filter((s) => !s.edition || s.edition === edition);
+/** The sections a page has in this app: ARIA Preview's own ones only there (D96), and Linux' only on Linux. */
+export const sectionsIn = (info: SettingsPageInfo, edition: AppEdition, platform: Platform = "win32"): readonly SettingsSectionInfo[] =>
+  info.sections.filter((s) => (!s.edition || s.edition === edition) && (!s.platform || s.platform === platform));
 
 /** The page Customize opens on the first time. */
 export const FIRST_CUSTOMIZE_PAGE: CustomizePage = "general";
@@ -155,11 +160,15 @@ export type SettingTarget =
 
 export interface SettingEntry {
   title: string;
+  /** What it's called on Linux, where that's something else. */
+  linuxTitle?: string;
   /** Other words people look for it by. */
   keywords?: readonly string[];
   target: SettingTarget;
   /** Only in this app (D94), like the section it points at. */
   edition?: AppEdition;
+  /** Only on this system, like the section. */
+  platform?: Platform;
 }
 
 const at = (page: CustomizePage, section?: string): SettingTarget => ({ view: "customize", page, ...(section ? { section } : {}) });
@@ -167,9 +176,11 @@ const at = (page: CustomizePage, section?: string): SettingTarget => ({ view: "c
 /** What the search finds: each setting (or group of them) once, with the words people use for it. */
 export const SETTINGS: readonly SettingEntry[] = [
   // General
-  { title: "Start ARIA when I sign in to Windows", keywords: ["start at login", "startup", "start up", "boot", "autostart", "launch", "sign in", "logon"], target: at("general", "desktop") },
+  { title: "Start ARIA when I sign in to Windows", linuxTitle: "Start ARIA when I sign in", keywords: ["start at login", "startup", "start up", "boot", "autostart", "launch", "sign in", "logon"], target: at("general", "desktop") },
   { title: "Start minimized in the system tray", keywords: ["tray", "hidden", "minimised", "startup", "quietly"], target: at("general", "desktop") },
   { title: "Global quick prompt hotkey", keywords: ["ctrl alt space", "shortcut", "hotkey", "keyboard", "quick prompt", "spotlight"], target: at("general", "desktop") },
+  { title: "Close the window without a tray", keywords: ["close", "quit", "keep running", "background", "tray"], target: at("general", "desktop"), platform: "linux" },
+  { title: "Where your keys are kept", keywords: ["keyring", "key file", "keychain", "gnome keyring", "kwallet", "wallet", "secrets", "tokens", "password", "locked", "unlock"], target: at("general", "keys"), platform: "linux" },
   { title: "Use ARIA from other devices", keywords: ["phone", "mobile", "android", "iphone", "tablet", "laptop", "network", "lan", "wifi", "remote", "browser", "qr code", "pair", "add a device"], target: at("general", "devices") },
   { title: "Keep this PC awake", keywords: ["sleep", "awake", "power", "device", "phone"], target: at("general", "devices") },
   { title: "PIN for sensitive changes", keywords: ["pin", "device", "phone", "lock", "security"], target: at("general", "devices") },
@@ -265,14 +276,16 @@ export function whereText(target: SettingTarget): string {
 /**
  * The settings where every word of the query starts a word of the title, its keywords, its page or its section ("tray"
  * finds "tray", "phone" doesn't find "microphone"), best first: the title's first word, then another word of the
- * title, then only the other words. Only the settings this app has (`edition`).
+ * title, then only the other words. Only the settings this app has (`edition`) on this system (`platform`).
  */
-export function searchSettings(query: string, limit = 10, edition: AppEdition = "stable"): SettingMatch[] {
+export function searchSettings(query: string, limit = 10, edition: AppEdition = "stable", platform: Platform = "win32"): SettingMatch[] {
   const words = normalizeSearch(query).split(" ").filter(Boolean);
   if (words.length === 0) return [];
   const scored: Array<{ match: SettingMatch; score: number; order: number }> = [];
-  SETTINGS.forEach((entry, order) => {
-    if (entry.edition && entry.edition !== edition) return;
+  SETTINGS.forEach((setting, order) => {
+    if (setting.edition && setting.edition !== edition) return;
+    if (setting.platform && setting.platform !== platform) return;
+    const entry = platform === "linux" && setting.linuxTitle ? { ...setting, title: setting.linuxTitle } : setting;
     const where = whereText(entry.target);
     const title = normalizeSearch(entry.title);
     const hay = ` ${[title, ...(entry.keywords ?? []).map(normalizeSearch), normalizeSearch(where)].join(" ")}`;

@@ -131,6 +131,27 @@ describe("the environment of a task", () => {
       expect(env).not.toHaveProperty("SHLVL");
     });
 
+    it("reads ~/.bashrc as a terminal's shell does, which is where nvm is", async () => {
+      const HOME = temp();
+      // As Ubuntu makes them, with nvm's lines at the end.
+      writeFileSync(path.join(HOME, ".profile"), 'export FROM_PROFILE=1\n[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n');
+      writeFileSync(path.join(HOME, ".bashrc"), 'case $- in *i*) ;; *) return;; esac\necho hello\nexport PATH="$HOME/.nvm/bin:$PATH" ASKED="$ARIA_READS_ENVIRONMENT"\n(sleep 30 &)\n');
+      const env = await loginEnvironment({ PATH: "/usr/bin:/bin", HOME, SHELL: "/bin/bash" });
+      // nvm's own folder first, and nothing lost. A machine's /etc/profile can add folders of its own, before or after these.
+      const folders = env.PATH!.split(":");
+      expect(folders[0]).toBe(`${HOME}/.nvm/bin`);
+      expect(folders).toEqual(expect.arrayContaining(["/usr/bin", "/bin"]));
+      expect(env).toMatchObject({ FROM_PROFILE: "1", ASKED: "1" });
+      expect(env).not.toHaveProperty("ARIA_READS_ENVIRONMENT");
+    });
+
+    it("does without ~/.bashrc when that waits for you", async () => {
+      const HOME = temp();
+      writeFileSync(path.join(HOME, ".profile"), 'export FROM_PROFILE=1\n. "$HOME/.bashrc"\n');
+      writeFileSync(path.join(HOME, ".bashrc"), "case $- in *i*) ;; *) return;; esac\nsleep 30\n");
+      expect(await loginEnvironment({ PATH: "/usr/bin:/bin", HOME, SHELL: "/bin/bash" }, 1_000)).toMatchObject({ FROM_PROFILE: "1" });
+    });
+
     it("leaves things as they are when your shell fails, isn't there or takes too long", async () => {
       const source = { PATH: "/usr/bin:/bin", KEPT: "yes" };
       for (const SHELL of [shell("exit 3"), "/nowhere/zsh", shell("sleep 30")]) expect(await loginEnvironment({ ...source, SHELL }, 300)).toEqual({ ...source, SHELL });

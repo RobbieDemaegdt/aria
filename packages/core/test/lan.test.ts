@@ -14,7 +14,7 @@ import type { ActionLevel, ActionTable, Asker } from "../src/api/actions.ts";
 import type { Logger } from "../src/util/logger.ts";
 import { currentCertificates, isPrivateAddress, type LanCertificates } from "../src/lan/certificates.ts";
 import { LanDevices, type LanStored } from "../src/lan/devices.ts";
-import { LanAccess } from "../src/lan/lan.ts";
+import { LanAccess, windowsFirewall } from "../src/lan/lan.ts";
 import { allowScript, checkScript, localName, privateAddresses, readCheck, routedAddress, type PcAddress } from "../src/lan/network.ts";
 import { Pairing, PAIRING_MS } from "../src/lan/pairing.ts";
 import { EventStream } from "../src/lan/stream.ts";
@@ -759,7 +759,7 @@ describe("the server", () => {
 
   it("tells the doctor how it is, without waiting long for Windows", async () => {
     const system = { program: "C:\\ARIA.exe", run: () => new Promise<string>(() => {}), runElevated: async () => {} };
-    await start({ system });
+    await start({ firewall: windowsFirewall(system) });
     await add();
     lan.setPin("123456");
     expect(await lan.view(20)).toMatchObject({ enabled: true, added: 1, hasPin: true, items: [{ id: "listening", ok: true }] });

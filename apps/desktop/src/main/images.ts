@@ -8,7 +8,7 @@ import path from "node:path";
 import { nativeImage, type NativeImage } from "electron";
 import { blankBitmap, paintNeedsYouDot, redDotBitmap } from "./bitmap.ts";
 
-/** Where the image files are: the window's `.ico`, and the tray's 16 px and 32 px (2×) PNGs. */
+/** Where the image files are: the window's `.ico` (a PNG on Linux), and the tray's 16 px and 32 px (2×) PNGs. */
 export interface ImageFiles {
   appIcon: string;
   tray16: string;
@@ -16,7 +16,7 @@ export interface ImageFiles {
 }
 
 export interface Images {
-  /** The window's icon, or undefined when the `.ico` can't be read (the window then has the program's own icon, which is the same art). */
+  /** The window's icon, or undefined when its file can't be read (the window then has the program's own icon, which is the same art). */
   appIcon(): NativeImage | undefined;
   /** The tray icon at 16 px (1×) and 32 px (2×), with the red dot when `needsYou`. */
   trayIcon(needsYou: boolean): NativeImage;

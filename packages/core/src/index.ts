@@ -1,5 +1,6 @@
 export { ariaActions, type Action, type ActionLevel, type ActionTable, type LanControl, type Shell } from "./api/actions.ts";
-export { LanAccess, LAN_PORT, LAN_PREVIEW_PORT, type LanAccessOptions, type LanSecretStore, type LanSystem } from "./lan/lan.ts";
+export { LanAccess, LAN_PORT, LAN_PREVIEW_PORT, windowsFirewall, type Firewall, type LanAccessOptions, type LanSecretStore, type LanSystem } from "./lan/lan.ts";
+export { linuxFirewall, type LinuxFirewallDeps } from "./lan/linux-firewall.ts";
 export type { LanCertificates } from "./lan/certificates.ts";
 export type { LanSettings, LanStored } from "./lan/devices.ts";
 export { AriaEngine, DEFAULT_CONDUCTOR_SESSION_ID, type EngineOptions } from "./engine.ts";
@@ -22,6 +23,7 @@ export {
   type RuntimeAttachment,
 } from "./attachments.ts";
 export { ManualClock, realClock, type Clock } from "./attention/clock.ts";
+export { loginEnvironment } from "./runtime/environment.ts";
 export { CLOUD_START_TIMEOUT_MS, CopilotRuntime, extractMissionControlUrl, findCopilotCli, runtimeEnv } from "./runtime/copilot.ts";
 export {
   DEFAULT_LOG_MAX_BYTES,
@@ -368,6 +370,9 @@ export {
   type TimeRegisteredCard,
   type TimesheetCard,
 } from "./timekeeper/session.ts";
+export { findGh } from "./github/access.ts";
+export { howToInstall } from "./util/install.ts";
+export { aesCipher, newKey, type SecretCipher } from "./util/cipher.ts";
 export { cleanUntrustedText } from "./util/clean-text.ts";
 export { extractJsonPayloads, resolveJsonRefs } from "./util/mcp-payloads.ts";
 export {

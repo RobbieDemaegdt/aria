@@ -170,6 +170,14 @@ npm run build
 npm run e2e                           # the scripted UI specs (ui-*): they start the built app, use no model, spend no credits
 ```
 
+On Linux the UI specs want a desktop with a keyring. This gives them one of their own, and keeps them out of yours (it needs `xvfb`, `dbus`
+and `gnome-keyring`):
+
+```bash
+cd apps/desktop
+scripts/in-linux-desktop.sh npx playwright test ui-
+```
+
 `npm run e2e:real` runs the specs that use the real Copilot runtime (`phase1`, `phase2` and `perf-*`). **They spend your AI
 credits**, so run them on purpose, not by habit. The sandbox access probe (`probe-sandbox-access`) also uses the real runtime and
 reads GitHub, so not even `e2e:real` runs it: run it by name, as below, and see its first lines for what it needs.

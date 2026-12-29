@@ -36,6 +36,31 @@ export interface LanSystem {
   runElevated(script: string): Promise<void>;
 }
 
+/** Where ARIA answers, which is what a firewall has to let in. */
+export interface FirewallQuestion {
+  port: number;
+  addresses: readonly string[];
+}
+
+/** This system's own firewall. */
+export interface Firewall {
+  /** What it does with other devices, in words. Undefined when it didn't say anything ARIA understands. Only reads. */
+  check(question: FirewallQuestion): Promise<LanCheckItem[] | undefined>;
+  /** Makes ARIA's one rule, after the system asked for an administrator. Rejects when it's refused. */
+  allow(question: FirewallQuestion): Promise<void>;
+  /** Said when `check` fails. */
+  unreadable: string;
+}
+
+/** Windows Firewall, by PowerShell. */
+export function windowsFirewall(system: LanSystem): Firewall {
+  return {
+    check: async () => readCheck(await system.run(checkScript(system.program))),
+    allow: ({ port }) => system.runElevated(allowScript(system.program, port)),
+    unreadable: "ARIA couldn't read Windows' network and firewall settings.",
+  };
+}
+
 export interface LanAccessOptions {
   settings: LanSettings;
   secrets: LanSecretStore;
@@ -51,7 +76,7 @@ export interface LanAccessOptions {
   /** Someone looks at ARIA on another device, or nobody does anymore. */
   watched: (watched: boolean) => void;
   log: () => Logger | undefined;
-  system?: LanSystem | undefined;
+  firewall?: Firewall | undefined;
   now?: () => number;
   /** For tests: which addresses to listen on, and to answer this PC itself. */
   addresses?: () => PcAddress[];
@@ -197,6 +222,10 @@ export class LanAccess implements LanControl {
     return this.told();
   }
 
+  private question(): FirewallQuestion {
+    return { port: this.options.port, addresses: this.reachable().map((r) => r.address) };
+  }
+
   private listeningItem(): LanCheckItem {
     return this.listening.length > 0
       ? { id: "listening", ok: true, text: `ARIA answers at ${this.urls().join(" and ")}.` }
@@ -205,15 +234,15 @@ export class LanAccess implements LanControl {
 
   async check(): Promise<LanCheckItem[]> {
     const listening = this.listeningItem();
-    const { system } = this.options;
-    if (!system) return [listening];
+    const { firewall } = this.options;
+    if (!firewall) return [listening];
     let said: LanCheckItem[] | undefined;
     try {
-      said = readCheck(await system.run(checkScript(system.program)));
+      said = await firewall.check(this.question());
     } catch (error) {
       this.options.log()?.warn(`Checking the network and the firewall failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    return [listening, ...(said ?? [{ id: "firewall" as const, ok: false, text: "ARIA couldn't read Windows' network and firewall settings.", fix: "firewall" as const }])];
+    return [listening, ...(said ?? [{ id: "firewall" as const, ok: false, text: firewall.unreadable, fix: "firewall" as const }])];
   }
 
   /** The same for the doctor, which doesn't wait long for Windows. */
@@ -229,9 +258,9 @@ export class LanAccess implements LanControl {
   }
 
   async allowFirewall(): Promise<LanCheckItem[]> {
-    const { system } = this.options;
-    if (!system) throw new Error("ARIA only knows Windows' firewall.");
-    await system.runElevated(allowScript(system.program, this.options.port));
+    const { firewall } = this.options;
+    if (!firewall) throw new Error("ARIA doesn't know this system's firewall.");
+    await firewall.allow(this.question());
     return this.check();
   }
 
@@ -291,7 +320,7 @@ export class LanAccess implements LanControl {
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         this.problem =
-          code === "EADDRINUSE" ? `Another program uses port ${this.options.port} on this PC.` : code === "EACCES" ? `Windows doesn't let ARIA use port ${this.options.port}.` : error instanceof Error ? error.message : String(error);
+          code === "EADDRINUSE" ? `Another program uses port ${this.options.port} on this PC.` : code === "EACCES" ? `${process.platform === "win32" ? "Windows" : "This PC"} doesn't let ARIA use port ${this.options.port}.` : error instanceof Error ? error.message : String(error);
       }
     }
     if (JSON.stringify([this.urls(), this.problem]) === before) return;

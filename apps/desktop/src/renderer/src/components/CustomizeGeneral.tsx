@@ -6,6 +6,7 @@ import {
   ARIA_RELEASES_PAGE,
   PRODUCT_NAMES,
   type AppEdition,
+  type KeyStoreState,
   type SpokenAnnouncementsScope,
   type SttProvider,
   type TtsProvider,
@@ -15,12 +16,14 @@ import { useEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { useAria } from "../store";
 import { isRemote } from "../pc";
-import { listSystemVoices, speakAnnouncement } from "../voice";
+import { chooseVoice, listSystemVoices, speakAnnouncement } from "../voice";
 import { DevicesSection } from "./CustomizeDevices";
 import { SettingsSection, SettingsStatus } from "./Settings";
+import { useWords } from "../words";
 
 /** Start at login, start minimized, and the quick prompt's global hotkey (Phase 6C, PLAN.md §4.1, §5.5). */
 function DesktopSection({ onSaved }: { onSaved: (msg: string | null) => void }) {
+  const words = useWords();
   const attention = useAria((s) => s.attention);
   const setAttention = useAria((s) => s.setAttention);
   const save = async (patch: Parameters<typeof setAttention>[0], done: string) => {
@@ -39,14 +42,14 @@ function DesktopSection({ onSaved }: { onSaved: (msg: string | null) => void }) 
           onChange={(e) =>
             void save(
               { startAtLogin: e.target.checked },
-              e.target.checked ? "ARIA will start when you sign in to Windows." : "Start at login is off.",
+              e.target.checked ? `ARIA will start when you ${words.signInTo}.` : "Start at login is off.",
             )
           }
         />
-        Start ARIA when I sign in to Windows
+        Start ARIA when I {words.signInTo}
       </label>
       <p className="text-xs text-muted">
-        Launches ARIA automatically on Windows sign-in. Also available in the system tray menu.
+        {words.startAtLoginHint}
       </p>
       <label className={`flex items-center gap-2 pl-5 font-medium ${attention.startAtLogin === true ? "" : "opacity-50"}`}>
         <input
@@ -66,7 +69,7 @@ function DesktopSection({ onSaved }: { onSaved: (msg: string | null) => void }) 
         Start minimized in the system tray on sign-in
       </label>
       <p className="pl-5 text-xs text-muted">
-        Starts quietly in the tray when Windows boots without popping up the main window until you open it or press <kbd className="font-mono">Ctrl+Alt+Space</kbd>.
+        {words.startHiddenHint} <kbd className="font-mono">Ctrl+Alt+Space</kbd>.
       </p>
       <label className="flex items-center gap-2 pt-1 font-medium">
         <input
@@ -85,8 +88,134 @@ function DesktopSection({ onSaved }: { onSaved: (msg: string | null) => void }) 
         Global quick prompt bar hotkey (<kbd className="rounded border border-line px-1 py-px font-mono text-xs">Ctrl+Alt+Space</kbd>)
       </label>
       <p className="text-xs text-muted">
-        Opens the Spotlight-style quick prompt bar from anywhere without conflicting with editor completion like Visual Studio IntelliSense (<kbd className="font-mono">Ctrl+Space</kbd> still works while ARIA is focused).
+        Opens the Spotlight-style quick prompt bar from anywhere without conflicting with editor completion like {words.completionOf} (<kbd className="font-mono">Ctrl+Space</kbd> still works while ARIA is focused).
       </p>
+      <OnThisDesktop save={save} />
+    </SettingsSection>
+  );
+}
+
+/** What a Linux desktop may not have, and what ARIA does then. Nothing on Windows. */
+function OnThisDesktop({ save }: { save: (patch: { closeWithoutTray: "keep" | "quit" | null }, done: string) => Promise<void> }) {
+  const pc = useAria((s) => s.pc);
+  const closing = useAria((s) => s.attention.closeWithoutTray) ?? "ask";
+  if (pc?.platform !== "linux") return null;
+  return (
+    <div className="space-y-2 pt-1 text-xs text-muted">
+      {pc.quickPromptCommand && (
+        <div data-testid="quick-prompt-command">
+          {pc.hotkey === false ? "This desktop doesn't let ARIA have that hotkey. " : "Some desktops don't let a program have a hotkey. "}
+          In your desktop's own keyboard settings you can give any keys to this command:
+          <code className="mt-1 block select-all break-all rounded border border-line bg-canvas px-2 py-1 font-mono text-fg">{pc.quickPromptCommand}</code>
+        </div>
+      )}
+      <label className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-fg">When I close the window and there's no tray</span>
+        <select
+          data-testid="close-without-tray"
+          value={closing}
+          onChange={(e) => {
+            const next = e.target.value as "ask" | "keep" | "quit";
+            void save(
+              { closeWithoutTray: next === "ask" ? null : next },
+              next === "keep" ? "ARIA keeps running. Start it again to get the window back." : next === "quit" ? "Closing the window quits ARIA." : "ARIA asks you.",
+            );
+          }}
+          className="rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent"
+        >
+          <option value="ask">Ask me</option>
+          <option value="keep">Keep ARIA running</option>
+          <option value="quit">Quit ARIA</option>
+        </select>
+      </label>
+      <p data-testid="tray-here">
+        {pc.tray === false
+          ? "This desktop shows no tray icons now. While ARIA keeps running, starting it again brings the window back."
+          : "This desktop has a tray: closing the window leaves ARIA there."}
+      </p>
+      {pc.idle === false && (
+        <p data-testid="idle-unknown">This desktop doesn't tell ARIA how long you've been idle. ARIA takes you as there while its window is in front and the screen isn't locked.</p>
+      )}
+    </div>
+  );
+}
+
+const KEYS_NOW: Record<KeyStoreState["state"], string> = {
+  asking: "ARIA is asking your keyring for its key.",
+  keyring: "Your keys and tokens are encrypted, and your desktop's keyring keeps the key.",
+  locked: "Your keyring is locked: ARIA can't reach its keys yet. Answer your desktop's question for the password, and ARIA goes on by itself.",
+  refused: "Your keyring stayed locked, so ARIA can't reach its keys. The rest works.",
+  none: "This desktop has no keyring, so ARIA keeps no keys or tokens, and other devices can't use it either.",
+  file: "Your keys and tokens are encrypted, and the key is in a file that only you can read.",
+};
+
+/** Where ARIA keeps your keys and tokens, on Linux: the desktop's keyring, or a file of its own when you say so. */
+function KeysSection() {
+  const keys = useAria((s) => s.pc?.keys);
+  const setKeyStore = useAria((s) => s.setKeyStore);
+  const platform = useAria((s) => s.pc?.platform);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (platform !== "linux" || !keys) return null;
+  const go = async (to: "unlock" | "file" | "keyring") => {
+    setBusy(true);
+    setError(await setKeyStore(to));
+    setBusy(false);
+  };
+  const button = "rounded border border-line px-2.5 py-1 text-xs text-fg hover:border-accent disabled:opacity-40";
+  return (
+    <SettingsSection id="keys" testId="keys-section" className="space-y-2">
+      <div className="font-medium">Your keys</div>
+      <p className={`text-xs ${keys.state === "locked" || keys.state === "refused" || keys.state === "none" ? "text-warn" : "text-muted"}`} data-testid="keys-state" data-state={keys.state}>
+        {KEYS_NOW[keys.state]}
+      </p>
+      {isRemote() ? (
+        <p className="text-xs text-muted">You can change this on the PC itself.</p>
+      ) : (
+        <>
+          {keys.state === "refused" && (
+            <button type="button" data-testid="keys-unlock" className={button} disabled={busy} onClick={() => void go("unlock")}>
+              Ask for the keyring again
+            </button>
+          )}
+          {keys.state === "none" && (
+            <div className="space-y-2 text-xs text-muted">
+              <p>
+                Best is a keyring: install <code className="font-mono">gnome-keyring</code> or KeePassXC, or turn on KDE's wallet, and start ARIA again. Or ARIA keeps its key in a file:
+              </p>
+              <p>
+                That's weaker. The file is in your home folder (<code className="break-all font-mono">{keys.file}</code>). Other users of this PC can't read it, but every program you start can, and a
+                backup of your home folder has both your keys and the file that opens them.
+              </p>
+              <div className="flex gap-2">
+                <button type="button" data-testid="keys-use-file" className={button} disabled={busy} onClick={() => void go("file")}>
+                  Use a key file
+                </button>
+                <button type="button" data-testid="keys-look-again" className={button} disabled={busy} onClick={() => void go("unlock")}>
+                  Look for a keyring again
+                </button>
+              </div>
+            </div>
+          )}
+          {keys.state === "file" && (
+            <div className="space-y-2 text-xs text-muted">
+              <p>
+                <code className="break-all font-mono">{keys.file}</code>. A backup of your home folder has both your keys and this file.
+              </p>
+              {keys.keyringFound && (
+                <button type="button" data-testid="keys-use-keyring" className={button} disabled={busy} onClick={() => void go("keyring")}>
+                  Move the key to your keyring
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      {error && (
+        <p className="text-xs text-bad" role="alert" data-testid="keys-error">
+          {error}
+        </p>
+      )}
     </SettingsSection>
   );
 }
@@ -96,6 +225,7 @@ function DesktopSection({ onSaved }: { onSaved: (msg: string | null) => void }) 
  * Spoken announcements (`speechSynthesis` or cloud TTS) and Push-to-talk transcription (`whisper.cpp` or cloud STT).
  */
 function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
+  const words = useWords();
   const attention = useAria((s) => s.attention);
   const setAttention = useAria((s) => s.setAttention);
   const setVoiceCloudApiKey = useAria((s) => s.setVoiceCloudApiKey);
@@ -185,12 +315,12 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
             onChange={(e) => {
               const next = e.target.value as TtsProvider;
               void setAttention({ ttsProvider: next }).then((ok) => {
-                if (ok) onSaved(next === "system" ? "Using Windows system voice." : "Using cloud TTS.");
+                if (ok) onSaved(next === "system" ? words.usingSystemVoice : "Using cloud TTS.");
               });
             }}
             className="mt-1 block w-full rounded border border-line bg-canvas px-2.5 py-1.5 text-xs text-fg outline-none focus:border-accent"
           >
-            <option value="system">System voice (Windows speechSynthesis · free)</option>
+            <option value="system">{words.systemVoice}</option>
             <option value="cloud">Cloud TTS (OpenAI-compatible)</option>
           </select>
         </label>
@@ -214,9 +344,14 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
         </label>
       </div>
 
+      {words.noSystemVoice && ttsProvider === "system" && voices.length === 0 && !isRemote() && (
+        <p className="text-xs text-warn" data-testid="voice-none">
+          {words.noSystemVoice}
+        </p>
+      )}
       <div className="flex flex-wrap items-end gap-2 text-xs">
         <label className="min-w-[180px] flex-1 font-medium text-fg">
-          Voice name {ttsProvider === "system" && voices.length > 0 ? `(e.g. ${voices[0]!.name})` : "(optional)"}
+          Voice name {ttsProvider === "system" && voices.length > 0 ? `(e.g. ${(chooseVoice(voices, undefined) ?? voices[0]!).name})` : "(optional)"}
           <input
             type="text"
             data-testid="voice-tts-voice"
@@ -271,12 +406,19 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
         <div className="space-y-2 rounded-lg border border-line bg-canvas/40 p-3 text-xs" data-testid="voice-whisper-config">
           <div className="font-medium text-fg">Local whisper.cpp paths</div>
           <label className="block text-muted">
-            Executable path (<code className="font-mono">whisper-cli.exe</code> or <code className="font-mono">main.exe</code>)
+            Executable path (
+            {words.whisperPrograms.map((program, i) => (
+              <span key={program}>
+                {i > 0 && " or "}
+                <code className="font-mono">{program}</code>
+              </span>
+            ))}
+            )
             <input
               type="text"
               data-testid="voice-whisper-bin"
               value={whisperBin}
-              placeholder="C:\tools\whisper\whisper-cli.exe"
+              placeholder={words.whisperExample}
               onChange={(e) => setWhisperBin(e.target.value)}
               className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 font-mono text-fg outline-none focus:border-accent"
             />
@@ -287,7 +429,7 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
               type="text"
               data-testid="voice-whisper-model"
               value={whisperModel}
-              placeholder="C:\tools\whisper\models\ggml-base.en.bin"
+              placeholder={words.whisperModelExample}
               onChange={(e) => setWhisperModel(e.target.value)}
               className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 font-mono text-fg outline-none focus:border-accent"
             />
@@ -373,7 +515,7 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
           </div>
           <div className="flex flex-wrap items-end gap-2 pt-1">
             <label className="min-w-[200px] flex-1 text-muted">
-              API key ({attention.hasVoiceCloudApiKey ? "saved in OS keychain" : "not set"})
+              API key ({attention.hasVoiceCloudApiKey ? `saved in ${words.keychain}` : "not set"})
               <input
                 type="password"
                 data-testid="voice-cloud-key"
@@ -393,7 +535,7 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
                 setBusy(false);
                 if (ok) {
                   setApiKeyInput("");
-                  onSaved("Saved cloud voice API key in OS keychain.");
+                  onSaved(`Saved cloud voice API key in ${words.keychain}.`);
                 }
               }}
               className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40"
@@ -523,6 +665,7 @@ export function CustomizeGeneral() {
       <div className="mx-auto max-w-2xl space-y-5 p-6 phone:p-3 text-sm">
         <SettingsStatus saved={saved} error={actionError} savedTestId="general-saved">
           <DesktopSection onSaved={setSaved} />
+          <KeysSection />
           <DevicesSection onSaved={setSaved} />
           <VoiceSection onSaved={setSaved} />
           <UpdatesSection onSaved={setSaved} />

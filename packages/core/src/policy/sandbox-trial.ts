@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { installCommand } from "../util/install.ts";
 import type { SandboxedCommand, SandboxedResult } from "../runtime/types.ts";
 import { sandboxSpec, type AriaDirs } from "./sandbox.ts";
 
@@ -19,6 +20,8 @@ export interface SandboxSupport {
   detail?: string;
 }
 
+const SANDBOX_PACKAGES = "bubblewrap slirp4netns iptables util-linux";
+
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
 /** The file of the runtime's own program: the one that starts its commands. Undefined when it can't be told. */
@@ -29,17 +32,6 @@ async function runtimeProgram(run: Run, workingDirectory: string): Promise<strin
   } catch {
     return undefined;
   }
-}
-
-/** The commands that install programs, by what this system has. Undefined when ARIA doesn't know it. */
-function installCommand(exists: (file: string) => boolean = existsSync): string | undefined {
-  const packages = "bubblewrap slirp4netns iptables util-linux";
-  if (exists("/usr/bin/apt")) return `sudo apt install ${packages}`;
-  if (exists("/usr/bin/dnf")) return `sudo dnf install ${packages}`;
-  if (exists("/usr/bin/pacman")) return `sudo pacman -S ${packages}`;
-  if (exists("/usr/bin/zypper")) return `sudo zypper install ${packages}`;
-  if (exists("/sbin/apk")) return `sudo apk add ${packages}`;
-  return undefined;
 }
 
 /**
@@ -65,7 +57,7 @@ const missingProgram = (said: string): string | undefined =>
 export function explainSandbox(said: string, { exists, program }: { exists?: (file: string) => boolean; program?: string | undefined } = {}): SandboxSupport {
   const detail = said.replace(/\s+/g, " ").trim().slice(0, 600);
   const no = (reason: string, fix?: string): SandboxSupport => ({ supported: false, reason, ...(fix ? { fix } : {}), ...(detail ? { detail } : {}) });
-  const install = installCommand(exists);
+  const install = installCommand(SANDBOX_PACKAGES, exists);
   const again = "then choose Reconnect or start ARIA again";
   const missing = missingProgram(said);
   if (missing) {

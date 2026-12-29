@@ -58,9 +58,7 @@ test.beforeAll(async () => {
   git(repo, "commit", "-q", "-m", "Initial commit");
   const inherited = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
   env = { ...inherited, ...GIT_TEST_ENV, ARIA_FAKE_RUNTIME: "ui-cards", ARIA_E2E_HOOKS: "1", ARIA_DATA_DIR: path.join(base, "data"), ARIA_PROJECT_ROOTS: path.join(base, "GitHub"), ARIA_WORKTREE_ROOT: path.join(base, "wt") };
-  app = await electron.launch({ args: [appDir, ...(process.platform === "linux" ? ["--password-store=basic"] : [])], env, timeout: 60_000 });
-  // A Linux machine without a keychain: ARIA would refuse to keep the certificate's key there, and rightly so.
-  if (process.platform === "linux") await app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption(true));
+  app = await electron.launch({ args: [appDir], env, timeout: 60_000 });
   pc = await app.firstWindow();
   await expect(pc.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
   // Edge is on every Windows PC; elsewhere, Playwright's own Chromium, or the one ARIA_E2E_BROWSER names.
@@ -258,7 +256,7 @@ test("every action, asked from the phone: it works, wants the PIN, or says why n
   // What a PC's dialog does there has something in its place on the phone, or says why it can't.
   expect(Object.keys(says).filter((name) => says[name] === "pc").sort()).toEqual([
     "addProjectFolder", "allowDevicePin", "allowLanFirewall", "checkLanAccess", "closePairing", "decidePairing", "importTrackerConfig", "openCliTerminal",
-    "openExternal", "openPairing", "pickFiles", "pickProjectRoot", "readClipboardFiles", "saveLanCertificate", "setDeviceAccess", "setLanAccess", "setLanPin",
+    "openExternal", "openPairing", "pickFiles", "pickProjectRoot", "readClipboardFiles", "saveLanCertificate", "setDeviceAccess", "setKeyStore", "setLanAccess", "setLanPin",
   ]);
   await expect(phone.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
 });

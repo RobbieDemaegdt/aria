@@ -77,7 +77,7 @@ test("Quick prompt bar (Ctrl+Space), Start at login, slash commands and Rerun wi
   await expect(startMinimizedCheckbox).toBeChecked();
   await expect(startMinimizedCheckbox).toBeDisabled();
   await startAtLoginCheckbox.check();
-  await expect(page.getByTestId("general-saved")).toContainText("ARIA will start when you sign in to Windows.");
+  await expect(page.getByTestId("general-saved")).toContainText(process.platform === "win32" ? "ARIA will start when you sign in to Windows." : "ARIA will start when you sign in.");
   await expect(startMinimizedCheckbox).toBeEnabled();
   const hookStartup1 = await app!.evaluate(() => {
     const hooks = (globalThis as { __ariaE2E?: { startAtLogin?: boolean; startMinimized?: boolean; loginItemArgs?: string[] } }).__ariaE2E;

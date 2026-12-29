@@ -190,6 +190,7 @@ export const CHANNELS = {
   cancelUpdate: "aria:cancel-update",
   checkForUpdates: "aria:check-for-updates",
   openCliTerminal: "aria:open-cli-terminal",
+  setKeyStore: "aria:set-key-store",
   openLogsFolder: "aria:open-logs-folder",
   listPcFolders: "aria:list-pc-folders",
   addPcFolder: "aria:add-pc-folder",

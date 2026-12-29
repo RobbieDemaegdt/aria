@@ -649,7 +649,7 @@ export async function executeSlashCommand(
         reply:
           "**Getting Started & Setup Checklist**\n" +
           "1. **Copilot CLI & Models** (*Required*): Run `copilot` once in a terminal to sign in, then pick your Conductor model and Worker profiles in **Customize › Models**.\n" +
-          "2. **Projects** (*Required*): Auto-scanned from `~/Documents/GitHub`, or click **+** next to **PROJECTS** in the sidebar.\n" +
+          `2. **Projects** (*Required*): Auto-scanned from ${process.platform === "win32" ? "`~/Documents/GitHub`" : "`~/Documents/GitHub`, `~/projects`, `~/src`, `~/code` and `~/repos`"}, or click **+** next to **PROJECTS** in the sidebar.\n` +
           "3. **GitHub CLI (`gh`)** (*Recommended*): Run `gh auth login` to unlock **My work**, PR creation, and CI/PR watches.\n" +
           (isNoTracker(deps.tracker())
             ? "4. **MCP Integrations** (*Recommended*): In **Customize › Integrations**, click **Import from Copilot CLI** and sign in to **Work IQ** (Mail, Calendar, Teams). To read your tasks and register time, pick a task tracker there too (optional).\n"

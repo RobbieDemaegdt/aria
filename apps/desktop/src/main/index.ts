@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { AnthropicProvider, ariaActions, AriaSignIns, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, NATIVE_KINDS, NativeRuntime, nativeSwitch, OllamaProvider, OpenAIProvider, parseCreditsPerUsd, RoutingRuntime, type AnthropicKeyStore, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type OpenAIKeyStore, type PhonePushSecrets, type PhoneSecretStore, type StoredAriaSignIn, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
+import { AnthropicProvider, ariaActions, AriaSignIns, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, linuxFirewall, loginEnvironment, ManualClock, NATIVE_KINDS, NativeRuntime, nativeSwitch, OllamaProvider, OpenAIProvider, parseCreditsPerUsd, RoutingRuntime, type AnthropicKeyStore, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type OpenAIKeyStore, type PhonePushSecrets, type PhoneSecretStore, type StoredAriaSignIn, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore, windowsFirewall } from "@aria/core";
 import { ACTION_NAMES, CHANNELS, type AttentionSettings, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
 import { fakeRuntime } from "./fake-runtime.ts";
 import { fakeUpdateFetch } from "./fake-update.ts";
@@ -17,10 +17,12 @@ import { allowsPermission, dropDevSwitches } from "./hardening.ts";
 import { appIdentity, userDataDir } from "./identity.ts";
 import { IMAGE_FILES } from "./image-files.ts";
 import { createImages } from "./images.ts";
+import { linuxDesktop, QUICK_PROMPT_SWITCH, type LinuxDesktop } from "./linux/index.ts";
+import { runAsAdministrator, runProgram } from "./linux/programs.ts";
 import { pcShell } from "./pc-shell.ts";
 import { runElevated, runPowerShell } from "./powershell.ts";
 import { IDLE_AWAY_SECONDS, PresenceController, type IdleState, type WindowState } from "./presence.ts";
-import { secretRecord, secretValue, type SecretSlots } from "./secret-settings.ts";
+import { needKeychain, secretRecord, secretValue, type SecretCipher, type SecretSlots } from "./secret-settings.ts";
 import { ShellSync } from "./shell-sync.ts";
 import { ToastShower, type ToastEvent } from "./toasts.ts";
 
@@ -96,6 +98,9 @@ interface E2EHooks {
   loginItemArgs?: string[];
   launchedAtStartup?: boolean;
   quickPromptHotkeyRegistered?: boolean;
+  /** Linux: whether the desktop shows a tray (true unless a test says otherwise), and what closing the window without one is answered. */
+  trayShown?: boolean;
+  closeAnswer?: "keep" | "quit" | "cancel";
   fakeTranscript?: string;
   runtime?: unknown;
   /** The installer Update now would have started (ARIA_FAKE_UPDATE): never started under the hooks. */
@@ -190,39 +195,60 @@ if (testModes.length) console.warn(`ARIA is running with ${testModes.join(" and 
 
 let engine!: AriaEngine;
 
+/** What a Linux desktop does its own way: its keyring, its tray, whether you're there, and starting with you. */
+const linux: LinuxDesktop | undefined =
+  process.platform === "linux"
+    ? linuxDesktop({
+        identity,
+        dataDir: app.getPath("userData"),
+        testRun,
+        keysChanged(keys) {
+          engine.setPc({ keys });
+          if ((keys.state !== "keyring" && keys.state !== "file") || !engine.isOpen()) return;
+          engine.keysReadable();
+          // Its certificate is one of the things that wait for the key.
+          void lan.set({});
+        },
+        idleKnown: (idle) => engine.setPc({ idle }),
+        warn: (message) => (engine.logger("shell") ?? console).warn(message),
+      })
+    : undefined;
+/** What encrypts your keys and tokens: Windows itself, or on Linux a key of ARIA's own that the keyring keeps. */
+const cipher: SecretCipher = linux?.keys.cipher ?? safeStorage;
+
 const secretSlots: SecretSlots = {
   get: (key) => engine?.getEncryptedSetting(key),
   set: (key, value) => engine.setEncryptedSetting(key, value),
 };
-const voiceKey = secretValue(safeStorage, secretSlots, "voiceCloudApiKey", "the cloud voice API key");
-const mcpSecrets = secretRecord<Record<string, McpServerSecrets>>(safeStorage, secretSlots, "mcpSecrets", "MCP secrets", console.warn);
+const voiceKey = secretValue(cipher, secretSlots, "voiceCloudApiKey", "the cloud voice API key");
+const mcpSecrets = secretRecord<Record<string, McpServerSecrets>>(cipher, secretSlots, "mcpSecrets", "MCP secrets", console.warn);
 /**
  * ARIA's own sign-ins to remote MCP servers, as apps your organization registered (docs/standalone-harness-plan.md,
  * Phase 2): kept in the OS keychain, and the same for the engine (its MCP client, Customize › Integrations) and the
  * native runtime's sessions.
  */
 const ariaSignIns = new AriaSignIns({
-  store: secretRecord<Record<string, StoredAriaSignIn>>(safeStorage, secretSlots, "ariaSignIns", "ARIA's own sign-ins", console.warn),
+  store: secretRecord<Record<string, StoredAriaSignIn>>(cipher, secretSlots, "ariaSignIns", "ARIA's own sign-ins", console.warn),
   log: (line) => console.warn(line),
 });
-const phoneSecrets = secretRecord<PhonePushSecrets>(safeStorage, secretSlots, "phonePushSecrets", "phone push credentials", console.warn);
-const telegramToken = secretValue(safeStorage, secretSlots, "telegramBotToken", "the Telegram bot token");
+const phoneSecrets = secretRecord<PhonePushSecrets>(cipher, secretSlots, "phonePushSecrets", "phone push credentials", console.warn);
+const telegramToken = secretValue(cipher, secretSlots, "telegramBotToken", "the Telegram bot token");
 /** The Anthropic API key ARIA Preview's own runtime signs in with (Customize › Models & budget, D96). */
-const anthropicKey = secretValue(safeStorage, secretSlots, "anthropicApiKey", "the Anthropic API key");
+const anthropicKey = secretValue(cipher, secretSlots, "anthropicApiKey", "the Anthropic API key");
 const anthropicKeyStore: AnthropicKeyStore = {
   hasKey: () => anthropicKey.has(),
   getKey: () => anthropicKey.read(),
   setKey: (key) => anthropicKey.write(key),
 };
 /** The OpenAI API key ARIA Preview's own runtime signs in with (Customize › Models & budget, D92, D96). */
-const openaiKey = secretValue(safeStorage, secretSlots, "openaiApiKey", "the OpenAI API key");
+const openaiKey = secretValue(cipher, secretSlots, "openaiApiKey", "the OpenAI API key");
 const openaiKeyStore: OpenAIKeyStore = {
   hasKey: () => openaiKey.has(),
   getKey: () => openaiKey.read(),
   setKey: (key) => openaiKey.write(key),
 };
 
-const lanCertificates = secretValue(safeStorage, secretSlots, "lanCertificates", "the certificate for other devices");
+const lanCertificates = secretValue(cipher, secretSlots, "lanCertificates", "the certificate for other devices");
 
 const voiceSecretStore: VoiceSecretStore = {
   hasKey: () => voiceKey.has(),
@@ -232,6 +258,8 @@ const voiceSecretStore: VoiceSecretStore = {
 
 const mcpSecretStore: McpSecretStore = {
   getServerSecrets(serverName: string): McpServerSecrets | undefined {
+    // A locked keyring: the servers that need none work, and the others once it's open.
+    if (linux && !cipher.isEncryptionAvailable()) return undefined;
     const secrets = mcpSecrets.read()[serverName];
     return secrets ? structuredClone(secrets) : undefined;
   },
@@ -431,12 +459,19 @@ engine = new AriaEngine({
  * loopback at a free port, and this PC may reach it.
  */
 let lanWatched = false;
+/** Where ARIA made its rule in ufw, on Linux: ARIA may not read it there. */
+const firewallNetworks = {
+  read: () => engine.lanSettings().read().firewallNetworks ?? [],
+  write: (networks: readonly string[]) => engine.lanSettings().write({ ...engine.lanSettings().read(), firewallNetworks: [...networks] }),
+};
 /** The blocker that keeps the PC awake for them, while there is one. */
 let awake: number | undefined;
 const lan: LanAccess = new LanAccess({
   settings: engine.lanSettings(),
   secrets: {
     read() {
+      // On Linux ARIA may not have its key yet: then it says so, and doesn't make another certificate, which devices wouldn't know.
+      needKeychain(cipher, "store", "the certificate for other devices");
       try {
         const kept = lanCertificates.read();
         return kept ? (JSON.parse(kept) as LanCertificates) : undefined;
@@ -463,7 +498,8 @@ const lan: LanAccess = new LanAccess({
   },
   log: () => engine.logger("lan"),
   ...(hooks ? { addresses: () => [{ address: "127.0.0.1", adapter: "Wi-Fi" }], allowOwnAddress: true } : {}),
-  ...(process.platform === "win32" && !hooks ? { system: { program: process.execPath, run: (script) => runPowerShell(script), runElevated } } : {}),
+  ...(process.platform === "win32" && !hooks ? { firewall: windowsFirewall({ program: process.execPath, run: (script) => runPowerShell(script), runElevated }) } : {}),
+  ...(linux && !hooks ? { firewall: linuxFirewall({ run: runProgram, runElevated: runAsAdministrator, allowed: firewallNetworks }) } : {}),
 });
 
 let win: BrowserWindow | null = null;
@@ -538,9 +574,14 @@ function showWindowWith(event: EngineEvent): void {
 const QUICK_PROMPT_ACCELERATOR = "CommandOrControl+Alt+Space";
 const shellSync = new ShellSync({
   setLoginItem(openAtLogin, args) {
-    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin, path: process.execPath, args: [...args] });
+    if (linux) linux.setLoginItem(openAtLogin, args);
+    else if (app.isPackaged) app.setLoginItemSettings({ openAtLogin, path: process.execPath, args: [...args] });
   },
-  registerHotkey: () => globalShortcut.register(QUICK_PROMPT_ACCELERATOR, openQuickPrompt),
+  registerHotkey() {
+    const held = globalShortcut.register(QUICK_PROMPT_ACCELERATOR, openQuickPrompt);
+    if (linux) engine.setPc({ hotkey: held });
+    return held;
+  },
   unregisterHotkey: () => globalShortcut.unregister(QUICK_PROMPT_ACCELERATOR),
   now: () => Date.now(),
   warn(message) {
@@ -600,7 +641,8 @@ function createWindow(options: { showOnReady?: boolean } = {}): void {
   win.on("close", (event) => {
     if (quitting || !tray) return;
     event.preventDefault();
-    win?.hide();
+    if (linux) void closeOnLinux(linux);
+    else win?.hide();
   });
   win.on("closed", () => {
     win = null;
@@ -620,6 +662,55 @@ function createWindow(options: { showOnReady?: boolean } = {}): void {
   if (devBuild && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else void win.loadFile(path.join(here, "../renderer/index.html"));
   updateAttention();
+}
+
+let trayWasShown: boolean | undefined;
+/** Whether the desktop shows ARIA's icon now, told to Customize too. */
+async function trayHere(desktop: LinuxDesktop): Promise<boolean> {
+  const shown = hooks ? hooks.trayShown !== false : await desktop.trayShown();
+  if (shown !== trayWasShown) engine.setPc({ tray: shown });
+  trayWasShown = shown;
+  return shown;
+}
+
+let closing = false;
+/** Closing the window on Linux: into the tray, or, on a desktop that shows none, what you chose. It asks once. */
+async function closeOnLinux(desktop: LinuxDesktop): Promise<void> {
+  if (closing) return;
+  closing = true;
+  try {
+    let answer = (await trayHere(desktop)) ? "keep" : engine.attentionSettings().closeWithoutTray;
+    if (!answer) {
+      const name = identity.productName;
+      const said = hooks
+        ? (hooks.closeAnswer ?? "cancel")
+        : (["keep", "quit", "cancel"] as const)[
+            (
+              await dialog.showMessageBox(win!, {
+                type: "question",
+                title: name,
+                message: `Keep ${name} running?`,
+                detail: `This desktop shows no tray icons. ${name} can go on with its tasks without a window: start it again to get the window back. You can change your answer in Customize › General.`,
+                buttons: ["Keep running", `Quit ${name}`, "Cancel"],
+                defaultId: 0,
+                cancelId: 2,
+              })
+            ).response
+          ];
+      if (said === undefined || said === "cancel") return;
+      answer = said;
+      // Closed before ARIA opened its database, the answer counts this once.
+      if (engine.isOpen()) engine.setAttention({ closeWithoutTray: said });
+    }
+    if (answer === "keep") {
+      win?.hide();
+      return;
+    }
+    quitting = true;
+    app.quit();
+  } finally {
+    closing = false;
+  }
 }
 
 // ── tray, taskbar dot and toasts ────────────────────────────────────────────────────────────────────────────────
@@ -659,7 +750,8 @@ function updateAttention(): void {
   shownFocusMode = focusMode;
   shownStartAtLogin = startAtLogin;
   shownUpdateItem = updateKey;
-  if (win && !win.isDestroyed()) win.setOverlayIcon(count > 0 ? images.overlayDot() : null, count > 0 ? label : "");
+  if (linux) app.setBadgeCount(count);
+  else if (win && !win.isDestroyed()) win.setOverlayIcon(count > 0 ? images.overlayDot() : null, count > 0 ? label : "");
 }
 
 /**
@@ -790,6 +882,10 @@ const presence = new PresenceController({
     (win && !win.isDestroyed() ? { exists: true, visible: win.isVisible(), minimized: win.isMinimized(), focused: win.isFocused() } : { exists: false, visible: false, minimized: false, focused: false }),
   idle: () => {
     if (hooks?.idle) return hooks.idle;
+    if (linux) {
+      void trayHere(linux);
+      return linux.idle();
+    }
     const state = powerMonitor.getSystemIdleState(IDLE_AWAY_SECONDS);
     return { state, seconds: state === "idle" ? powerMonitor.getSystemIdleTime() : 0 };
   },
@@ -817,7 +913,7 @@ if (hooks) {
 // ── IPC ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Everything a client can ask (core's api/actions.ts): the window over IPC, other devices through `lan`. */
-const actions = ariaActions(engine, pcShell({ engine, window: () => win!, openExternal, openSignInPage, hooks }), lan);
+const actions = ariaActions(engine, pcShell({ engine, window: () => win!, openExternal, openSignInPage, keys: linux?.keys, hooks }), lan);
 
 /** For our own window only: nobody else may call the engine this way. */
 function registerIpc(): void {
@@ -829,7 +925,10 @@ function registerIpc(): void {
   }
 }
 
-app.on("second-instance", showWindow);
+app.on("second-instance", (_event, argv) => {
+  if (argv.includes(QUICK_PROMPT_SWITCH)) openQuickPrompt();
+  else showWindow();
+});
 
 app.whenReady().then(() => {
   // A second launch has told the first to show itself ("second-instance"), and is on its way out: quitting doesn't stop this from running.
@@ -846,6 +945,27 @@ app.whenReady().then(() => {
   // Timers drift across a sleep: GitHub's watchers look at what's due as soon as the PC is back.
   powerMonitor.on("resume", () => engine.systemResumed());
   powerMonitor.on("unlock-screen", () => engine.systemResumed());
+  if (!linux) {
+    startEngine();
+    return;
+  }
+  engine.setPc({ quickPromptCommand: linux.quickPromptCommand });
+  void linux.onLock(() => presence.poll());
+  // The keyring first, which takes no time when it's open. ARIA doesn't wait for one that's locked.
+  void Promise.all([linux.keys.start(), findPrograms()]).then(startEngine);
+});
+
+/** Started from the desktop's menu, ARIA doesn't have your shell's PATH, where `gh`, `git` and Copilot may be. */
+async function findPrograms(): Promise<void> {
+  if (testRun) return;
+  const found = loginEnvironment().then((env) => {
+    if (env.PATH) process.env.PATH = env.PATH;
+  });
+  // A slow one still counts, once it's there.
+  await Promise.race([found, new Promise((resolve) => setTimeout(resolve, 3_000))]);
+}
+
+function startEngine(): void {
   const starting = engine.start();
   // Its first step opens the database, which the rest of the start can take a while after (the runtime, projects, models).
   syncDesktopShellSettings(engine.attentionSettings());
@@ -866,7 +986,8 @@ app.whenReady().then(() => {
       app.quit();
     },
   );
-});
+  if (process.argv.includes(QUICK_PROMPT_SWITCH)) openQuickPrompt();
+}
 
 app.on("window-all-closed", () => {
   // The tray keeps ARIA running without a window (with no tray, the window's closing is the end).
@@ -890,6 +1011,7 @@ app.on("before-quit", (event) => {
   void Promise.all([engine.stop(), lan.stop()]).finally(() => {
     tray?.destroy();
     tray = null;
+    linux?.close();
     // Update now: the installer starts once the tasks and the runtime have stopped, so it finds ARIA gone (D80).
     if (installerOnQuit) startInstaller(installerOnQuit);
     app.quit();

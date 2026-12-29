@@ -30,7 +30,8 @@ const FIRST_REPORT_MS = 5_000;
 
 export interface PresenceDeps {
   window(): WindowState;
-  idle(): IdleState;
+  /** A Linux desktop has to be asked, which takes a moment. */
+  idle(): IdleState | Promise<IdleState>;
   /** ARIA is on the screen of another device (D109): you're there too, wherever the PC is. */
   elsewhere?(): boolean;
   /**
@@ -107,6 +108,19 @@ export class PresenceController {
   /** Idleness and the lock, from the system (a timer that runs means the PC is awake). */
   poll(): void {
     const idle = this.deps.idle();
+    if (idle instanceof Promise) {
+      idle.then(
+        (state) => {
+          if (!this.stopped) this.take(state);
+        },
+        () => {
+          // Nothing said: as it was, until the next look.
+        },
+      );
+    } else this.take(idle);
+  }
+
+  private take(idle: IdleState): void {
     this.suspended = false;
     if (idle.state === "locked") this.locked = true;
     else if (idle.state !== "unknown") this.locked = false;

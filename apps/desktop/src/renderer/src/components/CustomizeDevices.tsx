@@ -11,6 +11,7 @@ import { errorText, useAria } from "../store";
 import { Certificate } from "../web/Certificate";
 import { HomeScreen, SpeakHereSetting } from "../web/ThisDevice";
 import { SettingsSection } from "./Settings";
+import { useWords } from "../words";
 
 const small = "rounded border border-line px-2 py-1 text-xs text-fg hover:border-accent disabled:opacity-40";
 const primary = "rounded bg-accent px-3 py-1 text-xs text-white hover:bg-accent/90 disabled:opacity-40";
@@ -56,6 +57,7 @@ function useChecks() {
 }
 
 function CheckList({ items, busy, run, testId }: { items: LanCheckItem[]; busy: boolean; run: (what: () => Promise<LanCheckItem[]>) => Promise<void>; testId: string }) {
+  const words = useWords();
   return (
     <ul className="space-y-1 text-xs" data-testid={testId}>
       {items.map((item) => (
@@ -64,8 +66,8 @@ function CheckList({ items, busy, run, testId }: { items: LanCheckItem[]; busy: 
           <span>
             {item.text}
             {item.fix === "firewall" && (
-              <button type="button" data-testid="lan-allow-firewall" className={`${small} ml-2`} disabled={busy} title="Windows asks for an administrator" onClick={() => void run(() => window.aria.allowLanFirewall())}>
-                Allow in Windows Firewall
+              <button type="button" data-testid="lan-allow-firewall" className={`${small} ml-2`} disabled={busy} title={words.allowFirewallHint} onClick={() => void run(() => window.aria.allowLanFirewall())}>
+                {words.allowFirewall}
               </button>
             )}
           </span>

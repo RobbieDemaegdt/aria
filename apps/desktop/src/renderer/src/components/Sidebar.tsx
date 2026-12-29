@@ -37,6 +37,7 @@ import { WatchIcon } from "./MyWork";
 import { SidebarHelpFooter } from "./Onboarding";
 import { byAttention, credits, isActive, modelLabel, needsYou, StateIcon } from "./tasks";
 import { openPage } from "../openPage";
+import { useWords } from "../words";
 
 function NavButton(props: { icon: LucideIcon; label: string; active?: boolean; disabled?: boolean; title?: string; onClick?: () => void; testId?: string; children?: ReactNode }) {
   const { icon: Icon, label, active, disabled, title, onClick, testId, children } = props;
@@ -680,6 +681,7 @@ export function ChatsSection() {
 
 /** Your projects with their sessions, and the ways to add one. The list takes the height that's left and scrolls. */
 export function ProjectsSection() {
+  const words = useWords();
   const projects = useAria((s) => s.projects);
   const projectRoots = useAria((s) => s.projectRoots);
   const rescanProjects = useAria((s) => s.rescanProjects);
@@ -818,7 +820,7 @@ export function ProjectsSection() {
               data-testid="sidebar-project-root-input"
               value={rootInput}
               onChange={(e) => setRootInput(e.target.value)}
-              placeholder="C:\Users\...\Repos"
+              placeholder={words.reposExample}
               className="min-w-0 flex-1 rounded border border-line bg-canvas px-1.5 py-1 font-mono text-[11px] outline-none focus:border-accent"
             />
             <button

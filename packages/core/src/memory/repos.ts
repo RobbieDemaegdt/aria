@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import os from "node:os";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
@@ -97,6 +98,24 @@ export async function readFolderInfo(dir: string): Promise<RepoInfo> {
     return readRepoInfo(dir);
   }
   return { name: path.basename(dir) || dir, path: dir, kind: "folder" };
+}
+
+/** Where people keep their repositories on Linux, next to GitHub Desktop's folder. */
+const LINUX_ROOTS = ["projects", "src", "code", "repos"];
+
+/** The folders ARIA looks for projects in until you name others: GitHub Desktop's, and on Linux the usual ones in your home. Only those that exist. */
+export function defaultProjectRoots(home: string = os.homedir(), platform: NodeJS.Platform = process.platform): string[] {
+  const github = path.join(home, "Documents", "GitHub");
+  const found = existsSync(github) ? [github] : [];
+  if (platform !== "linux") return found;
+  let names: string[] = [];
+  try {
+    names = readdirSync(home);
+  } catch {
+    // A home that can't be read has nothing to offer.
+  }
+  // `Projects` is as usual as `projects`.
+  return [...found, ...LINUX_ROOTS.flatMap((root) => names.filter((name) => name.toLowerCase() === root).map((name) => path.join(home, name)))];
 }
 
 /** Git repos directly under each root (not recursive), skipping hidden folders and `exclude` paths. */

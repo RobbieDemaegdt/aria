@@ -21,10 +21,13 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { systemWords } from "@aria/protocol";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { GIT_TEST_ENV } from "./git-env.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
+/** What the system ARIA runs on is called there. */
+const words = systemWords({ platform: process.platform === "win32" ? "win32" : "linux" });
 const shots = path.join(appDir, "e2e", ".artifacts");
 let base = "";
 let env: Record<string, string> = {};
@@ -35,9 +38,7 @@ let ollamaHost = "";
 const ollamaAsked: string[] = [];
 
 async function launch(name: string, extra: Record<string, string> = {}): Promise<Page> {
-  app = await electron.launch({ args: [appDir, ...(process.platform === "linux" ? ["--password-store=basic"] : [])], env: { ...env, ARIA_DATA_DIR: path.join(base, name), ...extra }, timeout: 60_000 });
-  // A Linux machine without a keychain: ARIA would refuse to keep a key there, and rightly so.
-  if (process.platform === "linux") await app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption(true));
+  app = await electron.launch({ args: [appDir], env: { ...env, ARIA_DATA_DIR: path.join(base, name), ...extra }, timeout: 60_000 });
   const page = await app.firstWindow();
   await expect(page.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
   return page;
@@ -143,8 +144,8 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("anthropic-key-status")).toHaveText("none saved");
   await page.getByTestId("anthropic-key").fill("sk-ant-e2e-not-a-key");
   await page.getByTestId("anthropic-key").press("Enter");
-  await expect(page.getByTestId("anthropic-key-saved")).toContainText("Saved in the OS keychain.");
-  await expect(page.getByTestId("anthropic-key-status")).toHaveText("saved in the OS keychain");
+  await expect(page.getByTestId("anthropic-key-saved")).toContainText(`Saved in ${words.theKeychain}.`);
+  await expect(page.getByTestId("anthropic-key-status")).toHaveText(`saved in ${words.theKeychain}`);
   await expect(page.getByTestId("anthropic-key")).toHaveValue("");
   await expect(runtimeSection.getByRole("alert")).toHaveCount(0);
 
@@ -179,7 +180,7 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await page.getByTestId("openai-key").fill("sk-e2e-not-a-key");
   await page.getByTestId("openai-key").press("Enter");
   await expect(page.getByTestId("openai-key-saved")).toContainText("OpenAI's models are offered now");
-  await expect(page.getByTestId("openai-key-status")).toHaveText("saved in the OS keychain");
+  await expect(page.getByTestId("openai-key-status")).toHaveText(`saved in ${words.theKeychain}`);
   await expect(openaiOption(page)).toHaveJSProperty("disabled", false);
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
   // Local models from Ollama: off, ARIA hasn't connected to it (in ARIA either); on, its models are offered at once.
@@ -240,7 +241,7 @@ test("ARIA Preview's switch moves the Utility summaries to ARIA's own runtime, a
   await expect(page.getByTestId("native-runtime-utility")).toHaveValue("native");
   await expect(page.getByTestId("utility-model-select")).toHaveValue(/^anthropic\//);
   // The key is still saved; Remove key removes it.
-  await expect(page.getByTestId("anthropic-key-status")).toHaveText("saved in the OS keychain");
+  await expect(page.getByTestId("anthropic-key-status")).toHaveText(`saved in ${words.theKeychain}`);
   await page.getByTestId("anthropic-key-remove").click();
   await expect(page.getByTestId("anthropic-key-saved")).toContainText("Removed.");
   await expect(page.getByTestId("anthropic-key-status")).toHaveText("none saved");

@@ -2,11 +2,13 @@ import type { PhonePushProvider, PhonePushScope } from "@aria/protocol";
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { SettingsSection, SettingsStatus } from "./Settings";
+import { useWords } from "../words";
 
 /**
  * Phone push notifications section in Customize › Notifications (Phase 8B, PLAN.md §4.7, §10 Phase 8B, D73).
  */
 function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
+  const words = useWords();
   const attention = useAria((s) => s.attention);
   const setAttention = useAria((s) => s.setAttention);
   const setPhonePushSecrets = useAria((s) => s.setPhonePushSecrets);
@@ -138,7 +140,7 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
           </div>
           <div className="flex flex-wrap items-end gap-2 pt-1">
             <label className="min-w-[200px] flex-1 text-muted">
-              Access token (optional · {attention.hasNtfyToken ? "saved in OS keychain" : "not set"})
+              Access token (optional · {attention.hasNtfyToken ? `saved in ${words.keychain}` : "not set"})
               <input
                 type="password"
                 data-testid="phone-ntfy-token"
@@ -158,7 +160,7 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
                 setBusy(false);
                 if (ok) {
                   setNtfyToken("");
-                  onSaved("Saved ntfy access token in OS keychain.");
+                  onSaved(`Saved ntfy access token in ${words.keychain}.`);
                 }
               }}
               className="rounded border border-line px-2.5 py-1 text-fg hover:border-accent disabled:opacity-40"
@@ -188,7 +190,7 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
       {provider === "pushover" && (
         <div className="space-y-2 rounded-lg border border-line bg-canvas/40 p-3 text-xs">
           <div className="font-medium text-fg">
-            Pushover credentials ({attention.hasPushoverCredentials ? "saved in OS keychain" : "not set"})
+            Pushover credentials ({attention.hasPushoverCredentials ? `saved in ${words.keychain}` : "not set"})
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <label className="block text-muted">
@@ -345,6 +347,7 @@ function PushLinks({ provider, onSaved }: { provider: PhonePushProvider; onSaved
  * Two-way Telegram relay section in Customize › Notifications (Phase 8B, PLAN.md §4.7, §10 Phase 8B, D74).
  */
 function TelegramSection({ onSaved }: { onSaved: (msg: string) => void }) {
+  const words = useWords();
   const attention = useAria((s) => s.attention);
   const telegram = useAria((s) => s.telegram);
   const setAttention = useAria((s) => s.setAttention);
@@ -460,7 +463,7 @@ function TelegramSection({ onSaved }: { onSaved: (msg: string) => void }) {
 
         <div className="flex flex-wrap items-end gap-2 pt-1">
           <label className="min-w-[200px] flex-1 text-muted">
-            Bot token ({attention.hasTelegramBotToken ? "saved in OS keychain" : "not set"})
+            Bot token ({attention.hasTelegramBotToken ? `saved in ${words.keychain}` : "not set"})
             <input
               type="password"
               data-testid="telegram-bot-token"
@@ -480,7 +483,7 @@ function TelegramSection({ onSaved }: { onSaved: (msg: string) => void }) {
               setBusy(false);
               if (ok) {
                 setBotToken("");
-                onSaved("Saved Telegram bot token in OS keychain.");
+                onSaved(`Saved Telegram bot token in ${words.keychain}.`);
               }
             }}
             className="rounded border border-line px-2.5 py-1 text-fg hover:border-accent disabled:opacity-40"
@@ -546,6 +549,7 @@ function TelegramSection({ onSaved }: { onSaved: (msg: string) => void }) {
  * you're away from ARIA.
  */
 export function CustomizeNotifications() {
+  const words = useWords();
   const attention = useAria((s) => s.attention);
   const setAttention = useAria((s) => s.setAttention);
   const actionError = useAria((s) => s.actionError);
@@ -618,7 +622,7 @@ export function CustomizeNotifications() {
             <p>
               Toasts come only while you're away: the window isn't in front, the screen is locked, the PC sleeps, or there's been no input for 5 minutes. While ARIA is in front, the cards and the "needs you" count show everything.
             </p>
-            <p>Windows may only show toasts for an installed app (one with a Start Menu shortcut). While ARIA runs from its source folder they may not appear; the chat and the tray dot still show everything.</p>
+            <p>{words.toasts}</p>
           </SettingsSection>
         </SettingsStatus>
       </div>

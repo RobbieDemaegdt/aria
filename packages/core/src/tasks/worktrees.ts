@@ -4,7 +4,7 @@
  * `aria/…`, so a bug can't touch your own folders or branches.
  */
 import { isAscii, isUtf8 } from "node:buffer";
-import { closeSync, existsSync, mkdirSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -57,7 +57,9 @@ export function resolveWorktreeRoot(configured?: string, edition: AppEdition = "
   let lastError: unknown;
   for (const candidate of candidates) {
     try {
-      mkdirSync(candidate, { recursive: true });
+      // Yours only: on Linux others may use this PC too. (Windows goes by the folder's own rights.)
+      mkdirSync(candidate, { recursive: true, mode: 0o700 });
+      if (candidate === home && process.platform !== "win32") chmodSync(candidate, 0o700);
       return path.resolve(candidate);
     } catch (error) {
       lastError = error;

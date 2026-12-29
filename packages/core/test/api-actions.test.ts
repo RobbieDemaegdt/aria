@@ -44,6 +44,7 @@ const PC: ActionName[] = [
   "readClipboardFiles",
   "saveLanCertificate",
   "setDeviceAccess",
+  "setKeyStore",
   "setLanAccess",
   "setLanPin",
 ];

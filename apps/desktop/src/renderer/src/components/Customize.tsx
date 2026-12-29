@@ -163,7 +163,8 @@ export function Customize() {
   const openSetting = useAria((s) => s.openSetting);
   const edition = useAria((s) => s.appEdition);
   const [query, setQuery] = useState("");
-  const results = useMemo(() => searchSettings(query, 10, edition), [query, edition]);
+  const platform = useAria((s) => s.pc?.platform);
+  const results = useMemo(() => searchSettings(query, 10, edition, platform), [query, edition, platform]);
   const highlighted = useScrollToSection();
   const info = pageInfo(page);
   const Page = PAGE_VIEWS[info.page];
@@ -227,7 +228,7 @@ export function Customize() {
               <ul className="flex flex-wrap gap-1 @4xl/customize:block @4xl/customize:space-y-0.5">
                 {CUSTOMIZE_PAGES.map((p) => {
                   const current = p.page === info.page;
-                  const sections = sectionsIn(p, edition);
+                  const sections = sectionsIn(p, edition, platform);
                   return (
                     <li key={p.page}>
                       <button

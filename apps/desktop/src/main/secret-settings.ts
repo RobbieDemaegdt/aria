@@ -3,13 +3,9 @@
  * restored profile), so a save never overwrites one holding other secrets: it's set aside until it can be read again.
  * Pure (no Electron), so its unit test holds it to that.
  */
+import type { SecretCipher } from "@aria/core";
 
-/** What Electron's `safeStorage` gives, and all that's used of it. */
-export type SecretCipher = {
-  isEncryptionAvailable(): boolean;
-  encryptString(text: string): Buffer;
-  decryptString(data: Buffer): string;
-};
+export type { SecretCipher };
 
 /** Where the encrypted text is kept. */
 export type SecretSlots = {
@@ -33,8 +29,10 @@ export type SecretRecord<T extends object> = {
   update(change: (current: T) => T): void;
 };
 
-function needKeychain(cipher: SecretCipher, verb: "read" | "store", label: string): void {
-  if (!cipher.isEncryptionAvailable()) throw new Error(`OS keychain encryption (safeStorage) isn't available to ${verb} ${label}.`);
+/** Throws when nothing can be encrypted now, and says why. */
+export function needKeychain(cipher: SecretCipher, verb: "read" | "store", label: string): void {
+  if (cipher.isEncryptionAvailable()) return;
+  throw new Error(cipher.why?.(`${verb} ${label}`) ?? `OS keychain encryption (safeStorage) isn't available to ${verb} ${label}.`);
 }
 
 const encrypt = (cipher: SecretCipher, text: string): string => cipher.encryptString(text).toString("base64");

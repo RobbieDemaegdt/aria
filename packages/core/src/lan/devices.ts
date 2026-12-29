@@ -28,6 +28,8 @@ export interface LanStored {
   keepAwake?: boolean;
   devices: StoredDevice[];
   pin?: { salt: string; hash: string };
+  /** Linux: the networks `ufw` got ARIA's rule for (`192.168.1.0/24 47800`), which only an administrator can read there. */
+  firewallNetworks?: string[];
 }
 
 export interface LanSettings {

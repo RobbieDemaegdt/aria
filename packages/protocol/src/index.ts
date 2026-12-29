@@ -198,7 +198,9 @@ export type DoctorCheckId =
   /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
   | "task_tracker"
   /** Whether other devices can reach ARIA, when that's on (D109). */
-  | "devices";
+  | "devices"
+  /** Linux: whether there's a place for your keys (docs/linux-plan.md). */
+  | "keys";
 
 export interface DoctorCheck {
   id: DoctorCheckId;
@@ -218,6 +220,7 @@ export interface DoctorCheck {
     | "open_integrations"
     | "open_permissions"
     | "open_devices"
+    | "open_keys"
     | "open_logs";
 }
 
@@ -872,6 +875,8 @@ export interface AttentionSettings {
   startMinimized?: boolean;
   /** Register the OS-wide global hotkey (`Ctrl+Alt+Space`) for the Quick prompt bar (Phase 6C, PLAN.md §4.1, §5.5). In-window shortcut remains `Ctrl+Space`. */
   quickPromptHotkey?: boolean;
+  /** Closing the window where the desktop shows no tray (Linux): ARIA goes on or quits. Null, or not there: it asks. */
+  closeWithoutTray?: "keep" | "quit" | null;
   /** Which events ARIA speaks aloud (Phase 6D): "off" (default), "blocking" (needs you), or "all" (blocking + milestones). */
   spokenAnnouncements?: SpokenAnnouncementsScope;
   /** Speech synthesis engine: "system" (Windows / browser speechSynthesis, default) or "cloud" (OpenAI-compatible TTS). */
@@ -1209,8 +1214,42 @@ export interface TodayTimeSummary {
   expectedMinutes: number;
 }
 
+/**
+ * What keeps your keys and tokens on Linux, where a desktop can have a locked keyring, or none (docs/linux-plan.md).
+ * - `asking`: ARIA just started, and the keyring hasn't answered yet.
+ * - `keyring`: your desktop's keyring keeps the key that opens them.
+ * - `locked`: that keyring asks for its password first. ARIA runs, without your keys.
+ * - `refused`: you closed that question. ARIA doesn't ask again by itself.
+ * - `none`: there's no keyring, so ARIA keeps no keys.
+ * - `file`: you chose a key file that only you can read.
+ */
+export interface KeyStoreState {
+  state: "asking" | "keyring" | "locked" | "refused" | "none" | "file";
+  /** The key file, or where it would be. */
+  file: string;
+  /** With a key file: there's a keyring now that could keep the key instead. */
+  keyringFound?: boolean;
+}
+
+/** The PC ARIA runs on, for what only the PC can say. Another device shows it too, about the PC. */
+export interface PcState {
+  platform: "win32" | "linux" | "darwin";
+  /** Linux only: elsewhere the system always has a place for keys. */
+  keys?: KeyStoreState;
+  /** False: this desktop shows no icons in a tray, so closing the window can't leave ARIA there. */
+  tray?: boolean;
+  /** False: this desktop doesn't tell how long you've been idle. */
+  idle?: boolean;
+  /** False: the quick prompt's hotkey couldn't be had, though it's on. */
+  hotkey?: boolean;
+  /** The command that opens the quick prompt, for a shortcut of your desktop's own. */
+  quickPromptCommand?: string;
+}
+
 export interface AppState {
   status: ConductorStatus;
+  /** The PC it runs on. Absent: Windows, as far as words go. */
+  pc?: PcState;
   /** The task tracker: optional, so a window that has no state yet paints neutral text. */
   tracker?: TrackerInfo;
   timeline: TimelineItem[];
@@ -2366,7 +2405,9 @@ export type EngineEvent =
   /** System & Copilot CLI doctor report updated. */
   | { type: "doctor"; doctor: DoctorReport }
   /** Other devices on the network: the server, the list, or Add a device moved on (D109). */
-  | { type: "lan"; lan: LanState };
+  | { type: "lan"; lan: LanState }
+  /** What only the PC knows changed: its keyring opened, or its tray came or went. */
+  | { type: "pc"; pc: PcState };
 
 // ── Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14, §8) ──────────────────────────────
 
@@ -2880,6 +2921,7 @@ export const SetAttentionInput = z.object({
   startAtLogin: z.boolean().optional(),
   startMinimized: z.boolean().optional(),
   quickPromptHotkey: z.boolean().optional(),
+  closeWithoutTray: z.enum(["keep", "quit"]).nullable().optional(),
   spokenAnnouncements: z.enum(["off", "blocking", "all"]).optional(),
   ttsProvider: z.enum(["system", "cloud"]).optional(),
   ttsVoice: z.string().trim().max(200).optional(),
@@ -3950,6 +3992,8 @@ export interface AriaApi {
   /** Check now (D80): reads GitHub's latest release. An update it finds isn't hidden by Later any more. */
   checkForUpdates(): Promise<UpdateCheckResult>;
   openCliTerminal(input: z.infer<typeof OpenCliTerminalInput>): Promise<{ launched: boolean; error?: string }>;
+  /** Where your keys are kept, on Linux: ask the keyring again, use a key file, or go from that to the keyring. */
+  setKeyStore(input: z.infer<typeof SetKeyStoreInput>): Promise<void>;
   openLogsFolder(): Promise<void>;
 
   // Customize › General › Devices: other devices on the network (D109)
@@ -3991,6 +4035,9 @@ export const OpenCliTerminalInput = z.object({
   target: z.enum(["copilot", "gh_login"]),
 });
 
+export const SetKeyStoreInput = z.object({ to: z.enum(["unlock", "file", "keyring"]) });
+
 // ── other devices on the network (D109) ─────────────────────────────────────────────────────────────────────────
 
 export * from "./lan.ts";
+export { systemWords, type SystemWords } from "./words.ts";
