@@ -48,6 +48,9 @@ export interface AriaTool<TArgs = unknown> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- AriaTool<unknown> won't do: its handler takes its arguments.
 export type AnyAriaTool = AriaTool<any>;
 
+/** The shells ARIA reads commands for. `unknown`: another one, whose commands can't be told. */
+export type ShellKind = "powershell" | "bash" | "unknown";
+
 /** What a session asks permission for, in ARIA's own terms (mapped from the SDK's permission request). `intention` is
  * what the agent says it's for. */
 export type PermissionAsk =
@@ -55,6 +58,8 @@ export type PermissionAsk =
   | { kind: "write"; path: string; intention?: string; sandboxBlock?: true }
   | {
       kind: "shell";
+      /** The shell it's for, when the runtime says: a cloud task's is bash, also when ARIA runs on Windows. */
+      shell?: ShellKind;
       command: string;
       /** The runtime's parsed segments ("git status --short", "Select-String foo"); every one is checked. */
       segments: readonly string[];

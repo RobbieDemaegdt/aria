@@ -1,14 +1,8 @@
 import { realpathSync } from "node:fs";
-import path from "node:path";
 import { classifyTool, serverWirePrefix } from "../integrations/scope.ts";
 import type { McpRule } from "../integrations/rules.ts";
 import type { PermissionAsk, PermissionVerdict, PolicyDecider } from "../runtime/types.ts";
-
-export function insideDir(target: string, root: string): boolean {
-  const rel = path.relative(path.resolve(root), path.resolve(root, target));
-  // Only a real parent step leaves the folder: `...` or `..foo` are names inside it (Go's `./...` pattern).
-  return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel));
-}
+import { insideDir } from "../util/places.ts";
 
 /** Where a folder really is (through a link or a short 8.3 name); as given when it isn't there. */
 function realRoot(root: string): string {

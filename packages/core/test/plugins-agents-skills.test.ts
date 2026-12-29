@@ -60,7 +60,7 @@ describe("Built-in skill tool & read-only extension paths", () => {
     expect(roots).toEqual(expect.arrayContaining([installedPlugins, personalSkills, customSkills]));
     expect(roots).not.toContain(path.join(fakeHome, ".copilot"));
 
-    const worktree = "C:\\wt\\repo\\task";
+    const worktree = path.join(fakeHome, "wt", "repo", "task");
     const ctx = {
       worktree,
       sandboxed: true,

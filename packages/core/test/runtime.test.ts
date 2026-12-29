@@ -333,6 +333,12 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     await config().onPermissionRequest({ kind: "read", path: "C:\\Work\\notes.txt", resolvedPath: "C:\\Work\\notes.txt", requestSandboxBypass: true });
     // asks[0] and asks[1] are the two shell requests above.
     expect(asks[2]).toMatchObject({ kind: "read", path: "C:\\Work\\notes.txt", sandboxBlock: true });
+    // Which shell reads the command, as the runtime says it. Without that ARIA goes by the task's folder.
+    expect(asks[0]).not.toHaveProperty("shell");
+    for (const [shellType, kind] of [["bash", "bash"], ["powershell", "powershell"], ["pwsh", "powershell"], ["zsh", "unknown"]]) {
+      await config().onPermissionRequest({ ...shell, shellType });
+      expect(asks.at(-1)).toMatchObject({ kind: "shell", shell: kind });
+    }
   });
 
   it("sanitizes session name so it does not contain double quotes or control characters", async () => {

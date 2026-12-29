@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { ENCODING_DAMAGE_MAX_PATHS, type AppEdition, type EncodingDamage } from "@aria/protocol";
 import { execa } from "execa";
-import { insideDir } from "../conductor/policy.ts";
+import { insideDir } from "../util/places.ts";
 import { onlyWaitedFor } from "../util/ignore.ts";
 import { cleanLine } from "./untrusted.ts";
 
@@ -593,9 +593,12 @@ export function readWorktreeFile(
   if (!trimmed || trimmed.includes("\0")) throw new Error("Invalid file path.");
   const readRoot = (root: string): { path: string; content: string; truncated: boolean } | "outside" | null => {
   const resolvedWorktree = path.resolve(root);
-  // Treat a single leading slash ("/docs/report.md") as worktree-relative rather than drive-root on Windows.
-  const normalizedInput = /^\/(?!\/)/.test(trimmed) && /^[A-Za-z]:/.test(resolvedWorktree) ? trimmed.replace(/^\/+/, "") : trimmed;
-  const target = path.resolve(resolvedWorktree, normalizedInput);
+  // Treat a single leading slash ("/docs/report.md") as worktree-relative rather than drive-root on Windows. On Linux it's a path like any
+  // other: only one that isn't in here, while the worktree has a file by that name, means that file.
+  const slashed = /^\/(?!\/)/.test(trimmed);
+  const relative = path.resolve(resolvedWorktree, trimmed.replace(/^\/+/, ""));
+  const fromWorktree = slashed && (/^[A-Za-z]:/.test(resolvedWorktree) || (!insideDir(trimmed, resolvedWorktree) && existsSync(relative)));
+  const target = fromWorktree ? relative : path.resolve(resolvedWorktree, trimmed);
   if (!insideDir(target, resolvedWorktree) || pathKey(target) === pathKey(resolvedWorktree)) {
     return "outside";
   }

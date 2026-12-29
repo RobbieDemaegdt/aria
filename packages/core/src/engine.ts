@@ -111,7 +111,8 @@ import {
   TelegramRelay,
   type TelegramWaitingContext,
 } from "./relay/telegram.ts";
-import { ConductorPolicy, insideDir } from "./conductor/policy.ts";
+import { ConductorPolicy } from "./conductor/policy.ts";
+import { insideDir } from "./util/places.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
 import { conductorPrompt } from "./conductor/prompt.ts";
 import { conductorSettingsFrom, patchedTimekeeperSettings, patchedUtilitySettings, timekeeperSettingsFrom, utilitySettingsFrom } from "./conductor/model-settings.ts";
