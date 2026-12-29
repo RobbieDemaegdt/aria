@@ -3,7 +3,6 @@
  * system lets them work here (user namespaces, `/dev/net/tun`), and whether the folders ARIA grants can be mounted, shows only when a
  * command runs. So ARIA runs one at each start, and looks at what it could do and what it couldn't. Only then the sandbox counts as there.
  */
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -23,7 +22,7 @@ export interface SandboxSupport {
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
 /** The file of the runtime's own program: the one that starts its commands. Undefined when it can't be told. */
-export async function runtimeProgram(run: (request: SandboxedCommand) => Promise<SandboxedResult>, workingDirectory: string): Promise<string | undefined> {
+async function runtimeProgram(run: Run, workingDirectory: string): Promise<string | undefined> {
   try {
     const { output } = await run({ workingDirectory, command: "readlink /proc/$PPID/exe", timeoutMs: 5000 });
     return output.split("\n").find((line) => line.startsWith("/"))?.trim();
@@ -58,14 +57,17 @@ export function allowOnUbuntu(program: string): string {
   return `printf '%s\\n' ${profile.map(quote).join(" ")} | sudo tee /etc/apparmor.d/aria-copilot-runtime && sudo systemctl reload apparmor`;
 }
 
+/** The program the runtime says it can't find: "sandbox networking requires 'slirp4netns' on PATH: No such file". It names one at a time. */
+const missingProgram = (said: string): string | undefined =>
+  /requires (?:[\w-]+ )?'([\w.-]+)' on PATH/i.exec(said)?.[1] ?? (/(?:bwrap|bubblewrap)[^.]*(?:not found|not installed|isn't installed|could not be found)|install bubblewrap/i.test(said) ? "bwrap" : undefined);
+
 /** What a sandbox that doesn't work here means, from what the runtime or Bubblewrap said. */
 export function explainSandbox(said: string, { exists, program }: { exists?: (file: string) => boolean; program?: string | undefined } = {}): SandboxSupport {
   const detail = said.replace(/\s+/g, " ").trim().slice(0, 600);
   const no = (reason: string, fix?: string): SandboxSupport => ({ supported: false, reason, ...(fix ? { fix } : {}), ...(detail ? { detail } : {}) });
   const install = installCommand(exists);
   const again = "then choose Reconnect or start ARIA again";
-  // "sandbox networking requires 'slirp4netns' on PATH: No such file or directory". It says so for one of them at a time.
-  const missing = /requires (?:[\w-]+ )?'([\w.-]+)' on PATH/i.exec(said)?.[1] ?? (/(?:bwrap|bubblewrap)[^.]*(?:not found|not installed|isn't installed|could not be found)|install bubblewrap/i.test(said) ? "bwrap" : undefined);
+  const missing = missingProgram(said);
   if (missing) {
     const name = missing === "bwrap" ? "Bubblewrap, which makes the sandbox," : `\`${missing}\`, which the sandbox needs for its network,`;
     return no(`${name} isn't installed`, install ? `Run \`${install}\`, ${again}.` : `Install ${missing === "bwrap" ? "Bubblewrap, slirp4netns and iptables" : missing}, ${again}.`);
@@ -82,29 +84,30 @@ export function explainSandbox(said: string, { exists, program }: { exists?: (fi
   return no(detail ? `A command in the sandbox didn't run: ${detail.slice(0, 200)}` : "A command in the sandbox didn't run");
 }
 
+type Run = (request: SandboxedCommand) => Promise<SandboxedResult>;
+
 /**
- * Why no sandbox can be made here, asked of Bubblewrap itself: the runtime only says that its network didn't start when Bubblewrap ended
- * before that. Undefined when Bubblewrap works and the network's device is open, so something else is wrong.
+ * Why no sandbox can be made here. A missing program the runtime names itself. For anything else it only says that its network didn't
+ * start, so ARIA has Bubblewrap make the smallest sandbox there is and listens to that. The runtime starts it, not ARIA: on Ubuntu the one
+ * may be allowed to and the other not. `said`: what the runtime said; `folder`: where to run that.
  */
-export async function diagnoseSandbox(env: NodeJS.ProcessEnv = process.env, program?: string): Promise<SandboxSupport | undefined> {
-  const said = await new Promise<string | undefined>((resolve) => {
-    execFile("bwrap", ["--unshare-user", "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"], { env, timeout: 10_000 }, (error, _stdout, stderr) =>
-      resolve(error ? (("code" in error && error.code === "ENOENT") ? "requires 'bwrap' on PATH" : stderr || error.message) : undefined),
-    );
-  });
-  if (said !== undefined) return explainSandbox(said, { program });
+export async function whyNoSandbox(said: string, run: Run, folder: string): Promise<SandboxSupport> {
+  if (missingProgram(said)) return explainSandbox(said);
+  const program = await runtimeProgram(run, folder);
+  const asked = await run({ workingDirectory: folder, command: "bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc true", timeoutMs: 10_000 }).catch(() => undefined);
+  if (asked && !asked.ok) return explainSandbox(/not found/.test(asked.output) ? "requires 'bwrap' on PATH" : asked.output, { program });
   try {
     accessSync("/dev/net/tun", constants.R_OK | constants.W_OK);
   } catch {
     return explainSandbox("/dev/net/tun can't be opened");
   }
-  return undefined;
+  return explainSandbox(said, { program });
 }
 
 /** Runs one command in the sandbox a task gets, next to a file it mustn't read and a folder it mustn't write. */
 export async function trySandbox(
   dirs: AriaDirs,
-  run: (request: SandboxedCommand) => Promise<SandboxedResult>,
+  run: Run,
   options: { runtimeTools?: readonly string[]; protectedDirs?: readonly string[]; env?: NodeJS.ProcessEnv | undefined } = {},
 ): Promise<SandboxSupport> {
   const trial = path.join(dirs.base, "trial");
@@ -128,9 +131,7 @@ export async function trySandbox(
     }
     const ran = path.join(inside, "ran");
     if (result.output.includes(mark) && existsSync(ran) && readFileSync(ran, "utf8").trim() === mark) return { supported: true };
-    const program = await runtimeProgram(run, inside);
-    const why = (await diagnoseSandbox(options.env, program)) ?? explainSandbox(result.output, { program });
-    return { ...why, detail: result.output.replace(/\s+/g, " ").trim().slice(0, 600) || why.detail || "" };
+    return { ...(await whyNoSandbox(result.output, run, inside)), detail: result.output.replace(/\s+/g, " ").trim().slice(0, 600) };
   } catch (error) {
     return explainSandbox(error instanceof Error ? error.message : String(error));
   } finally {

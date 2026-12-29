@@ -9,7 +9,7 @@ import path from "node:path";
 import { execa } from "execa";
 import { afterAll, describe, expect, it } from "vitest";
 import { workerBuiltins } from "../src/integrations/scope.ts";
-import { allowOnUbuntu, explainSandbox, trySandbox } from "../src/policy/sandbox-trial.ts";
+import { allowOnUbuntu, explainSandbox, trySandbox, whyNoSandbox } from "../src/policy/sandbox-trial.ts";
 import { ariaDirs, mountNames, prepareAriaDirs, reachesSecrets, sandboxSpec, toolchainPaths } from "../src/policy/sandbox.ts";
 import { loginEnvironment, runtimeEnv } from "../src/runtime/environment.ts";
 import type { SandboxedCommand } from "../src/runtime/types.ts";
@@ -211,6 +211,23 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
 
   it("says what was said when it has no better words", () => {
     expect(explainSandbox("something else broke")).toEqual({ supported: false, reason: "A command in the sandbox didn't run: something else broke", detail: "something else broke" });
+  });
+
+  it("asks Bubblewrap through the runtime when nothing says what's missing, since Ubuntu may allow the one and not ARIA", async () => {
+    const network = "Bubblewrap: slirp4netns startup and network rule installation exited during startup (exit status: 1): stderr: /proc/4434/ns/net: No such file or directory";
+    const asked: string[] = [];
+    const runtime = (bwrap: { ok: boolean; output: string }) => async ({ command, sandbox }: SandboxedCommand) => {
+      asked.push(command);
+      expect(sandbox).toBeUndefined();
+      return command.startsWith("readlink") ? { ok: true, output: "/opt/x/copilot-runtime\n<exited with exit code 0>" } : bwrap;
+    };
+    expect(await whyNoSandbox(network, runtime({ ok: false, output: "bwrap: setting up uid map: Permission denied" }), "/")).toMatchObject({ reason: expect.stringMatching(/doesn't let programs make sandboxes/), fix: expect.stringContaining('"/opt/x/copilot-runtime"') });
+    expect(await whyNoSandbox(network, runtime({ ok: false, output: "sh: 1: bwrap: not found" }), "/")).toMatchObject({ reason: expect.stringMatching(/^Bubblewrap.*isn't installed$/) });
+    asked.length = 0;
+    expect(await whyNoSandbox("sandbox networking requires 'iptables' on PATH", runtime({ ok: false, output: "bwrap: setting up uid map: Permission denied" }), "/")).toMatchObject({ reason: expect.stringMatching(/^`iptables`/) });
+    expect(asked).toEqual([]);
+    // The runtime doesn't answer: what it said stands.
+    expect(await whyNoSandbox("setns(CLONE_NEWNET): Operation not permitted", () => Promise.reject(new Error("gone")), "/")).toMatchObject({ supported: false });
   });
 
   it("counts only when a command ran in it, wrote in its folder, and couldn't read or write next to it", async () => {

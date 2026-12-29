@@ -202,13 +202,13 @@ import {
 } from "./attachments.ts";
 import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, reachesSecrets, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
 import { loginEnvironment, runtimeEnv } from "./runtime/environment.ts";
-import { diagnoseSandbox, explainSandbox, runtimeProgram, trySandbox, type SandboxSupport } from "./policy/sandbox-trial.ts";
+import { trySandbox, whyNoSandbox, type SandboxSupport } from "./policy/sandbox-trial.ts";
 import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSettings } from "./policy/settings.ts";
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
 import { modelRuntime, runsKind, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
-import type { AgentRuntime, AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, SkillRef, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
+import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, SkillRef, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
 import { CONTEXT_SUMMARY_PROMPT, SUMMARIZE_ACTIVITY } from "./runtime/native/context.ts";
 import type { LocalModelSource } from "./runtime/native/model.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
@@ -4602,14 +4602,9 @@ ${digest.text}` : note, note } : digest;
     if (process.platform !== "linux" || !this.dirs || !runtime.runSandboxed) return support;
     const { detail, ...tried } = support.supported
       ? await trySandbox(this.dirs, runtime.runSandboxed.bind(runtime), { runtimeTools: runtime.sandboxToolPaths(), protectedDirs: [this.options.dataDir], env: this.taskEnvironment })
-      : await this.whyNoSandbox(runtime.runSandboxed.bind(runtime), this.dirs.base, support.reason ?? "");
+      : await whyNoSandbox(support.reason ?? "", runtime.runSandboxed.bind(runtime), this.dirs.base);
     if (!tried.supported) this.fileLogger?.warn("engine", "The sandbox doesn't work here", { reason: tried.reason, ...(detail ? { detail } : {}) });
     return tried;
-  }
-
-  private async whyNoSandbox(run: NonNullable<AgentRuntime["runSandboxed"]>, folder: string, said: string): Promise<SandboxSupport> {
-    const program = await runtimeProgram(run, folder);
-    return (await diagnoseSandbox(this.taskEnvironment, program)) ?? explainSandbox(said, { program });
   }
 
   /** "Always allow this" on a sandbox card: for every project, or only for `repoId`'s (C2). */

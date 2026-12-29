@@ -747,15 +747,14 @@ describe("the sandbox (D20)", () => {
     runtime.workerScripts.push({ steps: [{ complete: "ok" }] });
     const engine = make();
     await engine.start();
-    // The trial, and then which program it is, for what to do about it.
-    expect(commands).toEqual([expect.stringContaining("> ran"), "readlink /proc/$PPID/exe"]);
+    // The trial. What's missing was said, so there's nothing more to ask.
+    expect(commands).toEqual([expect.stringContaining("> ran")]);
     // What the runtime gets as environment is the list, not ARIA's own.
     expect(runtime.startOptions?.environment).toMatchObject({ HOME: process.env.HOME, COPILOT_DISABLE_LOGIN_SHELL_ENV: "1" });
     expect(runtime.startOptions?.environment).not.toHaveProperty("VITEST");
-    // Which of the two it is depends on what this machine has (Bubblewrap, `/dev/net/tun`).
     const { supported, reason, fix } = engine.getState().policy.sandbox;
     expect(supported).toBe(false);
-    expect(reason).toBeTruthy();
+    expect(reason).toMatch(/^`slirp4netns`/);
     expect(fix).toMatch(/Reconnect/);
     const started = await engine.startTask({ repoId: repoId(engine), brief: "No box" });
     await until(() => stateOf(engine, started.id) === "done");
