@@ -115,6 +115,10 @@ jobs:
           sudo apt-get install -y xvfb openbox dbus gnome-keyring libnss3-tools
           npx playwright install --with-deps chromium
 
+      # It isn't in the package: Electron fetches itself at its first start, and here something has to be done to it before.
+      - name: Fetch Electron
+        run: npx --no-install install-electron
+
       # Ubuntu lets Electron make its sandbox only by this program, and only when it's root's. A package does the same.
       - name: Let Electron have its sandbox
         run: |

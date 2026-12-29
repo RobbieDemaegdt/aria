@@ -35,7 +35,8 @@ const certutil = (...args: string[]) => execFileSync("certutil", ["-d", `sql:${p
 async function openBrowser(): Promise<void> {
   const own = process.env.ARIA_E2E_BROWSER;
   context = await chromium.launchPersistentContext(path.join(base, "phone"), {
-    ...(own ? { executablePath: own } : {}),
+    // The complete Chromium: the small one Playwright takes for tests without a window has no page that warns.
+    ...(own ? { executablePath: own } : { channel: "chromium" }),
     env: { ...process.env, HOME: path.join(base, "phone-home") } as Record<string, string>,
     acceptDownloads: true,
     viewport: { width: 390, height: 844 },

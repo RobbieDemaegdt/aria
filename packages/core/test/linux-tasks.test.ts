@@ -137,8 +137,10 @@ describe("the environment of a task", () => {
       writeFileSync(path.join(HOME, ".profile"), 'export FROM_PROFILE=1\n[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n');
       writeFileSync(path.join(HOME, ".bashrc"), 'case $- in *i*) ;; *) return;; esac\necho hello\nexport PATH="$HOME/.nvm/bin:$PATH" ASKED="$ARIA_READS_ENVIRONMENT"\n(sleep 30 &)\n');
       const env = await loginEnvironment({ PATH: "/usr/bin:/bin", HOME, SHELL: "/bin/bash" });
-      // Whatever this machine's own /etc/profile puts between them.
-      expect(env.PATH).toMatch(new RegExp(`^${HOME}/\\.nvm/bin:.*/usr/bin:/bin$`));
+      // nvm's own folder first, and nothing lost. A machine's /etc/profile can add folders of its own, before or after these.
+      const folders = env.PATH!.split(":");
+      expect(folders[0]).toBe(`${HOME}/.nvm/bin`);
+      expect(folders).toEqual(expect.arrayContaining(["/usr/bin", "/bin"]));
       expect(env).toMatchObject({ FROM_PROFILE: "1", ASKED: "1" });
       expect(env).not.toHaveProperty("ARIA_READS_ENVIRONMENT");
     });
