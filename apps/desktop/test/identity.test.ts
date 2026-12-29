@@ -58,8 +58,8 @@ describe("what each app is called, in every place that says it", () => {
   });
 
   it("knows which app a version is, and gives each its own download folder", () => {
-    expect(appIdentity("0.5.0")).toEqual({ edition: "stable", productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update", lanPort: LAN_PORT });
-    expect(appIdentity("0.5.0-beta.1")).toEqual({ edition: "preview", productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update", lanPort: LAN_PREVIEW_PORT });
+    expect(appIdentity("0.5.0")).toEqual({ edition: "stable", productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update", lanPort: LAN_PORT, linuxId: "dev.aria.ARIA" });
+    expect(appIdentity("0.5.0-beta.1")).toEqual({ edition: "preview", productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update", lanPort: LAN_PREVIEW_PORT, linuxId: "dev.aria.ARIAPreview" });
   });
 
   it("uses the identity of the running version in index.ts, and nowhere sets the data folder or the id another way", () => {

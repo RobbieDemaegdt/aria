@@ -48,6 +48,7 @@ import type {
   OnboardingState,
   PermissionDecision,
   PlanDecision,
+  PcState,
   PolicySettings,
   Profile,
   ProfilePolicy,
@@ -178,7 +179,7 @@ import { Plugins } from "./integrations/plugins.ts";
 import { serverWirePrefix } from "./integrations/scope.ts";
 import { assertForgetGrounded, assertMemoryGrounded, briefNotes, conductorMemoryBlock, conductorNotes, MEMORIES_MAX, memoryBlock, memoryProblem } from "./memory/memories.ts";
 import { listPcFolders, pcProjectFolder, pcRootFolder, type FolderPlaces } from "./memory/folders.ts";
-import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, parseRemote, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
+import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, defaultProjectRoots, parseRemote, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
 import {
   assertReminderGrounded,
   assertRoutineGrounded,
@@ -425,6 +426,7 @@ export class AriaEngine {
   private taskManager: TaskManager | undefined;
   private worktreeRootPath: string | undefined;
   private latestDoctorReport: DoctorReport | undefined;
+  private pc: PcState = { platform: process.platform === "win32" || process.platform === "darwin" ? process.platform : "linux" };
   /** What's waiting for the status to change. */
   private readonly statusWaiters = new Set<() => void>();
 
@@ -793,8 +795,7 @@ export class AriaEngine {
       }
     }
     if (this.options.projectRoots) return this.options.projectRoots;
-    const fallback = path.join(os.homedir(), "Documents", "GitHub");
-    return existsSync(fallback) ? [fallback] : [];
+    return defaultProjectRoots();
   }
 
   private chatProject(): Project {
@@ -1984,10 +1985,28 @@ ${digest.text}` : note, note } : digest;
     }
   }
 
+  /** What only the PC itself knows (its keyring, its tray), from the desktop app. */
+  setPc(patch: Partial<PcState>): void {
+    this.pc = { ...this.pc, ...patch };
+    this.emit({ type: "pc", pc: this.pc });
+  }
+
+  /** The keys and tokens can be read now, though they couldn't when ARIA started (a keyring you unlocked): what needs one starts. */
+  keysReadable(): void {
+    if (!this.store || this.stopped) return;
+    this.telegram.sync();
+    this.trackerWatcher?.wake();
+    this.outlookWatcher?.wake();
+    this.integrations.emitIntegrations();
+    this.emitNativeRuntime();
+    void this.listModelsAgain("Listing the models once the keys could be read");
+  }
+
   getState(): AppState {
     const trackerInfo = windowTrackerInfo(this.tracker);
     return {
       status: this.status,
+      pc: this.pc,
       ...(trackerInfo ? { tracker: trackerInfo } : {}),
       timeline: this.store ? this.db.listTimeline() : [],
       projects: this.store ? this.db.listRepos() : [],
@@ -5294,6 +5313,7 @@ ${digest.text}` : note, note } : digest;
       integrations: () => this.integrationsState(),
       trackerRead: () => this.trackerWatcher?.view(),
       ...(this.options.devices ? { devices: this.options.devices } : {}),
+      keys: () => this.pc.keys,
       logDir: this.logDir(),
     });
     this.latestDoctorReport = report;

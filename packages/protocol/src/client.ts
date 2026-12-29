@@ -203,6 +203,7 @@ export function ariaClient({ call, ...rest }: AriaConnection): AriaApi {
     snoozeUpdate: () => call("snoozeUpdate"),
     checkForUpdates: () => call("checkForUpdates"),
     openCliTerminal: (input) => call("openCliTerminal", input),
+    setKeyStore: (input) => call("setKeyStore", input),
     openLogsFolder: () => call("openLogsFolder"),
     listPcFolders: (input) => call("listPcFolders", input),
     addPcFolder: (input) => call("addPcFolder", input),

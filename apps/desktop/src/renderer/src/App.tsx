@@ -14,6 +14,7 @@ import { SearchView } from "./components/SearchView";
 import { SessionView } from "./components/SessionView";
 import { Sidebar } from "./components/Sidebar";
 import { TimeView } from "./components/TimeView";
+import { KeyringBar } from "./components/KeyringBar";
 import { UpdateBar } from "./components/UpdateBar";
 import { usePhone } from "./phone";
 import { sidebarPanel, toggleSidebar } from "./sidebar";
@@ -178,6 +179,7 @@ export function App() {
     <>
       <div className="flex h-full flex-col">
         <UpdateBar />
+        <KeyringBar />
         <Group orientation="horizontal" className="min-h-0 flex-1">
           <Panel
             id="sidebar"

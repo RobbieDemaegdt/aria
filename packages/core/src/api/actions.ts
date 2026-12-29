@@ -97,6 +97,7 @@ import {
   SetDeviceAccessInput,
   SetInboxWatchInput,
   SetIntegrationRuleInput,
+  SetKeyStoreInput,
   SetLanAccessInput,
   SetLanPinInput,
   SetLocalModelsInput,
@@ -205,6 +206,8 @@ export interface Shell {
   openInEditor(folder: string): Promise<void>;
   openFolder(kind: "trackers" | "logs", folder: string): Promise<void>;
   openCliTerminal(target: z.infer<typeof OpenCliTerminalInput>["target"]): { launched: boolean; error?: string };
+  /** Linux: where your keys are kept (the desktop app's linux/key-store.ts). */
+  setKeyStore(to: z.infer<typeof SetKeyStoreInput>["to"]): Promise<void>;
   /** Picks a tracker config's file, asks before it replaces one, and has the engine import it. */
   importTrackerConfig(): Promise<TrackerImportResult>;
   /** Saves the certificate for other devices in the Downloads folder, and shows it there. */
@@ -270,6 +273,7 @@ const EVERYDAY_ATTENTION: ReadonlySet<string> = new Set<keyof z.output<typeof Se
   "startAtLogin",
   "startMinimized",
   "quickPromptHotkey",
+  "closeWithoutTray",
   "spokenAnnouncements",
   "ttsVoice",
   "ttsRate",
@@ -568,6 +572,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     snoozeUpdate: call("act", () => engine.snoozeUpdate()),
     checkForUpdates: call("act", () => engine.checkForAppUpdate()),
     openCliTerminal: take("pc", OpenCliTerminalInput, (input) => shell.openCliTerminal(input.target)),
+    setKeyStore: take("pc", SetKeyStoreInput, (input) => shell.setKeyStore(input.to)),
     openLogsFolder: call("act", () => shell.openFolder("logs", engine.logDir())),
 
     // In place of the PC's own dialogs, on another device.

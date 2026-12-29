@@ -15,6 +15,7 @@ import { isRemote, onThePc } from "../pc";
 import { stopChoice } from "../trackerSetup";
 import { TrackerSection, UseAsTrackerDialog } from "./CustomizeTracker";
 import { SettingsSection } from "./Settings";
+import { useWords } from "../words";
 
 const button = "inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-fg disabled:opacity-40";
 const field = "rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent";
@@ -499,6 +500,7 @@ function ToolRow({ tool, server, onChanged }: { tool: IntegrationTool; server: I
  * agents and skills are on their own page (CustomizePlugins.tsx).
  */
 export function CustomizeIntegrations() {
+  const words = useWords();
   const integrations = useAria((s) => s.integrations);
   const tasks = useAria((s) => s.tasks);
   const refreshIntegrations = useAria((s) => s.refreshIntegrations);
@@ -725,7 +727,7 @@ export function CustomizeIntegrations() {
             </span>
           </div>
           <div className="text-xs text-muted">
-            Import servers from the Copilot CLI (/mcp, /plugin) or add them directly in ARIA. Bearer tokens and secret headers are stored encrypted in the OS keychain.
+            Import servers from the Copilot CLI (/mcp, /plugin) or add them directly in ARIA. Bearer tokens and secret headers are stored encrypted in {words.theKeychain}.
           </div>
           {importMessage && (
             <div className="text-xs text-ok" data-testid="mcp-import-result">
@@ -799,7 +801,7 @@ export function CustomizeIntegrations() {
                 </label>
               ) : (
                 <label className="block space-y-1">
-                  <span className="text-muted">Bearer token (optional, encrypted in OS keychain)</span>
+                  <span className="text-muted">Bearer token (optional, encrypted in {words.keychain})</span>
                   <input
                     type="password"
                     data-testid="mcp-form-token"

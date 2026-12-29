@@ -15,6 +15,7 @@ import { ENGINE_LABELS, offeredTo } from "../models";
 import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
 import { SettingsSection } from "./Settings";
+import { useWords } from "../words";
 
 const PRICE_WORDS: Record<string, string> = { low: "Low cost", medium: "Medium cost", high: "High cost", very_high: "Very high cost" };
 const CATEGORY_ORDER = ["lightweight", "versatile", "powerful"];
@@ -324,7 +325,7 @@ const API_KEY_FIELDS = {
   anthropic: {
     label: "Anthropic API key",
     placeholder: "sk-ant-…",
-    saved: "Saved in the OS keychain. ARIA's own runtime signs in to Anthropic with it from its next request.",
+    saved: ". ARIA's own runtime signs in to Anthropic with it from its next request.",
     removed: (
       <>
         Removed. ARIA's own runtime signs in with <code>ANTHROPIC_API_KEY</code> or <code className="whitespace-nowrap">ant auth login</code> again.
@@ -334,7 +335,7 @@ const API_KEY_FIELDS = {
   openai: {
     label: "OpenAI API key",
     placeholder: "sk-…",
-    saved: "Saved in the OS keychain. OpenAI's models are offered now, and ARIA's own runtime signs in to OpenAI with it from its next request.",
+    saved: ". OpenAI's models are offered now, and ARIA's own runtime signs in to OpenAI with it from its next request.",
     removed: (
       <>
         Removed. OpenAI's models are offered only while <code>OPENAI_API_KEY</code> is set.
@@ -348,6 +349,7 @@ const API_KEY_FIELDS = {
  * it, not read it back. Its next request to that provider uses the key saved here.
  */
 function ApiKeyField({ provider, saved }: { provider: keyof typeof API_KEY_FIELDS; saved: boolean }) {
+  const words = useWords();
   const field = API_KEY_FIELDS[provider];
   const setKey = useAria((s) => (provider === "anthropic" ? s.setAnthropicApiKey : s.setOpenAIApiKey));
   const actionError = useAria((s) => s.actionError);
@@ -378,7 +380,7 @@ function ApiKeyField({ provider, saved }: { provider: keyof typeof API_KEY_FIELD
         }}
       >
         <label className="min-w-[220px] flex-1 text-muted">
-          {field.label} (<span data-testid={`${provider}-key-status`}>{saved ? "saved in the OS keychain" : "none saved"}</span>)
+          {field.label} (<span data-testid={`${provider}-key-status`}>{saved ? `saved in ${words.theKeychain}` : "none saved"}</span>)
           <input
             type="password"
             data-testid={`${provider}-key`}
@@ -407,6 +409,7 @@ function ApiKeyField({ provider, saved }: { provider: keyof typeof API_KEY_FIELD
       </form>
       {result === "saved" && (
         <div className="text-ok" data-testid={`${provider}-key-saved`} role="status">
+          Saved in {words.theKeychain}
           {field.saved}
         </div>
       )}

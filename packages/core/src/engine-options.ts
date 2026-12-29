@@ -28,7 +28,7 @@ export interface EngineOptions {
   trackerConfig?: string;
   /** Tests: stand-ins for what the store's backups ask the system (the room on the drive, the copy), as `StoreOptions.backup`. */
   storeBackup?: BackupHooks;
-  /** Where projects are scanned. Default: ~/Documents/GitHub when it exists. */
+  /** Where projects are scanned. Default: ~/Documents/GitHub, and on Linux ~/projects, ~/src, ~/code and ~/repos, those that exist. */
   projectRoots?: string[];
   /** Folders never registered as projects (ARIA's own repo). */
   excludePaths?: string[];

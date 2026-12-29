@@ -9,6 +9,7 @@ import { AgentSelectOptions } from "./AgentOptions";
 import { AttachmentStrip, useAttachments } from "./AttachmentStrip";
 import { BranchPicker } from "./BranchPicker";
 import { BackButton } from "./PhoneParts";
+import { useWords } from "../words";
 
 const field = "w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-60";
 const chipBase = "max-w-[18rem] phone:w-full phone:max-w-none truncate rounded-md border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-accent/60 focus:border-accent disabled:opacity-60";
@@ -258,6 +259,7 @@ function Page({ kind }: { kind: NewSessionKind }) {
 
 /** The settings most sessions don't need. Closed, it names the ones that are set: nothing you can't see affects the start. */
 function MoreOptions({ kind, addPaths, onPaste }: { kind: NewSessionKind; addPaths: (paths: string[]) => Promise<void>; onPaste: (e: ClipboardEvent) => void }) {
+  const words = useWords();
   const draft = useAria((s) => s.newSessions[kind]);
   const projects = useAria((s) => s.projects);
   const profiles = useAria((s) => s.profiles);
@@ -393,7 +395,7 @@ function MoreOptions({ kind, addPaths, onPaste }: { kind: NewSessionKind; addPat
                     addPath();
                   }
                 }}
-                placeholder="src/index.ts or C:\data\schema.sql"
+                placeholder={words.attachmentExample}
               />
               <button type="button" data-testid="new-session-add-file-btn" onClick={addPath} disabled={!path.trim()} className="inline-flex shrink-0 items-center gap-0.5 rounded border border-line px-2 py-1.5 text-xs text-muted hover:text-fg disabled:opacity-40">
                 <Plus className="h-3 w-3" /> Add

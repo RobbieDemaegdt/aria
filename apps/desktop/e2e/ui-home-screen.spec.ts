@@ -52,8 +52,7 @@ test.beforeAll(async () => {
   await new Promise<void>((resolve) => ntfy.listen(0, "127.0.0.1", resolve));
   const inherited = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
   const env = { ...inherited, ...GIT_TEST_ENV, ARIA_FAKE_RUNTIME: "ui-cards", ARIA_E2E_HOOKS: "1", ARIA_DATA_DIR: path.join(base, "data"), ARIA_PROJECT_ROOTS: path.join(base, "GitHub"), ARIA_WORKTREE_ROOT: path.join(base, "wt") };
-  app = await electron.launch({ args: [appDir, ...(process.platform === "linux" ? ["--password-store=basic"] : [])], env, timeout: 60_000 });
-  if (process.platform === "linux") await app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption(true));
+  app = await electron.launch({ args: [appDir], env, timeout: 60_000 });
   pc = await app.firstWindow();
   await expect(pc.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
 

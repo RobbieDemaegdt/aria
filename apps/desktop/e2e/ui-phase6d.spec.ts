@@ -13,10 +13,13 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { systemWords } from "@aria/protocol";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
+/** What the system ARIA runs on is called there. */
+const words = systemWords({ platform: process.platform === "win32" ? "win32" : "linux" });
 let base = "";
 let env: Record<string, string> = {};
 let app: ElectronApplication | undefined;
@@ -89,7 +92,7 @@ test("Voice spoken announcements and Push-to-talk in chat and Quick prompt bar",
   await expect(page.getByTestId("voice-cloud-config")).toBeVisible();
   await page.getByTestId("voice-cloud-key").fill("sk-e2e-secret-key");
   await page.getByTestId("voice-cloud-key-save").click();
-  await expect(page.getByTestId("general-saved")).toContainText("Saved cloud voice API key in OS keychain.");
+  await expect(page.getByTestId("general-saved")).toContainText(`Saved cloud voice API key in ${words.keychain}.`);
   await expect(page.getByTestId("voice-cloud-key-clear")).toBeVisible();
   await page.getByTestId("voice-cloud-key-clear").click();
   await expect(page.getByTestId("general-saved")).toContainText("Cleared cloud voice API key.");

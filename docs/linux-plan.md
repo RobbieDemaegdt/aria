@@ -1,11 +1,12 @@
 # Plan: ARIA on Linux
 
-> Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), and [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
-> sandbox (D117), are built (2026-12-29). The rest is proposed. Started from source, ARIA runs tasks on Linux; there's no package yet, and
-> nobody has used it there for real work. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of
-> yours. Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
-> without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
-> [Decisions](#decisions) become a row in [the decisions log](../PLAN.md#03-decisions-log).
+> Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
+> sandbox (D117), and [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), are built (2026-12-29). The rest is proposed. Started from
+> source, ARIA is an app on Linux; there's no package yet, and nobody has used it there for real work. [Tried on Linux](#what-was-tried), without
+> a Copilot sign-in and not on a real machine of yours. Three parts: the desktop app; what [ARIA from any device on your
+> network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA without its window; and [the app as the window of an ARIA
+> elsewhere](#the-app-on-another-aria). Once you agree, the choices under [Decisions](#decisions) become a row in [the decisions
+> log](../PLAN.md#03-decisions-log).
 
 **In short:** ARIA runs on Linux in two ways. **With a desktop, it's the app you know from Windows**: its own window, tray icon and notifications,
 complete by itself. **Without one, it's a service** that starts with the machine, and your laptops and phones use it in their browser. Both are
@@ -72,7 +73,7 @@ small desktops made for it: X11 with Openbox, Xfce's panel and GNOME's keyring, 
 | The database | `node:sqlite`, part of Node: no native module to build |
 | Copilot's runtime | Packages for Linux on x64 and arm64, in the lock file already |
 | Copilot's sandbox | Works with Bubblewrap and `slirp4netns`, once ARIA's settings for it are right ([below](#the-sandbox)) |
-| The scripted UI specs, in the desktop app | 76 of 78 pass. The other two save a key, and that desktop had no keyring (16) |
+| The scripted UI specs, in the desktop app | 76 of 78 pass. The other two save a key, and that desktop had no keyring (16). [Since Phase C](#phase-c-the-desktop-app-m) all 87 do, in a desktop with one |
 | The app in a desktop with a keyring (X11) | The window, keys kept in the keyring, access from other devices, the tray icon, closing to the tray, the hotkey, a toast and the click on it, knowing you're idle, and a second start that brings the window back |
 | Packages | `electron-builder` makes an AppImage (203 MB) and a `.deb` (157 MB) from today's settings plus a few lines. The `.deb` installs with `apt`, adds ARIA to the menu, and the packaged app starts |
 | A remote ARIA in an app's window, from another machine (a network namespace) | A small Electron app with only the link: it trusted that server's certificate and no other, added itself, started a task there and showed its question. The page kept hearing the server while another view was in front of it. No certificate installed, no warning |
@@ -80,7 +81,7 @@ small desktops made for it: X11 with Openbox, Xfce's panel and GNOME's keyring, 
 | The unit tests | 3,321 of 3,357 passed, 29 failed, 7 were skipped. [Since Phase A](#phase-a-read-bash-l) none fails |
 
 **What's in the way.** 1 to 4 and 6 are what ARIA's rules said when they were asked about such a command. A task on Linux has no shell yet to run
-one with (7), so nobody was at risk; they would have been as soon as it gets one. **1 to 6 are solved** by Phase A, **7 to 13** by Phase B. The table says how it was.
+one with (7), so nobody was at risk; they would have been as soon as it gets one. **1 to 6 are solved** by Phase A, **7 to 13** by Phase B, **14 to 21** by Phase C. The table says how it was.
 
 *For both*
 
@@ -288,22 +289,24 @@ hangs up on what comes from its own machine, and a test holds that for a sandbox
 ### The desktop app
 
 The same [apps/desktop](../apps/desktop/src/main/index.ts), built for Linux. The screens, the engine and access from other devices stay as they are.
-What touches the desktop itself:
+What touches the desktop itself is [a folder of its own](../apps/desktop/src/main/linux/index.ts):
 
-| Part | Tried on Linux | What changes |
+| Part | Tried on Linux | What it does |
 |---|---|---|
-| **Keyring** | GNOME's works. KDE's should, says Electron | ARIA asks for it once at start, with the call that doesn't wait. While it's locked a bar says *Your keyring is locked: ARIA can't reach its keys yet*, and the rest works. **Without one**, Customize offers a key file only you can read, [as the service has](#secrets), and says what's weaker about it. Never by itself |
-| **Tray** | Works in Xfce's panel | ARIA looks whether the desktop shows tray icons at all. If not, closing the window asks once: keep running (starting ARIA again brings the window back, tried) or quit. A setting keeps the answer |
-| **Start at login** | Does nothing | The switch writes and removes a file in `~/.config/autostart`, with *start hidden* as today |
-| **Are you there?** | Idle works on X11 | Locked and asleep come from systemd's `logind`, which most desktops tell. Idle on Wayland too where it's known; where not, ARIA goes by the window in front, and Customize says so |
-| **Hotkey** | Works on X11. On Wayland Electron says yes, but a key press couldn't be tried | `aria-desktop --quick-prompt` opens the same bar, so you can put it under a key in the desktop's own settings. Customize shows that where the hotkey can't be had |
-| **Toasts** | Shown, and the click on one arrives | The words around them |
-| **Needs you** | The red dot is for Windows' taskbar | The tray icon has it, as today, and the number goes on the dock's icon where a desktop shows one |
-| **Icon and name** | Not linked | A PNG, and one name for the program, the window and the menu entry (`desktopName`) |
-| **A terminal to sign in to Copilot or GitHub** | Only a hint | Opens the desktop's terminal (`xdg-terminal-exec`, then the known ones), else the hint |
-| **Firewall**, for other devices | *Check* only knows Windows' | *Check* knows `ufw` and `firewalld`. **Allow in the firewall** makes the one rule, after the desktop asked for your password |
-| **Voice** | No system voice | Says that `speech-dispatcher` gives one. Cloud voice and `whisper.cpp` work as on Windows |
-| **Words** | Windows' | One place that names things per system: *when you sign in*, the doctor's commands (`apt`, `dnf`), folders |
+| **Keyring** | GNOME's works. KDE's asks in its own window, and ARIA goes on meanwhile | **There.** ARIA has one key of its own, and the keyring seals it, so ARIA asks for one thing, once, with a call that doesn't wait. While it's locked a bar says *Your keyring is locked: ARIA can't reach its keys yet*, and the rest works; unlock it, and what waited starts. Close the question, and ARIA asks again only when you say so. **Without one**, Customize offers [a key file](#secrets) only you can read, and says what's weaker about it. Never by itself |
+| **Tray** | Works in Xfce's panel | **There.** ARIA asks the desktop whether it shows tray icons at all. If not, closing the window asks once: keep running (starting ARIA again brings the window back) or quit. A setting keeps the answer |
+| **Start at login** | Works, with GNOME's own launcher | **There.** The switch writes and removes a file in `~/.config/autostart`, with *start hidden* as on Windows |
+| **Are you there?** | Idle works on X11 | **There.** The lock comes from systemd's `logind`, else the screen saver. Idle from X11 or GNOME, or `swayidle` if you set it up; where nobody tells, ARIA goes by the window in front, and Customize says so |
+| **Hotkey** | Works on X11. On Wayland Electron says yes, but a key press couldn't be tried | **There.** `aria-desktop --quick-prompt` opens the same bar, so you can put it under a key in the desktop's own settings. Customize has the command, whether the hotkey works or not |
+| **Toasts** | Shown, and the click on one arrives | **There:** the words around them |
+| **Needs you** | The red dot is for Windows' taskbar | **There.** The tray icon has it, as today, and the number goes on the dock's icon where a desktop shows one |
+| **Icon and name** | Window and icon, on X11 | **There.** A PNG, and one name for the window, the autostart entry and later the menu entry: `dev.aria.ARIA`. Newer desktops give a hotkey only to a name of that form |
+| **A terminal to sign in to Copilot or GitHub** | With a terminal of the test's own | **There.** Opens the desktop's terminal (`xdg-terminal-exec`, then the known ones). Without the program it says how to install it, without a terminal what to type |
+| **Firewall**, for other devices | On a real `ufw` and `firewalld` | **There.** *Check* knows both. **Allow in the firewall** makes one rule, for ARIA's port and the network you're on, after the desktop asked for an administrator. Only an administrator can read `ufw`'s rules, so ARIA remembers the one it made. Linux has no *private* and *public* networks as Windows does: another place whose addresses are the same as yours at home gets past the firewall too, and then has to get past ARIA, which lets in only devices you added |
+| **Voice** | With `speech-dispatcher` | **There.** Electron needed a switch to find the system's voices at all, and takes the first of the list, Afrikaans: ARIA takes an English one. Without a voice Customize says what to install. Cloud voice and `whisper.cpp` work as on Windows |
+| **Words** | Every page, read by a spec | **There.** [One place](../packages/protocol/src/words.ts) names things per system: *when you sign in*, the doctor's commands (`apt`, `dnf`), folders |
+| **Your shell's `PATH`** | With `nvm`, started without a shell | **There.** Started from the menu, a program doesn't know the folders your terminal has. ARIA asks your shell once, as in a terminal, for itself and its tasks |
+| **Signing out** | `SIGTERM` | **There.** ARIA stops its tasks in order, as when you quit it. It was cut off before |
 
 ARIA's data goes to `~/.config/ARIA`, worktrees to `~/.aria-wt`, both readable by you only. Projects are looked for in `~/Documents/GitHub`, and on
 Linux also in `~/projects`, `~/src`, `~/code` and `~/repos`.
@@ -399,8 +402,13 @@ second says that another program uses it). So where the service runs, the app is
 
 ### Secrets
 
-The app encrypts with the desktop's keyring. A server has none, so ARIA does it with Node's own AES-256-GCM, behind the same `SecretCipher`.
-What's asked is where the key is:
+**In the app** ARIA encrypts with [Node's own AES-256-GCM](../packages/core/src/util/cipher.ts), and the key to that is sealed by the desktop's
+keyring ([key-store.ts](../apps/desktop/src/main/linux/key-store.ts)). Not with Electron's `safeStorage` directly, as on Windows: its calls that
+answer at once stop the whole app while the keyring is locked, and the others go on with a key everyone knows when there's no keyring, or when
+you closed its question, without saying so. ARIA looks at what they made, and never keeps anything made with that key. Both calls are used for
+ARIA's one key only.
+
+**A server** has no keyring, so what's asked is where the key is:
 
 1. **systemd hands it over**, as a credential: `LoadCredentialEncrypted`, bound to the machine (its TPM when it has one). From systemd 250.
 2. **On an older systemd**, a file only `root` can read (`/etc/aria/secret.key`), handed over in the same way.
@@ -597,14 +605,19 @@ on a project of yours: a change, a test, a commit.
 
 ### Phase C: The desktop app (M)
 
-1. The keyring: asked without waiting, locked, none, and the key file of ARIA's own.
+**Built** (2026-12-29), except the last word: a day on your PC.
+
+1. The keyring: asked without waiting, locked, refused, none, and the key file of ARIA's own.
 2. The tray and closing without one, start at login, whether you're there, the quick prompt by command, the icon and the name.
-3. The words per system, the doctor's advice, the first start, the project folders. On Windows no word changes: a test compares them.
+3. The words per system, the doctor's advice, the first start, the project folders. On Windows no word changes: a test holds them to the letter.
 4. *Check* and *Allow in the firewall* for `ufw` and `firewalld`. A terminal to sign in with.
-5. The UI specs in CI on Ubuntu, in a desktop with a keyring.
+5. The UI specs in CI on Ubuntu, in a desktop with a keyring (`apps/desktop/scripts/in-linux-desktop.sh`, which runs them on your PC too, away
+   from your own keyring).
+
+**Found on the way,** and in the table [above](#the-desktop-app): voices, your shell's `PATH`, and signing out.
 
 **Done when** you use the app from its folder on your Linux PC for a day, from the first start to a merged pull request, and find nothing that speaks
-of Windows.
+of Windows. **Not tried:** a real GNOME or KDE session with its own lock screen, and a hotkey on Wayland. What ARIA asks them is what they document.
 
 ### Phase D: Installing and updating the app (M)
 
@@ -679,11 +692,11 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
 | The bash reader | **There:** against real bash, with made-up lines and the ones of this page. Each form of the table, and each way around a fixed refusal known from PowerShell's tests |
 | What runs by itself | **There:** with the real programs and a secret next to the worktree |
 | The rules on both systems | **There:** the same tests on either machine, since a task's folder says which system it is |
-| The desktop | The UI specs on Ubuntu, and new ones for: a locked keyring (ARIA goes on), none, the key file, no tray, the autostart file, a second start, the quick prompt by command |
+| The desktop | **There** (`ui-linux`), with a session bus and a GNOME keyring of the test's own: locked (ARIA goes on), refused, none, the key file, a desktop Electron doesn't know, no tray, the autostart file, a second start, the quick prompt by command, signing out, and every page for a word about Windows. And all other UI specs, on Ubuntu |
 | The sandbox | **There** (`test-real/`), with the real runtime and a scripted model, on Ubuntu: secrets in the home folder, a folder next to the worktree, `/tmp`, git's hooks and config, `~/.local`, a link out, ARIA's environment, ARIA's own server, Strict's network; and that commits, tests and a dev server work. The control socket joins it with Phase F |
 | A task | **There**, the same way with the whole engine: a change that's tested and committed in the sandbox; without it a card for a file outside, and a refused push; and nothing left running after a cancel |
 | A sandbox that doesn't work | **There:** a program missing, no namespaces, no `/dev/net/tun`, and one that lets things out: tasks ask more, and the doctor says why. That the service then starts no task comes with Phase F |
-| Secrets | The key missing, another key, a key that comes back. Nothing readable in the database, the logs or a task's environment |
+| Secrets | **There** for the app: the key missing, another key, a key that comes back. Nothing readable in the database, the logs or a task's environment |
 | The control socket | Who may open it, broken requests, two terminals at once, the service stopping |
 | The page of the service | `ui-lan` against the service in place of the app, phone and laptop size |
 | The app on another ARIA | An app and a server in two networks, as tried: the link, another authority, another address, an ended certificate; a toast and its click; hidden, idle and locked, and what the server then does; a server that's away and comes back; an older and a newer server; no engine here |

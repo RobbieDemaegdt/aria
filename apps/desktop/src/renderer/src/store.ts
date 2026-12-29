@@ -35,6 +35,7 @@ import type {
   PermissionDecision,
   PlanDecision,
   PolicyRule,
+  PcState,
   PolicySettings,
   Profile,
   ProfilePolicy,
@@ -271,6 +272,8 @@ interface AriaStore {
   ciFixProfileId?: string | undefined;
   /** Permission rules and the sandbox (Customize › Permissions). */
   policy: PolicySettings;
+  /** The PC ARIA runs on, and what only it knows. Not there: Windows, as far as words go. */
+  pc?: PcState | undefined;
   /** Focus mode and the away card's threshold (PLAN.md §4.5, §5.5). */
   attention: AttentionSettings;
   /** "Save as memory" notes (Customize › Memory, D23). */
@@ -684,6 +687,8 @@ interface AriaStore {
     dismissedAvailableUpdateVersion?: string;
   }): Promise<boolean>;
   openCliTerminal(target: "copilot" | "gh_login"): Promise<string | null>;
+  /** Where your keys are kept, on Linux. Says what went wrong, if anything. */
+  setKeyStore(to: "unlock" | "file" | "keyring"): Promise<string | null>;
   openLogsFolder(): Promise<void>;
   openOnboardingModal(): void;
   closeOnboardingModal(): void;
@@ -1165,6 +1170,9 @@ export const useAria = create<AriaStore>((set, get) => {
         }
         case "focus":
           get().focusCard(event.cardId, event.taskId);
+          break;
+        case "pc":
+          set({ pc: event.pc });
           break;
         case "attention":
           set({ attention: event.settings });
@@ -2500,6 +2508,15 @@ export const useAria = create<AriaStore>((set, get) => {
         return true;
       }
       return false;
+    },
+
+    async setKeyStore(to) {
+      try {
+        await window.aria.setKeyStore({ to });
+        return null;
+      } catch (error) {
+        return errorText(error);
+      }
     },
 
     async openCliTerminal(target) {

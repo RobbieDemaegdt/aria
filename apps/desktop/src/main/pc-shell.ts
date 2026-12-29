@@ -4,10 +4,13 @@
  */
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { MAX_CONFIG_BYTES, type AriaEngine, type Shell } from "@aria/core";
+import { findCopilotCli, findGh, howToInstall, MAX_CONFIG_BYTES, type AriaEngine, type Shell } from "@aria/core";
 import type { ResolvedAttachment, TrackerImportResult } from "@aria/protocol";
 import { app, clipboard, dialog, shell, type BrowserWindow } from "electron";
+import type { KeyStore } from "./linux/key-store.ts";
+import { openTerminal } from "./linux/programs.ts";
 import { saveBeside } from "./save-file.ts";
 
 export interface PcShellDeps {
@@ -16,6 +19,8 @@ export interface PcShellDeps {
   window(): BrowserWindow;
   openExternal(url: string): void;
   openSignInPage(url: string): void;
+  /** Where your keys are kept, on Linux. */
+  keys?: Pick<KeyStore, "unlock" | "useFile" | "useKeyring"> | undefined;
   /** The part of the test hooks (index.ts, `E2EHooks`) that's about this. */
   hooks?: { opened: string[]; trackerImportFile?: string; trackerReplace?: boolean } | undefined;
 }
@@ -53,6 +58,13 @@ export function pcShell(deps: PcShellDeps): Shell {
       else shell.showItemInFolder(file);
       return { file };
     },
+    async setKeyStore(to) {
+      const { keys } = deps;
+      if (!keys) throw new Error("This system always has a place for your keys.");
+      if (to === "unlock") await keys.unlock();
+      else if (to === "file") keys.useFile();
+      else await keys.useKeyring();
+    },
     openCliTerminal(target) {
       if (hooks) {
         hooks.opened.push(`terminal:${target}`);
@@ -70,6 +82,14 @@ export function pcShell(deps: PcShellDeps): Shell {
           child.unref();
           return { launched: true };
         }
+        if (process.platform === "linux") {
+          const program = target === "copilot" ? copilotCli() : findGh(process.env)[0];
+          if (!program) {
+            const name = target === "copilot" ? "GitHub Copilot CLI" : "GitHub CLI";
+            return { launched: false, error: `${name} isn't installed. Install it first (${howToInstall(target === "copilot" ? "copilot" : "gh").replaceAll("`", "")}), then try again.` };
+          }
+          if (openTerminal(target === "copilot" ? [program] : [program, "auth", "login"])) return { launched: true };
+        }
         return {
           launched: false,
           error: `Run "${target === "copilot" ? "copilot" : "gh auth login"}" in your terminal, then click Reconnect.`,
@@ -82,6 +102,12 @@ export function pcShell(deps: PcShellDeps): Shell {
       }
     },
   };
+}
+
+/** Copilot's CLI, which signs in. The runtime ARIA brings can't: it takes no commands. */
+function copilotCli(): string | undefined {
+  const found = findCopilotCli();
+  return found && path.basename(found) === "copilot" ? found : undefined;
 }
 
 async function readClipboardFiles(engine: AriaEngine): Promise<ResolvedAttachment[]> {

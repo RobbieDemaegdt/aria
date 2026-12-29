@@ -7,12 +7,14 @@ import type {
   DoctorReport,
   GitHubState,
   IntegrationsState,
+  KeyStoreState,
   LanCheckItem,
   ModelOption,
   MyWorkTrackerState,
   SandboxStatus,
 } from "@aria/protocol";
 import { findGh } from "../github/access.ts";
+import { howToInstall } from "../util/install.ts";
 import { findCopilotCli } from "../runtime/copilot.ts";
 import { describeRuntimeFallback } from "../runtime/fallback.ts";
 import type { RuntimeFallback } from "../runtime/types.ts";
@@ -52,6 +54,8 @@ export interface DoctorDeps {
   trackerRead?: () => MyWorkTrackerState | undefined;
   /** Using ARIA from other devices, and what Check says about it (D109). */
   devices?: () => Promise<DevicesView>;
+  /** Linux: where your keys are kept. */
+  keys?: () => KeyStoreState | undefined;
   logDir?: string;
 }
 
@@ -103,6 +107,24 @@ export interface DevicesView {
   hasPin: boolean;
   /** Check's lines (Customize › General › Devices); none while it's off. */
   items: LanCheckItem[];
+}
+
+/** Where your keys are kept on Linux (`KeyStoreState`). Without the file's place: that has your name in it. */
+export function keysCheck({ state }: KeyStoreState): DoctorCheck {
+  const check = { id: "keys", title: "Your keys", category: "optional", action: "open_keys" } as const;
+  const change = "Open Customize › General › Your keys.";
+  switch (state) {
+    case "keyring":
+      return { ...check, status: "ok", summary: "Your desktop's keyring keeps the key to your saved keys and tokens." };
+    case "file":
+      return { ...check, status: "info", summary: "A file that only you can read keeps the key to your saved keys and tokens." };
+    case "none":
+      return { ...check, status: "warning", summary: "This desktop has no keyring, so ARIA keeps no keys or tokens, and other devices can't use it.", remediation: change };
+    case "refused":
+      return { ...check, status: "warning", summary: "Your keyring stayed locked, so ARIA can't reach its keys.", remediation: change };
+    default:
+      return { ...check, status: "warning", summary: "Your keyring is locked: ARIA can't reach its keys yet.", remediation: "Answer your desktop's question for its password." };
+  }
 }
 
 /** Without addresses: `/doctor` in the chat can go on to Telegram. */
@@ -281,7 +303,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
         ? {}
         : {
             remediation:
-              "Install GitHub Copilot CLI (`winget install GitHub.Copilot` or `npm i -g @github/copilot`), then click Reconnect.",
+              `Install GitHub Copilot CLI (${howToInstall("copilot", platform, exists)}), then click Reconnect.`,
             action: "open_copilot_login" as const,
           }),
     });
@@ -359,7 +381,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       status: "error",
       summary: "ARIA couldn't create the folder for task worktrees.",
       ...(wt.error ? { detail: wt.error } : {}),
-      remediation: "Ensure C:\\wt or your user home directory is writable.",
+      remediation: platform === "win32" ? "Ensure C:\\wt or your user home directory is writable." : "Ensure ~/.aria-wt, or the folder it would be in, is writable.",
     });
   } else if (projectsCount === 0) {
     checks.push({
@@ -434,7 +456,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
           : "GitHub CLI (gh) not found on PATH.",
       ...(ghCandidates.length === 0
         ? {
-            remediation: "Install GitHub CLI (`winget install GitHub.cli`) and run `gh auth login`.",
+            remediation: `Install GitHub CLI (${howToInstall("gh", platform, exists)}) and run \`gh auth login\`.`,
             action: "open_gh_login" as const,
           }
         : {}),
@@ -446,7 +468,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       category: "recommended",
       status: "warning",
       summary: "GitHub CLI (gh) was not found on PATH or in its usual install folders.",
-      remediation: "Install GitHub CLI (`winget install GitHub.cli`) and run `gh auth login` to unlock My Work and PR/CI watches.",
+      remediation: `Install GitHub CLI (${howToInstall("gh", platform, exists)}) and run \`gh auth login\` to unlock My Work and PR/CI watches.`,
       action: "open_gh_login",
     });
   } else {
@@ -522,6 +544,10 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     const view = await deps.devices().catch(() => undefined);
     if (view) checks.push(devicesCheck(view));
   }
+
+  // 10. Where your keys are kept: only Linux has more than one answer
+  const keys = deps.keys?.();
+  if (keys && keys.state !== "asking") checks.push(keysCheck(keys));
 
   const hasError = checks.some((c) => c.status === "error");
   const hasWarning = checks.some((c) => c.status === "warning");

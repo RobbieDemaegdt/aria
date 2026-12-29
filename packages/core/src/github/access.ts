@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { GitHubAccountState, GitHubState, GitHubStatus } from "@aria/protocol";
 import { execa } from "execa";
+import { howToInstall, usualFolders } from "../util/install.ts";
 import type { Clock } from "../attention/clock.ts";
 import { GitHubClient, GitHubFailure, type Conditional, type GetResult, type Params, type Route } from "./client.ts";
 import type { FetchLike } from "./fetch.ts";
@@ -129,6 +130,7 @@ export function findGh(source: NodeJS.ProcessEnv, exists: (file: string) => bool
 
 /** Where gh is usually installed. */
 export function ghInstallPaths(source: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === "linux") return usualFolders(envValue(source, "HOME")).map((dir) => path.posix.join(dir, "gh"));
   if (platform !== "win32") return ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
   const get = (name: string) => envValue(source, name);
   const join = path.win32.join;
@@ -172,8 +174,10 @@ export const execGh: ExecLike = async (file, args, { env, timeoutMs }) => {
   };
 };
 
-const NO_CLI =
-  "ARIA can't find GitHub CLI (gh) on PATH or in its usual folders. Install it and sign in with `gh auth login`. Trying again only finds it in its usual folders (Program Files, scoop, Chocolatey); installed anywhere else, restart ARIA so it sees the new PATH.";
+const noCli = (platform: NodeJS.Platform = process.platform): string =>
+  platform === "win32"
+    ? "ARIA can't find GitHub CLI (gh) on PATH or in its usual folders. Install it and sign in with `gh auth login`. Trying again only finds it in its usual folders (Program Files, scoop, Chocolatey); installed anywhere else, restart ARIA so it sees the new PATH."
+    : `ARIA can't find GitHub CLI (gh) on PATH or in its usual folders. Install it (${howToInstall("gh", platform)}), sign in with \`gh auth login\`, then press Try again.`;
 const SIGNED_OUT = "GitHub CLI isn't signed in. Run `gh auth login` in a terminal, then press Try again.";
 const TOKEN_SHAPE = /^[A-Za-z0-9_]{20,255}$/;
 
@@ -282,7 +286,7 @@ export function ghAccounts(
       if (fromText.length === 0) return { ok: false, reason: "signed_out", message: SIGNED_OUT };
       return { ok: true, accounts: fromText, ...(ignored.length ? { ignored } : {}) };
     }
-    return { ok: false, reason: "no_cli", message: NO_CLI };
+    return { ok: false, reason: "no_cli", message: noCli(deps.platform) };
   };
 }
 
@@ -324,7 +328,7 @@ export function ghToken(
       if (!TOKEN_SHAPE.test(token)) return { ok: false, reason: "signed_out", message: "GitHub CLI gave ARIA something that isn't a token. Check `gh auth status` in a terminal, then press Try again." };
       return { ok: true, token, source: "GitHub CLI's sign-in", ...(ignored.length ? { ignored } : {}) };
     }
-    return { ok: false, reason: "no_cli", message: NO_CLI };
+    return { ok: false, reason: "no_cli", message: noCli(deps.platform) };
   };
 }
 
@@ -366,7 +370,7 @@ export function ghSwitchAccount(deps: { exec?: ExecLike; env?: NodeJS.ProcessEnv
       }
       return { ok: true };
     }
-    return { ok: false, message: NO_CLI };
+    return { ok: false, message: noCli(deps.platform) };
   };
 }
 

@@ -15,6 +15,7 @@ import type {
   MarketplaceItem,
 } from "@aria/protocol";
 import { CopilotClient, RuntimeConnection, defineTool, type CopilotSession, type MCPServerConfig, type PermissionRequest, type PermissionRequestResult, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
+import { usualFolders } from "../util/install.ts";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
@@ -355,7 +356,7 @@ export function findCopilotCli(
     .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
     .filter((dir) => dir !== "" && p.isAbsolute(dir))
     .map((dir) => p.join(dir, name));
-  const found = onPath.find((f) => exists(f));
+  const found = [...onPath, ...(platform === "linux" ? usualFolders(source.HOME).map((dir) => p.join(dir, name)) : [])].find((f) => exists(f));
   if (found) return found;
   if (resourcesPath) {
     const unpacked = bundledRuntimeIn(p.join(resourcesPath, "app.asar.unpacked", "node_modules"), platform, arch);

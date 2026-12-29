@@ -2,7 +2,7 @@
  * What the runtime's process gets of ARIA's environment. Each command of a task gets it too, also in the sandbox.
  */
 
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 
 /** Which account the runtime uses is the CLI's sign-in, not a token that happens to be there. */
@@ -76,24 +76,78 @@ export function runtimeEnv(source: NodeJS.ProcessEnv = process.env, platform: No
   return env;
 }
 
+/** Set while ARIA asks your shell, so what you don't want then can stay out of it (`[ -n "$ARIA_READS_ENVIRONMENT" ] || tmux`). */
+const READING = "ARIA_READS_ENVIRONMENT";
+/** Asked twice within this time, your shell isn't started again: the desktop app needs it too, just before the engine. */
+const FRESH_MS = 60_000;
+let lastRead: { at: number; env: Promise<NodeJS.ProcessEnv> } | undefined;
+
 /**
- * What your login shell adds to this environment (`~/.profile`: more folders on PATH, where a toolchain is). Copilot's runtime would ask it
- * itself and pass on everything it says, so on Linux ARIA asks, and gives the runtime `runtimeEnv` of the answer. When your shell says
- * nothing, or not in time, the environment stays as it was.
+ * What your own shell adds to this environment: more folders on PATH, where a toolchain is. A program started from the desktop's menu, or as
+ * a service, doesn't have that by itself. It's the shell as in a terminal, so `~/.profile` and `~/.bashrc` both count: that's where `nvm`
+ * and the like put themselves, and Ubuntu's `~/.bashrc` stops at once for any other shell. Copilot's runtime would ask a shell itself and
+ * pass on everything it says, so on Linux ARIA asks, and gives the runtime `runtimeEnv` of the answer. When your shell says nothing, or not
+ * in time, the environment stays as it was.
  */
-export async function loginEnvironment(source: NodeJS.ProcessEnv = process.env, timeoutMs = 10_000): Promise<NodeJS.ProcessEnv> {
+export function loginEnvironment(source: NodeJS.ProcessEnv = process.env, timeoutMs = 10_000): Promise<NodeJS.ProcessEnv> {
+  if (source !== process.env) return readEnvironment(source, timeoutMs);
+  if (!lastRead || Date.now() - lastRead.at > FRESH_MS) lastRead = { at: Date.now(), env: readEnvironment({ ...source }, timeoutMs) };
+  return lastRead.env;
+}
+
+async function readEnvironment(source: NodeJS.ProcessEnv, timeoutMs: number): Promise<NodeJS.ProcessEnv> {
   const shell = source.SHELL?.startsWith("/") ? source.SHELL : "/bin/bash";
-  const said = await new Promise<string>((resolve) => {
-    // What a profile prints comes before the first NUL.
-    const child = execFile(shell, ["-l", "-c", "printf '\\0'; command env -0"], { env: source, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 }, (_error, stdout) => resolve(stdout));
-    child.stdin?.end();
-  });
+  // What it prints of its own comes before the first NUL.
+  const ask = (...how: string[]) => ownSession(shell, [...how, "-c", "printf '\\0'; command env -0"], { ...source, [READING]: "1" }, timeoutMs);
+  let said = await ask("-i", "-l");
+  // A `~/.bashrc` that waits for you, or can't do without a terminal.
+  if (!said.includes("\0")) said = await ask("-l");
   const env: NodeJS.ProcessEnv = { ...source };
   for (const pair of said.split("\0").slice(1)) {
     const at = pair.indexOf("=");
     const name = pair.slice(0, at);
     // Not what's only this shell's own.
-    if (at > 0 && /^[A-Za-z_]\w*$/.test(name) && !["_", "SHLVL", "PWD", "OLDPWD"].includes(name)) env[name] = pair.slice(at + 1);
+    if (at > 0 && /^[A-Za-z_]\w*$/.test(name) && !["_", "SHLVL", "PWD", "OLDPWD", READING].includes(name)) env[name] = pair.slice(at + 1);
   }
   return env;
+}
+
+/** What a program says, in a session of its own: a shell as in a terminal would take over the one ARIA was started from. */
+function ownSession(program: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<string> {
+  return new Promise((resolve) => {
+    const child = spawn(program, args, { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const said: Buffer[] = [];
+    let size = 0;
+    let code: number | null = null;
+    const answer = () => {
+      clearTimeout(timer);
+      child.stdout.destroy();
+      endGroup(child.pid);
+      resolve(code === 0 ? Buffer.concat(said).toString("utf8") : "");
+    };
+    const timer = setTimeout(answer, timeoutMs);
+    child.stdout.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= 4 * 1024 * 1024) said.push(chunk);
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve("");
+    });
+    child.on("exit", (its) => {
+      code = its;
+      // What it left running can hold on to the answer's other end.
+      endGroup(child.pid);
+    });
+    child.on("close", answer);
+  });
+}
+
+function endGroup(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Nothing of it is left.
+  }
 }
