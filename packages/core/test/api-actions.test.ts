@@ -81,6 +81,7 @@ const SENSITIVE: ActionName[] = [
   "setAnthropicApiKey",
   "setAriaSignInApp",
   "setIntegrationRule",
+  "setLocalModels",
   "setMcpKeepInSync",
   "setMcpServerToken",
   "setNativeCreditRate",

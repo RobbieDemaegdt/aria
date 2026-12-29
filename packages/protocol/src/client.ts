@@ -185,6 +185,7 @@ export function ariaClient({ call, ...rest }: AriaConnection): AriaApi {
     setVoiceCloudApiKey: (input) => call("setVoiceCloudApiKey", input),
     setAnthropicApiKey: (input) => call("setAnthropicApiKey", input),
     setOpenAIApiKey: (input) => call("setOpenAIApiKey", input),
+    setLocalModels: (input) => call("setLocalModels", input),
     setNativeCreditRate: (input) => call("setNativeCreditRate", input),
     setPhonePushSecrets: (input) => call("setPhonePushSecrets", input),
     testPhonePush: () => call("testPhonePush"),

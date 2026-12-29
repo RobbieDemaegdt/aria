@@ -13,7 +13,7 @@ export const ENGINE_LABELS: Record<NativeRuntimeKindState["runtime"], string> = 
 };
 
 /** Who answers on ARIA's own runtime, by the start of a model's id there: `<provider>/<model>`. */
-const OWN_PROVIDERS: Record<string, string> = { anthropic: "Claude", openai: "OpenAI" };
+const OWN_PROVIDERS: Record<string, string> = { anthropic: "Claude", openai: "OpenAI", ollama: "Ollama" };
 
 /** The engine `model` runs on, by its id, and the name the chat's header gives it. */
 export function engineOf(model: string): { runtime: NativeRuntimeKindState["runtime"]; name: string; model: string } {

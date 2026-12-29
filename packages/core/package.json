@@ -21,6 +21,7 @@
     "@octokit/plugin-throttling": "11.0.5",
     "croner": "^10.0.1",
     "execa": "10.1.1",
+    "ollama": "0.6.4",
     "openai": "7.71.0",
     "zod": "4.6.7"
   }

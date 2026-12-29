@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { AnthropicProvider, ariaActions, AriaSignIns, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, NATIVE_KINDS, NativeRuntime, nativeSwitch, OpenAIProvider, parseCreditsPerUsd, RoutingRuntime, type AnthropicKeyStore, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type OpenAIKeyStore, type PhonePushSecrets, type PhoneSecretStore, type StoredAriaSignIn, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
+import { AnthropicProvider, ariaActions, AriaSignIns, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, ManualClock, NATIVE_KINDS, NativeRuntime, nativeSwitch, OllamaProvider, OpenAIProvider, parseCreditsPerUsd, RoutingRuntime, type AnthropicKeyStore, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type OpenAIKeyStore, type PhonePushSecrets, type PhoneSecretStore, type StoredAriaSignIn, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore } from "@aria/core";
 import { ACTION_NAMES, CHANNELS, type AttentionSettings, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
 import { fakeRuntime } from "./fake-runtime.ts";
 import { fakeUpdateFetch } from "./fake-update.ts";
@@ -354,7 +354,8 @@ if (hooks) hooks.runtime = copilotRuntime;
 // ARIA_NATIVE_RUNTIME=utility: the kinds of session that start on ARIA's own runtime instead of Copilot's
 // (docs/standalone-harness-plan.md, D92). It runs them on Anthropic's models, with the key ARIA Preview keeps in the OS
 // keychain or else the credentials the Anthropic SDK finds itself (ANTHROPIC_API_KEY, or the profile `ant auth login`
-// saved), and on OpenAI's, with the key ARIA Preview keeps or else OPENAI_API_KEY (with neither, they aren't offered);
+// saved), on OpenAI's, with the key ARIA Preview keeps or else OPENAI_API_KEY (with neither, they aren't offered), and
+// on local models from Ollama (OLLAMA_HOST, else 127.0.0.1:11434) once ARIA Preview's section turns them on;
 // a scripted run keeps everything on its script. Its costs count in AI credits at ARIA_NATIVE_CREDITS_PER_USD,
 // else the rate ARIA Preview's section sets, else the one Copilot's prices give. Both switches are for development: a
 // packaged build drops them.
@@ -364,12 +365,15 @@ const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, fakeScenario ?
 for (const warning of nativeKinds.warnings) console.warn(warning);
 const nativeFromEnvironment = Boolean(process.env.ARIA_NATIVE_RUNTIME?.trim());
 const creditsPerUsd = parseCreditsPerUsd(process.env.ARIA_NATIVE_CREDITS_PER_USD);
+// Off until ARIA Preview's section turns it on: until then ARIA doesn't connect to Ollama.
+const ollama = new OllamaProvider();
 const nativeRuntime =
   nativeKinds.kinds.length > 0 || identity.edition === "preview"
     ? new NativeRuntime({
         providers: [
           new AnthropicProvider(undefined, identity.edition === "preview" ? () => anthropicKeyStore.getKey() : undefined),
           new OpenAIProvider(undefined, identity.edition === "preview" ? openaiKeyStore : undefined),
+          ollama,
         ],
         copilotModels: () => copilotRuntime.listModels(),
         ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}),
@@ -400,7 +404,7 @@ engine = new AriaEngine({
   mcpSecretStore,
   ariaSignIns,
   nativeRuntimeFromEnvironment: nativeFromEnvironment,
-  ...(identity.edition === "preview" ? { anthropicKeyStore, openaiKeyStore } : {}),
+  ...(identity.edition === "preview" ? { anthropicKeyStore, openaiKeyStore, localModels: ollama } : {}),
   phoneSecretStore,
   telegramSecretStore,
   ...(devBuild && process.env.ARIA_FAKE_PUSHOVER_URL ? { pushoverEndpoint: process.env.ARIA_FAKE_PUSHOVER_URL } : {}),

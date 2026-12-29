@@ -3,13 +3,14 @@ import {
   type ModelOption,
   type NativeCreditRate,
   type NativeRuntimeKind,
+  type OllamaState,
   type Profile,
   type ProfilePolicy,
   type TaskMode,
   type TimesheetRounding,
 } from "@aria/protocol";
 import { Pencil, Plus, Star, Trash } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ENGINE_LABELS, offeredTo } from "../models";
 import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
@@ -202,8 +203,8 @@ const NATIVE_KIND_LABELS: Record<NativeRuntimeKind, { title: string; detail: str
 };
 
 /**
- * ARIA Preview only (D96): which kinds of session start on ARIA's own runtime, on Anthropic's or OpenAI's models, instead
- * of Copilot's. Each switch applies to the next session of its kind; one that's running stays where it started.
+ * ARIA Preview only (D96): which kinds of session start on ARIA's own runtime, on Anthropic's or OpenAI's models or local
+ * ones from Ollama, instead of Copilot's. Each switch applies to the next session of its kind; one that's running stays where it started.
  */
 function NativeRuntimeSlot() {
   const state = useAria((s) => s.nativeRuntime);
@@ -218,8 +219,8 @@ function NativeRuntimeSlot() {
       <div>
         <div className="font-medium">ARIA's own runtime (preview)</div>
         <div className="text-xs text-muted">
-          ARIA Preview can run these on ARIA's own runtime, on Anthropic's or OpenAI's models, instead of Copilot's. A change
-          applies to the next one that starts; one that's running stays where it started.
+          ARIA Preview can run these on ARIA's own runtime, on Anthropic's or OpenAI's models or local ones from Ollama, instead
+          of Copilot's. A change applies to the next one that starts; one that's running stays where it started.
         </div>
         <div className="mt-1 text-xs text-muted" data-testid="native-runtime-credentials">
           It signs in with the keys you save here. With none, it uses <code>ANTHROPIC_API_KEY</code> or the profile{" "}
@@ -230,6 +231,7 @@ function NativeRuntimeSlot() {
 
       <ApiKeyField provider="anthropic" saved={state.anthropicKey} />
       <ApiKeyField provider="openai" saved={state.openaiKey} />
+      {state.ollama && <LocalModelsField ollama={state.ollama} />}
       <NativeCreditRateField rate={state.creditRate} />
 
       {state.fromEnvironment && (
@@ -244,7 +246,7 @@ function NativeRuntimeSlot() {
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
+      <div className="flex items-center justify-between gap-3 border-b border-line pb-3 phone:flex-col phone:items-stretch phone:gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium">Everything</div>
           <div className="text-xs text-muted" data-testid="native-runtime-all-note">
@@ -267,7 +269,7 @@ function NativeRuntimeSlot() {
                   setBusy(null);
                 }
               }}
-              className={`rounded px-2 py-0.5 disabled:opacity-60 ${everyKind === runtime ? "bg-accent text-white" : "text-muted hover:text-fg"}`}
+              className={`rounded px-2 py-0.5 disabled:opacity-60 phone:flex-1 ${everyKind === runtime ? "bg-accent text-white" : "text-muted hover:text-fg"}`}
             >
               {ENGINE_LABELS[runtime]}
             </button>
@@ -280,7 +282,7 @@ function NativeRuntimeSlot() {
           const label = NATIVE_KIND_LABELS[k.kind];
           return (
             <li key={k.kind} className="space-y-1" data-testid={`native-runtime-kind-${k.kind}`}>
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start justify-between gap-3 phone:flex-col phone:items-stretch phone:gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm">{label.title}</div>
                   <div className="text-xs text-muted">{label.detail}</div>
@@ -298,7 +300,7 @@ function NativeRuntimeSlot() {
                       setBusy(null);
                     }
                   }}
-                  className="w-44 shrink-0 rounded border border-line bg-canvas px-2 py-1 text-xs text-fg outline-none focus:border-accent disabled:opacity-60"
+                  className="w-44 shrink-0 rounded border border-line bg-canvas px-2 py-1 text-xs text-fg outline-none focus:border-accent disabled:opacity-60 phone:w-full"
                 >
                   <option value="copilot">{ENGINE_LABELS.copilot}</option>
                   <option value="native">{ENGINE_LABELS.native}</option>
@@ -414,6 +416,81 @@ function ApiKeyField({ provider, saved }: { provider: keyof typeof API_KEY_FIELD
         </div>
       )}
       {result === "failed" && actionError && (
+        <div className="text-bad" role="alert">
+          {actionError}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Local models from Ollama on ARIA's own runtime (D96): off until you turn them on, then ARIA looks for them each time
+ * it lists its models, and when you press Look again. They run on this PC and cost nothing.
+ */
+function LocalModelsField({ ollama }: { ollama: OllamaState }) {
+  const setOn = useAria((s) => s.setLocalModels);
+  const actionError = useAria((s) => s.actionError);
+  // What you just asked for, shown at once while ARIA looks (null: nothing asked).
+  const [asked, setAsked] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  const busy = asked !== null;
+  const on = asked ?? ollama.on;
+  const change = async (next: boolean) => {
+    setAsked(next);
+    setFailed(false);
+    try {
+      setFailed(!(await setOn(next)));
+    } finally {
+      setAsked(null);
+    }
+  };
+
+  let status: ReactNode;
+  let warn = false;
+  if (asked === true) {
+    status = `Looking for them at ${ollama.host}…`;
+  } else if (!on) {
+    status = "Off: ARIA doesn't connect to Ollama.";
+  } else if (ollama.problem) {
+    status = ollama.problem;
+    warn = true;
+  } else if (ollama.models === undefined) {
+    status = `It looks for them at ${ollama.host} once ARIA has started.`;
+  } else if (ollama.models === 0) {
+    status = (
+      <>
+        Ollama at {ollama.host} has no model ARIA can use. Pull one with <code>ollama pull</code>, then look again.
+      </>
+    );
+    warn = true;
+  } else {
+    status = `${ollama.models === 1 ? "1 model" : `${ollama.models} models`} found at ${ollama.host}. One that can't call tools runs only the Utility summaries.`;
+  }
+
+  return (
+    <div className="space-y-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 text-fg">
+          <input type="checkbox" data-testid="ollama-on" checked={on} disabled={busy} onChange={(e) => void change(e.target.checked)} />
+          Offer local models from Ollama
+        </label>
+        {on && (
+          <button
+            type="button"
+            data-testid="ollama-look"
+            disabled={busy}
+            onClick={() => void change(true)}
+            className="rounded border border-line px-2.5 py-1 text-muted hover:border-accent hover:text-fg disabled:opacity-40"
+          >
+            Look again
+          </button>
+        )}
+      </div>
+      <div className={warn ? "text-warn" : "text-muted"} data-testid="ollama-status">
+        They run on this PC and cost nothing. {status}
+      </div>
+      {failed && actionError && (
         <div className="text-bad" role="alert">
           {actionError}
         </div>
