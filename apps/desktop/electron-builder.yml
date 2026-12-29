@@ -78,10 +78,12 @@ linux:
     # Installs an update as root. scripts/dist.mjs makes it from linux/aria-update.sh, with this app's own names in it.
     - from: out/linux/aria-update
       to: aria-update
+# (Lists here and in electron-builder.preview.yml are added together. What only one of the two apps may have is in scripts/dist.mjs.)
 # git, Bubblewrap and slirp4netns are for the tasks and their sandbox, curl for the updates. `t64` is what Debian and Ubuntu call a library
 # since 2024; the name after the bar is the one before that.
 deb:
   packageName: aria-desktop
+  afterRemove: out/linux/after-remove.tpl
   artifactName: "aria-desktop_${version}_${arch}.${ext}"
   packageCategory: devel
   depends:
@@ -108,10 +110,10 @@ deb:
   fpm:
     - "--deb-suggests=gnome-keyring"
     - "--deb-suggests=speech-dispatcher-espeak-ng"
-    - "out/linux/update.policy=/usr/share/polkit-1/actions/dev.aria.ARIA.update.policy"
 # Libraries by the name of their file, which Fedora and openSUSE agree on; their packages they call differently.
 rpm:
   packageName: aria-desktop
+  afterRemove: out/linux/after-remove.tpl
   artifactName: "aria-desktop-${version}.${arch}.${ext}"
   depends:
     - "libgtk-3.so.0()(64bit)"
@@ -138,7 +140,6 @@ rpm:
     - "--rpm-tag=Suggests: gnome-keyring"
     # Fedora's build would strip and index programs that aren't its own.
     - "--rpm-rpmbuild-define=_build_id_links none"
-    - "out/linux/update.policy=/usr/share/polkit-1/actions/dev.aria.ARIA.update.policy"
 appImage:
   artifactName: "ARIA-${version}-${arch}.${ext}"
 toolsets:

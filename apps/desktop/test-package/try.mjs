@@ -216,7 +216,14 @@ try {
   const found = await inWindow("window.aria.checkForUpdates()");
   assert.equal(found.status, "available", JSON.stringify(found));
   assert.equal(found.update.installerName, fileName(next));
-  if (!appImage) await refusals();
+  if (!appImage) {
+    // ARIA is another package, which can be there too: nothing of this one may have a name that's ARIA's.
+    const [lister, ...how] = kind === "deb" ? ["dpkg", "--listfiles"] : ["rpm", "--query", "--list"];
+    const files = execFileSync(lister, [...how, PACKAGE], { encoding: "utf8" }).trim().split("\n").filter((file) => file !== "/." && !statSync(file).isDirectory());
+    assert.ok(files.length > 100);
+    assert.deepEqual(files.filter((file) => !/^\/opt\/ARIA Preview\/|aria-preview-desktop|dev\.aria\.ARIAPreview/.test(file)), [], "each file has ARIA Preview's name");
+    await refusals();
+  }
 
   step(`it installs ${next} and starts again`);
   const before = running();
@@ -224,6 +231,8 @@ try {
   await until("the new version", () => installed() === written(next), 120_000);
   const after = await until("ARIA to come back", () => ((now) => now && now.pid !== before.pid && now)(running()));
   assert.ok(!after.exe.includes("(deleted)"), "it's the new program that runs");
+  // The old package's clean-up runs after the new one is there, on Fedora.
+  if (!appImage) assert.ok(existsSync(`/usr/bin/${PACKAGE}`), "the command is still there");
   assert.equal(github.downloads, 1, "the download was kept through both tries");
 
   step(`ARIA Preview ${next} works`);

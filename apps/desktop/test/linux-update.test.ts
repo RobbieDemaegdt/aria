@@ -51,9 +51,11 @@ describe("the names of the Linux packages", () => {
       expect(section("deb", yml, "packageName")).toBe(linuxName);
       expect(section("rpm", yml, "packageName")).toBe(linuxName);
       expect(section("extraMetadata", yml, "desktopName")).toBe(`${linuxId}.desktop`);
-      expect(yml).toContain(`out/linux/update.policy=/usr/share/polkit-1/actions/${linuxId}.update.policy`);
     }
     const dist = read("scripts", "dist.mjs");
+    // Lists in the two files are added together: a file of ARIA's own in one would be in ARIA Preview's package too.
+    for (const { yml } of files) expect(yml).not.toMatch(/=\/(?:usr|opt)\//);
+    expect(dist).toContain("actions/${names.ID}.update.policy");
     for (const { version } of files) for (const name of Object.values(appIdentity(version)).filter((v) => /^(dev\.aria\.ARIA|aria-)/.test(String(v)))) expect(dist).toContain(`"${name}"`);
   });
 });
