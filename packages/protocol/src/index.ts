@@ -2039,6 +2039,8 @@ export interface SandboxStatus {
   supported: boolean;
   /** Why not, when it can't. */
   reason?: string;
+  /** What to do about it, when ARIA knows (on Linux: a package to install, a system setting). */
+  fix?: string;
   /** Your setting: run tasks in the sandbox when the PC can. */
   enabled: boolean;
   /** Hosts sandboxed tasks may reach (package registries by default). */

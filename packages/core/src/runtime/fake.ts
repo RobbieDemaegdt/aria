@@ -26,6 +26,7 @@ import type {
   RuntimeEvent,
   RuntimeFallback,
   RuntimeModel,
+  RuntimeStart,
   SignInOutcome,
   SignInStart,
   TimekeeperSessionRequest,
@@ -95,7 +96,7 @@ export interface FakePlan {
 export class FakeRuntime implements AgentRuntime {
   started = false;
   /** What start() was given (the runtime's temp folder). */
-  startOptions: { tempDir?: string } | undefined;
+  startOptions: RuntimeStart | undefined;
   /** Whether the fake PC can run the sandbox (D20); like this PC, it can unless a test says otherwise. */
   sandboxSupported = true;
   /**
@@ -393,7 +394,7 @@ export class FakeRuntime implements AgentRuntime {
     });
   }
 
-  async start(options: { tempDir?: string } = {}): Promise<void> {
+  async start(options: RuntimeStart = {}): Promise<void> {
     if (this.failStarts > 0) {
       this.failStarts--;
       throw new Error("fake: Copilot CLI isn't signed in");

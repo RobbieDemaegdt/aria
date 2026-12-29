@@ -7,5 +7,6 @@ import { defineConfig } from "vitest/config";
 // Half the cores, not all but one (vitest's default): with every core busy the suite ran slower (105 s against 72 s on
 // a 20-thread PC) and task tests passed their time.
 export default defineConfig({
-  test: { setupFiles: ["./test/no-network.ts"], testTimeout: 30_000, maxWorkers: "50%" },
+  // Not test-real/: that's the real runtime with its sandbox (vitest.real.config.ts).
+  test: { include: ["test/**/*.test.ts"], setupFiles: ["./test/no-network.ts"], testTimeout: 30_000, maxWorkers: "50%" },
 });

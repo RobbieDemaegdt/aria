@@ -58,3 +58,37 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+  # A task's real sandbox: Copilot's runtime with Bubblewrap, and a scripted model on the same machine. No account and no credits.
+  sandbox:
+    name: Tasks in the real sandbox on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install what the sandbox needs
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
+
+      # The line ARIA shows on an Ubuntu that doesn't allow sandboxes (sandbox-trial.ts), so it's tried here.
+      - name: Allow it as ARIA says
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          ls -l /dev/net/tun
+          export DEBIAN_FRONTEND=noninteractive
+          LINE=$(node --input-type=module -e 'console.log((await import("./packages/core/src/policy/sandbox-trial.ts")).ALLOW_ON_UBUNTU.replace("apt install", "apt-get install -y"))')
+          echo "$LINE"
+          bash -c "$LINE"
+
+      - name: Tasks in the sandbox
+        run: npm run test:sandbox -w @aria/core

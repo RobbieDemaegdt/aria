@@ -2,7 +2,7 @@
  * AgentRuntime over `@github/copilot-sdk` 1.0.22 (runtime 1.0.98). The only module that imports the SDK.
  * Behavior notes come from the Phase 0 spike (docs/spike-notes.md).
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -46,31 +46,18 @@ import type {
   WorkerConfig,
   WorkerHandle,
   WorkerSandbox,
+  RuntimeStart,
+  SandboxedCommand,
+  SandboxedResult,
 } from "./types.ts";
+import { runtimeEnv } from "./environment.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "../util/ignore.ts";
 import { toolBlockTexts } from "../util/mcp-payloads.ts";
 import { sanitizeSessionName } from "../util/session-name.ts";
 
-export { sanitizeSessionName };
+export { runtimeEnv, sanitizeSessionName };
 
 type Effort = NonNullable<SessionConfig["reasoningEffort"]>;
-
-const STRIPPED_KEYS = new Set(["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"]);
-
-/**
- * Environment for the runtime process: the current one without COPILOT_* (set when ARIA is started from a Copilot
- * app or CLI shell) and without GitHub tokens, so the runtime always authenticates as the CLI's logged-in user.
- */
-export function runtimeEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (value === undefined) continue;
-    const upper = key.toUpperCase();
-    if (STRIPPED_KEYS.has(upper) || upper.startsWith("COPILOT_")) continue;
-    env[key] = value;
-  }
-  return env;
-}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long a shutdown may take before the runtime process is force-stopped. */
@@ -526,10 +513,11 @@ export class CopilotRuntime implements AgentRuntime {
     return this.client;
   }
 
-  async start(options: { tempDir?: string } = {}): Promise<void> {
+  async start(options: RuntimeStart = {}): Promise<void> {
     if (this.client) return;
     if (!this.starting) {
-      const env: Record<string, string> = options.tempDir ? { TEMP: options.tempDir, TMP: options.tempDir } : {};
+      // Linux looks at TMPDIR. In the sandbox /tmp is then empty, and the command's own.
+      const env: Record<string, string> = { ...options.environment, ...(options.tempDir ? { TEMP: options.tempDir, TMP: options.tempDir, ...(process.platform === "win32" ? {} : { TMPDIR: options.tempDir }) } : {}) };
       const cliPath = this.findCli();
       const starting: Starting = { client: this.createClient(env, cliPath), done: Promise.resolve() };
       this.starting = starting;
@@ -1014,6 +1002,39 @@ export class CopilotRuntime implements AgentRuntime {
   sandboxToolPaths(): string[] {
     // No program of ARIA's: the SDK runs its own, the package findBundled finds.
     return runtimeSearchDirs(this.cliPath ?? this.findBundled());
+  }
+
+  async runSandboxed({ sandbox, workingDirectory, command, timeoutMs = 20_000 }: SandboxedCommand): Promise<SandboxedResult> {
+    const sessionId = `aria-sandbox-${randomUUID()}`;
+    const session = await this.c.createSession({
+      clientName: "aria",
+      sessionId,
+      remoteSession: "off",
+      enableConfigDiscovery: false,
+      workingDirectory,
+      availableTools: [],
+      onPermissionRequest: () => ({ kind: "reject" as const }),
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await applySandbox(session, sandbox);
+      const requestId = randomUUID();
+      const late = new Promise<SandboxedResult>((resolve) => {
+        timer = setTimeout(() => {
+          void session.rpc.shell.cancelUserRequested({ requestId }).catch(ignoreCleanupFailure);
+          resolve({ ok: false, output: `It didn't end within ${Math.round(timeoutMs / 1000)} seconds.` });
+        }, timeoutMs);
+      });
+      const ran = session.rpc.shell.executeUserRequested({ requestId, command }).then(
+        (result) => ({ ok: result.success && (result.exitCode ?? 0) === 0, output: [result.output, result.error].filter(Boolean).join("\n") }),
+        (error: unknown) => ({ ok: false, output: errorText(error) }),
+      );
+      return await Promise.race([ran, late]);
+    } finally {
+      clearTimeout(timer);
+      await session.disconnect().catch(ignoreCleanupFailure);
+      await this.c.deleteSession(sessionId).catch(ignoreCleanupFailure);
+    }
   }
 
   async sandboxSupport(): Promise<{ supported: boolean; reason?: string }> {
@@ -2313,7 +2334,8 @@ async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sand
       },
     },
     sandboxConfigSource: "session_flag",
-    shell: { processFlags: sandbox.processFlags, initScripts: [{ path: sandbox.initScript, shell: "powershell" }] },
+    // Without flags of ARIA's the runtime starts its shell its own way (bash: `--norc --noprofile`).
+    shell: { ...(sandbox.processFlags.length ? { processFlags: sandbox.processFlags } : {}), initScripts: [{ path: sandbox.initScript, shell: sandbox.shell }] },
   });
   if (!result.success) throw new Error("the runtime didn't accept the sandbox settings");
 }

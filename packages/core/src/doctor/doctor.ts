@@ -405,8 +405,9 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       id: "sandbox",
       title: "Task sandbox",
       category: "recommended",
-      status: "info",
+      status: sandbox.fix ? "warning" : "info",
       summary: `Host sandbox unavailable${sandbox.reason ? ` (${sandbox.reason})` : ""}; tasks use ARIA's safe-list command policy.`,
+      ...(sandbox.fix ? { remediation: sandbox.fix } : {}),
       action: "open_permissions",
     });
   }

@@ -17,6 +17,7 @@ import type {
   McpActionOutcome,
   McpActionRequest,
   RuntimeModel,
+  RuntimeStart,
   SignInStart,
   TaskPlannerSessionRequest,
   TimekeeperSessionRequest,
@@ -259,7 +260,7 @@ export class RoutingRuntime implements AgentRuntime {
     return (await this.copilot.sessionExists(sessionId)) ? "copilot" : "native";
   }
 
-  async start(options?: { tempDir?: string }): Promise<void> {
+  async start(options?: RuntimeStart): Promise<void> {
     await Promise.all([this.copilot.start(options), this.native?.start(options)]);
   }
 
@@ -290,6 +291,11 @@ export class RoutingRuntime implements AgentRuntime {
   /** Sandboxed workers stay on Copilot's runtime (D92), so its sandbox is the one there is. */
   sandboxSupport(): Promise<{ supported: boolean; reason?: string }> {
     return this.copilot.sandboxSupport();
+  }
+
+  /** Only when Copilot's runtime can: a test's may not. */
+  get runSandboxed(): AgentRuntime["runSandboxed"] {
+    return this.copilot.runSandboxed?.bind(this.copilot);
   }
 
   sandboxToolPaths(): string[] {

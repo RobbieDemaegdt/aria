@@ -60,7 +60,7 @@ function keyArg(name: string, args?: string): string | undefined {
   } catch {
     const extracted = extractJsonStringField(args, ["command", "path", "file_path", "fileName", "pattern", "description", "query"]);
     if (extracted) return extracted.value.split(/\r?\n/)[0];
-    return name === "powershell" ? args.split(/\r?\n/)[0] : undefined;
+    return name === "powershell" || name === "bash" ? args.split(/\r?\n/)[0] : undefined;
   }
 }
 

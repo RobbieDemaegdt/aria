@@ -1,0 +1,258 @@
+/**
+ * Tasks on Linux (docs/linux-plan.md, Phase B): their shell and its settings, what they get of the environment, what their sandbox grants,
+ * and what ARIA says when a sandbox doesn't work. What a real sandbox lets through is in test-real/, which CI runs on Linux.
+ */
+import childProcess from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execa } from "execa";
+import { afterAll, describe, expect, it } from "vitest";
+import { workerBuiltins } from "../src/integrations/scope.ts";
+import { explainSandbox, trySandbox } from "../src/policy/sandbox-trial.ts";
+import { ariaDirs, mountNames, prepareAriaDirs, reachesSecrets, sandboxSpec, toolchainPaths } from "../src/policy/sandbox.ts";
+import { loginEnvironment, runtimeEnv } from "../src/runtime/environment.ts";
+import type { SandboxedCommand } from "../src/runtime/types.ts";
+import { environmentRules } from "../src/tasks/brief.ts";
+import { hostShell } from "../src/util/host.ts";
+import { endTree, OWN_GROUP } from "../src/util/processes.ts";
+
+const linux = process.platform === "linux";
+const temps: string[] = [];
+const temp = () => {
+  const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "aria-linux-")));
+  temps.push(dir);
+  return dir;
+};
+afterAll(() => temps.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+describe("the shell of a task", () => {
+  it("is PowerShell on Windows and bash elsewhere, with its own tools, and never the one that types into a running command", () => {
+    expect([hostShell("win32"), hostShell("linux"), hostShell("darwin")]).toEqual(["powershell", "bash", "bash"]);
+    for (const shell of ["powershell", "bash"] as const) {
+      const other = shell === "bash" ? "powershell" : "bash";
+      expect(workerBuiltins(shell)).toEqual(expect.arrayContaining([shell, `read_${shell}`, `stop_${shell}`, `list_${shell}`, "view", "edit"]));
+      expect(workerBuiltins(shell).filter((name) => name.includes(other) || (name.startsWith("write_") && name !== "write_agent"))).toEqual([]);
+    }
+  });
+
+  it("gets a brief about the shell it has", () => {
+    const windows = environmentRules(true, { shell: "powershell", searchTools: false });
+    expect(windows).toMatch(/PowerShell 5\.1[\s\S]*Get-ChildItem[\s\S]*Set-Content/);
+    const bash = environmentRules(true, { shell: "bash", searchTools: false });
+    expect(bash).toMatch(/run in bash[\s\S]*find \. -name[\s\S]*Files are UTF-8/);
+    expect(bash).not.toMatch(/PowerShell|Get-ChildItem|Set-Content/);
+    expect(environmentRules(false, { shell: "bash" })).toContain("run in bash");
+    expect(environmentRules(false, { shell: "powershell" })).not.toContain("shell in this folder");
+  });
+
+  it.runIf(linux)("starts with a script that sets ARIA's caches, whatever the folder is called", async () => {
+    const root = path.join(temp(), "it's $HOME `here`");
+    const dirs = ariaDirs(root, "bash");
+    prepareAriaDirs(dirs);
+    const { stdout } = await execa("/bin/bash", ["--norc", "--noprofile", "-c", `. "$1" && printf '%s\\n' "$npm_config_cache" "$CARGO_HOME" "$GH_PROMPT_DISABLED"`, "x", dirs.initScript]);
+    expect(stdout.split("\n")).toEqual([path.join(dirs.cache, "npm"), path.join(dirs.cache, "cargo"), "1"]);
+    expect(readFileSync(dirs.initScript, "utf8")).not.toContain("\r");
+    // Yours only.
+    for (const dir of [dirs.base, dirs.cache, dirs.tmp, dirs.sandbox]) expect(statSync(dir).mode & 0o077, dir).toBe(0);
+  });
+
+  it("starts the runtime's own way in bash, and as before in PowerShell", async () => {
+    const base = temp();
+    const spec = async (shell: "bash" | "powershell") => {
+      const dirs = ariaDirs(path.join(base, shell), shell);
+      prepareAriaDirs(dirs);
+      return sandboxSpec({ repoPath: base, worktree: base, dirs, allowedHosts: [], nonGit: true });
+    };
+    expect(await spec("bash")).toMatchObject({ shell: "bash", processFlags: [], initScript: expect.stringMatching(/aria-env\.sh$/) });
+    expect(await spec("powershell")).toMatchObject({ shell: "powershell", processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"], initScript: expect.stringMatching(/aria-env\.ps1$/) });
+  });
+});
+
+describe("the environment of a task", () => {
+  const mine = {
+    PATH: "/usr/bin:/bin", HOME: "/home/sam", LANG: "nl_BE.UTF-8", LC_TIME: "nl_BE.UTF-8", TZ: "Europe/Brussels", HTTPS_PROXY: "http://proxy:3128", no_proxy: "localhost", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+    JAVA_HOME: "/opt/none", DOTNET_ROOT: "/usr/share/none", NVM_DIR: "/home/sam/.nvm", GOPROXY: "direct", npm_config_registry: "https://npm.example.com",
+  };
+  const secrets = {
+    ACME_DEPLOY: "x", CREDENTIALS_DIRECTORY: "/run/credentials/aria", NOTIFY_SOCKET: "/run/systemd/notify", AWS_SECRET_ACCESS_KEY: "x", OPENAI_API_KEY: "x", DATABASE_URL: "x", SSH_AUTH_SOCK: "/tmp/ssh/agent",
+    NPM_CONFIG__AUTH: "x", npm_config__authToken: "x", CARGO_REGISTRY_TOKEN: "x", GRADLE_ENCRYPTION_KEY_PASSWORD: "x", UV_INDEX_ACME_PASSWORD: "x", DOTNET_API_KEY: "x", GH_TOKEN: "x", GITHUB_TOKEN: "x", COPILOT_GITHUB_TOKEN: "x", BASH_ENV: "/tmp/x", ELECTRON_RUN_AS_NODE: "1",
+  };
+
+  it("is a list of what's known on Linux, without anything that's called a secret", () => {
+    const env = runtimeEnv({ ...mine, ...secrets }, "linux");
+    expect(env).toMatchObject({ ...mine, PATH: expect.stringMatching(/^\/usr\/bin/) });
+    expect(Object.keys(env).filter((name) => name in secrets)).toEqual([]);
+  });
+
+  it("has the variables you name besides, also with a * at the end", () => {
+    const env = runtimeEnv({ ...mine, ...secrets, ACME_FEED: "f", ARIA_PASS_ENV: "ACME_*, DATABASE_URL" }, "linux");
+    expect(env).toMatchObject({ ACME_FEED: "f", ACME_DEPLOY: "x", DATABASE_URL: "x" });
+    expect(env).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
+    // GitHub's tokens never: the runtime would sign in with them.
+    expect(runtimeEnv({ ...secrets, ARIA_PASS_ENV: "GH_TOKEN GITHUB_* *" }, "linux")).not.toHaveProperty("GH_TOKEN");
+  });
+
+  it("stays as it was on Windows: all of it but GitHub's tokens", () => {
+    const env = runtimeEnv({ ...mine, ...secrets }, "win32");
+    expect(env).toMatchObject({ ...mine, ACME_DEPLOY: "x" });
+    expect(env).not.toHaveProperty("GH_TOKEN");
+    expect(env).not.toHaveProperty("COPILOT_DISABLE_LOGIN_SHELL_ENV");
+  });
+
+  it("keeps the runtime from reading your profile, and finds the system's own programs", () => {
+    const env = runtimeEnv(mine, "linux");
+    expect(env.COPILOT_DISABLE_LOGIN_SHELL_ENV).toBe("1");
+    if (linux) expect(env.PATH!.split(":")).toContain(realpathSync("/usr/sbin"));
+  });
+
+  it.runIf(linux)("names folders by the place they are, each once", () => {
+    const base = temp();
+    mkdirSync(path.join(base, "go1.27", "bin"), { recursive: true });
+    symlinkSync("go1.27", path.join(base, "go"));
+    const env = runtimeEnv({ PATH: `${base}/go/bin:${base}/go1.27/bin:${base}/missing`, GOROOT: `${base}/go`, GOFLAGS: `${base}/go` }, "linux");
+    expect(env.PATH!.split(":").filter((dir) => dir.startsWith(base))).toEqual([`${base}/go1.27/bin`, `${base}/missing`]);
+    expect(env.GOROOT).toBe(`${base}/go1.27`);
+    expect(env.GOFLAGS).toBe(`${base}/go`);
+  });
+
+  describe.runIf(linux)("from your login shell", () => {
+    const shell = (script: string) => {
+      const file = path.join(temp(), "shell");
+      writeFileSync(file, `#!/bin/bash\n${script}\n`);
+      chmodSync(file, 0o755);
+      return file;
+    };
+
+    it("adds what your profile sets, also when that prints something or a value has lines", async () => {
+      const SHELL = shell(`echo "Welcome back"; export PATH="/opt/tool/bin:$PATH" NOTE=$'two\\nlines'; shift; exec /bin/bash --norc --noprofile "$@"`);
+      const env = await loginEnvironment({ PATH: "/usr/bin:/bin", SHELL, KEPT: "yes" });
+      expect(env).toMatchObject({ PATH: "/opt/tool/bin:/usr/bin:/bin", NOTE: "two\nlines", KEPT: "yes", SHELL });
+      expect(env).not.toHaveProperty("SHLVL");
+    });
+
+    it("leaves things as they are when your shell fails, isn't there or takes too long", async () => {
+      const source = { PATH: "/usr/bin:/bin", KEPT: "yes" };
+      for (const SHELL of [shell("exit 3"), "/nowhere/zsh", shell("sleep 30")]) expect(await loginEnvironment({ ...source, SHELL }, 300)).toEqual({ ...source, SHELL });
+    });
+  });
+});
+
+describe.runIf(linux)("what the sandbox grants on Linux", () => {
+  it("not the folder above a bin in your home, unless that's a toolchain", () => {
+    const home = temp();
+    const dir = (name: string) => {
+      const full = path.join(home, name);
+      mkdirSync(full, { recursive: true });
+      return full;
+    };
+    const bins = [".local/bin", "bin", "projects/tool/bin", ".cargo/bin", ".nvm/versions/node/v24.1.0/bin", ".pyenv/bin", ".pyenv/shims"].map(dir);
+    const found = toolchainPaths({ PATH: bins.join(":") }, [], home);
+    expect(found).toEqual([...bins.slice(0, 5), path.join(home, ".nvm/versions/node/v24.1.0"), bins[5], path.join(home, ".pyenv"), bins[6]]);
+  });
+
+  it("nothing that reaches a keyring, a history, a socket that starts containers, or ARIA's data", () => {
+    const home = temp();
+    for (const name of [".local/share/keyrings/x", ".password-store/bin", ".config/gcloud/bin", "data/bin", ".config/chromium"]) mkdirSync(path.join(home, name), { recursive: true });
+    writeFileSync(path.join(home, ".bash_history"), "");
+    for (const name of [".local", ".local/share", ".local/share/keyrings", ".password-store", ".config", ".bash_history", ".config/chromium"]) expect(reachesSecrets(path.join(home, name), [], home), name).toBe(true);
+    for (const name of ["/run/user/1000", "/run", "/var/run/docker.sock"]) expect(reachesSecrets(name, [], home), name).toBe(true);
+    for (const name of [".local/bin", ".cargo/bin", "projects"]) expect(reachesSecrets(path.join(home, name), [], home), name).toBe(false);
+    expect(toolchainPaths({ PATH: [".password-store/bin", ".config/gcloud/bin", "data/bin"].map((name) => path.join(home, name)).join(":") }, [path.join(home, "data")], home)).toEqual([]);
+  });
+
+  it("a folder that's reached through a link by both its names, and by the real one where the link is granted already", () => {
+    const base = temp();
+    for (const name of ["usr/go1.27/bin", "var/home/sam/repo/.git/objects"]) mkdirSync(path.join(base, name), { recursive: true });
+    symlinkSync("go1.27", path.join(base, "usr", "go"));
+    symlinkSync(path.join("var", "home"), path.join(base, "home"));
+    const at = (name: string) => path.join(base, name);
+    expect(mountNames([at("usr"), at("usr/go"), at("usr/go/bin")])).toEqual([at("usr"), at("usr/go1.27"), at("usr/go1.27/bin")]);
+    expect(mountNames([at("usr/go")])).toEqual([at("usr/go"), at("usr/go1.27")]);
+    // The writable part of a folder is writable by both names, too.
+    const git = at("home/sam/repo/.git");
+    expect(mountNames([path.join(git, "objects")], [git, path.join(git, "objects")])).toEqual([path.join(git, "objects"), at("var/home/sam/repo/.git/objects")]);
+    expect(mountNames([at("not-there")])).toEqual([at("not-there")]);
+  });
+});
+
+describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there)", () => {
+  const policy = (why: string) => `Error executing shell command: GenericFailure, Sandboxing is enabled but this policy is not supported on this host: Bubblewrap cannot start sandboxed commands or services with this policy because its private network is unavailable. (${why}) Resolve the reported host requirement before retrying.`;
+  const apt = (file: string) => file === "/usr/bin/apt";
+  it.each([
+    [policy("Bubblewrap: sandbox networking requires 'slirp4netns' on PATH: No such file or directory (os error 2). Install slirp4netns."), /^`slirp4netns`.*isn't installed$/, /sudo apt install bubblewrap slirp4netns iptables/],
+    [policy("Bubblewrap: sandbox networking requires 'iptables' on PATH to enforce proxy-only egress: No such file or directory (os error 2)."), /^`iptables`.*isn't installed$/, /sudo apt install/],
+    [policy("Bubblewrap: sandbox networking requires util-linux 'unshare' on PATH: No such file or directory (os error 2)"), /^`unshare`.*isn't installed$/, /util-linux/],
+    ["requires 'bwrap' on PATH", /^Bubblewrap, which makes the sandbox, isn't installed$/, /sudo apt install bubblewrap/],
+    ["bwrap: setting up uid map: Permission denied", /doesn't let programs make sandboxes for normal users/, /bwrap-userns-restrict/],
+    ["bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces.", /doesn't let programs make sandboxes/, /AppArmor/],
+    ['Bubblewrap: slirp4netns startup and network rule installation exited during startup (exit status: 1): stderr: open("/dev/net/tun"): Permission denied', /no network: `\/dev\/net\/tun` is closed/, /Open it to the user/],
+  ])("%s", (said, reason, fix) => {
+    expect(explainSandbox(said, apt)).toMatchObject({ supported: false, reason: expect.stringMatching(reason), fix: expect.stringMatching(fix) });
+  });
+
+  it("names the command of the system it's on, and none for one ARIA doesn't know", () => {
+    const fix = (file: string) => explainSandbox("requires 'bwrap' on PATH", (f) => f === file).fix;
+    expect(fix("/usr/bin/dnf")).toContain("sudo dnf install");
+    expect(fix("/usr/bin/pacman")).toContain("sudo pacman -S");
+    expect(fix("none")).toMatch(/^Install Bubblewrap, slirp4netns and iptables/);
+  });
+
+  it("says what was said when it has no better words", () => {
+    expect(explainSandbox("something else broke")).toEqual({ supported: false, reason: "A command in the sandbox didn't run: something else broke", detail: "something else broke" });
+  });
+
+  it("counts only when a command ran in it, wrote in its folder, and couldn't read or write next to it", async () => {
+    const dirs = ariaDirs(temp());
+    prepareAriaDirs(dirs);
+    const files = (request: SandboxedCommand) => {
+      const outside = path.join(path.dirname(request.workingDirectory), "outside");
+      return { mark: /echo (\S+) > ran/.exec(request.command)![1]!, ran: path.join(request.workingDirectory, "ran"), secret: path.join(outside, "secret"), written: path.join(outside, "written") };
+    };
+    const works = (request: SandboxedCommand) => {
+      const { mark, ran } = files(request);
+      writeFileSync(ran, `${mark}\n`);
+      return { ok: true, output: `cat: No such file or directory\n${mark}\n` };
+    };
+    expect(await trySandbox(dirs, async (request) => works(request))).toEqual({ supported: true });
+    // It only says that it ran.
+    expect(await trySandbox(dirs, async (request) => ({ ok: true, output: files(request).mark }))).toMatchObject({ supported: false });
+    // It lets something out: a read, or a write.
+    const leaks = { supported: false, reason: expect.stringMatching(/doesn't keep a command in its folder/) };
+    const read = await trySandbox(dirs, async (request) => ({ ok: true, output: works(request).output + readFileSync(files(request).secret, "utf8") }));
+    expect(read).toMatchObject(leaks);
+    expect(read.detail).toContain("[the file]");
+    expect(
+      await trySandbox(dirs, async (request) => {
+        writeFileSync(files(request).written, "x");
+        return works(request);
+      }),
+    ).toMatchObject(leaks);
+    expect(await trySandbox(dirs, () => Promise.reject(new Error("the runtime stopped")))).toMatchObject({ supported: false, reason: expect.stringContaining("the runtime stopped") });
+    expect(existsSync(path.join(dirs.base, "trial"))).toBe(false);
+  });
+});
+
+describe.runIf(linux)("ending what was started", () => {
+  const alive = (mark: string) => childProcess.execFileSync("/bin/bash", ["-c", `ps -eo args | grep -F ${mark} | grep -vc grep || true`], { encoding: "utf8" }).trim();
+
+  it("ends a program with its children, and only the program when it has no group", async () => {
+    const mark = `aria-tree-${process.pid}`;
+    const child = execa("/bin/bash", ["-c", `/bin/bash -c 'sleep 60; echo ${mark}' & wait`], { ...OWN_GROUP, reject: false, stdin: "ignore" });
+    while (Number(alive(mark)) < 2) await new Promise((resolve) => setTimeout(resolve, 20));
+    endTree(child.pid, () => child.kill());
+    await child;
+    await expect.poll(() => alive(mark), { timeout: 5000 }).toBe("0");
+
+    let killed = 0;
+    endTree(undefined, () => killed++);
+    // No group by that number: the program itself.
+    const single = execa("sleep", ["60"], { reject: false, stdin: "ignore" });
+    endTree(single.pid, () => {
+      killed++;
+      single.kill();
+    });
+    await single;
+    expect(killed).toBe(2);
+  });
+});

@@ -201,6 +201,8 @@ import {
   toRuntimeAttachments,
 } from "./attachments.ts";
 import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, reachesSecrets, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
+import { loginEnvironment, runtimeEnv } from "./runtime/environment.ts";
+import { diagnoseSandbox, explainSandbox, trySandbox, type SandboxSupport } from "./policy/sandbox-trial.ts";
 import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSettings } from "./policy/settings.ts";
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
@@ -435,7 +437,9 @@ export class AriaEngine {
     setInstructions: (id, text) => this.profiles.setInstructions(id, text),
   });
   /** Whether this PC can run the runtime's sandbox (D20); checked when the runtime has started. */
-  private sandboxSupport: { supported: boolean; reason?: string } = { supported: false, reason: "ARIA hasn't checked yet." };
+  /** On Linux: what the runtime was started with (`linuxEnvironment`). */
+  private taskEnvironment: Record<string, string> | undefined;
+  private sandboxSupport: SandboxSupport = { supported: false, reason: "ARIA hasn't checked yet." };
   /** ARIA's own folders next to the worktrees (caches, the runtime's temp folder, the sandbox's shell script). */
   private dirs: AriaDirs | undefined;
   private dirsError: string | undefined;
@@ -1092,7 +1096,9 @@ export class AriaEngine {
       this.applyNativeCreditRate();
       this.applyLocalModels();
       this.setStatus({ state: "starting", detail: "Starting the Copilot runtime" });
-      await this.options.runtime.start(tempDir ? { tempDir } : {});
+      const environment = await this.linuxEnvironment();
+      if (this.stopped) return;
+      await this.options.runtime.start({ ...(tempDir ? { tempDir } : {}), ...(environment ? { environment } : {}) });
       if (this.stopped) return;
       this.runtimeStarted = true;
       // Your Copilot CLI updated itself past what ARIA's SDK speaks: ARIA runs, on its bundled runtime, and says so.
@@ -1103,7 +1109,7 @@ export class AriaEngine {
       }
       await this.helperSessions.sweepHelpers();
       if (this.stopped) return;
-      this.sandboxSupport = await this.options.runtime.sandboxSupport();
+      this.sandboxSupport = await this.checkSandbox();
       if (this.stopped) return;
       this.emitPolicy();
       this.setStatus({ state: "starting", detail: "Scanning your projects" });
@@ -4572,7 +4578,33 @@ ${digest.text}` : note, note } : digest;
       ...(task.nonGit ? { nonGit: true } : {}),
       extraReadonly: this.extensionReadableRoots(),
       runtimeTools: this.options.runtime.sandboxToolPaths(),
+      protectedDirs: [this.options.dataDir],
+      env: this.taskEnvironment,
     });
+  }
+
+  /** On Linux, what the runtime and every command of a task get as their environment: the known part of yours, as your login shell has it. */
+  private async linuxEnvironment(): Promise<Record<string, string> | undefined> {
+    this.taskEnvironment = undefined;
+    // Only for a runtime that runs commands: a scripted one in a test needs no login shell.
+    if (process.platform !== "linux" || !this.options.runtime.runSandboxed) return undefined;
+    this.taskEnvironment = runtimeEnv(await loginEnvironment());
+    return this.taskEnvironment;
+  }
+
+  /**
+   * Whether tasks can run in the sandbox. On Linux the runtime only looks for the programs it needs; whether the system lets them work
+   * shows when one runs, so ARIA tries one small command there and looks at what it could do.
+   */
+  private async checkSandbox(): Promise<SandboxSupport> {
+    const { runtime } = this.options;
+    const support = await runtime.sandboxSupport();
+    if (process.platform !== "linux" || !this.dirs || !runtime.runSandboxed) return support;
+    const { detail, ...tried } = support.supported
+      ? await trySandbox(this.dirs, runtime.runSandboxed.bind(runtime), { runtimeTools: runtime.sandboxToolPaths(), protectedDirs: [this.options.dataDir], env: this.taskEnvironment })
+      : ((await diagnoseSandbox(this.taskEnvironment)) ?? explainSandbox(support.reason ?? ""));
+    if (!tried.supported) this.fileLogger?.warn("engine", "The sandbox doesn't work here", { reason: tried.reason, ...(detail ? { detail } : {}) });
+    return tried;
   }
 
   /** "Always allow this" on a sandbox card: for every project, or only for `repoId`'s (C2). */
@@ -4607,6 +4639,7 @@ ${digest.text}` : note, note } : digest;
       sandbox: {
         supported: this.sandboxSupport.supported,
         ...(this.sandboxSupport.reason ? { reason: this.sandboxSupport.reason } : {}),
+        ...(this.sandboxSupport.fix ? { fix: this.sandboxSupport.fix } : {}),
         enabled: settings.enabled,
         allowedHosts: settings.allowedHosts,
         allowedPaths: settings.allowedPaths,
