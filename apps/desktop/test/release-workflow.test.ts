@@ -46,9 +46,20 @@ describe("the release workflow builds a release from main only (D97)", () => {
     const check = stepLines(CHECK).start;
     expect(check).toBeGreaterThan(stepLines("Resolve release").start);
     expect(check).toBeLessThan(stepLines("Build Windows installer").start);
-    expect(check).toBeLessThan(stepLines("Publish installer to GitHub Releases").start);
+    expect(check).toBeLessThan(stepLines("Publish the installers to GitHub Releases").start);
     // Only when publishing (a tag, or a run by hand that publishes), and only a release: a pre-release is ARIA Preview.
     expect(step(CHECK).condition).toBe("steps.release.outputs.publish == 'true' && steps.release.outputs.prerelease == 'false'");
+  });
+
+  it("publishes once everything is built, in the one job that may", () => {
+    const publish = workflow.slice(workflow.indexOf("\n  publish:\n"));
+    expect(publish).toContain("needs: [resolve, build-installer, build-linux]");
+    expect(publish).toContain("if: needs.resolve.outputs.publish == 'true'");
+    expect(publish).toContain("contents: write");
+    expect(workflow.match(/contents: write/g)).toHaveLength(1);
+    // The program that installs as root on Linux goes by these (linux/aria-update.sh).
+    expect(step("Write the checksums").script).toContain("sha256sum -- *.exe *.deb *.rpm *.AppImage > SHA256SUMS");
+    expect(readFileSync(path.join(repoRoot, "apps", "desktop", "linux", "aria-update.sh"), "utf8")).toContain('"$RELEASES/v$version/SHA256SUMS"');
   });
 
   const hasPwsh = childProcess.spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { windowsHide: true }).status === 0;

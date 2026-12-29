@@ -2,7 +2,8 @@
 
 > Status: phases 1, 2 and 3 built · 2026-11-28. Decision [D80](../PLAN.md#03-decisions-log). The
 > [ARIA Preview](#aria-preview), a separate app for pre-releases, built · 2026-12-03, decisions
-> [D93](../PLAN.md#03-decisions-log) (versions) and [D94](../PLAN.md#03-decisions-log) (the app).
+> [D93](../PLAN.md#03-decisions-log) (versions) and [D94](../PLAN.md#03-decisions-log) (the app). This page is about Windows; on Linux the
+> last step is another one: [Installing and updating](linux-plan.md#installing-and-updating) (D119).
 
 ## Context
 

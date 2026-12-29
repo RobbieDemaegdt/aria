@@ -4,7 +4,7 @@
 
 You tell ARIA what you want in a single conversation. It starts the work in the background, keeps an eye on it, and tells you in
 that chat when something is done, needs you, or went wrong. You never have to pick a session from a list, though a sidebar is
-there when you want to look inside one. ARIA is a Windows desktop app (Electron and React) over a UI-agnostic Node engine.
+there when you want to look inside one. ARIA is a desktop app for Windows and Linux (Electron and React) over a UI-agnostic Node engine.
 
 ## Screenshots
 
@@ -46,8 +46,8 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 
 ## Requirements
 
-- Windows 11 on x64, which is what ARIA is built and checked on. The installer is Windows-only, and the sandbox, the worktrees
-  under `C:\wt` and the PowerShell commands the workers run are Windows features: ARIA is Windows first.
+- Windows 11 on x64, or Linux with a desktop on x64 or arm64: Ubuntu 24.04, Debian 12 or Fedora, or newer. ARIA is Windows first: that's
+  where it's used every day. On Linux it's new, and each of those three is tried with every change.
 - Git, and the GitHub CLI signed in (`gh auth login`) for My work, pull requests and CI watches. For a personal and a work
   account, run it once for each: ARIA uses both, and a project's menu in the sidebar says which one is its own.
 - A GitHub Copilot subscription. Copilot bills model use in AI credits, and ARIA's tasks spend them.
@@ -68,10 +68,31 @@ the new version, or **Later**, which hides the bar for a day. While tasks are ru
 it now and restarts once they finish. The tray menu offers the update too. Customize > General > Updates has **Check
 now** and a switch to turn the automatic check off.
 
+### On Linux
+
+Take the file for your system from the same release. `x86_64` and `amd64` are for most PCs, `arm64` and `aarch64` for ARM ones.
+
+| Your system | File | Install |
+| --- | --- | --- |
+| Ubuntu, Debian, Mint | `aria-desktop_<version>_amd64.deb` | `sudo apt install ./aria-desktop_<version>_amd64.deb` |
+| Fedora | `aria-desktop-<version>.x86_64.rpm` | `sudo dnf install ./aria-desktop-<version>.x86_64.rpm` |
+| Anything else | `ARIA-<version>-x86_64.AppImage` | Make it executable and start it |
+
+The first two bring what ARIA needs: git, and the programs for the tasks' sandbox (Bubblewrap and `slirp4netns`). The `.deb` also brings
+the line that lets ARIA make sandboxes on Ubuntu 24.04. An AppImage can't bring any of that: the doctor says what to install. **On Ubuntu,
+take the `.deb`.** Ubuntu doesn't let an AppImage have a sandbox, so its window would run without one.
+
+You need Copilot's CLI to sign in (`curl -fsSL https://gh.io/copilot-install | bash`), and a keyring for your keys, which GNOME and KDE
+have. ARIA keeps its data in `~/.config/ARIA`, and removing the package leaves that folder alone.
+
+**Update now** asks for an administrator's password, as every install on Linux does. ARIA asks only for a version. A small program that came
+with the package installs it, after it has checked GitHub's own checksum for that version. An AppImage replaces itself, without a password.
+
 **Going back to an older ARIA.** An older ARIA can't open a newer one's database, so ARIA copies it before an update that changes it. From
 0.6 back to 0.5.3: quit ARIA (tray menu), and in `%APPDATA%\ARIA` move `aria.db`, `aria.db-wal` and `aria.db-shm` somewhere else and rename
 `aria.db.pre-v17.bak` to `aria.db`. Then install the older version. What you did in ARIA since the update isn't in that copy. The older ARIA
-will offer the update again: choose Later, or turn the automatic check off.
+will offer the update again: choose Later, or turn the automatic check off. On Linux the folder is `~/.config/ARIA`, and
+`sudo apt install --allow-downgrades ./<the older .deb>` or `sudo dnf install ./<the older .rpm>` installs the older version.
 
 **ARIA Preview.** To try new features before they're in a release, install **ARIA Preview** from a pre-release on
 GitHub (such as `v0.5.0-beta.1`, or Get ARIA Preview under Customize > General > Updates). It's a separate app next to
@@ -87,6 +108,10 @@ npm run dev      # the app, with hot reload; the first run downloads Electron's 
 npm run build    # a production build into apps/desktop/out
 npm run dist     # the installer, in apps/desktop/dist
 ```
+
+On Linux `npm run dist` makes the `.deb`, the `.rpm` (with `rpmbuild`, from the package `rpm`) and the AppImage.
+`npm run dist -w @aria/desktop -- deb --quick` makes one of them, faster and larger. To run from source on Ubuntu, Electron asks once for a
+change to its `chrome-sandbox`: do what it says.
 
 ## Try it without a Copilot subscription
 
@@ -198,7 +223,7 @@ Not `npm run e2e -- ui-pr`: the script is already `playwright test ui-`, Playwri
 | --- | --- |
 | `packages/protocol` | the types and zod schemas the window, the main process and the engine share |
 | `packages/core` | the engine: tasks, the policy engine, watchers, trackers, the timekeeper, memory |
-| `apps/desktop` | the Electron app: main process, React window, the end-to-end specs, the installer's settings |
+| `apps/desktop` | the Electron app: main process, React window, the end-to-end specs, the installers' settings, and the tries of the Linux packages |
 | `spike/` | the scripts and notes from probing the Copilot SDK before the app was written |
 | `tools/lint` | typescript-eslint, pinned to the TypeScript 6 it needs (TypeScript 7 has no compiler API yet) |
 | `docs/` | the tracker config format, the SDK upgrade checklist, the notes from the spike, the plan for access from other devices, and proposals for the chat's layout |

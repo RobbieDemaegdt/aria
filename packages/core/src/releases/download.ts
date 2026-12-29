@@ -5,12 +5,13 @@
  * public). The shell then starts the installer (apps/desktop/src/main/index.ts).
  */
 import { createHash } from "node:crypto";
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { editionForVersion, PRODUCT_NAMES, type AvailableUpdateInfo } from "@aria/protocol";
 import type { FetchLike } from "../github/fetch.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
-import { ARIA_GITHUB_REPO, compareSemver, installerNameFor, installerUrlFor } from "./releases.ts";
+import { compareSemver, installerNameFor, installerUrlFor, type ReleasePackage } from "./releases.ts";
 
 /** Where an installer download may go: GitHub, then the hosts it redirects a release asset to. */
 export const DOWNLOAD_HOSTS: ReadonlySet<string> = new Set([
@@ -42,15 +43,15 @@ export class DownloadError extends Error {
 export function installProblem(
   update: AvailableUpdateInfo | undefined,
   currentVersion: string,
-  repo = ARIA_GITHUB_REPO,
+  pkg: ReleasePackage = "windows",
 ): string | undefined {
   if (!update) return "There is no update to install.";
   if (compareSemver(update.version, currentVersion) <= 0) return `ARIA v${update.version} isn't newer than this version.`;
   // A pre-release installs ARIA Preview and a release ARIA: separate apps, so one never updates the other (D94).
   const edition = editionForVersion(update.version);
   if (edition !== editionForVersion(currentVersion)) return `ARIA v${update.version} is a version of ${PRODUCT_NAMES[edition]}, another app.`;
-  const name = installerNameFor(update.version);
-  if (update.installerName !== name || update.installerUrl !== installerUrlFor(update.tagName, name, repo)) {
+  const name = installerNameFor(update.version, pkg);
+  if (update.installerName !== name || update.installerUrl !== installerUrlFor(update.tagName, name)) {
     return "The release has no installer ARIA can download.";
   }
   if (!update.installerSize || !Number.isSafeInteger(update.installerSize) || update.installerSize <= 0) {
@@ -63,8 +64,8 @@ export function installProblem(
   return undefined;
 }
 
-export const isInstallable = (update: AvailableUpdateInfo | undefined, currentVersion: string): update is InstallableUpdate =>
-  installProblem(update, currentVersion) === undefined;
+export const isInstallable = (update: AvailableUpdateInfo | undefined, currentVersion: string, pkg: ReleasePackage = "windows"): update is InstallableUpdate =>
+  installProblem(update, currentVersion, pkg) === undefined;
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const ELSEWHERE = "GitHub sent the download to a place ARIA doesn't download from.";
@@ -120,15 +121,29 @@ export interface DownloadOptions {
   onProgress?(received: number, total: number): void;
 }
 
+/** Whether `file` is there already, whole: what a download that wasn't installed left (you closed the question for the password). */
+async function hasIt(file: string, update: InstallableUpdate): Promise<boolean> {
+  try {
+    if ((await stat(file)).size !== update.installerSize) return false;
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+    return hash.digest("hex") === update.installerSha256;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Downloads `update`'s installer into `dir` and returns its path. It is written as `<name>.partial`, and renamed to
+ * Downloads `update`'s installer into `dir` and returns its path. One that's there already isn't downloaded again. It is written as `<name>.partial`, and renamed to
  * its name only when its size and SHA-256 are the ones GitHub states; otherwise it's deleted and this throws.
  */
 export async function downloadInstaller(options: DownloadOptions): Promise<string> {
   const { update, signal } = options;
   const total = update.installerSize;
-  await mkdir(options.dir, { recursive: true });
+  // Yours only: on Linux the file that's checked here must still be the same one when it's installed.
+  await mkdir(options.dir, { recursive: true, mode: 0o700 });
   const file = path.join(options.dir, update.installerName);
+  if (await hasIt(file, update)) return file;
   const partial = `${file}.partial`;
   try {
     const response = await follow(options.fetch, update.installerUrl, signal);

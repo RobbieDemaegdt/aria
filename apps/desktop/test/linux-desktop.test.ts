@@ -208,7 +208,7 @@ describe.skipIf(process.platform === "win32")("starting with you", () => {
   it("puts one entry in the desktop's own folder, and takes it away", () => {
     expect(autostartDir({}, "/home/me")).toBe("/home/me/.config/autostart");
     expect(autostartDir({ XDG_CONFIG_HOME: "/c" }, "/home/me")).toBe("/c/autostart");
-    const autostart = { dir: path.join(dir, "autostart"), id: "dev.aria.ARIA", name: "ARIA", command: ["/opt/ARIA/aria-desktop"], fromSource: false };
+    const autostart = { dir: path.join(dir, "autostart"), id: "dev.aria.ARIA", icon: "aria-desktop", name: "ARIA", command: ["/opt/ARIA/aria-desktop"], fromSource: false };
     const file = path.join(autostart.dir, "dev.aria.ARIA.desktop");
     setAutostart(autostart, false, []);
     expect(existsSync(file)).toBe(false);
@@ -223,7 +223,7 @@ describe.skipIf(process.platform === "win32")("starting with you", () => {
   it("from its source, leaves the entry of an installed ARIA alone while that's there", () => {
     const program = path.join(dir, "aria-desktop");
     writeFileSync(program, "");
-    const autostart = { dir, id: "dev.aria.ARIA", name: "ARIA", command: [program], fromSource: false };
+    const autostart = { dir, id: "dev.aria.ARIA", icon: "aria-desktop", name: "ARIA", command: [program], fromSource: false };
     setAutostart(autostart, true, []);
     const file = path.join(dir, "dev.aria.ARIA.desktop");
     const before = readFileSync(file, "utf8");
@@ -246,7 +246,7 @@ describe.skipIf(process.platform === "win32")("starting with you", () => {
     writeFileSync(program, `#!/bin/sh\nprintf '%s\\n' "$0" "$@" > '${said}'\n`);
     chmodSync(program, 0o755);
     const file = path.join(dir, "x.desktop");
-    writeFileSync(file, autostartEntry({ id: "x", name: "ARIA", command: [program, odd, "100% %u"] }, ["--startup", "--hidden"]));
+    writeFileSync(file, autostartEntry({ icon: "x", name: "ARIA", command: [program, odd, "100% %u"] }, ["--startup", "--hidden"]));
     await promisify(execFile)("gio", ["launch", file]);
     await vi.waitFor(() => expect(existsSync(said) && readFileSync(said, "utf8")).toBe(`${[program, odd, "100% %u", "--startup", "--hidden"].join("\n")}\n`), { timeout: 5_000 });
   });

@@ -7,6 +7,7 @@ import type { AriaSignIns } from "./integrations/aria-sign-in.ts";
 import type { McpSecretStore } from "./integrations/config.ts";
 import type { McpDirectClient, TransportFactory } from "./integrations/mcp-client.ts";
 import type { TelegramSecretStore } from "./relay/telegram.ts";
+import type { ReleasePackage } from "./releases/releases.ts";
 import type { UpdateInstaller } from "./releases/updates.ts";
 import type { AnthropicKeyStore } from "./runtime/native/anthropic.ts";
 import type { LocalModelSource } from "./runtime/native/model.ts";
@@ -162,4 +163,8 @@ export interface EngineOptions {
   trackerLinkFetch?: FetchLike;
   /** An installed build's Update now (D80): where installers are downloaded, and how the shell starts one. */
   updateInstaller?: UpdateInstaller;
+  /** What this ARIA was installed from (default: Windows' installer), and null for none of a release's packages. */
+  updatePackage?: ReleasePackage | null;
+  /** The last update went wrong after ARIA had quit for it: the bar says why. */
+  updateFailed?: { version: string; reason: string };
 }

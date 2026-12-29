@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { AnthropicProvider, ariaActions, AriaSignIns, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, linuxFirewall, loginEnvironment, ManualClock, NATIVE_KINDS, NativeRuntime, nativeSwitch, OllamaProvider, OpenAIProvider, parseCreditsPerUsd, RoutingRuntime, type AnthropicKeyStore, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type OpenAIKeyStore, type PhonePushSecrets, type PhoneSecretStore, type StoredAriaSignIn, type TelegramSecretStore, type UpdateInstaller, type VoiceSecretStore, windowsFirewall } from "@aria/core";
+import { AnthropicProvider, ariaActions, AriaSignIns, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, linuxFirewall, loginEnvironment, ManualClock, NATIVE_KINDS, NativeRuntime, nativeSwitch, OllamaProvider, OpenAIProvider, parseCreditsPerUsd, RoutingRuntime, type AnthropicKeyStore, type EngineOptions, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type OpenAIKeyStore, type PhonePushSecrets, type PhoneSecretStore, type StoredAriaSignIn, type TelegramSecretStore, type VoiceSecretStore, windowsFirewall } from "@aria/core";
 import { ACTION_NAMES, CHANNELS, type AttentionSettings, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
 import { fakeRuntime } from "./fake-runtime.ts";
 import { fakeUpdateFetch } from "./fake-update.ts";
@@ -340,7 +340,7 @@ function startInstaller(file: string): void {
  * build (a development one has no installed ARIA to update). No check at all in a test run, unless it asks for the
  * made-up release (ARIA_FAKE_UPDATE), whose installer is only recorded.
  */
-function updateOptions(): { updateCheckFetch?: FetchLike; updateInstaller?: UpdateInstaller } {
+function updateOptions(): Pick<EngineOptions, "updateCheckFetch" | "updateInstaller" | "updatePackage" | "updateFailed"> {
   if (fakeUpdate) {
     const [list = "99.0.0", mode] = fakeUpdate.split(":");
     const versions = list.split(",").map((v) => v.trim()).filter(Boolean);
@@ -358,6 +358,14 @@ function updateOptions(): { updateCheckFetch?: FetchLike; updateInstaller?: Upda
     };
   }
   if (testRun) return {};
+  if (linux) {
+    return {
+      updateCheckFetch: githubFetch,
+      updatePackage: linux.package ?? null,
+      ...(linux.installer ? { updateInstaller: { ...linux.installer, fetch: githubFetch } } : {}),
+      ...(linux.updateFailed ? { updateFailed: linux.updateFailed } : {}),
+    };
+  }
   if (!app.isPackaged) return { updateCheckFetch: githubFetch };
   return {
     updateCheckFetch: githubFetch,
@@ -767,7 +775,7 @@ function trayUpdateItem(): MenuItemConstructorOptions | undefined {
   if (status === "downloading") return { id: "update", label: `Downloading ${name} v${v}…`, enabled: false };
   if (status === "installing") return { id: "update", label: `Restarting to install ${name} v${v}…`, enabled: false };
   if (status === "waiting") return { id: "update", label: `${name} v${v} installs when the tasks are done`, click: showWindow };
-  if (!canInstallUpdates || !isInstallable(update, engine.appVersion())) {
+  if (!canInstallUpdates || !isInstallable(update, engine.appVersion(), updateOpts.updatePackage ?? undefined)) {
     return { id: "update", label: `Download ${name} v${v}…`, click: () => openExternal(update.installerUrl ?? update.releaseUrl) };
   }
   return { id: "update", label: `Update to ${name} v${v}…`, click: () => showWindowWith({ type: "update_prompt" }) };
@@ -949,7 +957,9 @@ app.whenReady().then(() => {
     startEngine();
     return;
   }
-  engine.setPc({ quickPromptCommand: linux.quickPromptCommand });
+  // An AppImage's start script leaves the window's sandbox out where the system doesn't let it make one.
+  const unprotected = app.isPackaged && app.commandLine.hasSwitch("no-sandbox");
+  engine.setPc({ quickPromptCommand: linux.quickPromptCommand, ...(unprotected ? { windowSandbox: false } : {}) });
   void linux.onLock(() => presence.poll());
   // The keyring first, which takes no time when it's open. ARIA doesn't wait for one that's locked.
   void Promise.all([linux.keys.start(), findPrograms()]).then(startEngine);

@@ -68,8 +68,11 @@ export function explainSandbox(said: string, { exists, program }: { exists?: (fi
     return no("The sandbox has no network: `/dev/net/tun` is closed to you, which is usual in a container", `Open it to the user ARIA runs as, ${again}.`);
   }
   if (/uid map|gid map|user namespace|new namespace|unshare|setns|max_user_namespaces|RTM_NEWADDR|apparmor|userns/i.test(said)) {
+    const why = "This system doesn't let programs make sandboxes for normal users";
+    // An AppImage's programs are in another folder each time it starts, so a line for this one wouldn't hold.
+    if (program && /\/\.mount_[^/]+\//.test(program)) return no(why, "Install ARIA's .deb instead of the AppImage: it brings the line that allows it.");
     return no(
-      "This system doesn't let programs make sandboxes for normal users",
+      why,
       program ? `On Ubuntu that's AppArmor. This allows it for Copilot's runtime, and for no other program: \`${allowOnUbuntu(program)}\`, ${again}.` : "On Ubuntu that's AppArmor, which can allow it for a single program.",
     );
   }

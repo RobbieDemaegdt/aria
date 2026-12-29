@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "ARIA desktop shell (Electron + React)",
+  "homepage": "https://github.com/RobbieDemaegdt/aria",
   "license": "MIT",
   "author": "Robbie Demaegdt",
   "type": "module",

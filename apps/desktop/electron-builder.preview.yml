@@ -12,3 +12,24 @@ nsis:
   artifactName: "ARIA-Preview-Setup-${version}.${ext}"
   shortcutName: ARIA Preview
   uninstallDisplayName: ARIA Preview
+extraMetadata:
+  desktopName: dev.aria.ARIAPreview.desktop
+linux:
+  executableName: aria-preview-desktop
+deb:
+  packageName: aria-preview-desktop
+  artifactName: "aria-preview-desktop_${version}_${arch}.${ext}"
+  fpm:
+    - "--deb-suggests=gnome-keyring"
+    - "--deb-suggests=speech-dispatcher-espeak-ng"
+    - "out/linux/update.policy=/usr/share/polkit-1/actions/dev.aria.ARIAPreview.update.policy"
+rpm:
+  packageName: aria-preview-desktop
+  artifactName: "aria-preview-desktop-${version}.${arch}.${ext}"
+  fpm:
+    - "--rpm-tag=Recommends: gh"
+    - "--rpm-tag=Suggests: gnome-keyring"
+    - "--rpm-rpmbuild-define=_build_id_links none"
+    - "out/linux/update.policy=/usr/share/polkit-1/actions/dev.aria.ARIAPreview.update.policy"
+appImage:
+  artifactName: "ARIA-Preview-${version}-${arch}.${ext}"

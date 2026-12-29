@@ -56,6 +56,8 @@ export interface DoctorDeps {
   devices?: () => Promise<DevicesView>;
   /** Linux: where your keys are kept. */
   keys?: () => KeyStoreState | undefined;
+  /** False when ARIA's window has no sandbox of its own (an AppImage where the system doesn't allow it). */
+  windowSandbox?: () => boolean | undefined;
   logDir?: string;
 }
 
@@ -548,6 +550,17 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
   // 10. Where your keys are kept: only Linux has more than one answer
   const keys = deps.keys?.();
   if (keys && keys.state !== "asking") checks.push(keysCheck(keys));
+
+  if (deps.windowSandbox?.() === false) {
+    checks.push({
+      id: "window_sandbox",
+      title: "The window's sandbox",
+      category: "recommended",
+      status: "warning",
+      summary: "ARIA's window runs without Chromium's sandbox, because this system doesn't let an AppImage make one. Your tasks' sandbox is another one, above.",
+      remediation: "Install ARIA's .deb or .rpm instead: it brings what the system asks for.",
+    });
+  }
 
   const hasError = checks.some((c) => c.status === "error");
   const hasWarning = checks.some((c) => c.status === "warning");

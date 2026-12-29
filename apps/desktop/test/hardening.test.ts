@@ -12,6 +12,8 @@ describe("dropDevSwitches", () => {
     ARIA_LOG_LEVEL: "debug",
     ARIA_WHISPER_BIN: "C:\\whisper\\main.exe",
     ARIA_WHISPER_MODEL: "C:\\whisper\\model.bin",
+    // Yours, for your tasks on Linux: it names variables, and moves nothing of ARIA's.
+    ARIA_PASS_ENV: "MY_FEED",
     PATH: "C:\\bin",
   });
 
@@ -22,6 +24,7 @@ describe("dropDevSwitches", () => {
       ARIA_LOG_LEVEL: "debug",
       ARIA_WHISPER_BIN: "C:\\whisper\\main.exe",
       ARIA_WHISPER_MODEL: "C:\\whisper\\model.bin",
+      ARIA_PASS_ENV: "MY_FEED",
       PATH: "C:\\bin",
     });
   });

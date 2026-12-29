@@ -220,6 +220,12 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
     expect(fix("none")).toMatch(/^Install Bubblewrap, slirp4netns and iptables/);
   });
 
+  it("sends an AppImage's user to the .deb: a line for its folder wouldn't hold until the next start", () => {
+    const { fix } = explainSandbox("bwrap: setting up uid map: Permission denied", { program: "/tmp/.mount_ARIA-01aBcDe/resources/app.asar.unpacked/copilot-runtime" });
+    expect(fix).toContain("Install ARIA's .deb instead of the AppImage");
+    expect(fix).not.toContain("apparmor.d");
+  });
+
   it.runIf(linux)("writes a profile for the runtime's own file, whatever that's called, and for its next version", async () => {
     const profile = async (program: string) => {
       const line = allowOnUbuntu(program);
