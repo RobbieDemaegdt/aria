@@ -181,7 +181,7 @@ export interface LoadedTranscript {
 const EMPTY_TRANSCRIPT: LoadedTranscript = { entries: [], omitted: 0, plan: false };
 
 /** Stable ARIA, or before the state arrives: no switch to show (D96). */
-const NO_NATIVE_RUNTIME: NativeRuntimeState = { available: false, fromEnvironment: false, anthropicKey: false, kinds: [] };
+const NO_NATIVE_RUNTIME: NativeRuntimeState = { available: false, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: {}, kinds: [] };
 
 const sameEntry = (a: TranscriptEntry, b: TranscriptEntry) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -504,6 +504,12 @@ interface AriaStore {
   setAllNativeRuntimeKinds(native: boolean): Promise<boolean>;
   /** Saves the Anthropic API key ARIA Preview's own runtime signs in with, in the OS keychain; null removes it (D96). */
   setAnthropicApiKey(apiKey: string | null): Promise<boolean>;
+  /** Saves the OpenAI API key ARIA Preview's own runtime signs in with, in the OS keychain; null removes it (D92, D96). */
+  setOpenAIApiKey(apiKey: string | null): Promise<boolean>;
+  /** Offers local models from Ollama on ARIA's own runtime, or stops; on again, it looks for them again. */
+  setLocalModels(on: boolean): Promise<boolean>;
+  /** Sets the AI credits per US dollar ARIA Preview's own runtime counts at; null goes back to Copilot's prices (D92, D96). */
+  setNativeCreditRate(creditsPerUsd: number | null): Promise<boolean>;
   setVoiceCloudApiKey(apiKey: string | null): Promise<boolean>;
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<boolean>;
   testPhonePush(): Promise<{ ok: boolean; error?: string }>;
@@ -1854,6 +1860,15 @@ export const useAria = create<AriaStore>((set, get) => {
     },
     async setAnthropicApiKey(apiKey) {
       return ok(async () => set({ nativeRuntime: await window.aria.setAnthropicApiKey({ apiKey }) }));
+    },
+    async setOpenAIApiKey(apiKey) {
+      return ok(async () => set({ nativeRuntime: await window.aria.setOpenAIApiKey({ apiKey }) }));
+    },
+    async setLocalModels(on) {
+      return ok(async () => set({ nativeRuntime: await window.aria.setLocalModels({ on }) }));
+    },
+    async setNativeCreditRate(creditsPerUsd) {
+      return ok(async () => set({ nativeRuntime: await window.aria.setNativeCreditRate({ creditsPerUsd }) }));
     },
     async setVoiceCloudApiKey(apiKey) {
       return ok(() => window.aria.setVoiceCloudApiKey({ apiKey }));

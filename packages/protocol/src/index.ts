@@ -962,8 +962,51 @@ export interface NativeRuntimeState {
    * `ANTHROPIC_API_KEY` or the profile `ant auth login` saved.
    */
   anthropicKey: boolean;
+  /**
+   * Whether an OpenAI API key is saved for it in the OS keychain. It signs in with that key; with none, with
+   * `OPENAI_API_KEY`. With neither, OpenAI's models aren't offered.
+   */
+  openaiKey: boolean;
+  /** Local models from Ollama: whether it offers them, and what it found. None in a build without them. */
+  ollama?: OllamaState;
+  /** The AI-credit rate it counts what it spends at. */
+  creditRate: NativeCreditRate;
   kinds: NativeRuntimeKindState[];
 }
+
+/**
+ * Local models from Ollama on ARIA's own runtime (D96). They run on this PC and cost nothing. Off, ARIA doesn't connect
+ * to Ollama.
+ */
+export interface OllamaState {
+  on: boolean;
+  /** Where it looks: `OLLAMA_HOST`, else Ollama's own address on this PC. */
+  host: string;
+  /** How many models it offers, from the last time it looked; none before it looked. */
+  models?: number;
+  /** Why it found none: Ollama isn't running there, or didn't answer. */
+  problem?: string;
+}
+
+/** Where a native credit rate comes from: the field in ARIA Preview's runtime section, Copilot's prices, or a development build's `ARIA_NATIVE_CREDITS_PER_USD`. */
+export type NativeCreditRateSource = "setting" | "copilot" | "environment";
+
+/**
+ * The AI-credit rate ARIA's own runtime counts what it spends at (D92): a provider bills in US dollars, and ARIA's daily
+ * budget is in AI credits. In order: a development build's `ARIA_NATIVE_CREDITS_PER_USD`, the rate set in ARIA Preview's
+ * runtime section (D96), Copilot's prices for the models both runtimes have.
+ */
+export interface NativeCreditRate {
+  /** AI credits per US dollar it counts at now. None: what it spends isn't counted in the daily budget. */
+  perUsd?: number;
+  /** Where `perUsd` comes from. */
+  source?: NativeCreditRateSource;
+  /** What Copilot's prices give, which it counts at with none set; none while none of its models has a Copilot price. */
+  copilot?: number;
+}
+
+/** The highest rate the field takes, in AI credits per US dollar. */
+export const MAX_NATIVE_CREDITS_PER_USD = 100_000;
 
 export interface NativeRuntimeKindState {
   kind: NativeRuntimeKind;
@@ -1107,6 +1150,36 @@ export interface Project {
   addedVia: "scan" | "local" | "url";
   pinned: boolean;
   hidden: boolean;
+}
+
+/** A branch a session can start from (docs/branch-picker-plan.md). */
+export interface BranchOption {
+  name: string;
+  /** What Start sends for it: `feature/login` for a branch on this PC, `origin/feature/login` for origin's. */
+  base: string;
+  /** The remote it's on; without one it's a branch on this PC. */
+  remote?: string;
+  /** When its last commit was made. Unset: that commit isn't on this PC yet. */
+  committedAt?: number;
+  /** A remote's: the branch of this name on this PC is at the same commit. */
+  sameHere?: boolean;
+  /** One on this PC that isn't up to date with the branch it follows (`origin/feature/login`). */
+  follows?: string;
+  /** By how many commits, as of the last fetch. */
+  behind?: number;
+  /** The branch it follows has moved since the last fetch. */
+  changed?: boolean;
+  /** Its name has something ARIA doesn't take (`#`, `+`, `@`, accents): a session can't start from it. */
+  unusable?: boolean;
+}
+
+export interface BranchList {
+  /** Those on this PC first, then each remote's; the newest first. */
+  branches: BranchOption[];
+  /** How many more there are. */
+  omitted?: number;
+  /** Which remote didn't answer, and why: its branches are as of the last fetch. */
+  problem?: string;
 }
 
 export interface ConductorSettings {
@@ -2680,6 +2753,8 @@ const branchName = z
   .min(1)
   .max(200)
   .regex(/^(?!-)(?!.*\.\.)(?!.*\/\/)[\w./-]+(?<![./])$/, "Not a valid branch name");
+/** The names a session's base can have: git accepts more (`fix/#12-login`), which the branch list shows as unusable. */
+export const BranchNameInput = branchName;
 
 /**
  * A task's base as New session takes it: a branch name (also `<remote>/<branch>`), or what ARIA fetches first
@@ -2852,6 +2927,18 @@ export const SetVoiceCloudApiKeyInput = z.object({
 /** The Anthropic API key ARIA Preview's own runtime signs in with (D96); null removes it. */
 export const SetAnthropicApiKeyInput = z.object({
   apiKey: z.string().max(500).nullable(),
+});
+/** The OpenAI API key ARIA Preview's own runtime signs in with (D92, D96); null removes it. */
+export const SetOpenAIApiKeyInput = z.object({
+  apiKey: z.string().max(500).nullable(),
+});
+/** Offer local models from Ollama on ARIA Preview's own runtime (D96), or stop; on again, it looks for them again. */
+export const SetLocalModelsInput = z.object({
+  on: z.boolean(),
+});
+/** The AI credits per US dollar ARIA Preview's own runtime counts what it spends at (D92, D96); null: Copilot's prices again. */
+export const SetNativeCreditRateInput = z.object({
+  creditsPerUsd: z.number().positive().max(MAX_NATIVE_CREDITS_PER_USD).nullable(),
 });
 /** `turns`: how many of your messages; `reload`: read the session again (when the inspector opens). */
 export const ConductorTranscriptInput = z.object({ turns: z.number().int().min(1).max(CONDUCTOR_TRANSCRIPT_MAX_TURNS).optional(), reload: z.boolean().optional() });
@@ -3062,6 +3149,11 @@ const githubLogin = z
   .regex(/^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?$/, "Invalid GitHub username");
 export const RemoveProjectInput = z.object({
   repoId: z.number().int().positive(),
+});
+export const ListBranchesInput = z.object({
+  repoId: z.number().int().positive(),
+  /** Also asks origin and upstream what they have now. Without it: what git has here. */
+  remotes: z.boolean().optional(),
 });
 export const SetProjectGitHubAccountInput = z.object({
   repoId: z.number().int().positive(),
@@ -3546,6 +3638,8 @@ export interface AriaApi {
   /** Opens a folder picker in the main process; null when cancelled. */
   addProjectFolder(): Promise<Project | null>;
   removeProject(input: z.infer<typeof RemoveProjectInput>): Promise<Project[]>;
+  /** The branches a session in this project can start from. Only reads. */
+  listBranches(input: z.infer<typeof ListBranchesInput>): Promise<BranchList>;
   setProjectGitHubAccount(input: z.infer<typeof SetProjectGitHubAccountInput>): Promise<Project[]>;
   addProjectRoot(input: z.infer<typeof DirectoryPathInput>): Promise<string[]>;
   removeProjectRoot(input: z.infer<typeof DirectoryPathInput>): Promise<string[]>;
@@ -3812,6 +3906,12 @@ export interface AriaApi {
 
   // ARIA's own runtime in ARIA Preview (D96): the Anthropic API key it signs in with, kept in the OS keychain
   setAnthropicApiKey(input: z.infer<typeof SetAnthropicApiKeyInput>): Promise<NativeRuntimeState>;
+  /** The OpenAI API key it signs in with, kept in the OS keychain: OpenAI's models are offered with one. */
+  setOpenAIApiKey(input: z.infer<typeof SetOpenAIApiKeyInput>): Promise<NativeRuntimeState>;
+  /** Offers local models from Ollama, or stops: on, it looks for them now. */
+  setLocalModels(input: z.infer<typeof SetLocalModelsInput>): Promise<NativeRuntimeState>;
+  /** The AI-credit rate it counts what it spends at; null goes back to Copilot's prices. */
+  setNativeCreditRate(input: z.infer<typeof SetNativeCreditRateInput>): Promise<NativeRuntimeState>;
 
   // Phase 8B: Phone push notifications & two-way Telegram relay
   setPhonePushSecrets(input: z.infer<typeof SetPhonePushSecretsInput>): Promise<AttentionSettings>;

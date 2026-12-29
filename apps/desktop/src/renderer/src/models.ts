@@ -9,11 +9,15 @@ export const offeredTo = (m: ModelOption, kind: string): boolean => !m.kinds || 
 /** What ARIA Preview's engine dropdowns call each runtime (D96). */
 export const ENGINE_LABELS: Record<NativeRuntimeKindState["runtime"], string> = {
   copilot: "GitHub Copilot",
-  native: "Claude (ARIA's own)",
+  native: "ARIA's own runtime",
 };
 
-/** The engine `model` runs on, by its id: ARIA's own runtime has Anthropic's only so far, as `anthropic/<model>`. */
+/** Who answers on ARIA's own runtime, by the start of a model's id there: `<provider>/<model>`. */
+const OWN_PROVIDERS: Record<string, string> = { anthropic: "Claude", openai: "OpenAI", ollama: "Ollama" };
+
+/** The engine `model` runs on, by its id, and the name the chat's header gives it. */
 export function engineOf(model: string): { runtime: NativeRuntimeKindState["runtime"]; name: string; model: string } {
-  const own = "anthropic/";
-  return model.startsWith(own) ? { runtime: "native", name: "Claude", model: model.slice(own.length) } : { runtime: "copilot", name: "Copilot", model };
+  const slash = model.indexOf("/");
+  const name = slash > 0 ? OWN_PROVIDERS[model.slice(0, slash)] : undefined;
+  return name ? { runtime: "native", name, model: model.slice(slash + 1) } : { runtime: "copilot", name: "Copilot", model };
 }

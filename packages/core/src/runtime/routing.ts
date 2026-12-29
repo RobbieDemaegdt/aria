@@ -8,6 +8,7 @@
  * ARIA's store needs no record of its own. Only a new session goes where the switch sends its kind. The switch can move
  * while ARIA runs (`setNativeKinds`, D96): each new session asks it then.
  */
+import type { NativeCreditRate } from "@aria/protocol";
 import type { NativeSessionStore } from "./native/sessions.ts";
 import type {
   AgentRuntime,
@@ -38,6 +39,12 @@ export type RuntimeName = "copilot" | "native";
 export const SESSION_KINDS = ["utility", "drafter", "timekeeper", "helper", "action", "conductor", "worker"] as const;
 export type SessionKind = (typeof SESSION_KINDS)[number];
 
+/** The kinds of session that call no tools (the Utility summaries): the only ones a model that can't call tools runs. */
+export const TOOLLESS_KINDS: readonly SessionKind[] = ["utility"];
+
+/** Whether a session of `kind` can run on `model`: one that can't call tools (a local model) runs only `TOOLLESS_KINDS`. */
+export const runsKind = (model: { tools?: false }, kind: SessionKind): boolean => model.tools !== false || TOOLLESS_KINDS.includes(kind);
+
 /** The providers of ARIA's own runtime (D92). A native model's id starts with its provider: `anthropic/<model>`. */
 export const NATIVE_PROVIDERS = ["anthropic", "openai", "ollama", "copilot"] as const;
 
@@ -58,12 +65,13 @@ export function modelMismatch(model: string, runtime: RuntimeName): string | und
 /**
  * The same model on `runtime`, from `models`: Copilot's `claude-sonnet-5.5` is ARIA's own `anthropic/claude-sonnet-5-5`.
  * For a session that borrows another's model (the tracker drafter, the Timekeeper's) and may run on the other runtime.
- * The model itself when it runs there already; undefined when that runtime has no such model.
+ * The model itself when it runs there already; undefined when that runtime has no such model, or none a session can run
+ * on (`enabled: false`: OpenAI's with no key, D92).
  */
-export function sameModelOn(model: string, runtime: RuntimeName, models: readonly { id: string }[]): string | undefined {
+export function sameModelOn(model: string, runtime: RuntimeName, models: readonly { id: string; enabled?: boolean }[]): string | undefined {
   if (modelRuntime(model) === runtime) return model;
   const bare = (id: string) => (modelRuntime(id) === "native" ? id.slice(id.indexOf("/") + 1) : id).replace(/\./g, "-");
-  return models.find((m) => modelRuntime(m.id) === runtime && bare(m.id) === bare(model))?.id;
+  return models.find((m) => modelRuntime(m.id) === runtime && m.enabled !== false && bare(m.id) === bare(model))?.id;
 }
 
 /**
@@ -211,6 +219,15 @@ export class RoutingRuntime implements AgentRuntime {
   /** Whether there's a native runtime to move kinds of session to. */
   hasNative(): boolean {
     return this.native !== undefined;
+  }
+
+  /** The native runtime's AI-credit rate: Copilot's runtime bills in AI credits itself. */
+  async creditRate(): Promise<NativeCreditRate | undefined> {
+    return this.native?.creditRate?.();
+  }
+
+  setCreditsPerUsd(rate: number | undefined): void {
+    this.native?.setCreditsPerUsd?.(rate);
   }
 
   /** The native runtime keeps its sessions in ARIA's store; Copilot's keeps its own. */

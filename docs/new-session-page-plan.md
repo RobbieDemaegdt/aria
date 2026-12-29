@@ -49,7 +49,7 @@ This describes ARIA before phase 1:
 
 | Setting | On the page |
 | --- | --- |
-| Project, branch to start from, where it runs | First row. For Chats and folder projects only the project shows. |
+| Project, branch to start from ([a field with a list](branch-picker-plan.md)), where it runs | First row. For Chats and folder projects only the project shows. |
 | Profile, mode | Second row |
 | **Model and effort (new)** | Second row. They follow the profile until you change them, and count for this session only. Another profile brings its own again. Its budget and instructions stay. |
 | Agent, title, extra context, file by path, task tracker task, share to GitHub web & mobile | **More options** |
@@ -152,6 +152,5 @@ It is built with the first answer of each. You can still change any of them.
 ## Left for later
 
 - Drafts that survive a restart.
-- A list of branches to pick from. The branch stays a text field: a name, a GitHub link or `pr:<number>`.
 - The microphone in the box, as in the chat.
 - Saving the settings you picked as a new profile.

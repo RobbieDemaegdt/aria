@@ -17,6 +17,7 @@ import type {
   AttachmentItem,
   AttentionSettings,
   AvailableUpdateInfo,
+  BranchList,
   BudgetSettings,
   CardItem,
   ChatItem,
@@ -39,9 +40,11 @@ import type {
   MemoryState,
   ModelOption,
   MyWorkState,
+  NativeCreditRate,
   NativeRuntimeKind,
   NativeRuntimeState,
   NoticeItem,
+  OllamaState,
   OnboardingState,
   PermissionDecision,
   PlanDecision,
@@ -94,7 +97,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { editionForVersion, encodingDamageText, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
+import { editionForVersion, encodingDamageText, MAX_NATIVE_CREDITS_PER_USD, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -202,15 +205,18 @@ import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSett
 import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
-import { modelRuntime, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
+import { modelRuntime, runsKind, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
 import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, SkillRef, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
 import { CONTEXT_SUMMARY_PROMPT, SUMMARIZE_ACTIVITY } from "./runtime/native/context.ts";
+import type { LocalModelSource } from "./runtime/native/model.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
+import { listBranches, RemoteBranches } from "./tasks/branches.ts";
 import { encodingRepairMessage } from "./tasks/brief.ts";
 import { TaskManager, within, type MessageOutcome } from "./tasks/manager.ts";
 import { Profiles, type ProfileInput, unavailableProfilesNotice } from "./tasks/profiles.ts";
+import type { RefFetchOptions } from "./tasks/refs.ts";
 import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
 import { createReadingCopy, currentBranch, removeWorktree, resolveWorktreeRoot, slugify } from "./tasks/worktrees.ts";
@@ -248,6 +254,14 @@ This is a fresh conversation: you now run on ${runtimeWords(to)}, and the previo
 }
 
 const runtimeWords = (runtime: RuntimeName): string => (runtime === "native" ? "ARIA's own runtime" : "Copilot's runtime");
+
+/** Where ARIA Preview keeps the AI credits per US dollar its own runtime counts at (D92, D96); null: Copilot's prices. */
+const NATIVE_CREDIT_RATE_SETTING = "native.creditsPerUsd";
+/** Whether ARIA Preview offers local models from Ollama on its own runtime (D96): off unless you turn it on. */
+const LOCAL_MODELS_SETTING = "native.ollama";
+/** A rate the field takes: a number above 0, up to MAX_NATIVE_CREDITS_PER_USD. */
+const validCreditRate = (rate: unknown): rate is number =>
+  typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate <= MAX_NATIVE_CREDITS_PER_USD;
 
 export type { EngineOptions } from "./engine-options.ts";
 
@@ -369,6 +383,8 @@ export class AriaEngine {
   /** The runtime has started (Refresh and Sign in need it). */
   private runtimeStarted = false;
   private models: RuntimeModel[] = [];
+  /** The AI-credit rate ARIA's own runtime counts at, as it was when the models were last listed (ARIA Preview's section). */
+  private nativeCreditRate: NativeCreditRate = {};
   private readonly activeTools = new Map<string, string>();
   /**
    * The user-initiated switch in flight, so its model_change event isn't reported as a runtime switch (D15), and
@@ -456,6 +472,8 @@ export class AriaEngine {
   private readonly plugins: Plugins;
   /** GitHub (who ARIA reads it as) and the watchers (PLAN.md §4.6). */
   private readonly github: GitHub;
+  /** What each project's remotes said they have, for a minute (New session's list of branches). */
+  private readonly remoteBranches = new RemoteBranches();
   /** Customize › Proactive: your rules, and what ARIA prepares by itself (docs/proactive-plan.md). */
   readonly proactive: Proactive;
   /** ARIA's own updates: the check for a newer release, and Update now (D80). */
@@ -866,16 +884,7 @@ export class AriaEngine {
       sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
       allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedPaths ?? [])],
       allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedHosts ?? [])],
-      refFetch: (repoId) => {
-        const project = repoId !== undefined ? this.db.getRepo(repoId) : undefined;
-        const resolved = project && this.options.github?.kind === "github.com" ? this.github.resolveAccountForProject(project) : undefined;
-        const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
-        return {
-          hooksPath: this.noHooksDir(),
-          ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}),
-          ...(resolved?.login && ghPath ? { githubAccount: resolved.login, otherAccounts: this.github.otherAccountsFor(resolved), ghPath } : {}),
-        };
-      },
+      refFetch: (repoId) => this.refFetchOptions(repoId),
       fetchForTasks: () => this.policyStore.rollout().fetchForTasks,
       protectedSandboxPaths: () => [this.options.dataDir],
       persistSandboxException: (exception, repoId) => this.persistSandboxException(exception, repoId),
@@ -1077,8 +1086,11 @@ export class AriaEngine {
         this.dirs = undefined;
         this.dirsError = message(error);
       }
-      // ARIA Preview's setting moves kinds of session to ARIA's own runtime (D96) before any of them starts.
+      // ARIA Preview's setting moves kinds of session to ARIA's own runtime (D96) before any of them starts, and sets the
+      // rate it counts what it spends at.
       this.applyNativeRuntime();
+      this.applyNativeCreditRate();
+      this.applyLocalModels();
       this.setStatus({ state: "starting", detail: "Starting the Copilot runtime" });
       await this.options.runtime.start(tempDir ? { tempDir } : {});
       if (this.stopped) return;
@@ -1099,6 +1111,8 @@ export class AriaEngine {
       if (this.stopped) return;
       this.setStatus({ state: "starting", detail: "Loading models and tools" });
       this.models = await this.options.runtime.listModels();
+      if (this.stopped) return;
+      if (this.nativeRuntimeAvailable()) this.nativeCreditRate = (await this.options.runtime.creditRate?.()) ?? {};
       if (this.stopped) return;
       this.emit({ type: "models", models: this.listModels() });
       this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
@@ -2397,7 +2411,7 @@ ${digest.text}` : note, note } : digest;
    */
   private modelsFor(kind: SessionKind): RuntimeModel[] {
     const runtime = this.options.runtime.nameFor?.(kind);
-    return runtime ? this.models.filter((m) => modelRuntime(m.id) === runtime) : this.models;
+    return this.models.filter((m) => (!runtime || modelRuntime(m.id) === runtime) && runsKind(m, kind));
   }
 
   /**
@@ -2479,7 +2493,7 @@ ${digest.text}` : note, note } : digest;
 
   /** The Timekeeper's default model and effort among `runtime`'s models, or undefined when it has none. */
   private timekeeperDefaultOn(runtime: RuntimeName): { model: string; reasoningEffort?: string } | undefined {
-    const { model, reasoningEffort } = timekeeperSettingsFrom(undefined, this.models.filter((m) => modelRuntime(m.id) === runtime), this.options.defaultModel);
+    const { model, reasoningEffort } = timekeeperSettingsFrom(undefined, this.models.filter((m) => modelRuntime(m.id) === runtime && runsKind(m, "timekeeper")), this.options.defaultModel);
     return model ? { model, ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined;
   }
 
@@ -2510,6 +2524,9 @@ ${digest.text}` : note, note } : digest;
       available: this.nativeRuntimeAvailable(),
       fromEnvironment: this.options.nativeRuntimeFromEnvironment === true,
       anthropicKey: this.options.anthropicKeyStore?.hasKey() === true,
+      openaiKey: this.options.openaiKeyStore?.hasKey() === true,
+      ...(this.options.localModels ? { ollama: this.ollamaState(this.options.localModels) } : {}),
+      creditRate: this.nativeCreditRate,
       kinds: NATIVE_RUNTIME_KINDS.map((kind) => {
         const runtime = nameFor?.(kind) ?? "copilot";
         const note = this.models.length > 0 ? this.nativeKindNote(kind, runtime) : undefined;
@@ -2589,16 +2606,111 @@ ${digest.text}` : note, note } : digest;
     return this.nativeRuntimeState();
   }
 
+  /**
+   * Saves the OpenAI API key ARIA's own runtime signs in with (ARIA Preview, D92, D96), or removes it (null or blank).
+   * OpenAI's models are offered only with a key, so the pickers hear of them at once; its next request to OpenAI uses
+   * it, in a session that's running too.
+   */
+  async setOpenAIApiKey(apiKey: string | null): Promise<NativeRuntimeState> {
+    const store = this.options.openaiKeyStore;
+    if (!store) throw new Error("ARIA has nowhere to keep an OpenAI API key here.");
+    const key = apiKey?.trim() || null;
+    // A key is one word of printable characters: anything else couldn't go in a request's header.
+    if (key && !/^[\x21-\x7e]+$/.test(key)) throw new Error("That isn't an OpenAI API key: a key has no spaces or special characters.");
+    store.setKey(key);
+    await this.listModelsAgain("Listing the models with OpenAI's key changed");
+    this.emitNativeRuntime();
+    return this.nativeRuntimeState();
+  }
+
+  /**
+   * Lists the runtime's models again and tells the pickers, once ARIA runs (a key or a rate that changes them), and the
+   * slots whose model may have come back or gone with them.
+   */
+  private async listModelsAgain(what: string): Promise<void> {
+    if (!this.runtimeStarted || this.stopped) return;
+    try {
+      this.models = await this.options.runtime.listModels();
+      this.emit({ type: "models", models: this.listModels() });
+      this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
+      this.emit({ type: "utility", utility: this.utilitySettings() });
+    } catch (error) {
+      this.logFailure(what)(error);
+    }
+  }
+
+  /** The rate set in ARIA Preview's runtime section, when there's a valid one (null or nothing: Copilot's prices). */
+  private storedNativeCreditRate(): number | undefined {
+    const rate = this.db.getSetting<unknown>(NATIVE_CREDIT_RATE_SETTING);
+    return validCreditRate(rate) ? rate : undefined;
+  }
+
+  /** Gives ARIA's own runtime the rate ARIA Preview's section set, at start (D92, D96). Stable ARIA ignores it. */
+  private applyNativeCreditRate(): void {
+    if (!this.nativeRuntimeAvailable()) return;
+    this.options.runtime.setCreditsPerUsd?.(this.storedNativeCreditRate());
+  }
+
+  /**
+   * Sets the AI credits per US dollar ARIA's own runtime counts what it spends at (ARIA Preview, D92, D96), or goes back
+   * to Copilot's prices (null). It counts at it from its next cost on, in a session that's running too; what it counted
+   * before stays as it was. Its models' prices in the pickers follow.
+   */
+  async setNativeCreditRate(creditsPerUsd: number | null): Promise<NativeRuntimeState> {
+    if (!this.nativeRuntimeAvailable()) throw new Error("ARIA's own runtime isn't there to set a rate for.");
+    if (creditsPerUsd !== null && !validCreditRate(creditsPerUsd)) {
+      throw new Error(`An AI-credit rate is a number above 0, up to ${MAX_NATIVE_CREDITS_PER_USD.toLocaleString("en-US")} credits per US dollar.`);
+    }
+    this.db.setSetting(NATIVE_CREDIT_RATE_SETTING, creditsPerUsd);
+    this.options.runtime.setCreditsPerUsd?.(creditsPerUsd ?? undefined);
+    this.nativeCreditRate = (await this.options.runtime.creditRate?.()) ?? {};
+    // Its models' prices are in AI credits at this rate: the pickers show the new ones.
+    await this.listModelsAgain("Listing the models at the new AI-credit rate");
+    this.emitNativeRuntime();
+    return this.nativeRuntimeState();
+  }
+
+  /** Turns ARIA Preview's local models on or off as its section saved them, at start (D96). Stable ARIA has none. */
+  private applyLocalModels(): void {
+    if (!this.nativeRuntimeAvailable()) return;
+    this.options.localModels?.setOn(this.db.getSetting<unknown>(LOCAL_MODELS_SETTING) === true);
+  }
+
+  /** What ARIA Preview's section says about Ollama: on or off, where it looks, and what it found there. */
+  private ollamaState(source: LocalModelSource): OllamaState {
+    const found = source.found();
+    return { on: source.isOn(), host: source.host, ...(found ? { models: found.models, ...(found.problem ? { problem: found.problem } : {}) } : {}) };
+  }
+
+  /**
+   * Offers local models from Ollama on ARIA's own runtime, or stops (ARIA Preview, D96). On, it looks for them now, and
+   * again each time it lists its models; pressed again, it looks again. Off, it doesn't connect to Ollama.
+   */
+  async setLocalModels(on: boolean): Promise<NativeRuntimeState> {
+    if (!this.nativeRuntimeAvailable()) throw new Error("ARIA's own runtime isn't there to offer local models on.");
+    const source = this.options.localModels;
+    if (!source) throw new Error("ARIA has no local models to look for here.");
+    this.db.setSetting(LOCAL_MODELS_SETTING, on);
+    source.setOn(on);
+    await this.listModelsAgain(on ? "Looking for local models" : "Listing the models without local ones");
+    this.emitNativeRuntime();
+    return this.nativeRuntimeState();
+  }
+
   /** Tells ARIA Preview's runtime section where its kinds start and what their models come to (D96). */
   private emitNativeRuntime(): void {
     if (this.appEdition() === "preview" && this.store) this.emit({ type: "native_runtime", nativeRuntime: this.nativeRuntimeState() });
   }
 
-  /** The catalog for the pickers, each model with the kinds of session it's for when not every kind can run on it. */
+  /**
+   * The catalog for the pickers, each model with the kinds of session it's for when not every kind can run on it: those
+   * on its runtime, and of those only the ones that call no tools when it can't call any.
+   */
   listModels(): ModelOption[] {
     const nameFor = this.options.runtime.nameFor?.bind(this.options.runtime);
-    return this.models.map((m) => {
-      const kinds = nameFor ? SESSION_KINDS.filter((kind) => modelRuntime(m.id) === nameFor(kind)) : SESSION_KINDS;
+    return this.models.map((model) => {
+      const { tools: _tools, ...m } = model;
+      const kinds = SESSION_KINDS.filter((kind) => (!nameFor || modelRuntime(m.id) === nameFor(kind)) && runsKind(model, kind));
       return { ...m, ...(kinds.length < SESSION_KINDS.length ? { kinds: [...kinds] } : {}) };
     });
   }
@@ -2783,6 +2895,19 @@ ${digest.text}` : note, note } : digest;
     const project = this.saveRepo(info, "local");
     this.emitProjects();
     return project;
+  }
+
+  /** The branches a session in this project can start from; `remotes`: also asks origin and upstream (docs/branch-picker-plan.md). */
+  async listBranches(repoId: number, remotes = false): Promise<BranchList> {
+    const project = this.db.getRepo(repoId);
+    if (!project) throw new Error("That project doesn't exist anymore.");
+    if (project.kind === "folder") return { branches: [] };
+    return listBranches({
+      repoPath: project.path,
+      ...(this.policyStore.rollout().fetchForTasks ? { fetch: this.refFetchOptions(repoId) } : {}),
+      ...(remotes ? { remotes: this.remoteBranches } : {}),
+      log: (line) => this.log(line),
+    });
   }
 
   removeProject(repoId: number): Project[] {
@@ -4389,6 +4514,18 @@ ${digest.text}` : note, note } : digest;
       ...(mcpState.agentDirectories ?? []),
     ];
     return copilotExtensionReadonlyPaths(extra);
+  }
+
+  /** How ARIA's git asks a project's remotes: the account it signs in as, and nothing of the repository's runs (refs.ts). */
+  private refFetchOptions(repoId?: number): RefFetchOptions {
+    const project = repoId !== undefined ? this.db.getRepo(repoId) : undefined;
+    const resolved = project && this.options.github?.kind === "github.com" ? this.github.resolveAccountForProject(project) : undefined;
+    const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
+    return {
+      hooksPath: this.noHooksDir(),
+      ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}),
+      ...(resolved?.login && ghPath ? { githubAccount: resolved.login, otherAccounts: this.github.otherAccountsFor(resolved), ghPath } : {}),
+    };
   }
 
   /**

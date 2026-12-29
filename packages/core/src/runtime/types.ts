@@ -9,6 +9,7 @@ import type {
   InstalledPluginItem,
   MarketplaceCatalogPlugin,
   MarketplaceItem,
+  NativeCreditRate,
   TaskMode,
   TranscriptEntry,
 } from "@aria/protocol";
@@ -29,6 +30,8 @@ export interface RuntimeModel {
   outputPrice?: number;
   efforts: string[];
   enabled: boolean;
+  /** False when it can't call tools: only the sessions that call none (`TOOLLESS_KINDS`, the Utility summaries) run on it. */
+  tools?: false;
 }
 
 /** A tool ARIA implements itself (custom tool). */
@@ -514,6 +517,17 @@ export interface AgentRuntime {
   setNativeKinds?(kinds: Iterable<SessionKind>): void;
   /** Whether this routing has a native runtime to move kinds of session to. */
   hasNative?(): boolean;
+  /**
+   * The AI-credit rate a runtime of ARIA's own counts what it spends at (D92), and where it comes from; undefined when
+   * there's no such runtime.
+   */
+  creditRate?(): Promise<NativeCreditRate | undefined>;
+  /**
+   * Sets the AI credits per US dollar a runtime of ARIA's own counts at (ARIA Preview's runtime section, D96), from its
+   * next cost on; undefined goes back to Copilot's prices. A rate fixed when it was made (`ARIA_NATIVE_CREDITS_PER_USD`)
+   * still wins.
+   */
+  setCreditsPerUsd?(rate: number | undefined): void;
   /**
    * Where a runtime of ARIA's own keeps its sessions: ARIA's store, given as it opens, before the runtime starts
    * (docs/standalone-harness-plan.md, Phase 3). Copilot's runtime keeps its own.

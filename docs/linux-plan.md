@@ -1,6 +1,6 @@
 # Plan: ARIA on Linux
 
-> Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash, is built (2026-12-29, D115). The rest is proposed. ARIA doesn't run on
+> Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash, is built (2026-12-29, D116). The rest is proposed. ARIA doesn't run on
 > Linux yet: tasks have no shell there until Phase B. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of
 > yours. Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
 > without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under

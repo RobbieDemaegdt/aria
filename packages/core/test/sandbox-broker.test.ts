@@ -15,6 +15,7 @@ import type { FakeWorkerStep } from "../src/runtime/fake-worker.ts";
 import { environmentRules, workspaceLine } from "../src/tasks/brief.ts";
 import { fetchRef, parseRefTarget, remoteFor, resolveStart } from "../src/tasks/refs.ts";
 import { hostName, refusedHost } from "../src/tasks/worker-tools.ts";
+import { createWorktree } from "../src/tasks/worktrees.ts";
 import { commitFile, git, makeRepo, waitMs } from "./helpers.ts";
 
 const temps: string[] = [];
@@ -149,6 +150,23 @@ describe("where a task starts (B3)", () => {
     expect(git(repo, "rev-parse", "origin/late")).toBe(bdk);
     expect(await resolveStart({ repoPath: repo, base: "BDK_Init", defaultBranch: "main", fetch })).toEqual({ baseBranch: "BDK_Init", startFrom: bdk, startRef: "upstream/BDK_Init" });
     await expect(resolveStart({ repoPath: repo, base: "nowhere", defaultBranch: "main", fetch })).rejects.toThrow(/^origin \(.*\) has no branch nowhere\.$/);
+  });
+
+  it("starts origin/<branch> from origin's commit, also when an older local branch has that name; the name alone from the local one", async () => {
+    const { repo, origin, fetch } = forkSetup();
+    const local = git(repo, "rev-parse", "main");
+    // main moves on origin after the project's last fetch.
+    const elsewhere = path.join(path.dirname(repo), "elsewhere");
+    git(path.dirname(repo), "clone", "-q", origin, elsewhere);
+    commitFile(elsewhere, "newer.txt", "newer\n", "Newer on origin");
+    git(elsewhere, "push", "-q", "origin", "main");
+    const newer = git(elsewhere, "rev-parse", "main");
+    const start = await resolveStart({ repoPath: repo, base: "origin/main", defaultBranch: "main", fetch });
+    expect(start).toEqual({ baseBranch: "main", startFrom: newer, startRef: "origin/main" });
+    const worktree = await createWorktree({ repoPath: repo, root: path.join(repo, "..", "..", "wt"), repoName: "r", slug: "from-origin", base: start.baseBranch, baseCommit: start.startFrom! });
+    expect(worktree.baseCommit).toBe(newer);
+    expect(git(repo, "rev-parse", "main")).toBe(local);
+    expect(await resolveStart({ repoPath: repo, base: "main", defaultBranch: "main", fetch })).toEqual({ baseBranch: "main" });
   });
 
   it("starts a task on a pull request from its head, with the default branch as its base", async () => {
