@@ -22,6 +22,9 @@ import { credits, duration, modelLabel } from "./tasks";
 import { openPage } from "../openPage";
 import { askAboutTaskPrefill, trackerLabel, trackerRef } from "../tracker";
 import { Button, Shell, useTask } from "./CardParts";
+import { DraftReplyView } from "./DraftReply";
+import { suggestionStatus } from "../proactive";
+import { RuleOffers, useFeedback, type PickedOffers } from "./FilterRules";
 
 const RUN_WORDS: Record<string, string> = {
   success: "succeeded",
@@ -78,7 +81,7 @@ export function CiCard({ card }: { card: Extract<CardItem, { cardType: "ci" }> }
       {p.failed && p.failed.length > 0 && (
         <ul className="mt-1.5 space-y-0.5 text-xs" data-testid="ci-failed">
           {p.failed.map((f, i) => (
-            <li key={`${f.name}-${i}`} className="flex items-center gap-1.5">
+            <li key={`${f.name}-${i}`} className="flex items-center gap-1.5 phone:gap-2">
               <CircleAlert className="h-3 w-3 shrink-0 text-bad" />
               <span className="truncate">{f.name}</span>
               <span className="text-muted">· {f.conclusion.replace(/_/g, " ")}</span>
@@ -92,7 +95,7 @@ export function CiCard({ card }: { card: Extract<CardItem, { cardType: "ci" }> }
         </ul>
       )}
       {!ok && <FixItRow card={card} />}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         <Button testId="ci-open" onClick={() => openPage(p.url)}>
           <ExternalLink className="h-3 w-3" /> {p.source === "checks" ? "Open PR checks" : "Open on GitHub"}
         </Button>
@@ -180,7 +183,7 @@ function FixItRow({ card }: { card: Extract<CardItem, { cardType: "ci" }> }) {
   return (
     <div className="mt-1.5">
       {p.fix && <FixRecordLine fix={p.fix} testId="ci-fix" />}
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 phone:gap-2">
         <Button
           testId="ci-fix-it"
           primary={!p.fix}
@@ -221,7 +224,7 @@ function AddressRow({ card }: { card: Extract<CardItem, { cardType: "pr" }> }) {
   return (
     <div className="mt-1.5">
       {p.fix && <FixRecordLine fix={p.fix} testId="pr-address" />}
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 phone:gap-2">
         <Button
           testId="pr-address-comments"
           primary={!p.fix}
@@ -310,7 +313,7 @@ export function FixProposalCard({ card }: { card: Extract<CardItem, { cardType: 
           {error ?? p.error}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {p.status === "pending" && (
           <Button testId="fix-proposal-start" primary disabled={busy || (plan.needsTick !== undefined && !ticked)} onClick={() => void act(() => start(card.id, p.revision, ticked))}>
             Start
@@ -362,7 +365,7 @@ export function PrCard({ card }: { card: Extract<CardItem, { cardType: "pr" }> }
         </div>
       )}
       {(p.event === "changes_requested" || p.event === "commented") && p.reviewId !== undefined && <AddressRow card={card} />}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         <Button testId="pr-open" onClick={() => openPage(p.url)}>
           <ExternalLink className="h-3 w-3" /> Open PR
         </Button>
@@ -406,7 +409,7 @@ export function GitHubAccountCard({ card }: { card: Extract<CardItem, { cardType
           </div>
         )}
         {actionable && (
-          <div className="mt-2 flex flex-wrap gap-1.5">
+          <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
             <Button
               testId="github-account-switch"
               primary
@@ -444,7 +447,7 @@ export function GitHubAccountCard({ card }: { card: Extract<CardItem, { cardType
       </div>
       {stillPaused > 0 && !p.rebound && login === p.to && (
         <div className="mt-2 space-y-1">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 phone:gap-2">
             <Button
               testId="github-account-use"
               primary
@@ -558,7 +561,7 @@ export function TrackerUpdateCard({ card }: { card: Extract<CardItem, { cardType
           {p.comment}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {/* A card of another tracker (its ID starts with that tracker's id) has no link from this tracker's template. */}
         {tracker && card.id.startsWith(`${tracker.id}-`) && (
           <Button testId="tracker-update-open" onClick={() => openPage(p.url)}>
@@ -584,7 +587,12 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
   const [reminded, setReminded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const tracker = useTracker();
+  const [picked, setPicked] = useState<PickedOffers | null>(null);
+  const feedback = useFeedback("mail", setPicked);
   const p = card.payload;
+  const draftReply = useAria((s) => s.draftReply);
+  const dismissDraft = useAria((s) => s.dismissSuggestion);
+  const draft = useAria((s) => s.proactive?.suggestions.find((x) => x.kind === "mail_draft" && x.messageId === p.messageId));
   const urgent = p.urgency === "urgent";
 
   return (
@@ -622,17 +630,41 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
           {p.preview}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      {p.reply && (
+        <div className="mt-1.5 text-xs text-ok" data-testid="outlook-mail-replied">
+          {p.reply.how === "draft" ? "The reply is in your Outlook drafts." : p.reply.how === "reply_all" ? "Reply sent to everyone." : "Reply sent."}
+        </div>
+      )}
+      {draft?.kind === "mail_draft" && !p.reply && (
+        <div className="mt-1.5 space-y-1">
+          {draft.state !== "ready" && (
+            <div className="text-xs text-muted" data-testid="outlook-mail-draft-status">
+              {suggestionStatus(draft)}
+            </div>
+          )}
+          <DraftReplyView suggestion={draft} />
+          {draft.state === "ready" && (
+            <button type="button" data-testid="outlook-mail-draft-dismiss" className="text-xs text-muted hover:text-fg hover:underline" onClick={() => void dismissDraft(draft.id).then(setError)}>
+              Drop this draft
+            </button>
+          )}
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
+        {!p.reply && (!draft || draft.state === "failed") && (
+          <Button testId="outlook-mail-draft" primary onClick={() => void draftReply(p.messageId).then(setError)}>
+            <MessageSquareReply className="h-3 w-3" /> Draft reply
+          </Button>
+        )}
         <Button
           testId="outlook-mail-ask"
-          primary
           onClick={() =>
             setPrefill(
               `About the email from ${p.fromName} ("${p.subject}"): `,
             )
           }
         >
-          <MessageSquareReply className="h-3 w-3" /> Draft reply / Ask ARIA
+          Ask ARIA
         </Button>
         <Button
           testId="outlook-mail-remind"
@@ -654,6 +686,9 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
             <ExternalLink className="h-3 w-3" /> Open in Outlook
           </Button>
         )}
+        <Button testId="outlook-mail-not-for-me" disabled={picked !== null} onClick={() => void feedback(p.messageId, p.subject, false)}>
+          Not for me
+        </Button>
         <Button
           testId="outlook-mail-dismiss"
           onClick={() => void dismissCard(card.id).then(setError)}
@@ -661,6 +696,11 @@ export function OutlookMailCard({ card }: { card: Extract<CardItem, { cardType: 
           Dismiss
         </Button>
       </div>
+      {picked && (
+        <div className="mt-2">
+          <RuleOffers source="mail" picked={picked} onDone={() => void dismissCard(card.id).then(setError)} />
+        </div>
+      )}
       {error && <div className="mt-1 text-xs text-bad">{error}</div>}
     </Shell>
   );

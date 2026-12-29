@@ -653,7 +653,7 @@ function AgentsAndSkillsSection() {
 export function CustomizePlugins() {
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-5xl space-y-5 p-6">
+      <div className="mx-auto max-w-5xl space-y-5 p-6 phone:p-3">
         <MarketplacesAndPluginsSection />
         <AgentsAndSkillsSection />
       </div>

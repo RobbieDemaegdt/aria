@@ -38,14 +38,18 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 - **GitHub awareness.** Watches on pull requests and CI, a My work view, and flows for opening a pull request and fixing a red CI.
 - **Integrations.** MCP servers, plugins and skills, each session getting only the servers and tools in its scope.
 - **Work tracking.** A task tracker you configure (none is needed), and a daily timesheet draft you check and submit with a click.
+- **Proactive.** Rules you can read say which emails and notifications matter; ARIA plans tracker tasks and drafts replies when you
+  ask (or by itself, if you turn that on), and waits for your click before anything is sent or changed.
 - **Everyday helpers.** Memory and search, routines, reminders and a morning brief.
+- **From your phone.** Optional: [use ARIA in a phone's browser](#use-it-from-your-phone) on your own network, the same chat and cards.
 - **Optional extras.** Push to your phone (ntfy, Pushover or Telegram) and voice input (`whisper.cpp`).
 
 ## Requirements
 
 - Windows 11 on x64, which is what ARIA is built and checked on. The installer is Windows-only, and the sandbox, the worktrees
   under `C:\wt` and the PowerShell commands the workers run are Windows features: ARIA is Windows first.
-- Git, and the GitHub CLI signed in (`gh auth login`) for My work, pull requests and CI watches.
+- Git, and the GitHub CLI signed in (`gh auth login`) for My work, pull requests and CI watches. For a personal and a work
+  account, run it once for each: ARIA uses both, and a project's menu in the sidebar says which one is its own.
 - A GitHub Copilot subscription. Copilot bills model use in AI credits, and ARIA's tasks spend them.
 - To build from source: Node 24 or newer.
 - Optional: the Work IQ plugin (Microsoft 365 mail, calendar and Teams), a phone push service, `whisper.cpp`.
@@ -63,6 +67,11 @@ After that, ARIA looks for a new release at start and every 6 hours. When there 
 the new version, or **Later**, which hides the bar for a day. While tasks are running, **Update when they're done** downloads
 it now and restarts once they finish. The tray menu offers the update too. Customize > General > Updates has **Check
 now** and a switch to turn the automatic check off.
+
+**Going back to an older ARIA.** An older ARIA can't open a newer one's database, so ARIA copies it before an update that changes it. From
+0.6 back to 0.5.3: quit ARIA (tray menu), and in `%APPDATA%\ARIA` move `aria.db`, `aria.db-wal` and `aria.db-shm` somewhere else and rename
+`aria.db.pre-v17.bak` to `aria.db`. Then install the older version. What you did in ARIA since the update isn't in that copy. The older ARIA
+will offer the update again: choose Later, or turn the automatic check off.
 
 **ARIA Preview.** To try new features before they're in a release, install **ARIA Preview** from a pre-release on
 GitHub (such as `v0.5.0-beta.1`, or Get ARIA Preview under Customize > General > Updates). It's a separate app next to
@@ -117,18 +126,40 @@ ARIA needs none. To use one, give it a config for that tracker's MCP server: ope
 under Task tracker, then use **Use as task tracker** on the server's card. The config format, with two worked examples, is in
 [`docs/trackers.md`](docs/trackers.md).
 
+## Use it from your phone
+
+A phone, a tablet or another PC on the same network can use ARIA in its browser, while the PC is on and ARIA runs. It's off until you turn
+it on, and nothing goes over the internet.
+
+1. On the PC, open Customize › General › Devices and turn on **Use ARIA from other devices on this network**. **Check** says whether
+   Windows lets devices through, and can allow it. Set a PIN if you want to make sensitive changes from a device.
+2. Choose **Add a device…** and scan the code with the phone's camera. The browser warns about ARIA's own certificate: choose Advanced and
+   go on. Then click Allow on the PC, once both show the same four digits. When nothing arrives, the dialog says what may be in the way.
+3. The phone then takes you through installing ARIA's certificate, once, which ends the warning. On Android that's done in the phone's
+   Settings, not by opening the file. Later is fine too: More › **This device** has it, and puts ARIA on the home screen. If the phone
+   doesn't download it, **Save the certificate…** on the PC's Devices page gives you the file to send.
+
+The code leads to the PC's IP address. If your router ever gives the PC another one, the device's row on that page says so and has **Add
+again**; reserving the address in the router prevents it.
+
+Add a device as **Look only** when it should read and change nothing. With full control, a device can do nearly all you can at the PC, so
+treat it as you treat the PC, and remove it from the list when it's lost. [`SECURITY.md`](SECURITY.md) says what this does and doesn't
+protect, and [`docs/lan-access-plan.md`](docs/lan-access-plan.md) how it works. It's new: tried on one Android
+phone so far, next to automated tests. From outside your home it works over a VPN of your own, such as WireGuard
+([how](docs/remote-access-plan.md#with-wireguard-at-home)).
+
 ## Safety in one paragraph
 
 ARIA asks before it writes anywhere that matters. Every task runs in its own worktree and, where the PC can run it, in a sandbox
-that confines the commands to that worktree and its network to package registries. A task reads GitHub with GitHub's read
-tools, and ARIA fetches a branch or a pull request for it, so no sign-in enters the sandbox. When the sandbox is the only
-blocker, ARIA offers a card to allow that exact resource once, for the task, or (after confirmation) as a narrow persistent
-read-path or host exception, for one project or all. These choices do not disable the sandbox or override a fixed refusal. You
-can turn the sandbox off for a project you trust, after a confirmation that says what that opens; ARIA's rules still decide
-each command there. A few rules hold whatever you approve or
-set: no push to a default branch, no merging a pull request, no deleting, mirroring or pruning remote branches, and a sandboxed
-task doesn't push at all. Destructive commands (a recursive delete, `git reset --hard`, a force push and the like) ask every
-time. Secrets live in the operating system's keychain, never in a plain-text config. The rules are written in
+that confines the commands to that worktree and its network to package registries. A task reads GitHub with GitHub's read tools,
+and ARIA fetches a branch or a pull request for it, so no sign-in enters the sandbox. When the sandbox is the only blocker, ARIA
+offers a card to allow that exact resource once, for the task, or (after confirmation) as a narrow persistent read-path or host
+exception, for one project or all. These choices do not disable the sandbox or override a fixed refusal. You can turn the
+sandbox off for a project you trust, after a confirmation that says what that opens; ARIA's rules still decide each command
+there. A few rules hold whatever you approve or set: no push to a default branch, no merging a pull request, no deleting,
+mirroring or pruning remote branches, and a sandboxed task doesn't push at all. Destructive commands (a recursive delete, `git
+reset --hard`, a force push and the like) ask every time. Other devices get in only after your click on the PC, and access from
+them is off by default. Secrets live in the operating system's keychain, never in a plain-text config. The rules are written in
 [`PLAN.md`](PLAN.md) §4.8 and in its decision log; [`SECURITY.md`](SECURITY.md) says how to report a flaw in them.
 
 ## Tests
@@ -162,7 +193,7 @@ Not `npm run e2e -- ui-pr`: the script is already `playwright test ui-`, Playwri
 | `apps/desktop` | the Electron app: main process, React window, the end-to-end specs, the installer's settings |
 | `spike/` | the scripts and notes from probing the Copilot SDK before the app was written |
 | `tools/lint` | typescript-eslint, pinned to the TypeScript 6 it needs (TypeScript 7 has no compiler API yet) |
-| `docs/` | the tracker config format, the SDK upgrade checklist, the notes from the spike, and proposals for the chat's layout |
+| `docs/` | the tracker config format, the SDK upgrade checklist, the notes from the spike, the plan for access from other devices, and proposals for the chat's layout |
 
 ## Status
 

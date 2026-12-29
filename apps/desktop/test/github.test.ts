@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { accessText, canRetry, inboxLine } from "../src/renderer/src/github";
+import type { GitHubState, Watch } from "@aria/protocol";
+import { accessText, canRetry, inboxLine, inboxLines } from "../src/renderer/src/github";
 
 describe("GitHub access in Customize › Notifications", () => {
   it("the inbox says why it waits whenever it does (not its last good count), and offers its own Try again", () => {
@@ -27,6 +28,18 @@ describe("GitHub access in Customize › Notifications", () => {
   it("Try again only where it can help (not while starting, working, or waiting for GitHub's reset)", () => {
     expect(["no_cli", "signed_out", "token_refused", "offline", "unavailable"].every((s) => canRetry(s as never))).toBe(true);
     expect(["off", "starting", "ok", "rate_limited"].some((s) => canRetry(s as never))).toBe(false);
+  });
+
+  it("an inbox per account: a line each, with whose it is, and which one isn't watched; one account's has no name", () => {
+    const inbox = (id: number, account: string, more: Partial<Watch> = {}) => ({ id, kind: "inbox", state: "active", status: `${id} unread`, account, ...more }) as Watch;
+    const github: GitHubState = { status: "ok", login: "sam-personal", inbox: true, accounts: [{ login: "sam-personal", active: true, status: "ok" }, { login: "sam-work", active: false, status: "ok" }] };
+    expect(inboxLines([inbox(2, "sam-work", { paused: "no scope" }), inbox(1, "sam-personal")], github)).toEqual([
+      { account: "sam-personal", text: "1 unread.", problem: false },
+      { account: "sam-work", text: "no scope", problem: true },
+    ]);
+    expect(inboxLines([inbox(1, "sam-personal")], github)[1]).toMatchObject({ account: "sam-work", text: expect.stringMatching(/^not watched/) });
+    expect(inboxLines([inbox(1, "sam-personal")], { ...github, accounts: [github.accounts![0]!] })).toEqual([{ text: "1 unread.", problem: false }]);
+    expect(inboxLines([], { ...github, inbox: false })).toEqual([]);
   });
 
   it("mentions additional signed-in GitHub accounts when more than one account is active in the pool", () => {

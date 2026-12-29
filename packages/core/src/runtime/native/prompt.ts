@@ -3,8 +3,8 @@
  * runtime, ARIA's prompt (conductor/prompt.ts, the template in Customize › Prompts) is appended to the runtime's own,
  * which says how to use tools, refer to files and stay safe. Here ARIA writes that part too, and it goes first, as the
  * runtime's does. What changes from day to day (the date) goes last, after ARIA's prompt and past the system prompt's
- * cache point (anthropic.ts), so the prompt starts the same at every turn and a new day rewrites only the conversation's
- * cache.
+ * cache point (anthropic.ts). A conversation keeps sending what it started with, and says what's new after your message
+ * (prefix.ts).
  *
  * It belongs to the runtime, not to Customize: it describes this runtime's tools, as Copilot's describes its own.
  */

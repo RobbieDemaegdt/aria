@@ -11,6 +11,7 @@ import type { UpdateInstaller } from "./releases/updates.ts";
 import type { AnthropicKeyStore } from "./runtime/native/anthropic.ts";
 import type { AgentRuntime } from "./runtime/types.ts";
 import type { BackupHooks } from "./store/store.ts";
+import type { DevicesView } from "./doctor/doctor.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { VoiceSecretStore, VoiceSynthesizer, VoiceTranscriber } from "./voice/voice.ts";
 
@@ -60,6 +61,12 @@ export interface EngineOptions {
   inspectorHoldTurns?: number;
   /** The attention engine's clock (toasts, the away card); tests move a manual one. */
   attentionClock?: Clock;
+  /** ARIA is open on another device (lan/): what can be said aloud goes there too. */
+  heardElsewhere?: () => boolean;
+  /** How that is set up, for the doctor. */
+  devices?: () => Promise<DevicesView>;
+  /** The address that opens a card in ARIA on your phone; nothing when no device could open it. */
+  deviceLink?: (target: { cardId?: string | undefined; taskId?: string | undefined }) => string | undefined;
   /**
    * GitHub for the watchers (PLAN.md §4.6): github.com with gh's token (the desktop app), or a test's server on
    * loopback. Left out, this run of ARIA has no GitHub at all (no gh, no request).

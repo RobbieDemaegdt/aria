@@ -194,7 +194,7 @@ function RoutineRow({ routine }: { routine: Routine }) {
       className="space-y-2 rounded-lg border border-line bg-panel p-3.5"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1 phone:basis-full">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-fg" data-testid="routine-name">
               {routine.name}
@@ -347,7 +347,7 @@ function RoutineRow({ routine }: { routine: Routine }) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 text-xs">
+        <div className="flex shrink-0 items-center gap-2 text-xs phone:w-full phone:flex-wrap">
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-muted hover:text-fg">
             <input
               type="checkbox"
@@ -597,7 +597,7 @@ function ReminderRow({ reminder }: { reminder: Reminder }) {
       data-reminder-id={reminder.id}
       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-3.5 py-2.5 text-xs"
     >
-      <div className="min-w-0 flex-1 space-y-0.5">
+      <div className="min-w-0 flex-1 space-y-0.5 phone:basis-full">
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded bg-raised px-1.5 py-px font-mono text-[11px] text-muted">
             {reminder.shortId}
@@ -612,7 +612,7 @@ function ReminderRow({ reminder }: { reminder: Reminder }) {
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 phone:shrink phone:flex-wrap">
         {reminder.status !== "done" && (
           <>
             <button
@@ -688,7 +688,7 @@ function AddReminderForm() {
           placeholder="Check deployment status before lunch"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          className={`${field} min-w-48 flex-1`}
+          className={`${field} min-w-48 flex-1 phone:basis-full`}
         />
         <label className="inline-flex items-center gap-1.5 text-muted">
           <span>In</span>
@@ -738,7 +738,7 @@ export function AutomationsView() {
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-6 py-5">
+      <div className="flex-1 overflow-y-auto px-6 py-5 phone:px-4 phone:py-4">
         <div className="mx-auto max-w-4xl space-y-6">
           <section className="space-y-3" data-testid="automations-routines-section">
             <div className="flex items-center gap-2">

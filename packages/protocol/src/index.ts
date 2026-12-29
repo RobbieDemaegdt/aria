@@ -3,7 +3,31 @@
  * connected over typed IPC). Inputs that cross the boundary are validated with these zod schemas in the main process.
  */
 import { z } from "zod";
+import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, OpenPairingInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
+import type {
+  FilterDecider,
+  FilterLogEntry,
+  FilterLogInput,
+  FilterFeedbackInput,
+  FilterRuleCardPayload,
+  FilterRuleOffer,
+  DecideFilterRuleInput,
+  DraftReplyInput,
+  FinishDraftInput,
+  InboxBatchCardPayload,
+  MarkInboxBatchInput,
+  PlanTrackerTaskInput,
+  RewriteDraftInput,
+  StartSuggestionInput,
+  SuggestionIdInput,
+  SuggestionProjectInput,
+  SuggestionsCardPayload,
+  ProactiveState,
+  SetProactiveInput,
+  TryFilterResult,
+  TryFilterRulesInput,
+} from "./proactive.ts";
 import { CONDUCTOR_TRANSCRIPT_MAX_TURNS } from "./transcript.ts";
 
 // ── Attachments ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -51,6 +75,8 @@ export interface ChatItem {
   digest?: string;
   /** Set when a user message arrived through the two-way Telegram relay (Phase 8B). */
   via?: "telegram";
+  /** Set when you sent it from another device: the name you gave it (D110). */
+  device?: string;
   /** Routine ID when this message was triggered by a scheduled or manual prompt routine. */
   routineId?: string;
 }
@@ -79,6 +105,8 @@ export interface NoticeItem {
 interface CardBase {
   kind: "card";
   id: string;
+  /** Set when you answered it on another device: the name you gave it (D110). */
+  answeredOn?: string;
   createdAt: number;
   updatedAt?: number;
 }
@@ -146,6 +174,12 @@ export type CardItem =
   | (CardBase & { cardType: "tracker_draft"; payload: TrackerDraftCardPayload })
   /** An unread Outlook email that requires your attention or reply. */
   | (CardBase & { cardType: "outlook_mail"; payload: OutlookMailCardPayload })
+  /** A rule for your emails or notifications that ARIA proposes (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "filter_rule"; payload: FilterRuleCardPayload })
+  /** What ARIA prepared by itself: plans that are ready (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "suggestions"; payload: SuggestionsCardPayload })
+  /** GitHub notifications that look unimportant, to mark as read with one click (docs/proactive-plan.md). */
+  | (CardBase & { cardType: "inbox_batch"; payload: InboxBatchCardPayload })
   /** Release notes shown when an update is installed. */
   | (CardBase & { cardType: "whats_new"; payload: WhatsNewCardPayload });
 
@@ -162,7 +196,9 @@ export type DoctorCheckId =
   | "task_github"
   | "mcp_integrations"
   /** With no task tracker, an `info` line saying it is optional; with one, how its last read went (D82). */
-  | "task_tracker";
+  | "task_tracker"
+  /** Whether other devices can reach ARIA, when that's on (D109). */
+  | "devices";
 
 export interface DoctorCheck {
   id: DoctorCheckId;
@@ -181,6 +217,7 @@ export interface DoctorCheck {
     | "open_models"
     | "open_integrations"
     | "open_permissions"
+    | "open_devices"
     | "open_logs";
 }
 
@@ -362,7 +399,8 @@ export interface OutlookMailCardPayload {
   fromName: string;
   fromAddress?: string;
   receivedAt: number;
-  recipientRole?: "to" | "cc";
+  /** "list": you're in neither To nor CC. */
+  recipientRole?: "to" | "cc" | "list";
   importance?: "high" | "normal" | "low";
   flagged?: boolean;
   urgency: OutlookMailUrgency;
@@ -374,6 +412,8 @@ export interface OutlookMailCardPayload {
   trackerTaskId?: string;
   /** Validated Outlook web link when provided by Graph. */
   webLink?: string;
+  /** What you did with ARIA's draft of a reply. */
+  reply?: { how: "reply" | "reply_all" | "draft"; at: number };
 }
 
 /**
@@ -612,7 +652,7 @@ export interface PrConfirmPayload {
    * D52: the task was started from someone else's text (a CI log, a review): these files need the same tick as
    * workflows (anything under .github, manifests and lockfiles, build scripts, deleted or weakened tests).
    */
-  extended?: { from: "ci_log" | "review"; paths: string[] };
+  extended?: { from: TextSource; paths: string[] };
   result?: { number: number; url: string; draft: boolean; watchId?: number; updated?: boolean };
   error?: string;
 }
@@ -860,6 +900,8 @@ export interface AttentionSettings {
   phonePushProvider?: PhonePushProvider;
   /** Which events push to your phone while away: "blocking" (default) or "all" (blocking + milestones when Focus mode is off). */
   phonePushScope?: PhonePushScope;
+  /** A tap on a push opens its card in ARIA on the phone (D111). Off by default: the PC's address then goes through the push service. */
+  phonePushLinks?: boolean;
   /** ntfy server base URL (default "https://ntfy.sh"). */
   ntfyServerUrl?: string;
   /** ntfy topic name (e.g. "aria-alerts"). */
@@ -890,10 +932,6 @@ export interface AttentionSettings {
   outlookPollMinutes?: number;
   /** How candidate emails are triaged: "rules_and_utility" (default, uses Utility model when enabled) or "rules_only" (deterministic plain-code signals only). */
   outlookTriageMode?: OutlookMailTriageMode;
-  /** Sender email addresses, domains, or names always treated as high-priority VIPs (max 50). */
-  outlookVipSenders?: string[];
-  /** Sender email addresses, domains, or subject patterns to ignore (max 50). */
-  outlookIgnoreSenders?: string[];
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
@@ -1110,7 +1148,7 @@ export interface UiState {
 }
 
 /** Customize's pages (D81): the side menu's order is `CUSTOMIZE_PAGES` in the renderer's settings index. */
-export type CustomizePage = "general" | "models" | "permissions" | "notifications" | "integrations" | "plugins" | "prompts" | "memory" | "data";
+export type CustomizePage = "general" | "models" | "permissions" | "notifications" | "proactive" | "integrations" | "plugins" | "prompts" | "memory" | "data";
 
 export interface TodayTimeSummary {
   date: string;
@@ -1158,6 +1196,8 @@ export interface AppState {
   todayTime?: TodayTimeSummary;
   /** Optional Utility model slot for AI-written morning brief summaries (Phase 6B, PLAN.md §4.12). */
   utility?: UtilitySettings;
+  /** Your rules for what matters, and what ARIA prepares by itself (docs/proactive-plan.md). */
+  proactive?: ProactiveState;
   /** Scheduled routines and built-in automations (Phase 6B, PLAN.md §5.2, §10 Phase 6B). */
   routines?: Routine[];
   /** Active and recent reminders (Phase 6B, PLAN.md §4.3, §5.4, §10 Phase 6B). */
@@ -1320,6 +1360,8 @@ export interface MyWorkOutlookMessage {
   receivedAt: number;
   urgency: OutlookMailUrgency;
   reason: string;
+  /** Who decided it is for you. */
+  decidedBy?: FilterDecider;
   preview?: string;
   trackerTaskId?: string;
   webLink?: string;
@@ -1409,6 +1451,8 @@ export type TaskState =
   | "interrupted";
 
 /** plan: the worker plans first and waits for your approval (a plan card), then works in the mode you pick. */
+/** Someone else's text a task worked from (D52): a CI log, a review, or a tracker task (through a plan, D101). */
+export type TextSource = "ci_log" | "review" | "tracker";
 export type TaskMode = "interactive" | "autopilot" | "plan";
 
 export type TaskLocation = "local" | "cloud";
@@ -1555,7 +1599,7 @@ export interface Task {
    * D52: someone else's text went into it (a CI log, a review), so its PR card's tick covers more. Kept once set: the
    * commits it made since may come from that text.
    */
-  fromText?: "ci_log" | "review";
+  fromText?: TextSource;
   /** What it's fixing now (item 4): the card it came from, in ARIA's words with cleaned names; shown in the window only. */
   fixing?: { kind: "ci" | "review"; cardId: string; label: string; at: number };
   /** It took over this task's branch (D46). */
@@ -2122,14 +2166,17 @@ export interface TranscriptPage {
   plan: boolean;
 }
 
+export * from "./proactive.ts";
 export { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, pageStart, startsTurn, TRANSCRIPT_PAGE, transcriptPage, widenTo, writesPlan } from "./transcript.ts";
 export { ENCODING_DAMAGE_MAX_PATHS, encodingDamageText, type EncodingDamage } from "./encoding.ts";
 export {
+  draftReadsText,
   trackerTaskUrl,
   type TrackerChangePreview,
   type TrackerConfigListing,
   type TrackerDraft,
   type TrackerDraftCardPayload,
+  type TrackerDraftReads,
   type TrackerDraftStatus,
   type TrackerImportResult,
   type TrackerInfo,
@@ -2228,6 +2275,8 @@ export type EngineEvent =
   | { type: "today_time"; todayTime: TodayTimeSummary }
   /** Utility model settings changed (Phase 6B). */
   | { type: "utility"; utility: UtilitySettings }
+  /** Customize › Proactive changed: your rules, your addresses, or whether the AI is used. */
+  | { type: "proactive"; proactive: ProactiveState }
   /** Scheduled routines changed (Phase 6B). */
   | { type: "routines"; routines: Routine[] }
   /** Reminders changed (Phase 6B). */
@@ -2241,6 +2290,8 @@ export type EngineEvent =
   /** A short spoken announcement for a blocking or milestone event (Phase 6D, PLAN.md §4.7, §10 Phase 6D). */
   | {
       type: "speak";
+      /** Only for the devices: the PC's own setting doesn't want it said here (D110). */
+      elsewhere?: true;
       id: string;
       priority: "blocking" | "milestone";
       text: string;
@@ -2260,7 +2311,9 @@ export type EngineEvent =
   /** Update now's download or install moved on (D80). */
   | { type: "update_status"; updateStatus: UpdateStatus }
   /** System & Copilot CLI doctor report updated. */
-  | { type: "doctor"; doctor: DoctorReport };
+  | { type: "doctor"; doctor: DoctorReport }
+  /** Other devices on the network: the server, the list, or Add a device moved on (D109). */
+  | { type: "lan"; lan: LanState };
 
 // ── Work tracking, tracker linking and mapping rules (Phase 5B, PLAN.md §4.14, §8) ──────────────────────────────
 
@@ -2631,7 +2684,7 @@ export const CloneProjectInput = z.object({
 export const UiPatchInput = z.object({
   sidebarCollapsed: z.boolean().optional(),
   view: z.enum(["chat", "customize", "time", "search", "automations"]).optional(),
-  customizePage: z.enum(["general", "models", "permissions", "notifications", "integrations", "plugins", "prompts", "memory", "data"]).optional(),
+  customizePage: z.enum(["general", "models", "permissions", "notifications", "proactive", "integrations", "plugins", "prompts", "memory", "data"]).optional(),
   editingProfileId: z.string().min(1).max(100).nullable().optional(),
   selectedTimeDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
@@ -2678,7 +2731,11 @@ export const StartTaskInput = z
     brief: z.string().trim().max(20_000),
     title: z.string().trim().min(1).max(120).optional(),
     profileId: z.string().min(1).max(100).optional(),
-    agent: z.string().trim().min(1).max(200).optional(),
+    /** For this session only, over the profile's (D106). */
+    model: modelId.optional(),
+    reasoningEffort: effort.optional(),
+    /** Unset: the profile's. null: the default coding agent. */
+    agent: z.string().trim().min(1).max(200).nullable().optional(),
     mode: taskMode.optional(),
     baseBranch: baseRef.optional(),
     trackerTaskId: z.string().trim().max(300).optional(),
@@ -2780,6 +2837,7 @@ export const SetAttentionInput = z.object({
   ttsCloudModel: z.string().trim().max(200).optional(),
   phonePushProvider: z.enum(["off", "ntfy", "pushover"]).optional(),
   phonePushScope: z.enum(["blocking", "all"]).optional(),
+  phonePushLinks: z.boolean().optional(),
   ntfyServerUrl: z.string().trim().max(500).optional(),
   ntfyTopic: z.string().trim().max(200).optional(),
   pushoverDevice: z.string().trim().max(100).optional(),
@@ -2790,8 +2848,6 @@ export const SetAttentionInput = z.object({
   outlookWatchEnabled: z.boolean().optional(),
   outlookPollMinutes: z.number().int().min(1).max(60).optional(),
   outlookTriageMode: z.enum(["rules_and_utility", "rules_only"]).optional(),
-  outlookVipSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
-  outlookIgnoreSenders: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
   autoUpdateCheck: z.boolean().optional(),
   nativeRuntimeKinds: z.array(z.enum(NATIVE_RUNTIME_KINDS)).max(NATIVE_RUNTIME_KINDS.length).optional(),
 });
@@ -3029,7 +3085,7 @@ export const DirectoryPathInput = z.object({
 const githubLogin = z
   .string()
   .trim()
-  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/, "Invalid GitHub username");
+  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?$/, "Invalid GitHub username");
 export const RemoveProjectInput = z.object({
   repoId: z.number().int().positive(),
 });
@@ -3420,6 +3476,15 @@ export interface MorningBriefGitHubLine {
   detail: string;
 }
 
+export interface PreparedCounts {
+  plans: number;
+  drafts: number;
+  /** Plans that wait for you to say which project they're about. */
+  questions: number;
+  /** Notifications on the card that look unimportant. */
+  notifications: number;
+}
+
 export interface MorningBriefCardPayload {
   variant: "morning_brief" | "weekly_time_overview";
   date: string;
@@ -3434,6 +3499,8 @@ export interface MorningBriefCardPayload {
   tasks: MorningBriefTaskLine[];
   github: MorningBriefGitHubLine[];
   reminders: Array<{ reminderId: string; shortId: string; text: string; dueAt: number }>;
+  /** What ARIA prepared and what waits for a click: how many of each (docs/proactive-plan.md). */
+  prepared?: PreparedCounts;
   generatedAt: number;
 }
 
@@ -3491,7 +3558,7 @@ export const ReminderIdInput = z.object({ reminderId: itemId });
 
 // ── IPC channels and the API the preload script exposes as `window.aria` ─────────────────────────────────────
 
-export { CHANNELS } from "./channels.ts";
+export { ACTION_NAMES, CHANNELS, type ActionName } from "./channels.ts";
 
 export interface AriaApi {
   /** Everything the window shows, including the model catalog. Later changes arrive as events (`onEvent`). */
@@ -3705,6 +3772,33 @@ export interface AriaApi {
   setTaskTracker(input: z.infer<typeof SetTaskTrackerInput>): Promise<Task>;
   listActivities(input: z.infer<typeof ListActivitiesInput>): Promise<Activity[]>;
   saveTimeRule(input: z.infer<typeof SaveTimeRuleInput>): Promise<TimeRule>;
+  /** Saves a part of Customize › Proactive; the emails that are here are judged again. */
+  setProactive(input: SetProactiveInput): Promise<ProactiveState>;
+  /** What unsaved rules would do to what's here now. */
+  tryFilterRules(input: TryFilterRulesInput): Promise<TryFilterResult>;
+  /** "Not for me" / "This was for me": decides this item, and offers rules for the next ones like it. */
+  filterFeedback(input: z.infer<typeof FilterFeedbackInput>): Promise<FilterRuleOffer[]>;
+  /** What the rules hid or showed in the last 7 days, newest first. */
+  filterLog(input: z.infer<typeof FilterLogInput>): Promise<FilterLogEntry[]>;
+  /** Your click on the inbox card: marks these as read, but not one that something new happened on. */
+  markInboxBatch(input: z.infer<typeof MarkInboxBatchInput>): Promise<void>;
+  /** The Plan button on a tracker task: queued at once, whatever the daily limits. */
+  planTrackerTask(input: z.infer<typeof PlanTrackerTaskInput>): Promise<void>;
+  /** Save or No thanks, on the card of a rule ARIA proposes. */
+  decideFilterRule(input: z.infer<typeof DecideFilterRuleInput>): Promise<void>;
+  /** Draft a reply to an email: queued at once, whatever the daily limits. */
+  draftReply(input: z.infer<typeof DraftReplyInput>): Promise<void>;
+  /** Writes the draft again, from your text and what you ask for. */
+  rewriteDraft(input: z.infer<typeof RewriteDraftInput>): Promise<void>;
+  /** Your click on Send, Reply all or Save to Outlook drafts: exactly this text, once. */
+  finishDraft(input: z.infer<typeof FinishDraftInput>): Promise<void>;
+  /** Which project a plan is for, when ARIA couldn't tell. */
+  setSuggestionProject(input: z.infer<typeof SuggestionProjectInput>): Promise<void>;
+  /** Start with this plan: an ordinary task with it as its brief. */
+  startSuggestion(input: z.infer<typeof StartSuggestionInput>): Promise<Task>;
+  dismissSuggestion(input: z.infer<typeof SuggestionIdInput>): Promise<void>;
+  /** Tries one that failed again. */
+  retrySuggestion(input: z.infer<typeof SuggestionIdInput>): Promise<void>;
   deleteTimeRule(input: z.infer<typeof DeleteTimeRuleInput>): Promise<void>;
 
   // Timekeeper and Timesheet draft card (Phase 5C, PLAN.md §4.12, §4.14, §5.4)
@@ -3783,6 +3877,32 @@ export interface AriaApi {
   checkForUpdates(): Promise<UpdateCheckResult>;
   openCliTerminal(input: z.infer<typeof OpenCliTerminalInput>): Promise<{ launched: boolean; error?: string }>;
   openLogsFolder(): Promise<void>;
+
+  // Customize › General › Devices: other devices on the network (D109)
+  /** Changes arrive as `lan` events. */
+  /** For another device, where the PC's own dialogs can't open: its folders, adding one as a project, a config file's text. */
+  listPcFolders(input: z.infer<typeof ListPcFoldersInput>): Promise<PcFolders>;
+  addPcFolder(input: z.infer<typeof PcFolderInput>): Promise<Project>;
+  importTrackerText(input: z.infer<typeof ImportTrackerTextInput>): Promise<TrackerImportResult | { status: "exists"; file: string; active: boolean }>;
+  getLanState(): Promise<LanState>;
+  /** Turns the server on or off. How it went is in the state (`problem`). */
+  setLanAccess(input: z.infer<typeof SetLanAccessInput>): Promise<LanState>;
+  setLanPin(input: z.infer<typeof SetLanPinInput>): Promise<LanState>;
+  /** Add a device: opens it for five minutes, with a new code. With a device, the new one takes its place. */
+  openPairing(input?: z.infer<typeof OpenPairingInput>): Promise<LanState>;
+  closePairing(): Promise<LanState>;
+  /** Allow or refuse the device that waits. */
+  decidePairing(input: z.infer<typeof DecidePairingInput>): Promise<LanState>;
+  setDeviceAccess(input: z.infer<typeof SetDeviceAccessInput>): Promise<LanState>;
+  /** Lets a device try the PIN again after too many wrong ones. */
+  allowDevicePin(input: z.infer<typeof DeviceIdInput>): Promise<LanState>;
+  removeDevice(input: z.infer<typeof DeviceIdInput>): Promise<LanState>;
+  /** Whether other devices can reach this PC, and what to do when they can't. */
+  checkLanAccess(): Promise<LanCheckItem[]>;
+  /** Adds ARIA's rule to Windows Firewall; Windows asks for an administrator. */
+  allowLanFirewall(): Promise<LanCheckItem[]>;
+  /** Saves the certificate a device can install in this PC's Downloads folder, and shows it there. Where it is now. */
+  saveLanCertificate(): Promise<{ file: string }>;
 }
 
 export const SetOnboardingStateInput = z.object({
@@ -3796,3 +3916,7 @@ export const SetOnboardingStateInput = z.object({
 export const OpenCliTerminalInput = z.object({
   target: z.enum(["copilot", "gh_login"]),
 });
+
+// ── other devices on the network (D109) ─────────────────────────────────────────────────────────────────────────
+
+export * from "./lan.ts";

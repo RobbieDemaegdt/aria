@@ -61,8 +61,8 @@ function MemoryRow({ memory, leftOut, onDeleted }: { memory: Memory; leftOut: bo
   };
   return (
     <div className="space-y-0.5" data-testid="memory-row" data-memory-id={memory.id}>
-      <div className="flex items-center gap-1.5">
-        <input aria-label="The note" data-testid="memory-row-text" className={`${field} min-w-0 flex-1 text-xs`} value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} />
+      <div className="flex items-center gap-1.5 phone:flex-wrap">
+        <input aria-label="The note" data-testid="memory-row-text" className={`${field} min-w-0 flex-1 text-xs phone:basis-full`} value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} />
         <WhereSelect value={where} onChange={setWhere} extra={memory.repoId !== undefined ? { value: `${memory.repoId}`, label: memory.repoName ?? "A project that's gone" } : undefined} />
         {changed && (
           <button
@@ -156,8 +156,8 @@ function AddMemory({ inputRef }: { inputRef: RefObject<HTMLInputElement | null> 
         else setText("");
       }}
     >
-      <div className="flex items-center gap-1.5">
-        <input ref={inputRef} aria-label="A new note" data-testid="memory-add-text" className={`${field} min-w-0 flex-1 text-xs`} value={text} maxLength={2000} placeholder="Moonrise uses pnpm" onChange={(e) => setText(e.target.value)} />
+      <div className="flex items-center gap-1.5 phone:flex-wrap">
+        <input ref={inputRef} aria-label="A new note" data-testid="memory-add-text" className={`${field} min-w-0 flex-1 text-xs phone:basis-full`} value={text} maxLength={2000} placeholder="Moonrise uses pnpm" onChange={(e) => setText(e.target.value)} />
         <WhereSelect value={where} onChange={setWhere} />
         <button type="submit" data-testid="memory-add" className={button} disabled={busy || Boolean(hint)}>
           <Plus className="inline h-3 w-3" /> Add
@@ -185,7 +185,7 @@ export function CustomizeMemory() {
   ];
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-4xl space-y-4 p-6">
+      <div className="mx-auto max-w-4xl space-y-4 p-6 phone:p-3">
         <SettingsSection id="notes" card={false} className="space-y-4">
           <div className="text-xs text-muted">
             Notes in your own words that go into task briefs and ARIA's own system prompt: a project's notes into that project's tasks (and marked with the project's name for

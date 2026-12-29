@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { awayGroups, awaySummary, lineStatus } from "../away";
+import { preparedText } from "../proactive";
 import { useAria, useTracker } from "../store";
 import { trackerLabel } from "../tracker";
 import { Markdown } from "./Markdown";
@@ -126,7 +127,7 @@ export function ReminderCardView({ card }: { card: Extract<CardItem, { cardType:
       cardId={card.id}
       icon={<Bell className={`h-4 w-4 ${p.status === "fired" ? "text-bad" : p.status === "done" ? "text-ok" : "text-muted"}`} />}
       title={
-        <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5 phone:gap-2">
           <ShortId id={p.shortId} />
           <span>Reminder</span>
         </span>
@@ -151,7 +152,7 @@ export function ReminderCardView({ card }: { card: Extract<CardItem, { cardType:
       )}
 
       {p.status !== "done" && (
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <div className="mt-2.5 flex flex-wrap gap-1.5 phone:gap-2">
           <Button testId="reminder-snooze-15m" disabled={busy} onClick={() => void act(() => snoozeReminder(p.reminderId, 15))}>
             <Clock className="h-3 w-3" /> Snooze 15m
           </Button>
@@ -172,6 +173,7 @@ export function MorningBriefCardView({ card }: { card: Extract<CardItem, { cardT
   const openTimeView = useAria((s) => s.openTimeView);
   const openTask = useAria((s) => s.openTask);
   const focusCard = useAria((s) => s.focusCard);
+  const openMyWork = useAria((s) => s.openMyWork);
   const [expanded, setExpanded] = useState(true);
   const p = card.payload;
   const isWeekly = p.variant === "weekly_time_overview";
@@ -181,7 +183,8 @@ export function MorningBriefCardView({ card }: { card: Extract<CardItem, { cardT
     p.unregisteredDays.length > 0 ||
     p.tasks.length > 0 ||
     p.github.length > 0 ||
-    p.reminders.length > 0;
+    p.reminders.length > 0 ||
+    p.prepared !== undefined;
 
   return (
     <Shell
@@ -225,7 +228,7 @@ export function MorningBriefCardView({ card }: { card: Extract<CardItem, { cardT
           {isWeekly && p.weekDays && p.weekDays.length > 0 && (
             <div className="space-y-1" data-testid="morning-brief-weekdays">
               <div className="text-[11px] font-medium text-muted">Monday – Friday</div>
-              <div className="grid grid-cols-1 gap-1 sm:grid-cols-5">
+              <div className="grid grid-cols-1 gap-1 sm:grid-cols-5 phone:gap-2">
                 {p.weekDays.map((d) => (
                   <button
                     key={d.date}
@@ -247,6 +250,13 @@ export function MorningBriefCardView({ card }: { card: Extract<CardItem, { cardT
                 ))}
               </div>
             </div>
+          )}
+
+          {p.prepared && (
+            <button type="button" data-testid="morning-brief-prepared" onClick={() => openMyWork()} className="flex w-full items-center justify-between gap-2 rounded border border-accent/40 bg-accent/5 px-2.5 py-1 text-left hover:border-accent">
+              <span className="font-medium text-fg">Prepared for you</span>
+              <span className="text-muted">{preparedText(p.prepared)}</span>
+            </button>
           )}
 
           {p.unregisteredDays.length > 0 && (

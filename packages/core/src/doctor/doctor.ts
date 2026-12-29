@@ -7,6 +7,7 @@ import type {
   DoctorReport,
   GitHubState,
   IntegrationsState,
+  LanCheckItem,
   ModelOption,
   MyWorkTrackerState,
   SandboxStatus,
@@ -49,6 +50,8 @@ export interface DoctorDeps {
   integrations: () => IntegrationsState;
   /** The watcher's view of the tracker in use: how its last read of your tasks went (D82). */
   trackerRead?: () => MyWorkTrackerState | undefined;
+  /** Using ARIA from other devices, and what Check says about it (D109). */
+  devices?: () => Promise<DevicesView>;
   logDir?: string;
 }
 
@@ -91,6 +94,27 @@ function classifyRuntimeError(detail: string | undefined): {
     remediation: "Run `copilot` in a terminal to verify it starts and is signed in, then click Reconnect.",
     action: "open_copilot_login",
   };
+}
+
+/** What the doctor needs to know about access from other devices. */
+export interface DevicesView {
+  enabled: boolean;
+  added: number;
+  hasPin: boolean;
+  /** Check's lines (Customize › General › Devices); none while it's off. */
+  items: LanCheckItem[];
+}
+
+/** Without addresses: `/doctor` in the chat can go on to Telegram. */
+export function devicesCheck({ enabled, added, hasPin, items }: DevicesView): DoctorCheck {
+  const check = { id: "devices", title: "Other devices", category: "optional", action: "open_devices" } as const;
+  if (!enabled) return { ...check, status: "info", summary: "Using ARIA from a phone or another PC is off (optional)." };
+  const wrong = items.filter((item) => !item.ok);
+  if (wrong.length > 0) {
+    return { ...check, status: "warning", summary: `Other devices may not reach this PC. ${wrong.map((item) => item.text).join(" ")}`, remediation: "Open Customize › General › Devices and click Check." };
+  }
+  const devices = added === 0 ? "On, with no device added yet." : `On, with ${plural(added, "device")} added.`;
+  return { ...check, status: "ok", summary: `${devices}${hasPin ? "" : " Without a PIN, devices can't make sensitive changes."}` };
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -491,6 +515,11 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     });
   } else {
     checks.push(trackerCheck(deps.tracker().label, integrations.tracker?.error, deps.trackerRead?.()));
+  }
+
+  if (deps.devices) {
+    const view = await deps.devices().catch(() => undefined);
+    if (view) checks.push(devicesCheck(view));
   }
 
   const hasError = checks.some((c) => c.status === "error");

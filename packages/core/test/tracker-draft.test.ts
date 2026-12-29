@@ -7,12 +7,14 @@ import os from "node:os";
 import path from "node:path";
 import type { CardItem, ChatItem } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { ManualClock } from "../src/attention/clock.ts";
 import { AriaEngine, FakeRuntime } from "../src/index.ts";
 import type { Catalog } from "../src/integrations/rules.ts";
 import { parseTrackerConfig } from "../src/trackers/config/load.ts";
 import { MAX_INVALID } from "../src/trackers/draft/drafter.ts";
 import { draftId, draftLabel, finishDraft, OWN_KEYS } from "../src/trackers/draft/own.ts";
 import { DRAFT_EXAMPLE, drafterPrompt } from "../src/trackers/draft/prompt.ts";
+import { SAMPLE_MAX_BYTES } from "../src/trackers/draft/sample.ts";
 import { DrafterPolicy, drafterScope, isGenericRequestTool, MAX_DRAFTER_READS } from "../src/trackers/draft/scope.ts";
 import "./no-network.ts";
 
@@ -142,6 +144,12 @@ describe("what the drafting session may call", () => {
     expect(policy.decide(read)).toMatchObject({ approve: false, reason: expect.stringContaining("2 reads") });
     expect(MAX_DRAFTER_READS).toBe(30);
   });
+
+  it("reads nothing more once time is nearly up, and still takes a proposal", () => {
+    const policy = new DrafterPolicy(new Set(["Acme-Cloud-list_my_issues"]), () => false, MAX_DRAFTER_READS, () => true);
+    expect(policy.decide({ kind: "mcp", server: SERVER, tool: "Acme-Cloud-list_my_issues", args: {} })).toEqual({ approve: false, reason: "Time is nearly up: propose the config with what you have." });
+    expect(policy.decide({ kind: "custom-tool", tool: "propose_tracker_config" })).toEqual({ approve: true });
+  });
 });
 
 describe("the drafter's prompt", () => {
@@ -175,7 +183,7 @@ afterEach(async () => {
 
 const ISSUES = { issues: [{ key: "ACME-1", fields: { summary: "Fix login", status: "In progress", priority: "High", issuetype: "Bug", project: { key: "WEB", name: "Website" }, account: { id: "C1", name: "Globex" }, updated: "2026-11-27T10:00:00+01:00", duedate: "2026-12-01", comments: [] } }] };
 
-function setup() {
+function setup(clock?: ManualClock) {
   const base = mkdtempSync(path.join(os.tmpdir(), "aria-tracker-draft-"));
   dirs.push(base);
   const dataDir = path.join(base, "data");
@@ -193,7 +201,7 @@ function setup() {
   runtime.mcpResults["Acme-Cloud-list_worklogs"] = { worklogs: [] };
   runtime.mcpResults["Acme-Cloud-get_current_user"] = { name: "Sam" };
   const make = () => {
-    const engine = new AriaEngine({ dataDir, runtime, projectRoots: [], watchJitter: 0 });
+    const engine = new AriaEngine({ dataDir, runtime, projectRoots: [], watchJitter: 0, ...(clock ? { attentionClock: clock } : {}) });
     engines.push(engine);
     return engine;
   };
@@ -215,8 +223,8 @@ async function settled(engine: AriaEngine, id: string): Promise<DraftCard> {
   throw new Error("The draft never settled.");
 }
 
-async function started(): Promise<ReturnType<typeof setup> & { engine: AriaEngine }> {
-  const env = setup();
+async function started(clock?: ManualClock): Promise<ReturnType<typeof setup> & { engine: AriaEngine }> {
+  const env = setup(clock);
   const engine = env.make();
   await engine.start();
   engine.setTimekeeperSettings({ model: "fake-strong" });
@@ -277,6 +285,21 @@ describe("drafting a config with the engine", () => {
     expect(() => engine.discardTrackerDraft(card.id)).toThrow(/imported already/);
   });
 
+  it("says the session failed, and how many drafts didn't load when it ran out of time", async () => {
+    const { engine, runtime } = await started();
+    runtime.drafterHandler = () => ({ error: "The model is gone." });
+    const first = engine.draftTrackerConfig({ server: SERVER });
+    if ("error" in first) throw new Error(first.error);
+    expect((await settled(engine, first.cardId)).payload.error).toBe("The drafting session stopped before a draft loaded: The model is gone.");
+    const broken = example();
+    delete broken.tasks.fields.title;
+    runtime.drafterHandler = () => ({ proposals: [{ config: broken }], timedOut: true });
+    const second = engine.draftTrackerConfig({ server: SERVER });
+    if ("error" in second) throw new Error(second.error);
+    const card = await settled(engine, second.cardId);
+    expect(card.payload).toMatchObject({ status: "failed", error: "No draft after 10 minutes: no reads. The draft didn't load.", errors: [expect.stringContaining("tasks.fields.title")] });
+  });
+
   it("stops after five drafts that don't load, and says why", async () => {
     const { engine, runtime, folder } = await started();
     const broken = example();
@@ -291,6 +314,55 @@ describe("drafting a config with the engine", () => {
     expect(card.payload).toMatchObject({ status: "failed", error: "None of the 5 drafts loaded.", attempts: { proposed: 5, loaded: 0, tried: 0 } });
     expect(card.payload.errors!.join("\n")).toContain("add_worklogs isn't named like a read tool");
     expect(folder()).toEqual([]);
+  });
+
+  it("gives the model a sample of a large answer, shows its reads and logs them without the answer (D98)", async () => {
+    const { engine, runtime, dataDir } = await started();
+    const large = { issues: Array.from({ length: 300 }, (_, i) => ({ key: `ACME-${i + 1}`, fields: { summary: `Secret plan ${"s".repeat(80)}`, status: ["To do", "Done"][i % 2] } })) };
+    runtime.mcpResults["Acme-Cloud-list_my_issues"] = large;
+    runtime.drafterHandler = () => ({ mcpCalls: [{ server: SERVER, wireName: "Acme-Cloud-list_my_issues" }], proposals: [{ config: example() }] });
+    const start = engine.draftTrackerConfig({ server: SERVER });
+    if ("error" in start) throw new Error(start.error);
+    const card = await settled(engine, start.cardId);
+
+    const size = Buffer.byteLength(JSON.stringify(large));
+    expect(size).toBeGreaterThan(SAMPLE_MAX_BYTES);
+    expect(Buffer.byteLength(runtime.drafterAnswers[0]!)).toBeLessThanOrEqual(SAMPLE_MAX_BYTES);
+    expect(runtime.drafterAnswers[0]).toContain('- issues[].fields.status: "To do", "Done"');
+    // Try it reads the whole answer, not the sample.
+    expect(card.payload).toMatchObject({ status: "ready", reads: { count: 1, last: "list_my_issues", bytes: size }, report: { steps: expect.arrayContaining([expect.objectContaining({ part: "myWork", read: 300 })]) } });
+    const log = readFileSync(path.join(dataDir, "logs", "aria.log"), "utf8");
+    expect(log).toContain(`"msg":"Read","data":{"server":"Acme Cloud","tool":"list_my_issues","bytes":${size},`);
+    expect(log).toContain('"msg":"Drafting ended"');
+    expect(log).not.toContain("Secret plan");
+  });
+
+  it("reads no more than its limit, and says what it read when it proposed nothing", async () => {
+    const { engine, runtime } = await started();
+    runtime.drafterHandler = () => ({ mcpCalls: Array.from({ length: MAX_DRAFTER_READS + 1 }, () => ({ server: SERVER, wireName: "Acme-Cloud-list_my_issues" })) });
+    const start = engine.draftTrackerConfig({ server: SERVER });
+    if ("error" in start) throw new Error(start.error);
+    const card = await settled(engine, start.cardId);
+    expect(runtime.drafterRefused).toEqual(["Acme-Cloud-list_my_issues"]);
+    const size = Buffer.byteLength(JSON.stringify(ISSUES));
+    expect(card.payload).toMatchObject({ status: "failed", reads: { count: MAX_DRAFTER_READS, last: "list_my_issues", bytes: size }, error: `The drafter proposed no config, after 30 reads, the last list_my_issues (${size} B).` });
+  });
+
+  it("reads no more after five minutes with nothing proposed, and says so when it runs out of time", async () => {
+    const clock = new ManualClock();
+    const { engine, runtime } = await started(clock);
+    runtime.drafterHandler = () => ({
+      mcpCalls: [
+        { server: SERVER, wireName: "Acme-Cloud-list_my_issues", before: () => clock.jump(5 * 60_000 - 1) },
+        { server: SERVER, wireName: "Acme-Cloud-get_issues", before: () => clock.jump(1) },
+      ],
+      timedOut: true,
+    });
+    const start = engine.draftTrackerConfig({ server: SERVER });
+    if ("error" in start) throw new Error(start.error);
+    const card = await settled(engine, start.cardId);
+    expect(runtime.drafterRefused).toEqual(["Acme-Cloud-get_issues"]);
+    expect(card.payload).toMatchObject({ status: "failed", error: `No draft after 10 minutes: 1 read, the last list_my_issues (${Buffer.byteLength(JSON.stringify(ISSUES))} B).` });
   });
 
   it("asks before it replaces a file of the same name, and Replace puts the draft in its place", async () => {

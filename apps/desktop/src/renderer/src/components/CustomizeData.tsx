@@ -49,7 +49,7 @@ export function DataPanel({ state, saving, cleaning, onRetention, onCleanUp }: D
     });
   };
   return (
-    <div className="mx-auto max-w-4xl space-y-4 p-6">
+    <div className="mx-auto max-w-4xl space-y-4 p-6 phone:p-3">
       <SettingsSection id="database" testId="data-size" className="space-y-2">
         <div className="font-medium">Database</div>
         <div className="text-sm">
