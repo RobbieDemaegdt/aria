@@ -1,14 +1,15 @@
 # Plan: ARIA on Linux
 
 > Status: proposed · 2026-12-29. Nothing is built. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of
-> yours. Two parts of equal weight: the desktop app, and what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan)
-> (D109) left out, ARIA without its window. Once you agree, the choices under [Decisions](#decisions) become a row in
-> [the decisions log](../PLAN.md#03-decisions-log).
+> yours. Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
+> without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
+> [Decisions](#decisions) become a row in [the decisions log](../PLAN.md#03-decisions-log).
 
 **In short:** ARIA runs on Linux in two ways. **With a desktop, it's the app you know from Windows**: its own window, tray icon and notifications,
 complete by itself. **Without one, it's a service** that starts with the machine, and your laptops and phones use it in their browser. Both are
-the same engine and the same screens. Most of the app works on Linux as it is; the service needs a program around the engine that has no
-window. **One part comes before both.** ARIA's safety rules read commands as PowerShell does, and Linux uses bash. Until they read bash, ARIA
+the same engine and the same screens. **And the app, on Windows and Linux, can open an ARIA that runs elsewhere**, next to its own or instead of
+it, with toasts and the tray as if it ran here. Most of the app works on Linux as it is; the service needs a program around the engine that has
+no window. **One part comes before all of it.** ARIA's safety rules read commands as PowerShell does, and Linux uses bash. Until they read bash, ARIA
 on Linux would run commands without asking that it should ask about.
 
 ## What you get
@@ -16,10 +17,9 @@ on Linux would run commands without asking that it should ask about.
 | The machine | You install | ARIA is |
 |---|---|---|
 | A Linux PC or laptop with a desktop | **The app**: `aria-desktop`, as `.deb`, `.rpm` or AppImage | A window of its own, as on Windows. It runs while you're signed in |
-| A server without a screen | **The service**: `ARIA-Server`, with its installer | Always on. You use it in the browser of any device |
-| A machine with a desktop that has to run ARIA with nobody signed in | The service | The same, also in that machine's own browser |
-
-[One of the two on a machine](#one-aria-on-a-machine), not both.
+| A server without a screen | **The service**: `ARIA-Server`, with its installer | Always on. You use it in the app on your PC, or in the browser of any device |
+| A laptop that only has to reach the server | The app, on Windows or Linux, [with no ARIA of its own](#the-app-on-another-aria) | The server's ARIA in a window. Needs no git, Copilot or sign-in on the laptop |
+| A machine with a desktop that has to run ARIA with nobody signed in | The service, and the app as its window | [One engine on a machine](#one-engine-on-a-machine) |
 
 **The app, on a Linux PC**
 
@@ -35,17 +35,22 @@ on Linux would run commands without asking that it should ask about.
 3. `sudo aria devices on` asks where ARIA may be reached (your WireGuard, your home network) and for a PIN.
 4. `sudo aria devices add` shows a QR code in the terminal. Both sides show the same four digits, and you say yes there.
 
-A laptop then has the window's layout in its browser, a phone the phone's, both installable as an app. Tasks run on the server and go on when
-every device is off.
+Tasks run on the server and go on when every device is off.
+
+**From a laptop or a phone**
+
+- **With the app**, on Windows or Linux: *Add an ARIA…*, paste the link that `aria devices add` shows, compare the four digits. It's then one click
+  away from ARIA on this PC, and its questions arrive as toasts.
+- **With a browser**, as today: the window's layout on a laptop, the phone's on a phone, nothing to install.
 
 **What's different from ARIA on Windows**
 
 | | The app on Linux | The service |
 |---|---|---|
 | Your click that lets a device in | In the window | At the server's terminal |
-| Being told something | Toasts, and your phone if you set that up | Your phone: ntfy, Pushover or Telegram, as today |
+| Being told something | Toasts, and your phone if you set that up | Toasts in the app on your PC, and your phone (ntfy, Pushover, Telegram) |
 | Open in VS Code | On the PC | On the laptop you're at, over SSH |
-| Signing in to an MCP server | The browser on the PC | The browser you're at, [with one extra step](#what-needs-a-screen) |
+| Signing in to an MCP server | The browser on the PC | The browser you're at. [One extra step](#what-needs-a-screen) without the app |
 | Keys and tokens | The desktop's keyring | [A key from systemd](#secrets) |
 | Closing the window | To the tray. [Where a desktop has none](#the-desktop-app), ARIA asks | – |
 | A task when the sandbox doesn't work | Runs, and asks more, as on Windows | [Doesn't start](#decisions) |
@@ -68,6 +73,8 @@ small desktops made for it: X11 with Openbox, Xfce's panel and GNOME's keyring, 
 | The scripted UI specs, in the desktop app | 76 of 78 pass. The other two save a key, and that desktop had no keyring (16) |
 | The app in a desktop with a keyring (X11) | The window, keys kept in the keyring, access from other devices, the tray icon, closing to the tray, the hotkey, a toast and the click on it, knowing you're idle, and a second start that brings the window back |
 | Packages | `electron-builder` makes an AppImage (203 MB) and a `.deb` (157 MB) from today's settings plus a few lines. The `.deb` installs with `apt`, adds ARIA to the menu, and the packaged app starts |
+| A remote ARIA in an app's window, from another machine (a network namespace) | A small Electron app with only the link: it trusted that server's certificate and no other, added itself, started a task there and showed its question. The page kept hearing the server while another view was in front of it. No certificate installed, no warning |
+| Knowing who connects from the same machine | Linux names the user behind a connection. You come in as yourself, a sandboxed task as `aria` |
 | The unit tests | 3,321 of 3,357 pass, 29 fail, 7 are skipped. Many of the 29 use Windows paths; [each needs a look](#phase-a-read-bash-l) |
 
 **What's in the way.** 1 to 4 and 6 are what ARIA's rules say when they're asked about such a command. A task on Linux has no shell yet to run
@@ -115,6 +122,17 @@ one with (7), so nobody is at risk today; they would be as soon as it gets one.
 | 26 | Routines, the morning brief and the timesheet use the server's time zone, often UTC | On a PC that's yours | F |
 | 27 | An MCP sign-in ends on `http://localhost:<port>`, which is the laptop, not the server | It's made for a browser on the same machine | G |
 | 28 | Nothing installs or updates a service | | H |
+| 29 | ARIA refuses its own machine, so a PC can't open the service that runs on it | A task there has no business with it, and ARIA can't tell you from a task | F |
+
+*For the app on another ARIA*
+
+| # | What happens today | Why | Fixed in |
+|---|---|---|---|
+| 30 | The app always runs an engine of its own, and knows no other ARIA | It was made for one PC | I |
+| 31 | Toasts never reach another device | The PC shows them itself. The stream leaves them out | I |
+| 32 | A browser warns until you install the server's certificate | It trusts authorities, not one server. An app can | I |
+| 33 | The key to the server lies readable in the browser's storage | A page has no better place. The app has the keyring | I |
+| 34 | A view behind another one still says that you're looking at it | Tried: it has to keep running to hear the server. ARIA would hold back your phone's push | I |
 
 Numbers 1 to 6 are why Phase A comes first. In the same tests the sandbox, set up right, kept a task away from the SSH key, a folder next to
 its worktree, git's hooks and config, and in Strict mode from the network around it, while commits worked.
@@ -140,6 +158,7 @@ against ARIA on Linux.
 └─────────────────────────────────────────────────────┘
  With a desktop, on Windows and on Linux, apps/desktop has the same middle,
  with the window over IPC in place of the terminal.
+ The app's window can also show the page of an ARIA elsewhere, over the same HTTPS.
 ```
 
 ### One engine, two hosts
@@ -255,15 +274,71 @@ What touches the desktop itself:
 ARIA's data goes to `~/.config/ARIA`, worktrees to `~/.aria-wt`, both readable by you only. Projects are looked for in `~/Documents/GitHub`, and on
 Linux also in `~/projects`, `~/src`, `~/code` and `~/repos`.
 
-### One ARIA on a machine
+### The app on another ARIA
 
-The app and the service each have an engine, so both on one machine would watch GitHub twice, tell you everything twice and want the same
-port (tried: the second says that another program uses it). So:
+The app on Windows and on Linux can open any ARIA that lets other devices in: the service on your server, or ARIA on another PC. It doesn't
+need the service, or Linux.
 
-- The service's installer sees a desktop and says that the app may be what you want. The app sees a running service at its start and asks: open that
-  one in the browser, or go on as an ARIA of its own.
-- Whoever wants both gets both: they have different users, folders and worktrees. Only one can let other devices in.
-- The service can't run as you (`--user`) where the app is installed. Both would use the same Copilot sessions in your home.
+```
+┌──┬──────────────────────────────────────────────┐
+│PC│                                              │   PC  ARIA on this PC (its engine can be off)
+│  │                                              │   HS  homeserver, with 2 things that need you
+│HS│   the ARIA you picked: all of its screens    │   +   Add an ARIA…
+│ 2│                                              │
+│  │                                              │   The strip is the app's own. It's there from the second ARIA on,
+│ +│                                              │   so for one ARIA nothing changes.
+└──┴──────────────────────────────────────────────┘
+```
+
+**What's better than in a browser**
+
+| | In a browser | In the app |
+|---|---|---|
+| Trusting the server | Install its certificate, or go past a warning | Nothing to do. The link has the certificate's fingerprint |
+| Being told something | Your phone | Toasts with the server's name, the number on the tray, and your phone |
+| The quick prompt, from any program | – | Yes. The bar says which ARIA it goes to, and a key changes it |
+| Whether you're there | The tab is on the screen | The window is in front, and you're not idle or locked: as for this PC's own ARIA |
+| Signing in to an MCP server | Copy an address and paste it | Nothing extra: the app takes the answer on the laptop and hands it to the server |
+| The key to the server | In the browser's storage | In the keyring |
+| Two ARIAs | A tab each | One window |
+
+**How it works: the server's own page, in the app's window.** The page comes from the server, as for a browser, so it always fits the server's version,
+also when the app is older or newer. The app gives it a view of its own with its own storage, and does what a browser can't:
+
+- **One server, one certificate.** The link from `aria devices add`, or from *Add a device* on a PC, gets the fingerprint of that ARIA's authority.
+  For this view the app accepts a certificate only when that authority signed it, for this address and today. Someone in between is noticed the
+  first time already. Without a link you type the address and the short code, and the app shows the fingerprint to compare. An ARIA with a new
+  authority is a stranger: the app says so, and you add it again.
+- **A small bridge**, and nothing else, between the page and the app. The page may say: show this toast, so many things need you, open this web
+  page, open this folder in VS Code over SSH, wait for a sign-in's answer. The app tells it whether you're there, that a toast was clicked, and
+  gives it the key from the keyring. An older server's page doesn't know the bridge and works as in a browser.
+- **Toasts** go to an app that asks for them, over the stream there is. Your phone gets its push as before, since ARIA can't know that you saw a toast.
+
+**What a server may do to your PC: only that list.** It's your server, but it may be broken into, and then it shouldn't have your laptop as
+well. Its page has no Node, no files and none of the other views' storage, can't open another address in its view, and gets the microphone only
+after you said yes for that server. Web pages open in your browser, VS Code only with the SSH name you gave for that server, and the app waits
+for a sign-in on one port, once, for five minutes. **And your PC to the server:** a sandboxed task can't read the key. For the server the app is
+a device like any other: *Look only*, the PIN, *Remove* and the 90 days all hold.
+
+**With or without an ARIA here.** At its first start the app asks: run ARIA on this PC, open one elsewhere, or both. *Run ARIA on this PC* is a switch
+later on. Off, there's no engine: nothing watches GitHub or your mail here, no Copilot and no git are needed, and nothing tells you twice. Turning
+it off waits for the tasks, as an update does.
+
+**Which one am I in?** Approving a command on the wrong machine is the mistake to prevent. The strip marks the one you're in, its name is in the
+window's title and in front of each toast, and a page can't change either.
+
+### One engine on a machine
+
+The app with an engine and the service on one machine would watch GitHub twice, tell you everything twice and want the same port (tried: the
+second says that another program uses it). So where the service runs, the app is its window:
+
+- The app sees the service at its start and offers to add it, with its own engine off. The service's installer says that it can be done this way,
+  and asks whether the app alone would do.
+- **Coming in from the same machine.** ARIA refuses that today, because a task could. On Linux the system says which user is behind a connection
+  (`/proc/net/tcp`), and the service's tasks are always `aria`. So the service lets in everyone but `aria` from its own machine. They still have to be
+  added, like any device. With `--user <you>` it can't tell you from a task, and goes on refusing.
+- Whoever wants two engines gets them: different users, folders and worktrees. Only one can let other devices in.
+- The service can't run as you (`--user`) where the app has an engine. Both would use the same Copilot sessions in your home.
 
 ### The service
 
@@ -347,15 +422,17 @@ the server, its address works at home and away.
 | Today | On a server |
 |---|---|
 | Pick a folder, files, a tracker's config; open a link | Works: another device has its own way already (D110) |
-| Open in VS Code | On a laptop: a link that opens VS Code there, over SSH (`vscode://vscode-remote/ssh-remote+<server>/<worktree>`). You give the server's SSH name once. Not shown on a phone |
+| Open in VS Code | On a laptop, in the app or a browser: a link that opens VS Code there, over SSH (`vscode://vscode-remote/ssh-remote+<server>/<worktree>`). You give the server's SSH name once. Not shown on a phone |
 | Open the logs or the trackers folder | Shows the path, with a copy button |
 | Sign in to Copilot or GitHub CLI | *Run `sudo aria sign-in` on the server*. Later perhaps on the page: the runtime has calls for it (`login.begin`) |
-| Start at login, start hidden, the hotkey, toasts, *Allow in Windows Firewall*, *Keep this PC awake* | Not shown |
+| Start at login, start hidden, the hotkey | The app's own, [for whichever ARIA is in front](#the-app-on-another-aria). Not shown in a browser |
+| *Allow in Windows Firewall*, *Keep this PC awake* | Not shown |
 
 **Signing in to an MCP server.** The sign-in page sends your browser back to `http://localhost:<port>`, where ARIA waits. On a laptop that's
-the laptop, so the page can't be reached. ARIA then asks for its address: you copy it from the address bar and paste it in ARIA, which opens
-it on the server. It takes only an address that starts with exactly what this sign-in is waiting for (the port, and the `state` where it can
-be known), for five minutes, once. It's sensitive, so it needs the PIN. ARIA's own sign-in with a code (D95) needs none of this.
+the laptop. **In the app** that's fine: the app waits there and hands the answer on. **In a browser** the page can't be reached, and ARIA asks
+for its address: you copy it from the address bar and paste it in ARIA, which opens it on the server. It takes only an address that starts with
+exactly what this sign-in is waiting for (the port, and the `state` where it can be known), for five minutes, once. It's sensitive, so it needs
+the PIN. ARIA's own sign-in with a code (D95) needs none of this.
 
 **The words.** *The PC* becomes *the server* on a service. There are some 60 such texts in about 30 files. They go through the same place as the
 app's words per system, next to `onThePc` in [pc.ts](../apps/desktop/src/renderer/src/pc.ts), and a test finds the ones that don't.
@@ -408,14 +485,20 @@ where a phase says so.
 
 ```
  0 ─┐
- A ─┴► B ─┬► C ─► D ──────────► the app on your Linux PC
-          │        └────┐
-          └► E ─► F ─► G ─► H ► the service on your server          I: before each release
+ A ─┴► B ─┬► C ─► D ────────────► the app on your Linux PC
+          │       └──────┐
+ E ──┬────┴► F ─► G ─────┴► H ──► the service on your server
+     └► I ──────────────────────► the app, on Windows and Linux, opens an ARIA elsewhere
+
+ J: before each release
 ```
 
 **The app comes first.** Most of it works already, so it's the shorter way to ARIA on Linux. It also lets you try the bash rules and the sandbox
 with you sitting next to them, before a server runs them on its own. And the service takes over its updater and its words. If the server is
 more urgent, E to H can come before C and D: they need little of each other.
+
+**Opening an ARIA elsewhere** needs only E, since an ARIA to open is there already: any Windows PC with access from other devices on. So it
+doesn't wait for the bash rules or for Linux, and can go to Windows first. Once the service is there, it's worth the most.
 
 ### Phase 0: The rest of the spike (S)
 
@@ -489,7 +572,7 @@ of Windows.
 
 ### Phase E: One engine, two hosts (M)
 
-1. `packages/host`, taken out of `index.ts` [as above](#one-engine-two-hosts). No change for the app.
+1. `packages/host`, taken out of `index.ts` [as above](#one-engine-two-hosts). No change for the app, but it could now start without an engine.
 2. `host` in `getState` says *service* too.
 
 **Done when** the app's tests and UI specs pass unchanged on both systems, and `index.ts` is the window, the tray and Electron.
@@ -499,7 +582,8 @@ of Windows.
 1. `apps/server`: the service, its `Shell`, secrets, presence from devices, the time zone, private files.
 2. The control socket and the `aria` command.
 3. Choosing the network. *No sandbox, no task.*
-4. The unit file and a first `install.sh`, from a build of your own. What happens when [the app is there too](#one-aria-on-a-machine).
+4. The unit file and a first `install.sh`, from a build of your own.
+5. Letting in people of its own machine, [by their user](#one-engine-on-a-machine), and never a task.
 
 **Done when**, on your server, after a restart of the machine and with nobody signed in, a phone and a laptop open ARIA, and a device was
 added, limited and removed from the terminal.
@@ -519,11 +603,28 @@ added, limited and removed from the terminal.
 
 **Done when** a preview installs on a clean Debian and Ubuntu, updates itself from a phone, and comes back by itself from a version made to fail.
 
-### Phase I: Try it, and look for a way in (S, twice)
+### Phase I: The app on another ARIA (M)
+
+For the app on Windows and Linux alike. **Windows changes:** *Add an ARIA…* is there, and nothing else until you use it.
+
+1. The fingerprint in the link, on the Devices page and in `aria devices add`. The app's check of the certificate.
+2. The views, the strip, *Add an ARIA…*, and a list to rename or remove one. The key in the keyring.
+3. The bridge, on both sides: toasts over the stream, what needs you, whether you're there, web pages, the microphone.
+4. The hotkey and the tray for more than one ARIA.
+5. *Run ARIA on this PC*, and the three choices at the first start.
+6. A sign-in's answer handed on. VS Code over SSH from the app.
+7. The app finds [the service on its own machine](#one-engine-on-a-machine). This one needs Phase F.
+
+**Done when** a Windows laptop and a Linux laptop, both without an engine, do a day's work on an ARIA elsewhere: a question arrives as a toast, a click
+on it opens the card, and nothing asked for a certificate. And when an app with an engine has two ARIAs open and never mixes them up.
+
+### Phase J: Try it, and look for a way in (S, each time)
 
 - **Before the app's release:** `/security-review` of A to D, a week of daily use on ARIA Preview, and a second user of the same PC.
 - **Before the service's:** the same for E to H, and a try from a container on the server, a task in each sandbox mode and another device on the
   WireGuard network. The week includes days away from home.
+- **Before *Add an ARIA…*:** the same for I, and a server that lies: another certificate, a page that asks the bridge for what it shouldn't, that wants
+  to leave its view, or that calls itself *this PC*.
 
 ## Testing
 
@@ -537,10 +638,13 @@ added, limited and removed from the terminal.
 | Secrets | The key missing, another key, a key that comes back. Nothing readable in the database, the logs or a task's environment |
 | The control socket | Who may open it, broken requests, two terminals at once, the service stopping |
 | The page of the service | `ui-lan` against the service in place of the app, phone and laptop size |
+| The app on another ARIA | An app and a server in two networks, as tried: the link, another authority, another address, an ended certificate; a toast and its click; hidden, idle and locked, and what the server then does; a server that's away and comes back; an older and a newer server; no engine here |
+| The bridge | Every message with wrong and oversized input. A page that isn't the server's gets no bridge. The list above is the whole list |
+| Coming in from the same machine | Another user gets in, once added. `aria`, a task in each sandbox mode and `--user` don't |
 | The updater | A wrong checksum, an older version, another app's version, a new version that doesn't start, no room on the disk |
 | The packages and the service's installer | Clean Ubuntu, Debian and Fedora in CI: install, start, a sandboxed command, update, uninstall |
 | Both systems | Every phase runs Windows' tests as well |
-| By hand | Phase 0's and I's lists, on your Linux PC and your server |
+| By hand | Phase 0's and J's lists, on your Linux PC and your server |
 
 The rule that unit tests reach nothing off the machine stays. The CI jobs with the sandbox and the installer are their own.
 
@@ -552,6 +656,10 @@ The rule that unit tests reach nothing off the machine stays. The CI jobs with t
   and says what isn't, and the README names the desktops that were tried. Yours comes first.
 - **A server is on day and night, and reached from elsewhere.** A lost phone with full control is control of the `aria` user until you remove
   it. A user of its own, no `sudo` and *Look only* limit that.
+- **The app holds the key to a server.** Whoever has your unlocked laptop has what its access allows, as with a phone. *Look only*, the PIN and *Remove* on
+  the server are the answer.
+- **Two ARIAs in one window can be confused.** The strip, the title and the toasts name the one you're in. If that's not enough in daily use, a card
+  that approves something can name the machine too.
 - **Every distribution is a little different**: AppArmor, SELinux, an old systemd. The check at start finds out.
 - **The Copilot SDK is a preview**, and its sandbox too. A new version can change the sandbox on one system only. The CI job shows it, and joins
   [the upgrade checklist](sdk-upgrade-checklist.md).
@@ -560,20 +668,24 @@ The rule that unit tests reach nothing off the machine stays. The CI jobs with t
 
 ## Decisions
 
-**Decided** (2026-12-29): Linux gets both, the app with its window where there's a desktop, and the service.
+**Decided** (2026-12-29): Linux gets both, the app with its window where there's a desktop, and the service. An ARIA that runs elsewhere can be
+opened in the installed app, not only in a browser.
 
 Proposed. Say so if you want one of them otherwise; the first two change the most.
 
 1. **The app first, then the service** ([why](#phases)).
 2. **On a service, no sandbox means no task.** On a PC a task then runs and asks more often. A server has nobody next to it, and outside the
    sandbox a task can open the control socket. Turning the sandbox off for one project stays possible, with the confirmation it has.
-3. **One ARIA on a machine**: the app or the service. Both is possible, and not what the installers suggest.
+3. **One engine on a machine.** Where the service runs, the app is its window. Two engines are possible, and not what's suggested.
 4. **Without a keyring the app keeps no keys until you say so**, and then in a file only you can read.
 5. **`.deb` and `.rpm` first**, and an AppImage for the rest. Not Flatpak or Snap ([why](#not-chosen)).
 6. **The service: a user `aria` of its own**, not your account.
 7. **On the service, a device is let in at its terminal only**, not from another device, not even with the PIN.
 8. **The service runs with systemd, not in Docker** ([why](#not-chosen)).
-9. **From outside only over a VPN**, as [decided for the PC](remote-access-plan.md#decided).
+9. **From outside only over a VPN**, as [decided for the PC](remote-access-plan.md#decided). For the app too.
+10. **The app shows the server's own page** and gives it a small bridge ([why not its own screens](#not-chosen)).
+11. **The app can run without an engine**, for a laptop that only reaches a server.
+12. **Toasts in the app don't replace the push to your phone.**
 
 **What I need from you**
 
@@ -587,10 +699,8 @@ Proposed. Say so if you want one of them otherwise; the first two change the mos
   service with a user of its own.
 - **Taking your ARIA from Windows to Linux.** The database would open, but its projects are at Windows paths and its secrets are locked to that
   PC. It starts fresh. Taking rules, memories, trackers and routines along can follow, if you miss it.
-- **Two ARIAs that know each other.** With one on the PC and one on the server, both watch GitHub and your mail, and both tell you. Turn the
-  watchers off on one.
-- **The app as a window onto the service.** The browser does that, installed as an app. A window of ARIA's own for it, with a tray and toasts, could
-  follow: the control socket has every action.
+- **Two ARIAs that work together.** The app shows them next to each other. They don't share a chat, memory, tasks or a budget, there's no list of
+  both, and a task can't move from one to the other. When both have an engine, both watch GitHub and your mail: turn the watchers off on one.
 - **macOS.** The bash reader and the host's kind bring it closer. Nobody has asked for it.
 - **ARIA on a public address**, and a proxy in front of it: [why not](remote-access-plan.md#not-built-a-reverse-proxy).
 
@@ -598,8 +708,13 @@ Proposed. Say so if you want one of them otherwise; the first two change the mos
 
 - **The app on a virtual screen as the service** (Xvfb). It starts, but needs a keyring faked, a window driven to add a device, and Electron's
   285 MB for a page nobody sees.
-- **Only the service, with the browser as its window on every PC.** It would save Phases C and D. A PC would lose the tray, toasts, the hotkey and
+- **Only the service, with the browser as its window on every PC.** It would save Phases C, D and I. A PC would lose the tray, toasts, the hotkey and
   start at login, and you'd add a device and sign in from a terminal.
+- **The app's own screens for an ARIA elsewhere**, with only the data from the server. The app and the server are updated at different times, and
+  then the screens of one version would meet the engine of another, for all 202 actions and every event. The server's page always fits. It
+  costs a view of its own for each ARIA, some 145 MB in the test.
+- **Trusting the server's certificate in the whole system**, as a phone's browser needs it. For one address, the app needs no authority in
+  Windows' or Linux' list.
 - **Flatpak and Snap.** Each puts the app in a sandbox of its own. ARIA has to run your git, your toolchains and Bubblewrap, so it would need holes in
   that sandbox until little is left of it.
 - **Docker.** A task's sandbox inside a container needs part of the container's own protection taken down: user namespaces, and
@@ -621,11 +736,12 @@ Proposed. Say so if you want one of them otherwise; the first two change the mos
 | B. Tasks and the sandbox | M | A | Real tasks on Linux, from source |
 | C. The desktop app | M | B | ARIA with its window on your Linux PC, from its folder |
 | D. Installing and updating the app | M | C | **ARIA for Linux, to install** |
-| E. One engine, two hosts | M | B | Nothing you see |
-| F. The service | L | E | **ARIA on your server, from phone and laptop** |
+| E. One engine, two hosts | M | – | Nothing you see |
+| F. The service | L | B, E | **ARIA on your server, from phone and laptop** |
 | G. The page, for a server | S | F, the words of C | No loose ends on the page |
 | H. Installing and updating the service | S | F, the updater of D | A service that keeps itself up to date |
-| I. Try it, look for a way in | S, twice | D, then H | A release each time |
+| I. The app on another ARIA | M | E, and F for its last step | **The server in the app's window, on Windows and Linux** |
+| J. Try it, look for a way in | S, each time | D, H, I | A release each time |
 
-A is the largest, and nothing ships before it and B. C and E can be built alongside. C and D are mostly known work: most of what they change
-was tried.
+A is the largest, and nothing for Linux ships before it and B. E and I don't depend on them: they can be built alongside, and go to Windows
+first. C and D are mostly known work: most of what they change was tried.
