@@ -83,6 +83,7 @@ const SENSITIVE: ActionName[] = [
   "setIntegrationRule",
   "setMcpKeepInSync",
   "setMcpServerToken",
+  "setNativeCreditRate",
   "setPhonePushSecrets",
   "setPluginEnabled",
   "setProjectSandbox",

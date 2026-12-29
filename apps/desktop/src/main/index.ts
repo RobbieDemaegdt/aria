@@ -347,8 +347,9 @@ if (hooks) hooks.runtime = copilotRuntime;
 // ARIA_NATIVE_RUNTIME=utility: the kinds of session that start on ARIA's own runtime instead of Copilot's
 // (docs/standalone-harness-plan.md, D92). It runs them on Anthropic's models, with the key ARIA Preview keeps in the OS
 // keychain or else the credentials the Anthropic SDK finds itself (ANTHROPIC_API_KEY, or the profile `ant auth login`
-// saved); a scripted run keeps everything on its script. Its costs count in AI credits at the rate Copilot's prices
-// give, or at ARIA_NATIVE_CREDITS_PER_USD. Both switches are for development: a packaged build drops them.
+// saved); a scripted run keeps everything on its script. Its costs count in AI credits at ARIA_NATIVE_CREDITS_PER_USD,
+// else the rate ARIA Preview's section sets, else the one Copilot's prices give. Both switches are for development: a
+// packaged build drops them.
 // ARIA Preview has a switch of its own for those kinds, in Customize › Models & budget (D96), so it always has ARIA's own
 // runtime to move them to: that costs nothing until a session starts on it. ARIA_NATIVE_RUNTIME, when set, wins over it.
 const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, fakeScenario ? [] : NATIVE_KINDS);

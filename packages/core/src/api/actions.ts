@@ -101,6 +101,7 @@ import {
   SetLanPinInput,
   SetMcpKeepInSyncInput,
   SetMcpServerTokenInput,
+  SetNativeCreditRateInput,
   SetOnboardingStateInput,
   SetPhonePushSecretsInput,
   SetPluginEnabledInput,
@@ -542,6 +543,8 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     synthesizeSpeech: take("act", SynthesizeSpeechInput, (input) => engine.synthesizeSpeech(input)),
     setVoiceCloudApiKey: take("sensitive", SetVoiceCloudApiKeyInput, (input) => engine.setVoiceCloudApiKey(input.apiKey)),
     setAnthropicApiKey: take("sensitive", SetAnthropicApiKeyInput, (input) => engine.setAnthropicApiKey(input.apiKey)),
+    // As which engine it runs on: what it spends counts at this rate, so a low one would empty the daily budget of its meaning.
+    setNativeCreditRate: take("sensitive", SetNativeCreditRateInput, (input) => engine.setNativeCreditRate(input.creditsPerUsd)),
     setPhonePushSecrets: takeOptional("sensitive", SetPhonePushSecretsInput, (input) => engine.setPhonePushSecrets(input)),
     testPhonePush: call("act", () => engine.testPhonePush()),
     setTelegramBotToken: take("sensitive", SetTelegramBotTokenInput, (input) => engine.setTelegramBotToken(input.botToken)),
