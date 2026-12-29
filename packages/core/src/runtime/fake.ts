@@ -30,6 +30,7 @@ import type {
   SignInStart,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
+  TaskPlannerSessionRequest,
   TrackerDrafterSessionRequest,
   ToolInventory,
   UtilitySummaryRequest,
@@ -57,6 +58,18 @@ export interface FakeReply {
   chunkMs?: number;
 }
 
+/** What a scripted drafting session does (`FakeRuntime.drafterHandler`). */
+export interface ScriptedDraft {
+  /** `before` runs as the session gets to the call (to move a test's clock on). */
+  mcpCalls?: Array<{ server: string; wireName: string; args?: Record<string, unknown>; before?: () => void }>;
+  proposals?: unknown[];
+  next?: (answer: unknown) => boolean;
+  usageNano?: number;
+  error?: string;
+  /** The session runs out of time, after its reads and proposals. */
+  timedOut?: boolean;
+}
+
 export interface FakeSession {
   config: ConductorConfig;
   prompts: string[];
@@ -68,6 +81,15 @@ export interface FakeSession {
   transcript: Map<string, TranscriptEntry>;
   /** A message the runtime adds to the conversation itself (e.g. `source: "system"`), shown live and in the history. */
   inject: (entry: TranscriptEntry) => void;
+}
+
+/** What a scripted planner does: reads, then a plan (or an error). */
+export interface FakePlan {
+  reads?: Array<{ tool: string; args: Record<string, unknown> }>;
+  plan?: unknown;
+  usageNano?: number;
+  error?: string;
+  timedOut?: boolean;
 }
 
 export class FakeRuntime implements AgentRuntime {
@@ -190,15 +212,18 @@ export class FakeRuntime implements AgentRuntime {
    * Optional scripted drafter: the MCP reads it makes (each checked against `availableTools` and the policy, like the
    * runtime's), then the drafts it proposes, one call each, in order; `next` sees each answer and may stop (false).
    */
-  drafterHandler:
-    | ((request: TrackerDrafterSessionRequest) =>
-        | Promise<{ mcpCalls?: Array<{ server: string; wireName: string; args?: Record<string, unknown> }>; proposals?: unknown[]; next?: (answer: unknown) => boolean; usageNano?: number; error?: string }>
-        | { mcpCalls?: Array<{ server: string; wireName: string; args?: Record<string, unknown> }>; proposals?: unknown[]; next?: (answer: unknown) => boolean; usageNano?: number; error?: string })
-    | undefined;
+  drafterHandler: ((request: TrackerDrafterSessionRequest) => Promise<ScriptedDraft> | ScriptedDraft) | undefined;
   /** What the drafter's reads were refused, by wire name (the policy said no, or the tool isn't available). */
   drafterRefused: string[] = [];
+  /** What the drafter's model got for each read it made: the answer, or what `shapeResult` gave in its place. */
+  drafterAnswers: string[] = [];
   /** Recorded Utility summary session runs (Phase 6B). */
   utilityCalls: Array<{ sessionId: string; model: string; reasoningEffort?: string; prompt: string }> = [];
+  /** What the planner's sessions were given, and the reads they tried. */
+  readonly plannerCalls: Array<{ sessionId: string; model: string; prompt: string; systemPrompt: string; availableTools: string[]; disabledMcpServers: string[]; workingDirectory?: string }> = [];
+  readonly plannerReads: Array<{ tool: string; args: Record<string, unknown>; approved: boolean }> = [];
+  /** Optional scripted handler for `runTaskPlanner`. */
+  plannerHandler: ((request: TaskPlannerSessionRequest) => FakePlan | Promise<FakePlan>) | undefined;
   /** Optional scripted handler for `runUtilitySummary` in tests and E2E specs. */
   utilityHandler:
     | ((request: UtilitySummaryRequest) => Promise<UtilitySummaryResult> | UtilitySummaryResult)
@@ -824,7 +849,7 @@ export class FakeRuntime implements AgentRuntime {
         tool: request.tool,
         wireName: request.wireName,
         args: structuredClone(request.approvedArgs),
-        model: request.model,
+        model: request.model ?? "none",
         ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
       });
       if (script.serverError) {
@@ -879,6 +904,38 @@ export class FakeRuntime implements AgentRuntime {
     }
   }
 
+  /**
+   * The planner: each read of the script goes past the pre-tool hook, as in the real runtime (`plannerReads` has what it
+   * decided), then the plan is handed in.
+   */
+  async runTaskPlanner(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult> {
+    try {
+      if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      this.plannerCalls.push({
+        sessionId: request.sessionId,
+        model: request.model,
+        prompt: request.prompt,
+        systemPrompt: request.systemPrompt,
+        availableTools: [...request.availableTools],
+        disabledMcpServers: [...request.disabledMcpServers],
+        ...(request.workingDirectory ? { workingDirectory: request.workingDirectory } : {}),
+      });
+      const scripted = (await this.plannerHandler?.(request)) ?? {};
+      if (scripted.usageNano) request.onUsage?.(scripted.usageNano);
+      if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      if (scripted.error) return { ok: false, error: scripted.error, ...(scripted.timedOut ? { timedOut: true } : {}) };
+      for (const read of scripted.reads ?? []) {
+        const verdict = await request.beforeTool!(read);
+        this.plannerReads.push({ ...read, approved: verdict.approve });
+      }
+      const propose = request.tools.find((t) => t.name === "propose_task_plan");
+      if (scripted.plan !== undefined && propose && (await request.policy.decide({ kind: "custom-tool", tool: propose.name })).approve) await propose.handler(propose.parameters.parse(scripted.plan));
+      return { ok: true };
+    } finally {
+      this.deletedSessions.push(request.sessionId);
+    }
+  }
+
   async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
     const record = {
       sessionId: request.sessionId,
@@ -895,12 +952,25 @@ export class FakeRuntime implements AgentRuntime {
       this.drafterCalls.push(record);
       const scripted = (await this.drafterHandler?.(request)) ?? {};
       if (scripted.usageNano) request.onUsage?.(scripted.usageNano);
-      if (scripted.error) return { ok: false, error: scripted.error };
+      if (scripted.error && !scripted.timedOut) return { ok: false, error: scripted.error };
       for (const call of scripted.mcpCalls ?? []) {
         if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+        call.before?.();
         const inScope = request.availableTools.includes(`mcp:${call.wireName}`);
-        const verdict = inScope ? await request.policy.decide({ kind: "mcp", server: call.server, tool: call.wireName, args: call.args ?? {} }) : { approve: false };
-        if (!verdict.approve) this.drafterRefused.push(call.wireName);
+        const args = call.args ?? {};
+        // Like the real runtime: the pre-tool hook decides an MCP call, and the permission handler only without one.
+        const verdict = !inScope
+          ? { approve: false }
+          : request.beforeTool
+            ? await request.beforeTool({ tool: call.wireName, args })
+            : await request.policy.decide({ kind: "mcp", server: call.server, tool: call.wireName, args });
+        if (!verdict.approve) {
+          this.drafterRefused.push(call.wireName);
+          continue;
+        }
+        const raw = this.mcpResults[call.wireName] ?? { ok: true };
+        const text = typeof raw === "string" ? raw : JSON.stringify(raw);
+        this.drafterAnswers.push(request.shapeResult?.({ tool: call.wireName, texts: [text] }) ?? text);
       }
       const propose = request.tools.find((t) => t.name === "propose_tracker_config");
       for (const proposal of scripted.proposals ?? []) {
@@ -914,6 +984,7 @@ export class FakeRuntime implements AgentRuntime {
         if (scripted.next && !scripted.next(answer)) break;
       }
       if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      if (scripted.timedOut) return { ok: false, error: scripted.error ?? "Timeout after 600000ms waiting for session.idle", timedOut: true };
       return { ok: true };
     } finally {
       this.deletedSessions.push(request.sessionId);

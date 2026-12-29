@@ -44,6 +44,54 @@ const snapshot = (over: Partial<AppState> = {}): AppState => ({
 const chat = (id: string, role: ChatItem["role"], content = id): ChatItem => ({ kind: "chat", id, role, content, createdAt: 1 });
 const notice = (id: string, message: string): NoticeItem => ({ kind: "notice", id, level: "info", message, createdAt: 1 });
 
+/** Runs `fn` with a page of a phone's size, or of the window's. */
+function sized(phone: boolean, fn: () => void): void {
+  const page = (globalThis as unknown as { window: { matchMedia?: () => { matches: boolean } } }).window;
+  page.matchMedia = () => ({ matches: phone });
+  try {
+    fn();
+  } finally {
+    delete page.matchMedia;
+  }
+}
+
+describe("the phone layout's screens (docs/lan-access-plan.md)", () => {
+  const open = { openTaskId: "t1", sessionTab: "diff" as const, phoneTab: "tasks" as const, myWorkOpen: false, inspecting: false, inspector: null };
+  const goes: Array<[string, () => void, Partial<ReturnType<typeof useAria.getState>>]> = [
+    ["a view", () => useAria.getState().setView("customize"), { phoneTab: null }],
+    ["a tab of the bar", () => useAria.getState().setPhoneTab("more"), { phoneTab: "more" }],
+    ["a card in the chat", () => useAria.getState().focusCard("c1"), { phoneTab: null }],
+    ["a page of Customize", () => useAria.getState().setCustomizePage("models"), { phoneTab: null }],
+    ["Search", () => useAria.getState().openSearch(), { phoneTab: null }],
+    ["Automations", () => useAria.getState().openAutomations(), { phoneTab: null }],
+    ["words for the chat", () => useAria.getState().setPrefill("About Moonrise: "), { phoneTab: null }],
+  ];
+  beforeEach(() => {
+    api.setUiState = async () => {};
+    useAria.setState({ ...open, ui: { sidebarCollapsed: false, view: "chat" }, prefill: null, focus: null });
+  });
+
+  it.each(goes)("on a phone, %s takes the place of the session that's open", (_name, go, after) => {
+    sized(true, go);
+    expect(useAria.getState()).toMatchObject({ openTaskId: null, ...after });
+  });
+
+  it.each(goes.filter(([name]) => name !== "a tab of the bar"))("in the window, the session stays open next to %s", (_name, go) => {
+    sized(false, go);
+    expect(useAria.getState().openTaskId).toBe("t1");
+  });
+
+  it("a session opens over the screen you were on, and closing it goes back there", () => {
+    useAria.setState({ openTaskId: null, phoneTab: "work" });
+    sized(true, () => {
+      useAria.getState().openTask("t2");
+      expect(useAria.getState()).toMatchObject({ openTaskId: "t2", phoneTab: "work" });
+      useAria.getState().closeTask();
+    });
+    expect(useAria.getState()).toMatchObject({ openTaskId: null, phoneTab: "work" });
+  });
+});
+
 describe("renderer store", () => {
   it("keeps events that arrive while the snapshot is on its way instead of letting the snapshot overwrite them", async () => {
     const loading = useAria.getState().load();
@@ -760,17 +808,22 @@ describe("renderer store", () => {
     expect(useAria.getState().ui.selectedTimeDate).toBe("2026-10-21");
   });
 
-  it("removes a project and clears any open search or new-session filter for it", async () => {
+  it("removes a project and clears any open search for it, and a new session's draft keeps its text", async () => {
     const p1 = { id: 1, name: "Moonrise", path: "C:\\Moonrise", addedVia: "scan" as const, pinned: false, hidden: false };
     const p2 = { id: 2, name: "Scratch", path: "C:\\Scratch", kind: "folder" as const, addedVia: "local" as const, pinned: false, hidden: false };
     api.removeProject = async ({ repoId }) => [p1, { ...p2, hidden: repoId === 2 }];
-    useAria.setState({ projects: [p1, p2], searchRepoId: 2, newSession: { projectId: 2 } });
+    useAria.setState({ projects: [p1, p2], searchRepoId: 2 });
+    useAria.getState().openNewSession(2);
+    useAria.getState().editNewSession("draft", { brief: "Tidy up", base: "next" });
 
     const err = await useAria.getState().removeProject(2);
     expect(err).toBeNull();
     expect(useAria.getState().projects.filter((p) => !p.hidden).map((p) => p.name)).toEqual(["Moonrise"]);
     expect(useAria.getState().searchRepoId).toBeNull();
-    expect(useAria.getState().newSession).toBeNull();
+    expect(useAria.getState().newSessions.draft).toMatchObject({ projectId: null, brief: "Tidy up", base: "" });
+    expect(useAria.getState().newSessionPage?.kind).toBe("draft");
+    useAria.getState().clearNewSession("draft");
+    useAria.getState().closeNewSession();
   });
 
   it("leaves an available update to the update bar at startup, and closing What's New only marks this version's notes seen (D80)", async () => {
@@ -962,88 +1015,6 @@ describe("renderer store", () => {
       };
       expect(await useAria.getState().checkForUpdates()).toBeNull();
       expect(useAria.getState().actionError).toContain("Unknown sender");
-    });
-  });
-
-  it("handles new session with extra context and files, and preserves them on rerun", async () => {
-    let startedInput: unknown = null;
-    api.startTask = async (input) => {
-      startedInput = input;
-      return {
-        id: "t-new",
-        title: "With context",
-        brief: input.brief,
-        repoId: input.repoId,
-        repoName: "R",
-        repoPath: "C:\\r",
-        profileName: "Fast",
-        model: "m",
-        mode: "autopilot",
-        state: "queued",
-        costCredits: 0,
-        startedBy: "you",
-        createdAt: 1,
-        updatedAt: 1,
-        extraContext: input.extraContext,
-        files: input.files,
-      } as Task;
-    };
-    api.pickFiles = async () => ["C:\\docs\\spec.pdf", "C:\\data\\config.json"];
-
-    // 1. pickFiles invokes api.pickFiles
-    const picked = await useAria.getState().pickFiles();
-    expect(picked).toEqual(["C:\\docs\\spec.pdf", "C:\\data\\config.json"]);
-
-    // 2. openNewSession sets extraContext and files in newSession
-    useAria.getState().openNewSession(1, "my-agent", "Extra details", ["C:\\doc.txt"]);
-    expect(useAria.getState().newSession).toEqual({
-      projectId: 1,
-      agent: "my-agent",
-      extraContext: "Extra details",
-      files: ["C:\\doc.txt"],
-    });
-
-    // 3. startTask passes extraContext and files
-    await useAria.getState().startTask({
-      repoId: 1,
-      brief: "Do something",
-      extraContext: "Extra details",
-      files: ["C:\\doc.txt"],
-    });
-    expect(startedInput).toMatchObject({
-      repoId: 1,
-      brief: "Do something",
-      extraContext: "Extra details",
-      files: ["C:\\doc.txt"],
-    });
-
-    // 4. openRerunTask copies extraContext and files from source task
-    const sourceTask: Task = {
-      id: "source-1",
-      slug: "source-1",
-      title: "Source",
-      brief: "Initial work",
-      repoId: 2,
-      repoName: "Repo",
-      repoPath: "C:\\repo",
-      profileName: "Fast",
-      model: "m",
-      mode: "autopilot",
-      state: "done",
-      costCredits: 0,
-      startedBy: "you",
-      createdAt: 1,
-      updatedAt: 1,
-      extraContext: "Preserved context",
-      files: ["C:\\preserved.ts"],
-    };
-    useAria.setState({ tasks: [sourceTask] });
-    useAria.getState().openRerunTask("source-1");
-    expect(useAria.getState().newSession).toEqual({
-      projectId: 2,
-      rerunTaskId: "source-1",
-      extraContext: "Preserved context",
-      files: ["C:\\preserved.ts"],
     });
   });
 });

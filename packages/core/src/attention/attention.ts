@@ -31,7 +31,8 @@ export type AttentionKind =
   | "github_account"
   | "tracker_update"
   | "outlook_urgent"
-  | "outlook_important";
+  | "outlook_important"
+  | "suggestion";
 export type Priority = "blocking" | "milestone" | "info" | "noise";
 
 /**
@@ -61,6 +62,7 @@ export const PRIORITY: Record<AttentionKind, Priority> = {
   tracker_update: "milestone",
   outlook_urgent: "blocking",
   outlook_important: "milestone",
+  suggestion: "milestone",
 };
 
 /** GitHub's kinds: the away card puts them in a group of their own. */
@@ -113,8 +115,6 @@ export const DEFAULT_ATTENTION: AttentionSettings = {
   outlookWatchEnabled: true,
   outlookPollMinutes: 5,
   outlookTriageMode: "rules_and_utility",
-  outlookVipSenders: [],
-  outlookIgnoreSenders: [],
   autoUpdateCheck: true,
 };
 
@@ -182,7 +182,8 @@ export function formatSpokenText(event: AttentionEvent): string {
     }
     case "tracker_update":
     case "outlook_urgent":
-    case "outlook_important": {
+    case "outlook_important":
+    case "suggestion": {
       const title = cleanSpeechFragment(event.title, 90);
       text = shortBody ? `${title}: ${shortBody}.` : `${title}.`;
       break;
@@ -217,6 +218,8 @@ export interface AttentionDeps {
   settings(): AttentionSettings;
   emit(event: EngineEvent): void;
   addCard(card: CardItem): void;
+  /** ARIA is open on another device, which can say things aloud too. */
+  heardElsewhere?(): boolean;
   waiting(): WaitingItem[];
   /** The task's state now; undefined once it's gone (a discarded one gets no line). */
   taskState(taskId: string): TaskState | undefined;
@@ -446,13 +449,15 @@ export class Attention {
   private maybeSpeak(event: AttentionEvent, priority: "blocking" | "milestone"): void {
     const settings = this.deps.settings();
     const scope = settings.spokenAnnouncements ?? "off";
-    if (scope === "off") return;
-    if (scope === "blocking" && priority !== "blocking") return;
+    const here = scope === "all" || (scope === "blocking" && priority === "blocking");
+    // Each device has a setting of its own for what it says (D110).
+    if (!here && !this.deps.heardElsewhere?.()) return;
     if (priority === "milestone" && settings.focusMode) return;
     const text = formatSpokenText(event);
     if (!text) return;
     this.deps.emit({
       type: "speak",
+      ...(here ? {} : { elsewhere: true as const }),
       id: this.id(),
       priority,
       text,

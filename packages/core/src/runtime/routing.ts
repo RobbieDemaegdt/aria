@@ -18,6 +18,7 @@ import type {
   McpActionRequest,
   RuntimeModel,
   SignInStart,
+  TaskPlannerSessionRequest,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
   ToolInventory,
@@ -134,6 +135,7 @@ export class RoutingRuntime implements AgentRuntime {
   callMcpToolDirect?: AgentRuntime["callMcpToolDirect"];
   testMcpServerDirect?: AgentRuntime["testMcpServerDirect"];
   runTrackerDrafter?: AgentRuntime["runTrackerDrafter"];
+  runTaskPlanner?: AgentRuntime["runTaskPlanner"];
   runUtilitySummary?: AgentRuntime["runUtilitySummary"];
   addMarketplace?: AgentRuntime["addMarketplace"];
   removeMarketplace?: AgentRuntime["removeMarketplace"];
@@ -164,6 +166,14 @@ export class RoutingRuntime implements AgentRuntime {
     if (c.updatePlugin) this.updatePlugin = (...args) => c.updatePlugin!(...args);
     if (c.setPluginEnabled) this.setPluginEnabled = (...args) => c.setPluginEnabled!(...args);
     if (c.setSkillEnabled) this.setSkillEnabled = (...args) => c.setSkillEnabled!(...args);
+
+    // A plan for a tracker task (D101) reads code with the readers of Copilot's runtime, on a worker profile's model.
+    if (c.runTaskPlanner) {
+      this.runTaskPlanner = async (request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult> => {
+        const wrong = modelMismatch(request.model, "copilot");
+        return wrong ? { ok: false, error: wrong } : c.runTaskPlanner!(request);
+      };
+    }
 
     // By kind of session. An approved write and a server's test stay where the routing was made (FIXED_KINDS).
     const action = this.runtimeFor("action");
@@ -311,7 +321,8 @@ export class RoutingRuntime implements AgentRuntime {
   }
 
   async runMcpAction(request: McpActionRequest): Promise<McpActionOutcome> {
-    const wrong = modelMismatch(request.model, this.nameFor("action"));
+    // A call can come without a model (main's background polls): the runtime then calls the tool itself, or says it can't.
+    const wrong = request.model ? modelMismatch(request.model, this.nameFor("action")) : undefined;
     return wrong ? { ok: false, error: wrong } : this.runtimeFor("action").runMcpAction(request);
   }
 

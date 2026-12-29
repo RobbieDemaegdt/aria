@@ -23,6 +23,97 @@ export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REP
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.6.0",
+    date: "2026-12-28",
+    headline: "ARIA from your phone, work prepared for your click, and two GitHub accounts at once",
+    features: [
+      {
+        title: "ARIA from Your Phone",
+        description:
+          "Use ARIA in the browser of a phone, a tablet or another PC on your own network: the same chat, cards and sessions, in a layout made for a phone. Off until you turn it on. You add each device with a QR code and a click on the PC, and choose whether it has full control or can only look.",
+        action: { kind: "view", view: "customize", customizePage: "general", customizeSection: "devices", label: "Open Devices" },
+      },
+      {
+        title: "Rules for Emails and Notifications",
+        description:
+          "Rules you can read decide which emails and GitHub notifications matter, top to bottom, with AI rules in your own words where you want them. You see what was hidden and why. A notification is marked as read only by a rule you turned on, or by your click.",
+        action: { kind: "view", view: "customize", customizePage: "proactive", customizeSection: "mail-rules", label: "Open Email rules" },
+      },
+      {
+        title: "Plans for Your Tasks, Replies to Your Emails",
+        description:
+          "Press Plan on a task of your tracker, and ARIA reads it and the project's code and writes a plan you can edit and start from. Draft reply does the same for an email. Nothing is sent or changed without your click. ARIA can plan new tasks by itself too: that's off until you turn it on, since it spends AI credits.",
+        action: { kind: "view", view: "customize", customizePage: "proactive", customizeSection: "task-plans", label: "Open Task plans" },
+      },
+      {
+        title: "A Personal and a Work GitHub Account at Once",
+        description:
+          "Every account signed in to GitHub CLI has its inbox watched, in one list that says which account an item is for. Pushes, fetches and clones sign in as the project's own account.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "github", label: "Open GitHub" },
+      },
+      {
+        title: "New Session Is a Page",
+        description:
+          "+ New session (Ctrl+N) opens an empty session instead of a popup. What you typed stays when you open something else, and you can pick a model and effort for that session only.",
+      },
+    ],
+    fixes: [
+      "An action card shows, previews and confirms the text you edited, exactly as it's sent, and keeps your edits when you click Edit again.",
+      "Draft a config no longer runs out of time with nothing when a tracker's server gives large answers.",
+      "A task can't be given a folder that holds passwords, keys or ARIA's own data.",
+      "Before this update ARIA copies its database (aria.db.pre-v17.bak, in its data folder). An older ARIA can't open the updated one, so going back means restoring that copy: the README says how.",
+    ],
+    newSettings: [
+      { title: "Use ARIA from other devices", description: "Off by default. Also: a PIN for sensitive changes, and keeping the PC awake.", customizePage: "general", customizeSection: "devices" },
+      { title: "Plan by itself", description: "Off by default. On, ARIA plans tasks that are new to you, up to 5 a day.", customizePage: "proactive", customizeSection: "task-plans" },
+      { title: "Limits for what ARIA prepares", description: "AI credits a day, and the hours it works in.", customizePage: "proactive", customizeSection: "proactive-overview" },
+    ],
+  },
+  {
+    version: "0.5.3",
+    date: "2026-12-10",
+    headline: "Outlook in My work reads again",
+    features: [],
+    fixes: ["My work's Outlook check runs its read-only tools again when it reads your email through an MCP server."],
+  },
+  {
+    version: "0.5.2",
+    date: "2026-12-07",
+    headline: "Unified Work IQ fallback for Outlook in My work",
+    features: [],
+    fixes: [
+      "My work's Outlook check now falls back to the unified workiq MCP server (workiq-fetch) when Work IQ Mail is missing, disabled, needs signing in, or fails auth at runtime, while still respecting your tool rules in Customize › Integrations.",
+    ],
+  },
+  {
+    version: "0.5.1",
+    date: "2026-12-06",
+    headline: "Multi-account GitHub, image & file attachments, and generic always-allow command stems",
+    features: [
+      {
+        title: "Multi-Account GitHub Support",
+        description:
+          "ARIA polls and routes projects across all GitHub accounts signed in to GitHub CLI concurrently, binds per-project accounts, and offers fallback account switches when a push or check lacks access.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "github", label: "Open GitHub" },
+      },
+      {
+        title: "Image & File Attachments",
+        description:
+          "Paste images or attach files directly across Chat, Quick Prompt, New Task, and task replies or feedback inputs, with thumbnail previews and safe read access for tasks.",
+      },
+      {
+        title: "Generic Always-Allow Command Stems & Workspace Sandbox",
+        description:
+          "Approve & always allow on permission cards defaults to reusable git and gh command stems with an Exact command toggle and an unsandboxed option; Workspace sandbox is now the default for task worktrees.",
+        action: { kind: "view", view: "customize", customizePage: "permissions", customizeSection: "commands", label: "Open Commands" },
+      },
+    ],
+    fixes: [
+      "Approved grants in a task's session view collapse into a height-capped list so long grant lists don't crowd out Transcript, Plan, or Diff.",
+      "Shutting down ARIA now awaits the SQLite checkpoint worker before closing the database cleanly.",
+    ],
+  },
+  {
     version: "0.5.0",
     date: "2026-12-03",
     headline: "Tasks that reach your branches, a sandbox per project, and ARIA Preview",

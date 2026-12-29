@@ -266,7 +266,8 @@ for a week is still to do (below).
   (Copilot's `claude-sonnet-5.5` is `anthropic/claude-sonnet-5-5`, `sameModelOn`), with the Timekeeper's effort when that model
   has it; when there's no such model, it uses that runtime's default, and ARIA Preview's switch says so (D96). On Copilot's
   runtime, the servers of your Copilot CLI setup come by themselves; a native drafter gets them in its config. A server that
-  needs a sign-in ARIA doesn't hold yet isn't reachable natively.
+  needs a sign-in ARIA doesn't hold yet isn't reachable natively. A large answer reaches a native drafter's model as the
+  same sample as on Copilot's (D98).
 - **The Timekeeper natively** (`runTimekeeper`, and `timekeeper` in what the switch can move). The same session as the
   drafter's, on ARIA's own loop: one turn with `propose_timesheet` and the read tools its scope names, the Timekeeper's policy
   asked for every MCP call, at most 180 seconds (as on Copilot's) and 40 model calls. Each MCP result goes to the Timekeeper
@@ -348,12 +349,15 @@ Built, and in ARIA Preview v0.6.0-beta.2. ARIA Preview v0.6.0-beta.1 carried Pha
 packaged build drops `ARIA_NATIVE_RUNTIME`. So ARIA Preview has a switch of its own, in Customize › Models & budget,
 *ARIA's own runtime (preview)*:
 
-- One switch for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
+- One dropdown (GitHub Copilot or Claude) for each kind the native runtime runs (`NATIVE_KINDS`, and the protocol's `NATIVE_RUNTIME_KINDS`, held to it by
   a test): Utility summaries, Draft a config, Timesheet drafts (since the Timekeeper went native) and ARIA's conversation
   (since Phase 3), on Copilot's runtime or on ARIA's own. The section says that its calls go to your own Anthropic or OpenAI
   account and count in AI credits, and that OpenAI's models are offered only with a key. For
   Timesheet drafts it names the servers ARIA can't reach itself, which keep the drafts on Copilot's runtime; it's told again
   when an integration changes, such as ARIA's own sign-in.
+- An *Everything* toggle above them moves every kind in one change; when the kinds differ, neither side is on.
+- The chat's header names the engine ARIA's conversation runs on, and its menu has that kind's dropdown too, with a line
+  saying that switching starts a fresh conversation.
 - A field for the Anthropic API key ARIA's own signs in with, kept in the OS keychain (`anthropicApiKey`, next to the voice
   and Telegram keys): you can replace it or remove it, not read it back. The engine trims it, refuses one with spaces or
   special characters, and tells the section whether one is saved (`anthropicKey`); the Anthropic provider reads it before each
@@ -506,7 +510,9 @@ What's left is a week of daily use on the native Conductor.
   call paid full price for the whole conversation.
   - **Two cache points**: one after the system prompt, so the tools and the system prompt are read back even when the
     conversation changes; and Anthropic's automatic one after the conversation's last block, which moves on as it grows.
-    The environment goes between them, so a new day rewrites only the conversation's cache.
+    The environment goes between them.
+  - **A conversation keeps the prompt it started with** (D105, `prefix.ts`): a new day or a saved memory is said in a system
+    message after yours. Anthropic refuses a conversation whose earlier parts changed once it holds thinking.
   - **How long**: the Conductor's for an hour, since your next message often comes minutes after the last, and a turn then
     reads the conversation back instead of paying to write it again. An hour's write costs twice the input price, but only
     what the last turn added is written. The drafter's and the Timekeeper's for five minutes, since their calls come

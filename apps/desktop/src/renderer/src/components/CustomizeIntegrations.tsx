@@ -8,9 +8,10 @@ import type {
 import { Activity, ChevronDown, ChevronRight, Download, KeyRound, LogIn, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useFocusLater } from "../focus";
-import { accessText, canRetry, inboxLine } from "../github";
+import { accessText, canRetry, inboxLines } from "../github";
 import { canSignIn, effectLabel, filterTools, noteShown, orderedServers, runningTasks, shortDate, sourceLabel, statusLabel, workDataWarning, yourRules } from "../integrations";
 import { useAria, useTracker } from "../store";
+import { isRemote, onThePc } from "../pc";
 import { stopChoice } from "../trackerSetup";
 import { TrackerSection, UseAsTrackerDialog } from "./CustomizeTracker";
 import { SettingsSection } from "./Settings";
@@ -23,7 +24,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** GitHub access (who ARIA reads it as: GitHub CLI's token, PLAN.md §4.6) and the inbox switch (D37). */
 function GitHubSection() {
   const github = useAria((s) => s.github);
-  const inbox = useAria((s) => s.watches.find((w) => w.kind === "inbox" && w.state === "active"));
+  const watches = useAria((s) => s.watches);
   const retry = useAria((s) => s.retryGitHub);
   const setInbox = useAria((s) => s.setInboxWatch);
   const [busy, setBusy] = useState(false);
@@ -35,7 +36,7 @@ function GitHubSection() {
   };
   const retryInbox = useAria((s) => s.retryInbox);
   const problem = canRetry(github.status);
-  const inboxNow = inboxLine(inbox, github.status === "ok");
+  const inboxes = inboxLines(watches, github);
   return (
     <SettingsSection id="github" testId="github-section" className="space-y-1.5">
       <div className="font-medium">GitHub</div>
@@ -62,13 +63,14 @@ function GitHubSection() {
           <p className="text-xs text-muted">
             A review request shows up as a card in the chat (and pops up while you're away); the rest doesn't interrupt you. Titles from your inbox (anyone can write them) are shown to you and never sent to ARIA.
           </p>
-          {inboxNow && (
-            <p className={`text-xs ${inboxNow.problem ? "text-warn" : "text-muted"}`} data-testid="github-inbox-status" data-problem={inboxNow.problem}>
-              {inboxNow.text}
+          {inboxes.map((line) => (
+            <p key={line.account ?? ""} className={`text-xs ${line.problem ? "text-warn" : "text-muted"}`} data-testid="github-inbox-status" data-problem={line.problem}>
+              {line.account ? `@${line.account}: ` : ""}
+              {line.text}
             </p>
-          )}
-          {/* The inbox's own Try again: only for its own wait (GitHub access is fine), and it asks only the inbox again. */}
-          {inboxNow?.problem && (
+          ))}
+          {/* The inbox's own Try again: only for its own wait (GitHub access is fine), and it asks only the inboxes again. */}
+          {inboxes.some((line) => line.problem) && (
             <button
               data-testid="github-inbox-retry"
               disabled={busy}
@@ -112,7 +114,7 @@ function SignIn({ server }: { server: IntegrationServer }) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="sign-in-state" data-state={mine!.state}>
         <span className="text-muted">
-          {mine!.state === "starting" ? "Starting the sign-in…" : `Finish signing in in your browser${mine!.host ? ` (${mine!.host})` : ""}.`}
+          {mine!.state === "starting" ? "Starting the sign-in…" : `Finish signing in in your browser${onThePc()}${mine!.host ? ` (${mine!.host})` : ""}.`}
         </span>
         <button data-testid="sign-in-cancel" className={button} disabled={cancelling} onClick={() => void cancel()}>
           Cancel
@@ -142,11 +144,12 @@ function SignIn({ server }: { server: IntegrationServer }) {
         data-testid="sign-in"
         className={button}
         disabled={busy || busyElsewhere || !runtimeUp}
-        title={busyElsewhere ? "Another sign-in is waiting" : "Opens the sign-in page in your browser"}
+        title={busyElsewhere ? "Another sign-in is waiting" : `Opens the sign-in page in your browser${onThePc()}`}
         onClick={() => void act(() => signIn(server.name))}
       >
         <LogIn className="h-3 w-3" /> {ended ? "Try again" : "Sign in"}
       </button>
+      {isRemote() && <span className="text-muted">The sign-in page opens on the PC.</span>}
       {error && <span className="text-bad">{error}</span>}
     </div>
   );
@@ -673,7 +676,7 @@ export function CustomizeIntegrations() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-5xl space-y-5 p-6">
+      <div className="mx-auto max-w-5xl space-y-5 p-6 phone:p-3">
         <GitHubSection />
 
         <SettingsSection id="tracker" card={false}>

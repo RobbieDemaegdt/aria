@@ -50,6 +50,7 @@ import type {
   PolicySettings,
   Profile,
   ProfilePolicy,
+  PcFolders,
   Project,
   PromptInfo,
   PromptVersion,
@@ -109,7 +110,7 @@ import {
   TelegramRelay,
   type TelegramWaitingContext,
 } from "./relay/telegram.ts";
-import { ConductorPolicy } from "./conductor/policy.ts";
+import { ConductorPolicy, insideDir } from "./conductor/policy.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
 import { conductorPrompt } from "./conductor/prompt.ts";
 import { conductorSettingsFrom, patchedTimekeeperSettings, patchedUtilitySettings, timekeeperSettingsFrom, utilitySettingsFrom } from "./conductor/model-settings.ts";
@@ -137,6 +138,7 @@ import type { CiFixes } from "./tasks/fix.ts";
 import { digestText } from "./github/text.ts";
 import { GitHub } from "./github/github.ts";
 import type { MyWork } from "./watchers/mywork.ts";
+import { Proactive } from "./proactive/proactive.ts";
 import type { OutlookWatcher } from "./watchers/outlook.ts";
 import type { TrackerWatcher } from "./watchers/tracker.ts";
 import {
@@ -168,11 +170,12 @@ import { unionToolSets } from "./trackers/tool-sets.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { Watchers } from "./watchers/watchers.ts";
 import type { WorkflowDispatches } from "./watchers/dispatch.ts";
-import { isSeen, type Catalog, type Scopes, type StoredRule } from "./integrations/rules.ts";
+import { viewTools, isSeen, type Catalog, type Scopes, type StoredRule } from "./integrations/rules.ts";
 import { Integrations } from "./integrations/integrations.ts";
 import { Plugins } from "./integrations/plugins.ts";
 import { serverWirePrefix } from "./integrations/scope.ts";
 import { assertForgetGrounded, assertMemoryGrounded, briefNotes, conductorMemoryBlock, conductorNotes, MEMORIES_MAX, memoryBlock, memoryProblem } from "./memory/memories.ts";
+import { listPcFolders, pcProjectFolder, pcRootFolder, type FolderPlaces } from "./memory/folders.ts";
 import { assertCloneGrounded, assertCreateGrounded, cloneRepo, createRepo, parseRemote, readFolderInfo, samePath, scanRoots, type RepoInfo } from "./memory/repos.ts";
 import {
   assertReminderGrounded,
@@ -212,13 +215,15 @@ import { TaskManager, within, type MessageOutcome } from "./tasks/manager.ts";
 import { Profiles, type ProfileInput, unavailableProfilesNotice } from "./tasks/profiles.ts";
 import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
-import { resolveWorktreeRoot } from "./tasks/worktrees.ts";
+import { createReadingCopy, currentBranch, removeWorktree, resolveWorktreeRoot, slugify } from "./tasks/worktrees.ts";
+import { taskInAnswer } from "./proactive/planner.ts";
 import { FileLogger, parseLogLevel, type Logger } from "./util/logger.ts";
 import { redactText } from "./util/redact.ts";
 import { runDoctor } from "./doctor/doctor.ts";
 import { DEFAULT_APP_VERSION, RELEASES, resolveOnboardingStartup } from "./releases/releases.ts";
 import { AppUpdates, UPDATE_SNOOZE_MS } from "./releases/updates.ts";
 import type { EngineOptions } from "./engine-options.ts";
+import type { LanSettings, LanStored } from "./lan/devices.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "./util/ignore.ts";
 
 export const DEFAULT_CONDUCTOR_SESSION_ID = "aria-conductor";
@@ -463,6 +468,8 @@ export class AriaEngine {
   private readonly plugins: Plugins;
   /** GitHub (who ARIA reads it as) and the watchers (PLAN.md §4.6). */
   private readonly github: GitHub;
+  /** Customize › Proactive: your rules, and what ARIA prepares by itself (docs/proactive-plan.md). */
+  readonly proactive: Proactive;
   /** ARIA's own updates: the check for a newer release, and Update now (D80). */
   private readonly updates: AppUpdates;
 
@@ -514,6 +521,7 @@ export class AriaEngine {
       addToTimeline: (item) => this.addToTimeline(item),
       digest: (line) => this.digest.add(line),
       yourPaths: (text) => this.yourPaths(text),
+      holdsSecrets: (target) => reachesSecrets(target, [this.options.dataDir]),
       sanitizeAttachments: (items) => this.sanitizeAttachments(items),
       chatProject: () => this.chatProject(),
       rollout: () => this.policyStore.rollout(),
@@ -564,6 +572,62 @@ export class AriaEngine {
       logFailure: (step) => this.logFailure(step),
       notice: (level, text, cause) => this.notice(level, text, cause),
     });
+    this.proactive = new Proactive({
+      db: () => this.db,
+      isOpen: () => this.isOpen(),
+      clock: options.watchClock ?? options.attentionClock ?? realClock,
+      today: () => this.dailyBudgetState().date,
+      emit: (event) => this.emit(event),
+      tracker: () => this.tracker,
+      yourNames: () => [...(this.timekeeperSettings().ownAuthors ?? []), ...(this.github.githubPool?.availableLogins() ?? [])],
+      planner: {
+        label: () => this.tracker.label,
+        readTask: (taskId, signal) => this.readTrackerTask(taskId, signal),
+        projects: () => this.db.listRepos().filter((p) => !p.hidden),
+        tasks: () => this.tasks.list(),
+        model: (profileId) => {
+          const profile = (profileId ? this.profiles.get(profileId) : undefined) ?? this.profiles.default();
+          return profile ? { model: profile.model, ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}) } : undefined;
+        },
+        disabledMcpServers: () => this.catalog.servers.map((s) => s.name),
+        run: options.runtime.runTaskPlanner ? (request) => options.runtime.runTaskPlanner!(request) : undefined,
+        copy: (project, name) => this.readingCopy(project, name),
+        helperId: () => this.helperSessions.helperId(),
+        helperDone: (id) => this.helperSessions.helperDone(id),
+      },
+      startPlan: (input) => this.taskStarts.startPlan(input),
+      // A reply is written as a Utility summary is run: on that kind's runtime.
+      draftModel: () => {
+        const { model, reasoningEffort } = this.conductorModelFor("utility");
+        return model ? { model, ...(reasoningEffort ? { reasoningEffort } : {}) } : undefined;
+      },
+      mailTools: () => viewTools(this.catalog, this.integrations.toolRules),
+      write: async (call) => {
+        if (!this.actions) throw new Error("ARIA is still starting.");
+        return (await this.actions.executeApprovedMcpCall(call)).outcome;
+      },
+      queue: { ready: () => this.runtimeReady && !this.stopped, tasksWaiting: () => this.tasks.list().some((t) => t.state === "queued"), spent: (nanoAiu) => this.dailyBudget.recordDailyUsage(nanoAiu) },
+      attention: (event) => this.attention.event(event),
+      digest: (line) => this.digest.add(line),
+      attentionSettings: () => this.attentionSettings(),
+      utilitySettings: () => this.utilitySettings(),
+      // The queue counts what it prepares itself: what you asked for isn't ARIA's own.
+      runUtility: options.runtime.runUtilitySummary
+        ? (req) => options.runtime.runUtilitySummary!({ onUsage: (nanoAiu) => this.proactiveUsage(nanoAiu), ...req })
+        : undefined,
+      inbox: {
+        github: (account) => this.github.inboxAccess(account),
+        inbox: () => this.watchers?.inbox(),
+        markedRead: (threadIds) => this.watchers?.inboxMarkedRead(threadIds),
+      },
+      saveCard: (card) => this.addToTimeline(card),
+      removeCard: (cardId) => {
+        if (this.db.deleteTimelineItem(cardId)) this.emit({ type: "timeline_removed", id: cardId });
+      },
+      log: (line) => this.log(line),
+      budgetReached: () => this.dailyBudgetState().limitReached,
+      outlook: () => this.outlookWatcher,
+    });
     this.github = new GitHub({
       db: () => this.db,
       tracker: () => this.tracker,
@@ -578,7 +642,10 @@ export class AriaEngine {
       runtimeStarted: () => this.runtimeStarted && !this.stopped,
       attentionSettings: () => this.attentionSettings(),
       utilitySettings: () => this.utilitySettings(),
-      ...(options.runtime.runUtilitySummary ? { runUtilityTriage: (req) => this.runUtilitySummary(req) } : {}),
+      ...(options.runtime.runUtilitySummary
+        ? { runUtilityTriage: (req) => options.runtime.runUtilitySummary!({ ...req, onUsage: (nanoAiu) => this.proactiveUsage(nanoAiu) }) }
+        : {}),
+      proactive: () => this.proactive,
       tasks: () => this.tasks,
       profiles: () => this.profiles,
       resolveProject: (ref) => this.resolveProject(ref),
@@ -595,6 +662,7 @@ export class AriaEngine {
       settings: () => this.attentionSettings(),
       ...(options.phoneSecretStore ? { secretStore: options.phoneSecretStore } : {}),
       ...(options.pushoverEndpoint ? { pushoverEndpoint: options.pushoverEndpoint } : {}),
+      ...(options.deviceLink ? { link: options.deviceLink } : {}),
       ...(options.phoneFetch ? { fetch: options.phoneFetch } : {}),
       log: (msg) => this.log(msg),
     });
@@ -621,6 +689,7 @@ export class AriaEngine {
       settings: () => this.attentionSettings(),
       emit: (event) => this.emit(event),
       addCard: (card) => this.addToTimeline(card),
+      heardElsewhere: () => options.heardElsewhere?.() ?? false,
       waiting: () => this.taskManager?.waitingOnYou() ?? [],
       taskState: (taskId) => this.taskManager?.get(taskId)?.state,
       reminderActive: (cardId) => this.scheduler?.isReminderCardActive(cardId) ?? false,
@@ -816,7 +885,7 @@ export class AriaEngine {
         return {
           hooksPath: this.noHooksDir(),
           ...(this.options.fetchFromLocalRemotes ? { allowLocalRemotes: true } : {}),
-          ...(resolved?.login && ghPath ? { githubAccount: resolved.login, ghPath } : {}),
+          ...(resolved?.login && ghPath ? { githubAccount: resolved.login, otherAccounts: this.github.otherAccountsFor(resolved), ghPath } : {}),
         };
       },
       fetchForTasks: () => this.policyStore.rollout().fetchForTasks,
@@ -936,6 +1005,7 @@ export class AriaEngine {
       now: () => clock.now(),
       zone: () => normalizeTimeZone(),
       ...(this.options.shutdownWaitMs !== undefined ? { shutdownWaitMs: this.options.shutdownWaitMs } : {}),
+      ...(this.fileLogger ? { log: this.fileLogger.child("tracker-drafter") } : {}),
     });
     this.drafter.recover();
     this.scheduler = new Scheduler({
@@ -957,6 +1027,7 @@ export class AriaEngine {
       helperId: () => this.helperSessions.helperId(),
       helperDone: (id) => this.helperSessions.helperDone(id),
       ...(this.options.runtime.runUtilitySummary ? { runUtilitySummary: (req) => this.runUtilitySummary(req) } : {}),
+      prepared: () => this.proactive.preparedCounts(),
       prepareTimesheet: (date) => this.prepareTimesheet(date),
       getTimeView: (date) => this.getTimeView(date),
       getDaySummary: (date, today) => this.timekeeperRunner.getDaySummary(date, today),
@@ -1061,6 +1132,7 @@ export class AriaEngine {
       this.runtimeReady = true;
       this.trackerWatcher?.wake();
       this.outlookWatcher?.wake();
+      this.proactive.start();
       this.watchRuntime();
       // Tasks still in the queue start now.
       this.tasks.startQueued();
@@ -1201,6 +1273,8 @@ export class AriaEngine {
     this.myWorkList?.stop();
     this.trackerWatcher?.stop();
     this.outlookWatcher?.stop();
+    // A plan being written ends with ARIA: it goes back in the queue at the next start.
+    await within(this.options.shutdownWaitMs ?? DISCONNECT_WAIT_MS, () => this.proactive.stop());
     this.prs?.stop();
     this.fixes?.stop();
     await this.dispatches?.stop().catch(this.logFailure("Stopping workflow dispatches"));
@@ -1595,8 +1669,8 @@ export class AriaEngine {
    * Your message in the chat. `@slug text` goes straight to that task (PLAN.md §4.5); anything else goes to ARIA, with
    * what happened since your last message and what tasks wait for in front of it (the digest, §4.3).
    */
-  async sendMessage(text: string, options?: { via?: "telegram"; attachments?: AttachmentItem[] }): Promise<void> {
-    const via = options?.via;
+  async sendMessage(text: string, options?: { via?: "telegram"; device?: string; attachments?: AttachmentItem[] }): Promise<void> {
+    const from = { ...(options?.via ? { via: options.via } : {}), ...(options?.device ? { device: options.device } : {}) };
     const cleanAttachments = this.sanitizeAttachments(options?.attachments);
     if (!text.trim() && cleanAttachments.length === 0) {
       throw new Error("Write a message or attach a file first.");
@@ -1613,7 +1687,7 @@ export class AriaEngine {
         taskId: targets[0].id,
         text: (mention[2] ?? "").trim(),
         ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
-        ...(via ? { via } : {}),
+        ...from,
       });
       return;
     }
@@ -1623,7 +1697,7 @@ export class AriaEngine {
       const slash = await executeSlashCommand(text, this.slashDeps());
       if (slash.handled) {
         const now = Date.now();
-        this.addToTimeline({ kind: "chat", id: randomUUID(), role: "user", content: text.trim(), createdAt: now, ...(via ? { via } : {}) });
+        this.addToTimeline({ kind: "chat", id: randomUUID(), role: "user", content: text.trim(), createdAt: now, ...from });
         this.addToTimeline({ kind: "chat", id: randomUUID(), role: "assistant", content: slash.reply, model: "slash", createdAt: now });
         if (slash.digestLine) this.digest.add(slash.digestLine);
         return;
@@ -1664,7 +1738,7 @@ export class AriaEngine {
       createdAt: Date.now(),
       ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
       ...(digest.text ? { digest: digest.text } : {}),
-      ...(via ? { via } : {}),
+      ...from,
     });
     const sent: SentPrompt = {
       prompt,
@@ -1750,7 +1824,7 @@ ${digest.text}` : note, note } : digest;
         const found = this.watch.find(ref);
         if (!found) throw new Error(`There's no watch matching "${ref}".`);
         const ended = this.watch.end(found.id, "you");
-        this.digest.addGitHub(`${found.id}:watch`, `[watch] You stopped watching ${ended.kind === "inbox" ? "the GitHub inbox" : digestText(ended.title, 80)}${ended.repoName ? ` on ${ended.repoName}` : ""} (${ended.shortId}).`);
+        this.digest.addGitHub(`${found.id}:watch`, `[watch] You stopped watching ${ended.kind === "inbox" ? `the GitHub inbox${ended.account ? ` of @${ended.account}` : ""}` : digestText(ended.title, 80)}${ended.repoName ? ` on ${ended.repoName}` : ""} (${ended.shortId}).`);
         return ended;
       },
       reminders: () => (this.scheduler ? this.scheduler.listReminders() : []),
@@ -1855,6 +1929,7 @@ ${digest.text}` : note, note } : digest;
     text: string;
     attachments?: AttachmentItem[] | undefined;
     via?: "telegram" | undefined;
+    device?: string | undefined;
   }): Promise<void> {
     const task = this.tasks.get(input.taskId);
     if (!task) throw new Error("That task doesn't exist anymore.");
@@ -1895,6 +1970,7 @@ ${digest.text}` : note, note } : digest;
       ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
       routedTo: { taskId: task.id, title: task.title, ...routed },
       ...(input.via ? { via: input.via } : {}),
+      ...(input.device ? { device: input.device } : {}),
     });
     if (input.via === "telegram") {
       const confirmText =
@@ -1930,6 +2006,7 @@ ${digest.text}` : note, note } : digest;
       timekeeper: this.store ? this.timekeeperSettings() : DEFAULT_TIMEKEEPER_SETTINGS,
       ...(this.store && this.timekeeper ? { todayTime: this.timekeeper.todaySummary() } : {}),
       utility: this.store ? this.utilitySettings() : { enabled: false },
+      ...(this.store ? { proactive: this.proactive.state() } : {}),
       routines: this.store && this.scheduler ? this.scheduler.listRoutines() : [],
       reminders: this.store && this.scheduler ? this.scheduler.listReminders() : [],
       telegram: this.telegram.getStatus(),
@@ -2142,6 +2219,7 @@ ${digest.text}` : note, note } : digest;
     }
     if (!this.stopped) {
       this.outlookWatcher?.wake();
+      if (cleanPatch.outlookTriageMode !== undefined) this.proactive.aiChanged();
     }
     return settings;
   }
@@ -2160,6 +2238,14 @@ ${digest.text}` : note, note } : digest;
     } else {
       this.db.setSetting(storageKey, {});
     }
+  }
+
+  /** What the access from other devices keeps (lan/lan.ts, D109): the switch, the devices and the PIN's hash. */
+  lanSettings(): LanSettings {
+    return {
+      read: () => (this.store ? this.db.getSetting<LanStored>("lan") : undefined) ?? { enabled: false, devices: [] },
+      write: (next) => this.db.setSetting("lan", next),
+    };
   }
 
   setVoiceCloudApiKey(apiKey: string | null): AttentionSettings {
@@ -2209,13 +2295,13 @@ ${digest.text}` : note, note } : digest;
    * The last `turns` of your messages and what followed each. `reload` reads the session again (the inspector opens);
    * otherwise what's held is used ("Show more"). While the conversation reopens (a new prompt), what's held is kept.
    */
-  conductorTranscript(input: { turns?: number | undefined; reload?: boolean | undefined } = {}): Promise<ConductorTranscript> {
-    return this.inspector.conductorTranscript(this.conductor, input);
+  conductorTranscript(input: { turns?: number | undefined; reload?: boolean | undefined } = {}, viewer?: string): Promise<ConductorTranscript> {
+    return this.inspector.conductorTranscript(this.conductor, input, viewer);
   }
 
-  /** The inspector closed: nothing is held anymore. */
-  releaseConductorTranscript(): void {
-    this.inspector.release();
+  /** The inspector closed, in the window or on a device (`viewer`): once nobody has it open, nothing is held anymore. */
+  releaseConductorTranscript(viewer?: string): void {
+    this.inspector.release(viewer);
   }
 
   private log(text: string): void {
@@ -2656,11 +2742,16 @@ ${digest.text}` : note, note } : digest;
    * else Copilot's default for the Conductor. Before the catalog is loaded, the Conductor's as is.
    */
   actionModel(): ConductorSettings {
+    return this.conductorModelFor("action");
+  }
+
+  /** The Conductor's model for a session of this kind, which may run on the other runtime. */
+  private conductorModelFor(kind: SessionKind): ConductorSettings {
     const conductor = this.conductorSettings();
-    const runtime = this.options.runtime.nameFor?.("action");
+    const runtime = this.options.runtime.nameFor?.(kind);
     if (!conductor.model || !runtime || modelRuntime(conductor.model) === runtime || this.models.length === 0) return conductor;
     const same = sameModelOn(conductor.model, runtime, this.models);
-    return conductorSettingsFrom(same ? { ...conductor, model: same } : undefined, this.modelsFor("action"), this.defaultConductorModel());
+    return conductorSettingsFrom(same ? { ...conductor, model: same } : undefined, this.modelsFor(kind), this.defaultConductorModel());
   }
 
   /**
@@ -2766,6 +2857,40 @@ ${digest.text}` : note, note } : digest;
     return next;
   }
 
+  private folderPlaces(): FolderPlaces {
+    return { roots: this.projectRoots, protectedDirs: [this.options.dataDir] };
+  }
+
+  /** The PC's folders, for picking one on another device (memory/folders.ts). */
+  listPcFolders(folder?: string): PcFolders {
+    return listPcFolders(folder, this.folderPlaces());
+  }
+
+  /** A folder picked there, as a project. */
+  addPcFolder(folder: string): Promise<Project> {
+    return this.addProjectFolder(pcProjectFolder(folder, this.folderPlaces()));
+  }
+
+  /** A project root that's added there: never where your credentials or ARIA's own data are. */
+  addPcRoot(folder: string): Promise<string[]> {
+    return this.addProjectRoot(pcRootFolder(folder, this.folderPlaces()));
+  }
+
+  /** You answered this card, or what it asks (`id`: the card's, or the question's, the request's or the plan's), on a device. */
+  answeredOn(id: string, device: string | undefined): void {
+    if (!this.store) return;
+    const byId = this.db.getTimelineItem(id);
+    const card =
+      byId?.kind === "card"
+        ? byId
+        : this.db
+            .listCards("task_question", "task_permission", "task_plan")
+            .find((c) => (c.cardType === "task_question" ? c.payload.questionId : c.cardType === "task_permission" ? c.payload.permissionId : c.payload.planId) === id);
+    if (!card || card.answeredOn === device) return;
+    const { answeredOn: _before, ...rest } = card;
+    this.addToTimeline({ ...rest, ...(device ? { answeredOn: device } : {}) } as CardItem);
+  }
+
   async addProjectFolder(folder: string): Promise<Project> {
     const resolved = path.resolve(folder);
     if ((this.options.excludePaths ?? []).some((x) => samePath(x, resolved))) throw new Error("That's ARIA's own repository.");
@@ -2795,12 +2920,12 @@ ${digest.text}` : note, note } : digest;
   async cloneProject(url: string): Promise<Project> {
     const root = this.projectRoots[0];
     if (!root) throw new Error("No project folder is configured to clone into.");
-    let cloneOpts: { ghPath?: string; githubAccount?: string } | undefined;
+    let cloneOpts: Parameters<typeof cloneRepo>[2];
     if (this.options.github?.kind === "github.com") {
       const parsed = parseRemote(url.includes("://") || url.startsWith("git@") ? url : `https://github.com/${url.trim()}`);
       const resolved = parsed.host === "github.com" ? this.github.resolveAccountForOwner(parsed.owner) : undefined;
       const ghPath = resolved?.login ? findGh(process.env)[0] : undefined;
-      if (resolved?.login && ghPath) cloneOpts = { ghPath, githubAccount: resolved.login };
+      if (resolved?.login && ghPath) cloneOpts = { ghPath, githubAccount: resolved.login, otherAccounts: this.github.otherAccountsFor(resolved) };
     }
     const project = this.saveRepo(await cloneRepo(url, root, cloneOpts), "url");
     this.emitProjects();
@@ -2911,6 +3036,12 @@ ${digest.text}` : note, note } : digest;
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
   }
 
+  /** The same without looking at the disk: the path as it's written. */
+  private writtenKey(target: string): string {
+    const resolved = path.resolve(target);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+
   private hydrateKnownAttachments(): void {
     if (!this.store) return;
     for (const item of this.db.listTimeline()) {
@@ -2926,6 +3057,7 @@ ${digest.text}` : note, note } : digest;
     for (const task of this.db.listTasks()) {
       for (const p of task.allowedPaths ?? []) {
         this.knownPreviewPaths.add(this.normalizeAttachmentKey(p));
+        this.knownPreviewPaths.add(this.writtenKey(p));
       }
       for (const att of task.attachments ?? []) {
         this.knownPreviewPaths.add(this.normalizeAttachmentKey(att.path));
@@ -2974,14 +3106,19 @@ ${digest.text}` : note, note } : digest;
   getAttachmentPreview(targetPath: string): string | null {
     const trimmed = targetPath.trim();
     if (!trimmed || !path.isAbsolute(trimmed)) return null;
-    if (reachesSecrets(trimmed, [this.options.dataDir])) return null;
-    const real = realPath(trimmed);
-    if (reachesSecrets(real, [this.options.dataDir])) return null;
-    const key = process.platform === "win32" ? real.toLowerCase() : real;
     const allowedRoots = [
       this.attachmentsDir(),
       ...(this.store ? this.db.listRepos().map((r) => r.path) : []),
     ];
+    // By its name first. Only looking at a path like \\other-pc\share makes Windows sign in to that other PC as you, and a
+    // device that may only look can ask for any path (D109).
+    const asked = path.resolve(trimmed);
+    const named = allowedRoots.some((root) => insideDir(asked, root) || insideDir(asked, realPath(root)));
+    if (!named && !this.knownPreviewPaths.has(this.writtenKey(asked))) return null;
+    if (reachesSecrets(trimmed, [this.options.dataDir])) return null;
+    const real = realPath(trimmed);
+    if (reachesSecrets(real, [this.options.dataDir])) return null;
+    const key = process.platform === "win32" ? real.toLowerCase() : real;
     const inRoot = allowedRoots.some((root) => {
       const rel = path.relative(realPath(root), real);
       return rel === "" || (!/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel));
@@ -3140,6 +3277,13 @@ ${digest.text}` : note, note } : digest;
       time: this.timeToolDeps(),
       memory: this.memoryToolDeps(),
       scheduler: this.schedulerToolDeps(),
+      proactive: {
+        list: () => this.proactive.forAria(),
+        proposeRule: (input) => {
+          if (this.inAutomatedTurn) throw new Error("Not proposed: automated routine turns can't propose rules.");
+          this.proactive.proposeFromChat(this.lastConductorUserMessage, input);
+        },
+      },
     });
   }
 
@@ -3370,6 +3514,7 @@ ${digest.text}` : note, note } : digest;
     // What the Timekeeper keeps in memory is the old tracker's (its registered entries, its lookups): none has none.
     if (dataChangesHands || none) this.timekeeperRunner.forgetTrackerState();
     this.trackerWatcher?.trackerChanged();
+    this.proactive.trackerChanged();
     void this.refreshConductorTools();
     this.integrations.emitIntegrations();
     this.emit({ type: "tracker", tracker: windowTrackerInfo(this.tracker) });
@@ -3506,6 +3651,50 @@ ${digest.text}` : note, note } : digest;
     } finally {
       this.trackerTry = undefined;
     }
+  }
+
+  /** One task as the tracker gives it now, whole (its `tasks.byId`); what ARIA last saw of it when that can't be read. */
+  private async readTrackerTask(taskId: string, signal: AbortSignal): Promise<unknown> {
+    const { tracker } = this;
+    const ctx = this.integrations.trackerContext();
+    const server = rankTrackerServers(tracker, ctx.catalog, ctx.mcpConfig, { remembered: false })[0];
+    const { byId } = tracker.tasks;
+    let other: unknown;
+    if (server && byId) {
+      for (const candidate of readToolCandidates(tracker, server, byId.tools, ctx).candidates) {
+        const outcome = await this.callTrackerRead({ server, ...candidate, args: byId.args([taskId]), signal: AbortSignal.any([signal, AbortSignal.timeout(TRY_CALL_TIMEOUT_MS)]) });
+        if (!outcome?.ok) continue;
+        const task = taskInAnswer(outcome.result, (value) => Object.values(value).some((v) => (typeof v === "string" || typeof v === "number") && String(v) === taskId));
+        if (task !== undefined) return task;
+        other ??= outcome.result;
+      }
+    }
+    const cached = this.db.getTrackerTaskCache(tracker.id, taskId);
+    if (!cached) throw new Error(`${tracker.label} doesn't give ARIA task ${taskId} now.`);
+    const last = cached.lastSeen && Object.keys(cached.lastSeen).length > 0 ? cached.lastSeen : { title: cached.title };
+    // An answer that doesn't name the task may still say something about it, but never stands in for it.
+    return other === undefined ? last : { ...last, trackerAnswer: other };
+  }
+
+  /** What ARIA prepares and sorts by itself costs: toward the daily budget, and toward its own limit. */
+  private proactiveUsage(nanoAiu: number): void {
+    this.dailyBudget.recordDailyUsage(nanoAiu);
+    this.proactive.recordUsage(nanoAiu);
+  }
+
+  /** The project's committed code, to read: a worktree on no branch. A plain folder has only itself. */
+  private async readingCopy(project: Project, name: string): Promise<{ path: string; remove: () => Promise<void> }> {
+    if (project.kind === "folder") return { path: project.path, remove: () => Promise.resolve() };
+    const base = project.defaultBranch ?? (await currentBranch(project.path));
+    if (!base) throw new Error(`ARIA doesn't know ${project.name}'s default branch.`);
+    const root = this.worktreeRoot();
+    const make = () => createReadingCopy({ repoPath: project.path, root, repoName: project.name, name, base });
+    const drop = (worktree: string) => removeWorktree({ repoPath: project.path, root, worktree });
+    // One a crash left behind has the same name: it goes first.
+    const left = path.join(root, slugify(project.name, 30), name);
+    if (existsSync(left)) await drop(left);
+    const copy = await make();
+    return { path: copy.path, remove: () => drop(copy.path).catch(this.logFailure("Removing a plan's copy of the code")) };
   }
 
   /** Try it's reads (D82) with `tracker` on `server`: the tracker in use, a config of the folder, or a draft (D83). */
@@ -3859,6 +4048,7 @@ ${digest.text}` : note, note } : digest;
     if (item.kind === "card" && item.cardType === "outlook_mail") {
       this.outlookWatcher?.dismissMessage(item.payload.messageId);
     }
+    if (item.kind === "card" && item.cardType === "inbox_batch") this.proactive.batchDismissed(item);
     if (this.db.deleteTimelineItem(cardId)) {
       this.emit({ type: "timeline_removed", id: cardId });
     }
@@ -4280,6 +4470,11 @@ ${digest.text}` : note, note } : digest;
     this.emitProfiles();
     await this.refreshConductorTools();
     return profile;
+  }
+
+  /** A profile's own instructions; nothing for one that isn't there yet. */
+  profileInstructions(profileId: string | undefined): string {
+    return (profileId ? this.profiles.get(profileId)?.instructions : undefined) ?? "";
   }
 
   async deleteProfile(profileId: string): Promise<void> {
@@ -4855,6 +5050,7 @@ ${digest.text}` : note, note } : digest;
     this.db.setSetting("utility.settings", this.keptModel("utility", "utility.settings", current, next));
     this.emit({ type: "utility", utility: next });
     this.emitNativeRuntime();
+    this.proactive.aiChanged();
     return next;
   }
 
@@ -5042,6 +5238,7 @@ ${digest.text}` : note, note } : digest;
       github: () => this.watchers?.githubState() ?? { status: "off", inbox: false },
       integrations: () => this.integrationsState(),
       trackerRead: () => this.trackerWatcher?.view(),
+      ...(this.options.devices ? { devices: this.options.devices } : {}),
       logDir: this.logDir(),
     });
     this.latestDoctorReport = report;

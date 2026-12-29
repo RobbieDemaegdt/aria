@@ -11,7 +11,7 @@
  */
 import childProcess from "node:child_process";
 import dns from "node:dns";
-import net from "node:net";
+import net, { isIPv4 } from "node:net";
 import path from "node:path";
 
 /**
@@ -35,8 +35,9 @@ Object.assign(process.env, {
 for (const name of Object.keys(process.env)) if (/^(?:https?_proxy|all_proxy)$/i.test(name)) process.env[name] = DEAD_PROXY;
 for (const name of Object.keys(process.env)) if (/^no_proxy$/i.test(name)) delete process.env[name];
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"]);
-export const isLoopback = (host: string | undefined) => host === undefined || host === "" || LOOPBACK.has(host.toLowerCase());
+const LOOPBACK = new Set(["localhost", "::1", "[::1]", "0.0.0.0"]);
+/** All of 127.x.x.x is this PC, so a test can give it several addresses. */
+export const isLoopback = (host: string | undefined) => host === undefined || host === "" || LOOPBACK.has(host.toLowerCase()) || (isIPv4(host) && host.startsWith("127."));
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {

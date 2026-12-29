@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execa } from "execa";
-import { ghEnvironment } from "../github/access.ts";
+import { ghCredentialArgs, ghEnvironment } from "../github/access.ts";
 import { githubText, login as asLogin, validName } from "../github/text.ts";
 
 export interface PushTarget {
@@ -118,9 +118,7 @@ export function pushArgs(
     "-c", "push.gpgSign=false",
     "-c", "push.recurseSubmodules=no",
     // gh's credentials for github.com, and no other helper (your credential manager isn't asked).
-    "-c", "credential.helper=",
-    ...(target.account ? ["-c", `credential.https://github.com.username=${target.account}`] : []),
-    "-c", `credential.https://github.com.helper=!"${SLASHES(target.ghPath)}" auth git-credential`,
+    ...ghCredentialArgs(target.ghPath, target.account),
     "-C", scratch,
     "push", "--porcelain", "--no-verify", "--no-follow-tags", "--recurse-submodules=no",
     remote,
@@ -267,9 +265,7 @@ export async function fetchCommit(options: { gitDir: string; sha: string; target
         "-c", "core.fsmonitor=false",
         "-c", `core.hooksPath=${SLASHES(noHooks)}`,
         "-c", "core.askPass=",
-        "-c", "credential.helper=",
-        ...(target.account ? ["-c", `credential.https://github.com.username=${target.account}`] : []),
-        "-c", `credential.https://github.com.helper=!"${SLASHES(target.ghPath)}" auth git-credential`,
+        ...ghCredentialArgs(target.ghPath, target.account),
         "-c", "fetch.recurseSubmodules=no",
         "-c", "transfer.fsckObjects=true",
         "-C", s.dir,

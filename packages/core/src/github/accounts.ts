@@ -97,3 +97,27 @@ export function promptReasonFromFailure(error: unknown): GitHubAccountPrompt["re
   }
   return undefined;
 }
+
+/** Whether git's complaint means the account can't see or sign in to a repository on github.com: another one may. */
+export function deniedByGitHub(error: unknown): boolean {
+  const text = (error as { stderr?: unknown } | undefined)?.stderr;
+  const said = typeof text === "string" && text ? text : error instanceof Error ? error.message : "";
+  return /repository (?:'[^']*' )?not found|authentication failed|could not read (?:username|password)|returned error: 40[13]|permission to .* denied|single sign-on|\bSAML\b/i.test(said);
+}
+
+/**
+ * Runs a git command as each account in turn until one isn't denied. When all are, the first one's error counts: it's
+ * the account the repository was thought to be read as.
+ */
+export async function asFirstAllowed<T>(accounts: readonly (string | undefined)[], run: (account: string | undefined) => Promise<T>): Promise<T> {
+  let first: unknown;
+  for (const [i, account] of (accounts.length ? accounts : [undefined]).entries()) {
+    try {
+      return await run(account);
+    } catch (error) {
+      if (i === 0) first = error;
+      if (!deniedByGitHub(error)) throw i === 0 ? error : first;
+    }
+  }
+  throw first;
+}

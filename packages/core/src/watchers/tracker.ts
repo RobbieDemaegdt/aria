@@ -378,6 +378,8 @@ export interface TrackerWatcherDeps {
   addCard: (card: Extract<CardItem, { cardType: "tracker_update" }>) => void;
   attention: (event: AttentionEvent) => void;
   digest: (line: string) => void;
+  /** After each check: what changed on your tasks, and which ones are yours now (docs/proactive-plan.md: a plan for a new one). */
+  updated?: (updates: readonly TrackerUpdateCardPayload[], assignedTaskIds: readonly string[]) => void;
   onStateChanged?: () => void;
   log?: (line: string) => void;
   jitter?: number;
@@ -702,7 +704,7 @@ export class TrackerWatcher {
         !outcome.ok &&
         target.fallbackTool &&
         !isMcpAuthError(outcome.error) &&
-        /unknown tool|not found|not implemented|no tool|not allowed/i.test(outcome.error)
+        /unknown tool|not found|not implemented|no tool|not allowed|does not exist/i.test(outcome.error)
       ) {
         outcome = await client.callTool({
           server: target.server,
@@ -773,6 +775,8 @@ export class TrackerWatcher {
         });
         this.deps.digest(formatTrackerDigestLine(tracker, payload, serverWirePrefix(target.server)));
       }
+
+      this.deps.updated?.(diff.updates, diff.assignedTaskIds);
 
       this.consecutiveFailures = 0;
       this.lastPollAt = now;
