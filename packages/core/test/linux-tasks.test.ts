@@ -204,6 +204,12 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
     [policy("Bubblewrap: sandbox networking requires 'slirp4netns' on PATH: No such file or directory (os error 2). Install slirp4netns."), /^`slirp4netns`.*isn't installed$/, /sudo apt install bubblewrap slirp4netns iptables/],
     [policy("Bubblewrap: sandbox networking requires 'iptables' on PATH to enforce proxy-only egress: No such file or directory (os error 2)."), /^`iptables`.*isn't installed$/, /sudo apt install/],
     [policy("Bubblewrap: sandbox networking requires util-linux 'unshare' on PATH: No such file or directory (os error 2)"), /^`unshare`.*isn't installed$/, /util-linux/],
+    // As Fedora 45 said it, with the package `iptables` alone (CI, 2026-12-29). It speaks of user namespaces, and isn't about AppArmor.
+    [
+      policy("Bubblewrap: sandbox networking requires an iptables backend the sandbox supervisor can drive without privilege, but 'iptables' resolves to the legacy backend (iptables v1.8.13 (legacy)) and '/run/xtables.lock' is not writable by this user. The proxy-only egress rules are installed by an unprivileged supervisor in a user namespace, which keeps the caller's uid. Select the nf_tables backend"),
+      /needs the newer kind of `iptables`/,
+      /sudo update-alternatives --set iptables "\$\(command -v iptables-nft\)"/,
+    ],
     ["requires 'bwrap' on PATH", /^Bubblewrap, which makes the sandbox, isn't installed$/, /sudo apt install bubblewrap/],
     ["bwrap: setting up uid map: Permission denied", /doesn't let programs make sandboxes for normal users/, /profile aria-copilot-runtime "\/opt\/x\/copilot-runtime"/],
     ["Bubblewrap: slirp4netns startup and network rule installation exited during startup (exit status: 1): stderr: setns(CLONE_NEWNET): Operation not permitted", /doesn't let programs make sandboxes/, /for no other program/],
@@ -215,7 +221,7 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
 
   it("names the command of the system it's on, and none for one ARIA doesn't know", () => {
     const fix = (file: string) => explainSandbox("requires 'bwrap' on PATH", { exists: (f) => f === file }).fix;
-    expect(fix("/usr/bin/dnf")).toContain("sudo dnf install");
+    expect(fix("/usr/bin/dnf")).toContain("sudo dnf install bubblewrap slirp4netns iptables-nft");
     expect(fix("/usr/bin/pacman")).toContain("sudo pacman -S");
     expect(fix("none")).toMatch(/^Install Bubblewrap, slirp4netns and iptables/);
   });

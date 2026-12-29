@@ -21,6 +21,8 @@ export interface SandboxSupport {
 }
 
 const SANDBOX_PACKAGES = "bubblewrap slirp4netns iptables util-linux";
+/** Where `iptables` alone can be the older kind, which the sandbox's network can't use. */
+const NEWER_IPTABLES = { "/usr/bin/dnf": "bubblewrap slirp4netns iptables-nft util-linux", "/usr/bin/zypper": "bubblewrap slirp4netns iptables-backend-nft util-linux" };
 
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
@@ -57,7 +59,7 @@ const missingProgram = (said: string): string | undefined =>
 export function explainSandbox(said: string, { exists, program }: { exists?: (file: string) => boolean; program?: string | undefined } = {}): SandboxSupport {
   const detail = said.replace(/\s+/g, " ").trim().slice(0, 600);
   const no = (reason: string, fix?: string): SandboxSupport => ({ supported: false, reason, ...(fix ? { fix } : {}), ...(detail ? { detail } : {}) });
-  const install = installCommand(SANDBOX_PACKAGES, exists);
+  const install = installCommand(SANDBOX_PACKAGES, exists, NEWER_IPTABLES);
   const again = "then choose Reconnect or start ARIA again";
   const missing = missingProgram(said);
   if (missing) {
@@ -66,6 +68,13 @@ export function explainSandbox(said: string, { exists, program }: { exists?: (fi
   }
   if (/\/dev\/net\/tun/.test(said)) {
     return no("The sandbox has no network: `/dev/net/tun` is closed to you, which is usual in a container", `Open it to the user ARIA runs as, ${again}.`);
+  }
+  // Before the namespaces, which it speaks of too: "'iptables' resolves to the legacy backend … Select the nf_tables backend".
+  if (/iptables[\s\S]*legacy|nf_tables backend/i.test(said)) {
+    return no(
+      "The sandbox's network needs the newer kind of `iptables` (nf_tables), and this system uses the older one",
+      `Run \`${install ? `${install} && ` : ""}sudo update-alternatives --set iptables "$(command -v iptables-nft)"\`, ${again}.`,
+    );
   }
   if (/uid map|gid map|user namespace|new namespace|unshare|setns|max_user_namespaces|RTM_NEWADDR|apparmor|userns/i.test(said)) {
     const why = "This system doesn't let programs make sandboxes for normal users";

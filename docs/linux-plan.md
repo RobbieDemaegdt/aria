@@ -637,7 +637,9 @@ package manager, `pkexec` and policy. In place of the task it's the command ARIA
 
 **Found on the way:** Electron's own files can be changed by every user of a PC, and a package keeps that, so ARIA takes those rights away before it
 packs them. The usual list of what a package needs misses the sound library. An AppImage puts its libraries in front of the system's for
-everything it starts, your tasks too: ARIA undoes that. And a packaged ARIA threw away `ARIA_PASS_ENV`.
+everything it starts, your tasks too: ARIA undoes that. And a packaged ARIA threw away `ARIA_PASS_ENV`. On a
+clean Fedora, `iptables` brings the older kind, which the sandbox's network can't use: the `.rpm` asks for the newer one, and the doctor knows
+the difference.
 
 **This is the first release with ARIA on Linux.**
 

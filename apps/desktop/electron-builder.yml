@@ -127,7 +127,8 @@ rpm:
     - git
     - bubblewrap
     - slirp4netns
-    - iptables
+    # Not `iptables` alone: on Fedora that can be the older kind, which the sandbox's network can't use.
+    - "(iptables-nft or iptables-backend-nft)"
     - util-linux
     - curl
     - ca-certificates

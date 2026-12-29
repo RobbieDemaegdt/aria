@@ -80,7 +80,7 @@ keyring.stdin.end("aria");
 await sleep(500);
 
 // Chromium takes the certificate made for this try by its key. It's the only thing here that ARIA on a PC doesn't have.
-const key = execFileSync("bash", ["-c", "openssl x509 -in /own/github.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64"], { encoding: "utf8" }).trim();
+const key = readFileSync("/own/github.pin", "utf8").trim();
 let output = "";
 function start() {
   const child = spawn(command, [`--remote-debugging-port=${PORT}`, `--ignore-certificate-errors-spki-list=${key}`, `--user-data-dir=${HOME}/.config/ARIA Preview`], { ...own, env, stdio: ["ignore", "pipe", "pipe"] });

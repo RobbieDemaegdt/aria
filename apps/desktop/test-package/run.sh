@@ -21,6 +21,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=ARIA package try" -
 openssl req -newkey rsa:2048 -nodes -subj "/CN=github.com" -keyout "$own/github.key" -out "$own/github.csr" 2> /dev/null
 printf 'subjectAltName=DNS:github.com,DNS:api.github.com,DNS:release-assets.githubusercontent.com\n' > "$own/names"
 openssl x509 -req -in "$own/github.csr" -CA "$own/ca.crt" -CAkey "$own/ca.key" -CAcreateserial -days 2 -extfile "$own/names" -out "$own/github.crt" 2> /dev/null
+# Its key as Chromium takes it, made here: a clean system doesn't have openssl.
+openssl x509 -in "$own/github.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64 > "$own/github.pin"
 chmod 755 "$own"
 chmod 644 "$own"/*
 
