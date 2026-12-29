@@ -9,7 +9,7 @@ import { MAX_BRIEF, type Project, type Task, type TaskPlan } from "@aria/protoco
 import { z } from "zod";
 import { untrustedJson } from "../filters/ai.ts";
 import type { AriaTool, PermissionAsk, PermissionVerdict, PolicyDecider, TaskPlannerSessionRequest, TimekeeperSessionResult } from "../runtime/types.ts";
-import { insideWorktree } from "../tasks/policy.ts";
+import { insideWorktree } from "../util/places.ts";
 import { codeLinks } from "../tasks/repo-links.ts";
 import { cleanText } from "../tasks/pr.ts";
 import { extractJsonPayloads } from "../util/mcp-payloads.ts";

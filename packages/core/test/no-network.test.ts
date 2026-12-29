@@ -57,7 +57,8 @@ describe("no-network guard", () => {
     expect(tried.stderr).not.toMatch(/Could not resolve host/i);
     // ARIA's push keeps the proxies (it takes only GIT_* and gh's variables out): its git meets the same dead proxy.
     const pushEnv = pushEnvironment(process.env, pushTarget("me", "moonrise", { ghPath: "C:\\aria-guard-nonexistent\\gh.exe" }));
-    expect(Object.entries(pushEnv).filter(([k]) => /^https_proxy$/i.test(k)).map(([, v]) => v)).toEqual([DEAD_PROXY]);
+    // (Linux has the variable in both letter cases.)
+    expect(new Set(Object.entries(pushEnv).filter(([k]) => /^https_proxy$/i.test(k)).map(([, v]) => v))).toEqual(new Set([DEAD_PROXY]));
     expect(Object.keys(pushEnv).some((k) => /^no_proxy$/i.test(k))).toBe(false);
   });
 

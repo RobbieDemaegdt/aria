@@ -1,6 +1,7 @@
 # Plan: ARIA on Linux
 
-> Status: proposed · 2026-12-29. Nothing is built. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of
+> Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash, is built (2026-12-29, D115). The rest is proposed. ARIA doesn't run on
+> Linux yet: tasks have no shell there until Phase B. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of
 > yours. Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
 > without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
 > [Decisions](#decisions) become a row in [the decisions log](../PLAN.md#03-decisions-log).
@@ -9,8 +10,8 @@
 complete by itself. **Without one, it's a service** that starts with the machine, and your laptops and phones use it in their browser. Both are
 the same engine and the same screens. **And the app, on Windows and Linux, can open an ARIA that runs elsewhere**, next to its own or instead of
 it, with toasts and the tray as if it ran here. Most of the app works on Linux as it is; the service needs a program around the engine that has
-no window. **One part comes before all of it.** ARIA's safety rules read commands as PowerShell does, and Linux uses bash. Until they read bash, ARIA
-on Linux would run commands without asking that it should ask about.
+no window. **One part came before all of it, and is there.** ARIA's safety rules read commands as PowerShell does, and Linux uses bash. Now they
+read both.
 
 ## What you get
 
@@ -75,10 +76,10 @@ small desktops made for it: X11 with Openbox, Xfce's panel and GNOME's keyring, 
 | Packages | `electron-builder` makes an AppImage (203 MB) and a `.deb` (157 MB) from today's settings plus a few lines. The `.deb` installs with `apt`, adds ARIA to the menu, and the packaged app starts |
 | A remote ARIA in an app's window, from another machine (a network namespace) | A small Electron app with only the link: it trusted that server's certificate and no other, added itself, started a task there and showed its question. The page kept hearing the server while another view was in front of it. No certificate installed, no warning |
 | Knowing who connects from the same machine | Linux names the user behind a connection. You come in as yourself, a sandboxed task as `aria` |
-| The unit tests | 3,321 of 3,357 pass, 29 fail, 7 are skipped. Many of the 29 use Windows paths; [each needs a look](#phase-a-read-bash-l) |
+| The unit tests | 3,321 of 3,357 passed, 29 failed, 7 were skipped. [Since Phase A](#phase-a-read-bash-l) none fails |
 
-**What's in the way.** 1 to 4 and 6 are what ARIA's rules say when they're asked about such a command. A task on Linux has no shell yet to run
-one with (7), so nobody is at risk today; they would be as soon as it gets one.
+**What's in the way.** 1 to 4 and 6 are what ARIA's rules said when they were asked about such a command. A task on Linux has no shell yet to run
+one with (7), so nobody was at risk; they would have been as soon as it gets one. **1 to 6 are solved** by Phase A. The table says how it was.
 
 *For both*
 
@@ -176,51 +177,68 @@ where secrets go, GitHub, updates, the server for devices). The second job moves
 | Events | To devices | Window, toasts, tray | The log |
 
 ARIA learns what it runs on once, as `host`: `{ kind: "desktop" | "service", os: "windows" | "linux" | "macos" }`. It's in `getState`, so the
-page can say the right words. Core gets it as an option, so tests can be either system on any machine. Today 14 files ask
-`process.platform` for themselves.
+page can say the right words. Today 14 files ask `process.platform` for themselves. The rules for commands don't need it: they go by
+[the request and the task's folder](#reading-bash).
 
 ### Reading bash
 
-`scanCommand` in [tasks/policy.ts](../packages/core/src/tasks/policy.ts) turns a line into commands with their arguments, and says when it
-can't tell (`unreadable`). Everything else builds on that: the fixed refusals, destructive commands, your rules, *Always allow*. So bash gets
-a reader of its own with the same answer, and the rules above it stay one set.
+Built. [shell/bash.ts](../packages/core/src/policy/shell/bash.ts) turns a line into commands with their arguments, and says when it can't tell,
+as [shell/powershell.ts](../packages/core/src/policy/shell/powershell.ts) does for PowerShell. Everything else builds on that: the fixed
+refusals, destructive commands, your rules, *Always allow*. So the rules above it stay one set.
 
-- **Which reader** comes from the request: the runtime says `shellType`, `bash` or `powershell`. An unknown one is unreadable. A shell inside
-  another (`bash -c "…"`, `pwsh -Command "…"`) is read by its own reader, on both systems.
+- **Which reader** comes from the request: the runtime says `shellType`, `bash` or `powershell`. Another shell is read by neither, so it asks.
+  Without it, the form of the task's folder decides: `C:\…` is PowerShell's, `/…` is bash's. That also covers **cloud tasks started from
+  Windows**, whose commands were read as PowerShell until now.
+- **A shell inside another** (`bash -c "…"`, `pwsh -Command "…"`) is read by its own reader where ARIA looks for destructive commands, on both
+  systems. A push or a merge in there is refused, as before.
 - **Unknown means ask.** The reader knows a list of bash's forms, and everything outside it is unreadable. An unreadable command never runs by
-  itself outside the sandbox, never matches an Auto rule, and is refused for `git` and `gh`, as today.
+  itself outside the sandbox, never matches an Auto rule, and is refused for `git` and `gh`, as before.
+- **A command starts fresh.** On Linux the runtime gives each one a new shell in the task's folder (tried). A variable, a function or a folder
+  from the command before is gone, so a line can be judged by itself.
 
 | Bash | How it's read |
 |---|---|
 | `'…'`, `"…"`, `\x`, a `\` at the end of a line, `$'…'` | Decoded as bash does |
 | `;` `&` `&&` `\|\|` `\|` `\|&`, line ends, `( … )`, `{ …; }` | Between commands. Each is read |
-| `if`, `for`, `while`, `case`, `!`, `time` | Passed over. The commands in them are read |
-| `$x`, `${…}`, `$((…))`, `{a,b}` | The word is computed: unreadable where it matters |
-| `$(…)`, `` `…` ``, `<(…)` | The same, and the commands inside are read too |
-| `*`, `?`, `[…]` | Fine for a command that only reads in the worktree. Computed for `git`, `gh` and anything destructive |
+| `if`, `while`, `!`, `time` | Passed over. The commands in them are read |
+| `for`, `case`, `[[ … ]]`, `(( … ))`, a function | The same, and the head of one or the test itself is unreadable, so outside the sandbox the line asks |
+| `$x`, `${…}`, `$((…))`, `{a,b}` | The word is computed: unreadable. Only `$?` after `echo` and the like is fine |
+| `$(…)`, `` `…` ``, `<(…)` | The same, and the commands inside are read too. `"$(cat <<'EOF' … EOF)"` is read as its text: that's how a commit message of several lines is written |
+| `*`, `?`, `[…]` | Fine for a command that only reads in the worktree, as long as no link or name there makes it more. For `git` only where files stand, or after `--`. Never for `gh` |
 | `~`, `~name` | Your home folder: outside the worktree |
-| `<`, `>`, `>>`, `>\|`, `<<<`, `&>` | Not an argument, but its **file is kept**, as something read or written, since the runtime doesn't say it (5) |
-| `<<EOF` | Text. Read as commands when it goes to a shell |
-| `A=b cmd` | A variable for that command. Refused for `git` and `gh` when it changes what they read (`GIT_*`, `GH_*`, `HOME`, `XDG_CONFIG_HOME`, `PATH`, `LD_PRELOAD`), also through `export`, `declare` and `env` |
-| `command`, `env`, `nohup`, `nice`, `timeout`, `xargs`, `find -exec` | Followed to the program they start |
-| `eval`, `source`, `.`, `exec`, `trap`, `alias`, a function | Unreadable |
+| `<`, `>`, `>>`, `>\|`, `&>`, `<>` | Not an argument, but its **file is kept**, as something read or written, since the runtime doesn't say it (5). In the worktree that's fine, as for a task's own file tools |
+| `<<EOF`, `<<<` | Text. Read as commands when it goes to a shell |
+| `A=b cmd` | A variable for that command. A few harmless ones are fine (`NODE_ENV`, `CI`, `GIT_PAGER=cat`), others ask. For `git` and `gh` others are refused, and what moves their settings (`GIT_DIR`, `GIT_CONFIG_*`, `HOME`) always, also through `export`, `read`, a loop or `{HOME}>file` |
+| `command`, `env`, `nohup`, `nice`, `timeout`, `xargs`, `find -exec` | Followed to the program they start: the refusals, what's destructive, and your Ask and Never rules |
+| `eval`, `source`, `.`, `trap`, `alias`, `coproc` | Never by themselves. A push or a merge in them is refused |
 
-- **Paths by the system's own rules.** `destructive.ts` and `command.ts` work with `path.win32` whatever the machine. On Linux they use POSIX paths,
-  letter case counts, `/x` is a path and not a switch, and a backslash is no separator.
+- **Paths by the system's own rules.** On Linux letter case counts, `/x` is a path and not a switch, and a backslash is no separator. The task's
+  folder says which system it is, so the tests of both run on either.
 - **Where a link leads (6).** For a read, a write and each path in a command, ARIA first finds the real place and decides on that. On both
-  systems, since Windows has links too. The card shows both: *notes, which leads to ~/.ssh/id_rsa*. Between the check and the read a task could
-  still swap the link; only the sandbox closes that.
-- **Destructive on Linux:** `rm` with `-r`, `-R` or `--recursive` (from `--r`), also from `xargs` and `find`; `shred`; `dd` with `of=`; `mkfs*`,
-  `wipefs`; `chmod` and `chown` with `-R`; `truncate`; `crontab -r`; `shutdown`, `reboot`; stopping or disabling a service; and any command
-  through `sudo`, `su`, `doas` or `pkexec`. They ask every time, as `rm -rf` does. The default rule
-  *Remove-Item -Recurse* reads *rm -r* on Linux.
-- **What runs by itself outside the sandbox** is a list per shell. For bash: `cat`, `head`, `tail`, `wc`, `ls`, `pwd`, `grep`, `diff`, `cut`,
-  `tr`, `echo`, `printf`, `test`, `stat`, `file`, `mkdir`, and the tests, builds and git commands of today. Not `rg`, `sed`, `awk`, `sort`,
-  `uniq`, `find` or `tee`: each can write a file or start a program through an argument.
+  systems, since Windows has links too, and for what a file pattern can find. A card for a file shows both: *notes, a link that leads to
+  ~/.ssh/id_rsa*. Between the check and the read a task could still swap the link; only the sandbox closes that.
+- **Destructive on Linux:** `rm` with `-r`, `-R` or `--recursive` (from `--r`), with an argument that could bring one (`rm $x`, `rm *`), and
+  through `xargs` and `find`; `shred`; `dd` with `of=`; `mkfs*`, `wipefs`; `chmod` and `chown` with `-R`; `truncate`; `crontab -r`; `shutdown`,
+  `reboot`; stopping or disabling a service; and any command through `sudo`, `su`, `doas` or `pkexec`. They ask every time, as `rm -rf` does.
+  The default rule *Remove-Item -Recurse* reads *rm -r* too.
+- **What runs by itself outside the sandbox** is a list per shell, [bash-auto.ts](../packages/core/src/policy/bash-auto.ts) for bash: `cat`,
+  `head`, `tail`, `wc`, `ls`, `pwd`, `cd` into the worktree, `grep`, `diff`, `cut`, `tr`, `sort`, `uniq`, `echo`, `printf`, `test`, `stat`,
+  `file`, `find` to look, `sed -n 1,20p`, `mkdir`, `touch` and a few like them, and the tests, builds and git commands of today. Each with the
+  options that are known to be harmless. Not `rg`, `awk` or `tee`.
+- **Approve for this task** holds for a whole line in bash, not for its parts: `cat $x` means something else after another `x=…`.
 
-**Bash itself is the test.** For thousands of made-up lines, a test asks a real bash what arguments the program gets (a stand-in program that
-prints them, in an empty folder), and compares. The reader may say *unreadable* more often than needed. It may never read something else than
-bash does.
+**Bash itself is the test.** For thousands of made-up lines, a test asks a real bash what arguments the program gets, and which files it makes, and
+compares. The reader may say *unreadable* more often than needed. It may never read something else than bash does.
+
+**The real programs are the other test.** Which of a command's words is a file is ARIA's own knowledge, and it can be wrong. So thousands of
+made-up commands come with a secret next to the worktree, and each one that ARIA would run by itself is run. Nothing of the secret may come out,
+and nothing next to the worktree may change. With known mistakes put back on purpose, it finds them.
+
+**What the security review found**, all solved before this was pushed: `sed -n 1p a -e '1e …'` ran a program, `test -v 'a[$(…)]'` too, `{PATH}>file`
+replaced one, some links and patterns weren't looked at, and on Windows a path without a drive (`/Users/sam`) wasn't too broad any more.
+
+**What stays:** a test or a build runs the project's own code, which a task may write. Outside the sandbox that code can do what you can, on Linux
+as on Windows. That's what the sandbox is for.
 
 ### The sandbox
 
@@ -522,19 +540,22 @@ What only real machines and a real account can answer. With throwaway code, befo
 
 ### Phase A: Read bash (L)
 
-The one that decides whether ARIA on Linux is safe. Nothing that starts tasks on Linux ships before it.
+**Built** (2026-12-29). The one that decides whether ARIA on Linux is safe. Nothing that starts tasks on Linux ships before it.
 
-1. `host` as an option of the engine, and the shell's kind from the request to the policy.
-2. PowerShell's reader moves to `policy/shell/powershell.ts`, unchanged. The rules above take a reader.
+1. The shell's kind goes from the request to the policy. The engine has no `host` option yet: the request and the task's folder say enough
+   ([why](#reading-bash)). It comes with Phase E.
+2. PowerShell's reader moved to `policy/shell/powershell.ts`, unchanged. The rules above take a reader.
 3. Bash's reader, with [real bash as its test](#reading-bash).
 4. Paths, options and program names by system. Destructive commands and the list of what runs by itself, per shell.
-5. Links are followed before a decision, on both systems. **Windows changes:** a link that leads out of the worktree asks.
+5. Links are followed before a decision, on both systems. **Windows changed:** a link that leads out of the worktree asks, and in the sandbox a
+   read or a write through one is refused.
 6. *Always allow* and *Approve for this task* with bash commands: a rule names only words that need no quoting in bash.
-7. The unit tests on Linux: the 29 failures looked at one by one. A test of Windows' behaviour says so and gets its Linux counterpart; one that
-   shows a real difference is a bug to fix. Then CI runs on Ubuntu as well as on Windows.
+7. The unit tests on Linux. Of the 29 failures most were tests that only made sense on Windows. One showed a real difference: two folders that
+   differ in letter case were one project. CI runs on Ubuntu as well as on Windows.
 
-**Done when** numbers 1 to 6 [above](#what-was-tried) each have a test on Linux, the comparison with bash finds nothing, the tests of the
-policy pass unchanged for PowerShell, and `/security-review` of the change is clean.
+**Done:** numbers 1 to 6 [above](#what-was-tried) each have a test on Linux, both comparisons find nothing, the tests of the policy pass
+unchanged for PowerShell, and what the security review found is solved. **Not tried:** a real task on Linux, which has no shell before Phase B,
+and a real cloud task.
 
 ### Phase B: Tasks and the sandbox (M)
 
@@ -630,8 +651,9 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
 
 | What | How |
 |---|---|
-| The bash reader | Against real bash, with made-up lines and the ones of this page. Each form of the table, and each way around a fixed refusal known from PowerShell's tests |
-| The rules on both systems | The same tests with `host` as either one, on either machine |
+| The bash reader | **There:** against real bash, with made-up lines and the ones of this page. Each form of the table, and each way around a fixed refusal known from PowerShell's tests |
+| What runs by itself | **There:** with the real programs and a secret next to the worktree |
+| The rules on both systems | **There:** the same tests on either machine, since a task's folder says which system it is |
 | The desktop | The UI specs on Ubuntu, and new ones for: a locked keyring (ARIA goes on), none, the key file, no tray, the autostart file, a second start, the quick prompt by command |
 | The sandbox | The real runtime with a scripted model, on Ubuntu: a secret in the home folder, a folder next to the worktree, `/tmp`, git's hooks and config, `~/.local`, a link out, ARIA's environment, the control socket, ARIA's own server, Strict's network; and that commits, `npm ci` and a dev server work |
 | A sandbox that doesn't work | Bubblewrap missing, too old, no namespaces, no `/dev/net/tun`: the app asks more, the service starts no task, and the doctor says why |
@@ -650,8 +672,8 @@ The rule that unit tests reach nothing off the machine stays. The CI jobs with t
 
 ## Risks
 
-- **The bash reader is the hard part.** Bash has more odd forms than PowerShell. That's why unknown means ask, and why bash itself is the test. The
-  sandbox stands behind it: with it on, a line that's read wrongly still can't leave the worktree.
+- **The bash reader was the hard part, and stays the one to watch.** Bash has more odd forms than PowerShell. That's why unknown means ask, and why
+  bash itself is the test. The sandbox stands behind it: with it on, a line that's read wrongly still can't leave the worktree.
 - **Linux has many desktops.** GNOME, KDE and Xfce differ in tray, keyring and idle, and Wayland in what a program may know. ARIA asks what's there
   and says what isn't, and the README names the desktops that were tried. Yours comes first.
 - **A server is on day and night, and reached from elsewhere.** A lost phone with full control is control of the `aria` user until you remove

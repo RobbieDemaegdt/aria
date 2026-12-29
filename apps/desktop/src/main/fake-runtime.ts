@@ -22,7 +22,7 @@ function writeAndCommit(file: string, content: string, message: string): FakeWor
     {
       tool: "powershell",
       args: { command },
-      ask: (cwd) => ({ kind: "shell", command, segments: ["git add -A", `git commit -m '${message}'`], cwd, possiblePaths: [], possibleUrls: [] }),
+      ask: (cwd) => ({ kind: "shell", shell: "powershell", command, segments: ["git add -A", `git commit -m '${message}'`], cwd, possiblePaths: [], possibleUrls: [] }),
       run: (cwd) => {
         git(cwd, "add", "-A");
         git(cwd, "commit", "-q", "-m", message);
@@ -90,7 +90,7 @@ function uiCards(prompt: string): FakeWorkerScript | undefined {
 /** A sandboxed task asking to add a package: the rule says ask (§4.8). */
 const addPackage = (run?: (cwd: string) => void): FakeWorkerStep => {
   const command = "npm install left-pad";
-  return { tool: "powershell", args: { command }, ask: (cwd) => ({ kind: "shell", command, segments: [command], cwd, possiblePaths: [], possibleUrls: [], intention: "Pad the version numbers" }), ...(run ? { run } : {}) };
+  return { tool: "powershell", args: { command }, ask: (cwd) => ({ kind: "shell", shell: "powershell", command, segments: [command], cwd, possiblePaths: [], possibleUrls: [], intention: "Pad the version numbers" }), ...(run ? { run } : {}) };
 };
 
 /** Scripts for the Phase 3 UI test (e2e/ui-attention.spec.ts): questions at once, a permission request, a plan, a proposal. */
@@ -132,7 +132,7 @@ function attentionScripts(prompt: string): FakeWorkerScript | undefined {
 }
 
 /** A shell step that only asks (nothing runs in the worktree). */
-const askOnly = (command: string): FakeWorkerStep => ({ tool: "powershell", args: { command }, ask: (cwd) => ({ kind: "shell", command, segments: [command], cwd, possiblePaths: [], possibleUrls: [] }) });
+const askOnly = (command: string): FakeWorkerStep => ({ tool: "powershell", args: { command }, ask: (cwd) => ({ kind: "shell", shell: "powershell", command, segments: [command], cwd, possiblePaths: [], possibleUrls: [] }) });
 
 /** Scripts for the Part B item 3 UI test (e2e/ui-flow.spec.ts): a command your rule refuses, and a destructive one. */
 function flowScripts(prompt: string): FakeWorkerScript | undefined {
@@ -204,7 +204,7 @@ function sandboxAccessScripts(prompt: string): FakeWorkerScript | undefined {
         {
           tool: "powershell",
           args: { command },
-          ask: (cwd) => ({ kind: "shell", command, segments: [command], cwd, possiblePaths: [], possibleUrls: [] }),
+          ask: (cwd) => ({ kind: "shell", shell: "powershell", command, segments: [command], cwd, possiblePaths: [], possibleUrls: [] }),
           run: (cwd) => git(cwd, "log", "--format=%s", "-1").toString().trim(),
         },
         { complete: "The branch adds a CSV export to the reports page." },

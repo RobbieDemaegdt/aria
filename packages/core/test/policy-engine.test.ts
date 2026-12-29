@@ -4,10 +4,14 @@ import { fileURLToPath } from "node:url";
 import type { PolicyRule, TaskGrant } from "@aria/protocol";
 import { describe, expect, it } from "vitest";
 import { ghConfigFile, gitSplit, parseGhAliases, shlexSplit } from "../src/policy/aliases.ts";
-import { canonicalPath, commandIdentity, parseCommand, ruleMatches, ruleShape } from "../src/policy/command.ts";
+import { canonicalPath, commandIdentity, parseCommand as parse, ruleMatches, ruleShape as shapeOf } from "../src/policy/command.ts";
 import { DEFAULT_RULES } from "../src/policy/defaults.ts";
 import { decideWorker, type WorkerPolicyContext } from "../src/policy/worker.ts";
 import type { PermissionAsk } from "../src/runtime/types.ts";
+
+// These are PowerShell's. bash-policy.test.ts has bash's.
+const parseCommand = (segment: string) => parse(segment, "powershell");
+const ruleShape = (match: string) => shapeOf(match, false, "powershell");
 
 const WT = "C:\\wt\\moonrise\\fix-login";
 
@@ -272,11 +276,12 @@ describe("decideWorker, sandboxed (D20)", () => {
 
   it("turns sandbox boundary blocks into narrow, repeatable permission requests", () => {
     const read: PermissionAsk = { kind: "read", path: path.resolve("package.json"), sandboxBlock: true };
+    const real = realpathSync.native(path.resolve("package.json"));
     const decision = decideWorker(read, ctx());
     expect(decision).toMatchObject({
       effect: "ask",
       request: {
-        sandbox: { access: "read", target: canonicalPath(realpathSync.native(path.resolve("package.json")), WT), persistent: "path" },
+        sandbox: { access: "read", target: canonicalPath(real, real), persistent: "path" },
       },
     });
     const grants = grantsFor(read);

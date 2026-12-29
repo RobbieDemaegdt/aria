@@ -585,6 +585,8 @@ describe("a cleaned-up task in the app (D1)", () => {
     const started = await engine.startTask({ repoId: engine.getState().projects[0]!.id, brief: "Read the readme" });
     await until(() => engine.getState().tasks.find((t) => t.id === started.id)?.state === "done");
     const db = (engine as unknown as { db: Store }).db;
+    // Its last steps are saved just after it's done.
+    await until(() => db.listTranscriptEntries(`task:${started.id}`).filter((e) => e.kind === "tool").length === 2);
     // It finished 40 days ago.
     db.saveTask({ ...db.getTask(started.id)!, finishedAt: Date.now() - 40 * DAY });
     const tasks = (engine as unknown as { tasks: { cleanup(id: string): Promise<void> } }).tasks;

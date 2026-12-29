@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { insideDir } from "../conductor/policy.ts";
+import { pathKey } from "../util/paths.ts";
+import { hostPathsOf, insideDir } from "../util/places.ts";
 import type { WorkerSandbox } from "../runtime/types.ts";
 import { ghConfigFile } from "./aliases.ts";
 
@@ -120,8 +121,11 @@ export function prepareAriaDirs(dirs: AriaDirs): void {
 
 /** A read grant this wide would show a task far more than toolchains: a drive root, the user's profile or above it. */
 export function tooBroad(dir: string): boolean {
-  const resolved = path.resolve(dir);
-  if (path.parse(resolved).root === resolved) return true;
+  const p = hostPathsOf(dir);
+  const resolved = p.resolve(dir);
+  if (p.parse(resolved).root === resolved) return true;
+  // A Windows path on Linux: nothing of this machine.
+  if (p !== path) return false;
   const toHome = path.relative(resolved, path.resolve(os.homedir()));
   return toHome === "" || (!toHome.startsWith("..") && !path.isAbsolute(toHome));
 }
@@ -137,9 +141,8 @@ export function sanitizeAllowedPaths(
   const out = new Map<string, string>();
   for (const raw of paths) {
     const trimmed = raw?.trim().replace(/^"(.*)"$/, "$1");
-    if (!trimmed || !path.isAbsolute(trimmed) || tooBroad(trimmed) || !exists(trimmed)) continue;
-    const resolved = path.resolve(trimmed);
-    out.set(process.platform === "win32" ? resolved.toLowerCase() : resolved, resolved);
+    if (!trimmed || !hostPathsOf(trimmed).isAbsolute(trimmed) || tooBroad(trimmed) || !exists(trimmed)) continue;
+    out.set(pathKey(trimmed), hostPathsOf(trimmed).resolve(trimmed));
   }
   return [...out.values()];
 }

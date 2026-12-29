@@ -98,11 +98,11 @@ guardDns(dns.Resolver.prototype, false);
 guardDns(dns.promises, true);
 guardDns(dns.promises.Resolver.prototype, true);
 
-export const isGh = (file: unknown) => typeof file === "string" && /^gh(?:\.exe)?$/i.test(path.basename(file.trim().replace(/^"|"$/g, "")));
+export const isGh = (file: unknown) => typeof file === "string" && /^gh(?:\.exe)?$/i.test(path.win32.basename(file.trim().replace(/^"|"$/g, "")));
 /** gh as a word of a command line (`gh auth token`, `& 'C:\…\gh.exe' …`), not inside another word (`gh-pages`). */
 export const GH_WORD = /(?:^|[\s"'`&|;(\\/])gh(?:\.exe)?(?=$|[\s"'`&|;)])/i;
 const SHELL = /^(?:cmd|pwsh|powershell|bash|sh|zsh|dash|wsl)(?:\.exe)?$/i;
-const isShell = (file: unknown) => typeof file === "string" && SHELL.test(path.basename(file.trim().replace(/^"|"$/g, "")));
+const isShell = (file: unknown) => typeof file === "string" && SHELL.test(path.win32.basename(file.trim().replace(/^"|"$/g, "")));
 const line = (args: unknown) => (Array.isArray(args) ? args.map(String).join(" ") : "");
 /** gh by its own name, or through a shell (one by name, or Node's `shell` option) whose command line has it. */
 export const runsGh = (file: unknown, args: unknown, shell: unknown) => isGh(file) || ((isShell(file) || Boolean(shell)) && GH_WORD.test(`${String(file ?? "")} ${line(args)}`));

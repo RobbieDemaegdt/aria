@@ -50,12 +50,12 @@ import type {
 import { encodingDamageText } from "@aria/protocol";
 import { appendAttachmentNote, EMPTY_ATTACHMENT_PROMPT, toRuntimeAttachments } from "../attachments.ts";
 import { GIT_COMMANDS, readGhAliases } from "../policy/aliases.ts";
-import { canonicalPath, parseCommand } from "../policy/command.ts";
+import { canonicalPath, readCommands } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
-import { insideDir } from "../conductor/policy.ts";
+import { insideDir, insideWorktree, leadsOut } from "../util/places.ts";
 import { reachesSecrets, grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
+import { shellOf } from "../policy/shell/index.ts";
 import { decideWorker, type PolicyDecision, type PermissionRequestDetails, type WorkerPolicyContext } from "../policy/worker.ts";
-import { commandParts, insideWorktree } from "./policy.ts";
 import { profileModelProblem } from "./profiles.ts";
 import { fetchRef, isRefLike, resolveStart, type RefFetchOptions, type StartPoint } from "./refs.ts";
 import { hostName, refusedHost, workerTools } from "./worker-tools.ts";
@@ -145,10 +145,7 @@ async function aliasesFor(
   ask: Extract<PermissionAsk, { kind: "shell" }>,
   worktree: string,
 ): Promise<Pick<WorkerPolicyContext, "gitAliases" | "gitExternals" | "ghAliases" | "checkedOut" | "pushSettings">> {
-  const parsed = commandParts(ask).flatMap((part) => {
-    const command = parseCommand(part);
-    return [command, command?.withEmpty];
-  });
+  const parsed = readCommands(ask, shellOf(ask, worktree)).flatMap(({ parsed: command }) => [command, command?.withEmpty]);
   const where = ask.cwd ?? worktree;
   const unknownGit = parsed.some((p) => p?.program === "git" && p.words[0] !== undefined && !GIT_COMMANDS.has(p.words[0]));
   const pushing = unknownGit || parsed.some((p) => p?.program === "git" && p.words[0] === "push");
@@ -1482,7 +1479,7 @@ export class TaskManager {
    */
   private async requestPath(id: string, at: AccessContext, target: string, why: string): Promise<string> {
     const requested = path.resolve(at.worktree, target.trim());
-    if (insideWorktree(requested, at.worktree)) return `${requested} is in this task's own folder: you can already read it.`;
+    if (insideWorktree(requested, at.worktree) && !leadsOut(requested, at.worktree)) return `${requested} is in this task's own folder: you can already read it.`;
     const safe = grantablePaths([requested], this.deps.protectedSandboxPaths?.() ?? [])[0];
     if (!safe) {
       return `Not allowed: ARIA never opens ${requested} to a task (a credential folder, ARIA's own data, a drive root or the whole user folder, or it doesn't exist). Carry on without it, and say in your summary what you couldn't read.`;

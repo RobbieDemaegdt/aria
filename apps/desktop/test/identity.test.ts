@@ -121,10 +121,12 @@ describe("userDataDir: where everything the app stores goes", () => {
   });
 
   it("lets a test name the data folder, or the folder it goes under, and the first wins", () => {
-    const dir = path.join("D:", "tmp", "data");
+    // A folder of this system: `D:\\tmp` on Windows, `/tmp` on Linux.
+    const drive = process.platform === "win32" ? "D:" : "/";
+    const dir = path.join(drive, "tmp", "data");
     expect(userDataDir(appData, PRODUCT_NAME, { ARIA_DATA_DIR: dir })).toBe(dir);
-    expect(userDataDir(appData, PRODUCT_NAME, { ARIA_APPDATA_DIR: path.join("D:", "tmp", "appdata") })).toBe(path.join("D:", "tmp", "appdata", PRODUCT_NAME));
-    expect(userDataDir(appData, PRODUCT_NAME, { ARIA_DATA_DIR: dir, ARIA_APPDATA_DIR: path.join("D:", "tmp", "appdata") })).toBe(dir);
+    expect(userDataDir(appData, PRODUCT_NAME, { ARIA_APPDATA_DIR: path.join(drive, "tmp", "appdata") })).toBe(path.join(drive, "tmp", "appdata", PRODUCT_NAME));
+    expect(userDataDir(appData, PRODUCT_NAME, { ARIA_DATA_DIR: dir, ARIA_APPDATA_DIR: path.join(drive, "tmp", "appdata") })).toBe(dir);
     expect(userDataDir(appData, PRODUCT_NAME, { ARIA_DATA_DIR: "", ARIA_APPDATA_DIR: "" })).toBe(path.join(appData, PRODUCT_NAME));
   });
 

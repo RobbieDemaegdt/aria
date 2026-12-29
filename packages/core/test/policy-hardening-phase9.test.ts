@@ -1,11 +1,15 @@
+import os from "node:os";
 import path from "node:path";
 import type { PolicyRule, RuleScope, TaskGrant } from "@aria/protocol";
 import { describe, expect, it } from "vitest";
-import { canonicalPath, parseCommand } from "../src/policy/command.ts";
+import { canonicalPath, parseCommand as parse } from "../src/policy/command.ts";
 import { DEFAULT_RULES } from "../src/policy/defaults.ts";
 import { destructive } from "../src/policy/destructive.ts";
 import { decideWorker, type WorkerPolicyContext } from "../src/policy/worker.ts";
 import type { PermissionAsk } from "../src/runtime/types.ts";
+
+// These are PowerShell's. bash-policy.test.ts has bash's.
+const parseCommand = (segment: string) => parse(segment, "powershell");
 
 const WT = "C:\\wt\\moonrise\\fix-login";
 const open = { sandboxed: false };
@@ -275,6 +279,9 @@ describe("Phase 9: Git 2.53+ and gh CLI hard rules & destructive classification 
     // tooBroad check
     expect(tooBroad("C:\\")).toBe(true);
     expect(tooBroad("/")).toBe(true);
+    // Your own folder, also as Windows reads it without a drive.
+    expect(tooBroad(os.homedir())).toBe(true);
+    expect(tooBroad(os.homedir().replace(/^[A-Za-z]:/, ""))).toBe(true);
 
     // sanitizeAllowedPaths
     const mockExists = (p: string) => p.includes("exists");
@@ -284,8 +291,8 @@ describe("Phase 9: Git 2.53+ and gh CLI hard rules & destructive classification 
     );
     expect(sanitized).toEqual(
       expect.arrayContaining([
-        path.resolve("C:\\exists\\folder"),
-        path.resolve("C:\\exists\\file.txt"),
+        path.win32.resolve("C:\\exists\\folder"),
+        path.win32.resolve("C:\\exists\\file.txt"),
       ]),
     );
     expect(sanitized).not.toContain("C:\\does-not-exist");

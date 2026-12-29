@@ -3,10 +3,15 @@
  * and the rest of its arguments. Rules match on that, and "Approve for this task" remembers a command by it.
  */
 import path from "node:path";
-import { scanCommand } from "../tasks/policy.ts";
+import type { PermissionAsk, ShellKind } from "../runtime/types.ts";
+import { isWindowsPlace, pathsOf } from "../util/places.ts";
+import { bashStatements, powerShellParts, scanCommand } from "./shell/index.ts";
+import type { BashFacts, ShellStatement } from "./shell/types.ts";
 
 /** PowerShell aliases for Remove-Item, so a rule about the cmdlet also catches `rm -r` or `del -Recurse`. */
 const ALIASES: Record<string, string> = { rm: "remove-item", del: "remove-item", erase: "remove-item", rd: "remove-item", rmdir: "remove-item", ri: "remove-item" };
+/** The ones that are commands in bash too: one rule stands for both shells. */
+const BASH_ALIASES: Record<string, string> = { rm: "remove-item", rmdir: "remove-item" };
 
 /** How many subcommand words a program has before its targets (`git push`, `dotnet add package`, `gh pr merge`). */
 function subcommandDepth(program: string, first: string | undefined): number {
@@ -48,6 +53,10 @@ function subcommandDepth(program: string, first: string | undefined): number {
   }
 }
 
+/** Programs that only start the command they're given, some with options and variables of their own before it. */
+const STARTERS = new Set(["command", "builtin", "exec", "env", "nohup", "nice", "ionice", "chrt", "taskset", "timeout", "time", "stdbuf", "setsid", "unbuffer", "busybox", "xvfb-run"]);
+export const startsCommand = (program: string) => STARTERS.has(program);
+
 /** Options that take the next argument as their value, before the subcommand (`git -C dir push`, `gh -R o/r pr`). */
 export const GLOBAL_VALUE_OPTIONS: Record<string, string[]> = {
   git: ["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path", "--shallow-file", "--attr-source"],
@@ -67,6 +76,8 @@ const GH_SWITCHES = new Set(["--help", "--version"]);
 export type GhReading = "cobra" | "known";
 
 export interface ParsedCommand {
+  /** The shell whose reading this is. */
+  shell: ShellKind;
   /** The program, lowercased, without folder or extension; PowerShell aliases resolved. */
   program: string;
   /** The program as the shell reads it (quotes removed, escapes decoded), before it's reduced to a name. */
@@ -91,33 +102,75 @@ export interface ParsedCommand {
   unreadable?: string;
   /** The command as PowerShell 7 passes it, when an empty argument makes that different (Windows PowerShell 5.1 leaves it out). */
   withEmpty?: ParsedCommand;
+  /** What only bash's reader says; `patterns` and `loose` are places in `args`, and -1 is the program. */
+  bash?: BashFacts;
 }
 
-export const isOption = (arg: string) => /^-./.test(arg) || /^\/[A-Za-z?]/.test(arg);
+/** `-x`; and `/x`, a switch on Windows. In bash that's a path. */
+export const isOption = (arg: string, shell: ShellKind) => /^-./.test(arg) || (shell === "powershell" && /^\/[A-Za-z?]/.test(arg));
 
-export function programName(arg: string): string {
+export function programName(arg: string, shell: ShellKind): string {
+  if (shell !== "powershell") {
+    // Lowercase too: on a Mac `GIT` is git.
+    const name = path.posix.basename(arg).toLowerCase().replace(/\.exe$/, "");
+    return BASH_ALIASES[name] ?? name;
+  }
   const base = path.win32.basename(arg).toLowerCase().replace(/\.(exe|cmd|bat|com|ps1)$/, "");
   return ALIASES[base] ?? base;
 }
 
-/** Parses one segment ("git push origin aria/x"); a leading call or dot-source operator (`&`, `.`) is skipped. */
-export function parseCommand(segment: string): ParsedCommand | undefined {
+/** Parses one segment ("git push origin aria/x"); PowerShell's leading call or dot-source operator (`&`, `.`) is skipped. */
+export function parseCommand(segment: string, shell: ShellKind): ParsedCommand | undefined {
   const text = segment.trim();
-  const statements = scanCommand(text);
+  // A command inside another one (`$(…)`) is part of its text.
+  const statements = scanCommand(text, shell).filter((statement) => !statement.bash?.nested);
   const first = statements[0];
   if (!first) return undefined;
-  const unreadable = statements.length > 1 ? "it holds more than one command" : first.unreadable;
-  const parsed = fromArgs(first.args, text, unreadable);
-  const withEmpty = first.withEmpty ? fromArgs(first.withEmpty, text, unreadable) : undefined;
+  return fromStatement({ ...first, text, ...(statements.length > 1 ? { unreadable: "it holds more than one command" } : {}) }, shell);
+}
+
+/** A command as its shell's reader found it. In bash one without a program is one too: `A=b`, or `> file`. */
+function fromStatement(statement: ShellStatement, shell: ShellKind): ParsedCommand | undefined {
+  const { text, unreadable, bash } = statement;
+  if (bash) {
+    const [first = "", ...rest] = statement.args;
+    const shift = (places: readonly number[]) => places.map((place) => place - 1);
+    return {
+      ...parseArgs(programName(first, shell), rest, shell),
+      programToken: first,
+      text,
+      ...(unreadable ? { unreadable } : {}),
+      bash: { ...bash, patterns: shift(bash.patterns), loose: shift(bash.loose) },
+    };
+  }
+  const parsed = fromArgs(statement.args, text, unreadable, shell);
+  const withEmpty = statement.withEmpty ? fromArgs(statement.withEmpty, text, unreadable, shell) : undefined;
   return parsed && withEmpty ? { ...parsed, withEmpty } : (parsed ?? withEmpty);
 }
 
-function fromArgs(all: readonly string[], text: string, unreadable: string | undefined): ParsedCommand | undefined {
+function fromArgs(all: readonly string[], text: string, unreadable: string | undefined, shell: ShellKind): ParsedCommand | undefined {
   let args = all;
   while (args[0] === "&" || args[0] === ".") args = args.slice(1);
   const [first, ...rest] = args;
   if (!first) return undefined;
-  return { ...parseArgs(programName(first), rest), programToken: first, text, ...(unreadable ? { unreadable } : {}) };
+  return { ...parseArgs(programName(first, shell), rest, shell), programToken: first, text, ...(unreadable ? { unreadable } : {}) };
+}
+
+/** One command of a request, as written and as ARIA reads it. */
+export interface ReadCommand {
+  text: string;
+  parsed: ParsedCommand | undefined;
+}
+
+/** Every command a request runs: ARIA's reading of the line, and the runtime's segments. */
+export function readCommands(ask: Pick<Extract<PermissionAsk, { kind: "shell" }>, "command" | "segments">, shell: ShellKind): ReadCommand[] {
+  if (shell === "powershell") return powerShellParts(ask).map((text) => ({ text, parsed: parseCommand(text, shell) }));
+  return bashStatements(ask, shell).map((statement) => ({ text: statement.text, parsed: fromStatement(statement, shell) }));
+}
+
+/** The commands of a line another program runs, read for the shell that program gives it to. */
+export function readLine(text: string, shell: ShellKind): ReadCommand[] {
+  return scanCommand(text, shell).map((statement) => ({ text: statement.text, parsed: shell === "powershell" ? parseCommand(statement.text, shell) : fromStatement(statement, shell) }));
 }
 
 /** Whether a flag takes the next argument as its value where it stands. */
@@ -130,8 +183,8 @@ function takesValue(program: string, arg: string, beforeSubcommand: boolean, gh:
 }
 
 /** A program's arguments read the way parseCommand reads them (also for a git or gh alias's expansion). */
-export function parseArgs(program: string, rest: string[], gh: GhReading = "cobra"): Omit<ParsedCommand, "programToken" | "text"> {
-  const cmdlet = /^[a-z]+-[a-z]+$/i.test(program);
+export function parseArgs(program: string, rest: string[], shell: ShellKind, gh: GhReading = "cobra"): Omit<ParsedCommand, "programToken" | "text"> {
+  const cmdlet = shell === "powershell" && /^[a-z]+-[a-z]+$/i.test(program);
   const options: string[] = [];
   const positional: string[] = [];
   const positionalAt: number[] = [];
@@ -145,7 +198,7 @@ export function parseArgs(program: string, rest: string[], gh: GhReading = "cobr
       afterDoubleDash = true;
     } else if (arg === "" && program === "gh") {
       // gh (cobra) passes over an empty argument when it looks for its command.
-    } else if (isOption(arg)) {
+    } else if (isOption(arg, shell)) {
       options.push(arg);
       // A global option's value (before the subcommand, or anywhere for gh) isn't the subcommand.
       if (takesValue(program, arg, positional.length === 0, gh) && i + 1 < rest.length) options.push(rest[++i]!);
@@ -156,7 +209,7 @@ export function parseArgs(program: string, rest: string[], gh: GhReading = "cobr
   }
   const depth = subcommandDepth(program, positional[0]?.toLowerCase());
   const words = positional.slice(0, depth).map((w) => w.toLowerCase());
-  return { program, cmdlet, words, options, values: positional.slice(depth), positional, positionalAt, args: rest };
+  return { shell, program, cmdlet, words, options, values: positional.slice(depth), positional, positionalAt, args: rest };
 }
 
 // ── rules ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -168,6 +221,7 @@ export function parseArgs(program: string, rest: string[], gh: GhReading = "cobr
  */
 function hasOption(parsed: ParsedCommand, wanted: string): boolean {
   const want = wanted.toLowerCase();
+  if (parsed.shell !== "powershell" && parsed.program === "remove-item" && want.length > 2 && "-recurse".startsWith(want)) return parsed.options.some(deletesFolders);
   return parsed.options.some((raw) => {
     const arg = raw.toLowerCase();
     if (want.startsWith("--")) return arg.startsWith(want);
@@ -181,6 +235,9 @@ function hasOption(parsed: ParsedCommand, wanted: string): boolean {
     return arg === want || arg.startsWith(`${want}=`);
   });
 }
+
+/** rm's `-r`, `-R` and `--recursive`, in a cluster (`-rf`) and by any start of the long one that's only its own (`--rec`). */
+export const deletesFolders = (option: string) => /^-[A-Za-z]*[rR]/.test(option) || /^--r[a-z]*$/.test(option);
 
 export interface RuleShape {
   program: string;
@@ -202,17 +259,17 @@ const isPlaceholder = (token: string) => /^<[^>]*>$/.test(token);
  * "dotnet add <project> package" → `add`, any one argument, `package`. Undefined for an empty match. An exact rule
  * matches only its own arguments, in order and letter case (exactMatches).
  */
-export function ruleShape(match: string, exact = false): RuleShape | undefined {
+export function ruleShape(match: string, exact: boolean, shell: ShellKind): RuleShape | undefined {
   const [first, ...rest] = match.trim().split(/\s+/).filter(Boolean);
   if (!first) return undefined;
   const pattern: Array<string | undefined> = [];
   const options: string[] = [];
   for (const token of rest) {
     if (isPlaceholder(token)) pattern.push(undefined);
-    else if (isOption(token)) options.push(token);
+    else if (isOption(token, shell)) options.push(token);
     else pattern.push(token.toLowerCase());
   }
-  return { program: programName(first), programToken: first, pattern, options, exact, tokens: rest.map((token) => (isPlaceholder(token) ? undefined : token)) };
+  return { program: programName(first, shell), programToken: first, pattern, options, exact, tokens: rest.map((token) => (isPlaceholder(token) ? undefined : token)) };
 }
 
 /**
@@ -246,14 +303,14 @@ export function commandStem(parsed: ParsedCommand): string | undefined {
 /**
  * An exact rule matches when the program gets exactly the rule's arguments: the same count, in the same order, letter
  * case included (`Left-Pad` isn't `left-pad`, `--` is one more argument); a placeholder is one argument that isn't an
- * option. Never a command PowerShell computes part of (`$x`): its arguments can't be told from the text.
+ * option. Never a command the shell computes part of (`$x`, a file pattern in bash): its arguments can't be told from the text.
  */
 function exactMatches(shape: RuleShape, parsed: ParsedCommand): boolean {
-  if (shape.program !== parsed.program || parsed.unreadable !== undefined) return false;
+  if (shape.program !== parsed.program || parsed.unreadable !== undefined || parsed.bash?.patterns.length) return false;
   if (parsed.args.length !== shape.tokens.length) return false;
   return shape.tokens.every((token, i) => {
     const arg = parsed.args[i]!;
-    return token === undefined ? arg !== "" && !isOption(arg) : arg === token;
+    return token === undefined ? arg !== "" && !isOption(arg, parsed.shell) : arg === token;
   });
 }
 
@@ -269,11 +326,10 @@ export function ruleMatches(shape: RuleShape, parsed: ParsedCommand): boolean {
 
 // ── identity (D21) ───────────────────────────────────────────────────────────────────────────────────────────────
 
-const caseless = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
-
-/** A path the way Windows compares them: absolute, one kind of slash, any letter case. */
+/** A path the way its system compares them: absolute, and on Windows one kind of slash and any letter case. */
 export function canonicalPath(value: string, cwd: string): string {
-  return caseless(path.resolve(cwd, value));
+  const full = pathsOf(cwd).resolve(cwd, value);
+  return isWindowsPlace(cwd) ? full.toLowerCase() : full;
 }
 
 export interface Identity {

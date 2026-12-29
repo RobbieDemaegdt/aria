@@ -183,7 +183,7 @@ describe("permission requests (PLAN.md §4.8, D21)", () => {
     const bin = path.join(base, "bin");
     mkdirSync(bin, { recursive: true });
     // git runs a script with a #! line as `git flowx`.
-    writeFileSync(path.join(bin, "git-flowx"), "#!/bin/sh\necho flowx\n");
+    writeFileSync(path.join(bin, "git-flowx"), "#!/bin/sh\necho flowx\n", { mode: 0o755 });
     const saved = process.env.PATH;
     process.env.PATH = `${bin}${path.delimiter}${saved}`;
     try {

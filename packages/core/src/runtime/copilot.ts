@@ -33,6 +33,7 @@ import type {
   RuntimeEvent,
   RuntimeFallback,
   RuntimeModel,
+  ShellKind,
   SignInOutcome,
   SignInStart,
   TimekeeperSessionRequest,
@@ -129,6 +130,9 @@ async function boundedWait(ms: number, work: () => Promise<unknown>): Promise<vo
  */
 const CONDUCTOR_MAPPER = { maxMessageText: Number.POSITIVE_INFINITY, maxToolText: 20_000 } as const;
 
+/** The shell a request names. Another one than these two has rules of its own, which ARIA doesn't know. */
+const shellKind = (name: string): ShellKind => (/^(?:powershell|pwsh)$/i.test(name) ? "powershell" : /^bash$/i.test(name) ? "bash" : "unknown");
+
 function toAsk(request: PermissionRequest): PermissionAsk {
   // Keep the original operation and target when the runtime asks to cross its sandbox boundary. The worker policy
   // decides the operation first; the manager can then offer one-time, task and (where safe) persistent access.
@@ -143,6 +147,8 @@ function toAsk(request: PermissionRequest): PermissionAsk {
       // Phase 0: for PowerShell, commands[] holds the whole line unparsed; commandSegments[] is the parsed view.
       return {
         kind: "shell",
+        // Sent, but not in the SDK's types.
+        ...("shellType" in request && typeof request.shellType === "string" ? { shell: shellKind(request.shellType) } : {}),
         command: request.fullCommandText,
         segments: request.commandSegments?.length ? request.commandSegments.map((s) => s.fullCommandText) : request.commands.map((c) => c.identifier),
         ...(request.resolvedWorkingDirectory ? { cwd: request.resolvedWorkingDirectory } : {}),

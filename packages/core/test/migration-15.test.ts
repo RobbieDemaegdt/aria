@@ -17,6 +17,7 @@ import { Store } from "../src/index.ts";
 import { BASELINE, BASELINE_VERSION, LATEST_VERSION, MIGRATIONS } from "../src/store/migrations.ts";
 import { backupRoom, type StoreOptions } from "../src/store/store.ts";
 import "./no-network.ts";
+import { pathKey } from "../src/util/paths.ts";
 
 const SCHEMA_V15 = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/schema-v15.json", import.meta.url)), "utf8")) as {
   version: number;
@@ -282,7 +283,7 @@ describe("the baseline and the numbering", () => {
     const dir = tempDir();
     const file = path.join(dir, "aria.db");
     const repoPath = path.join(dir, "acme");
-    const repoKey = path.resolve(repoPath).toLowerCase();
+    const repoKey = pathKey(repoPath);
     const db = new DatabaseSync(file);
     db.exec("PRAGMA journal_mode = WAL");
     BASELINE.run(db, []);
