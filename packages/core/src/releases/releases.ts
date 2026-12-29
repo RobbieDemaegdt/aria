@@ -340,13 +340,23 @@ export function resolveOnboardingStartup(
   };
 }
 
+/** What ARIA was installed from, which is what it updates with: a release has one file for each (docs/linux-plan.md, "Installing and updating"). */
+export type ReleasePackage = "windows" | `${"deb" | "rpm" | "appimage"}-${"x64" | "arm64"}`;
+
 /**
- * The installer the release workflow publishes for a version: `ARIA-Setup-<version>.exe` for a release
+ * The file the release workflow publishes for a version, by the kind of package: `ARIA-Setup-<version>.exe` for a release
  * (electron-builder.yml's `artifactName`), `ARIA-Preview-Setup-<version>.exe` for a pre-release, which installs ARIA
- * Preview (electron-builder.preview.yml's, D94).
+ * Preview (electron-builder.preview.yml's, D94). Each kind of Linux package has its own words for the kind of machine.
  */
-export const installerNameFor = (version: string): string =>
-  isPrereleaseVersion(version) ? `ARIA-Preview-Setup-${version}.exe` : `ARIA-Setup-${version}.exe`;
+export function installerNameFor(version: string, pkg: ReleasePackage = "windows"): string {
+  const preview = isPrereleaseVersion(version);
+  if (pkg === "windows") return `${preview ? "ARIA-Preview-Setup" : "ARIA-Setup"}-${version}.exe`;
+  const [kind, arch] = pkg.split("-") as ["deb" | "rpm" | "appimage", "x64" | "arm64"];
+  const name = preview ? "aria-preview-desktop" : "aria-desktop";
+  if (kind === "deb") return `${name}_${version}_${arch === "x64" ? "amd64" : "arm64"}.deb`;
+  if (kind === "rpm") return `${name}-${version}.${arch === "x64" ? "x86_64" : "aarch64"}.rpm`;
+  return `${preview ? "ARIA-Preview" : "ARIA"}-${version}-${arch === "x64" ? "x86_64" : "arm64"}.AppImage`;
+}
 
 /** GitHub's download link for a release asset: the only installer link ARIA takes (D80). */
 export const installerUrlFor = (tagName: string, name: string, repo = ARIA_GITHUB_REPO): string =>
@@ -358,14 +368,15 @@ const SHA256_DIGEST = /^sha256:([0-9a-f]{64})$/i;
  * Parses a GitHub `/repos/:owner/:repo/releases/latest` response and returns `AvailableUpdateInfo`
  * when the release version is strictly newer than `currentVersion`. The installer is the asset named exactly
  * `ARIA-Setup-<version>.exe` at GitHub's own download link for it; its size and SHA-256 come with it when GitHub
- * states them (D80). A pre-release is never taken here: it is ARIA Preview's, a separate app (D94).
+ * states them (D80). `pkg` says which kind of package instead of Windows' installer; null: none of them, so the update comes without
+ * one. A pre-release is never taken here: it is ARIA Preview's, a separate app (D94).
  */
 export function parseLatestGitHubRelease(
   raw: unknown,
   currentVersion: string,
-  repo = ARIA_GITHUB_REPO,
+  pkg: ReleasePackage | null = "windows",
 ): AvailableUpdateInfo | null {
-  return parseRelease(raw, currentVersion, repo, false);
+  return parseRelease(raw, currentVersion, pkg, false);
 }
 
 /**
@@ -376,12 +387,12 @@ export function parseLatestGitHubRelease(
 export function parseNewestPreviewRelease(
   raw: unknown,
   currentVersion: string,
-  repo = ARIA_GITHUB_REPO,
+  pkg: ReleasePackage | null = "windows",
 ): AvailableUpdateInfo | null {
   if (!Array.isArray(raw)) return null;
   let newest: AvailableUpdateInfo | null = null;
   for (const entry of raw) {
-    const found = parseRelease(entry, currentVersion, repo, true);
+    const found = parseRelease(entry, currentVersion, pkg, true);
     if (found && (!newest || compareVersions(found.version, newest.version) > 0)) newest = found;
   }
   return newest;
@@ -391,7 +402,7 @@ export function parseNewestPreviewRelease(
 function parseRelease(
   raw: unknown,
   currentVersion: string,
-  repo: string,
+  pkg: ReleasePackage | null,
   prerelease: boolean,
 ): AvailableUpdateInfo | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -407,15 +418,15 @@ function parseRelease(
 
   const htmlUrl = typeof obj.html_url === "string" && obj.html_url.startsWith("https://github.com/")
     ? obj.html_url
-    : `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`;
+    : `https://github.com/${ARIA_GITHUB_REPO}/releases/tag/${encodeURIComponent(tagName)}`;
 
   let installerUrl: string | undefined;
   let installerName: string | undefined;
   let installerSize: number | undefined;
   let installerSha256: string | undefined;
-  if (Array.isArray(obj.assets)) {
-    const expectedName = installerNameFor(version);
-    const expectedUrl = installerUrlFor(tagName, expectedName, repo);
+  if (pkg && Array.isArray(obj.assets)) {
+    const expectedName = installerNameFor(version, pkg);
+    const expectedUrl = installerUrlFor(tagName, expectedName);
     for (const asset of obj.assets) {
       if (!asset || typeof asset !== "object") continue;
       const a = asset as Record<string, unknown>;

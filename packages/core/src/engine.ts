@@ -492,6 +492,8 @@ export class AriaEngine {
       clock: options.attentionClock ?? realClock,
       ...(options.updateCheckFetch ? { checkFetch: options.updateCheckFetch } : {}),
       ...(options.updateInstaller ? { installer: options.updateInstaller } : {}),
+      ...(options.updatePackage !== undefined ? { package: options.updatePackage } : {}),
+      ...(options.updateFailed ? { failed: options.updateFailed } : {}),
       ...(options.watchJitter !== undefined ? { jitter: options.watchJitter } : {}),
       autoCheck: () => this.attentionSettings().autoUpdateCheck !== false,
       edition: this.appEdition(),
@@ -5314,6 +5316,7 @@ ${digest.text}` : note, note } : digest;
       trackerRead: () => this.trackerWatcher?.view(),
       ...(this.options.devices ? { devices: this.options.devices } : {}),
       keys: () => this.pc.keys,
+      windowSandbox: () => this.pc.windowSandbox,
       logDir: this.logDir(),
     });
     this.latestDoctorReport = report;

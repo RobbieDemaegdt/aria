@@ -216,7 +216,7 @@ describe("AppUpdates for each app (D94)", () => {
       appVersion: options.appVersion,
       clock: new ManualClock(1_000_000),
       checkFetch: gh.fetch,
-      installer: { fetch: gh.fetch, dir: path.join(tempDir(), "ARIA-Preview-update"), launch: (file) => launched.push(file) },
+      installer: { fetch: gh.fetch, dir: path.join(tempDir(), "ARIA-Preview-update"), launch: (file) => void launched.push(file) },
       jitter: 0,
       ...(options.edition ? { edition: options.edition } : {}),
       emit: (event) => events.push(event),

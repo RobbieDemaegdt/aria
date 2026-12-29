@@ -9,7 +9,7 @@ Include what you can of:
 
 - what you found and what it lets someone do that ARIA says it won't;
 - the steps to reproduce it, and the ARIA version (the What's New window shows it, and so does the installer's file name);
-- the Windows version, and whether the sandbox was on for the task;
+- the version of Windows, or the Linux distribution and desktop, and whether the sandbox was on for the task;
 - the command, the request or the file involved, if there is one.
 
 Do not put a token, a password or any other secret in a report or in an issue, and do not paste ARIA's logs without reading them
@@ -32,7 +32,10 @@ between the two. In scope:
 - the **server for other devices** (Customize › General › Devices, off by default): anything it gives to, or does for, a device you
   didn't add; a **Look only** device that changes something; a Full control device that makes a sensitive change without the PIN, or
   does what belongs to the PC, such as adding a device; a task on the PC, or a website open on a phone, that gets in; a removed
-  device that still works; or ARIA's certificate vouching for anything but your PC's name and private addresses.
+  device that still works; or ARIA's certificate vouching for anything but your PC's name and private addresses;
+- the **updates**: ARIA installing anything but a newer version of itself from this repository's releases. On Linux that's also
+  `aria-update`, the program that installs as root (`apps/desktop/linux/aria-update.sh`): anything ARIA, a task or another user of the PC
+  can have it install, change or read.
 
 How these are meant to work is written in [`PLAN.md`](PLAN.md) §4.8 and in its decision log. A report of a gap between that text and
 what ARIA does is as welcome as one of a gap in the text.

@@ -448,6 +448,7 @@ export {
   releasesSince,
   resolveOnboardingStartup,
   type OnboardingStartupResolution,
+  type ReleasePackage,
 } from "./releases/releases.ts";
 export {
   DOWNLOAD_HOSTS,

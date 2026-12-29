@@ -5,7 +5,7 @@
  */
 
 /** Settings a packaged build keeps: nothing a test or a development run is the only reason for. */
-const KEPT_IN_PACKAGED = new Set(["ARIA_LOG_LEVEL", "ARIA_WHISPER_BIN", "ARIA_WHISPER_MODEL"]);
+const KEPT_IN_PACKAGED = new Set(["ARIA_LOG_LEVEL", "ARIA_WHISPER_BIN", "ARIA_WHISPER_MODEL", "ARIA_PASS_ENV"]);
 
 /** Removes the development switches from a packaged build's environment (so core and child processes never see them either). */
 export function dropDevSwitches(packaged: boolean, env: NodeJS.ProcessEnv): void {

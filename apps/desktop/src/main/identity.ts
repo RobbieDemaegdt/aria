@@ -29,14 +29,16 @@ export interface AppIdentity {
    * entry has. It has to be of this form, or newer desktops don't let it have a hotkey.
    */
   linuxId: string;
+  /** The Linux package, its program and its icon. */
+  linuxName: string;
 }
 
 /** Which app a build of `version` is (D94): a pre-release is ARIA Preview, anything else ARIA. */
 export function appIdentity(version: string): AppIdentity {
   const edition = editionForVersion(version);
   return edition === "preview"
-    ? { edition, productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update", lanPort: 47_801, linuxId: "dev.aria.ARIAPreview" }
-    : { edition, productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update", lanPort: 47_800, linuxId: "dev.aria.ARIA" };
+    ? { edition, productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update", lanPort: 47_801, linuxId: "dev.aria.ARIAPreview", linuxName: "aria-preview-desktop" }
+    : { edition, productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update", lanPort: 47_800, linuxId: "dev.aria.ARIA", linuxName: "aria-desktop" };
 }
 
 /**

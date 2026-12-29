@@ -1,12 +1,12 @@
 # Plan: ARIA on Linux
 
 > Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
-> sandbox (D117), and [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), are built (2026-12-29). The rest is proposed. Started from
-> source, ARIA is an app on Linux; there's no package yet, and nobody has used it there for real work. [Tried on Linux](#what-was-tried), without
-> a Copilot sign-in and not on a real machine of yours. Three parts: the desktop app; what [ARIA from any device on your
-> network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA without its window; and [the app as the window of an ARIA
-> elsewhere](#the-app-on-another-aria). Once you agree, the choices under [Decisions](#decisions) become a row in [the decisions
-> log](../PLAN.md#03-decisions-log).
+> sandbox (D117), [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), and [Phase D](#phase-d-installing-and-updating-the-app-m),
+> installing and updating it (D119), are built (2026-12-29). The rest is proposed. The next preview is the first release with ARIA on Linux.
+> Nobody has used it there for real work yet. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of yours.
+> Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
+> without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
+> [Decisions](#decisions) become a row in [the decisions log](../PLAN.md#03-decisions-log).
 
 **In short:** ARIA runs on Linux in two ways. **With a desktop, it's the app you know from Windows**: its own window, tray icon and notifications,
 complete by itself. **Without one, it's a service** that starts with the machine, and your laptops and phones use it in their browser. Both are
@@ -81,7 +81,7 @@ small desktops made for it: X11 with Openbox, Xfce's panel and GNOME's keyring, 
 | The unit tests | 3,321 of 3,357 passed, 29 failed, 7 were skipped. [Since Phase A](#phase-a-read-bash-l) none fails |
 
 **What's in the way.** 1 to 4 and 6 are what ARIA's rules said when they were asked about such a command. A task on Linux has no shell yet to run
-one with (7), so nobody was at risk; they would have been as soon as it gets one. **1 to 6 are solved** by Phase A, **7 to 13** by Phase B, **14 to 21** by Phase C. The table says how it was.
+one with (7), so nobody was at risk; they would have been as soon as it gets one. **1 to 6 are solved** by Phase A, **7 to 13** by Phase B, **14 to 21** by Phase C, **22** by Phase D. The table says how it was.
 
 *For both*
 
@@ -487,18 +487,19 @@ time follows, and so do its tasks.
 
 ### Installing and updating
 
-**The app** comes in three forms, for x64 and arm64, next to the Windows installer in the same release:
+**The app** comes in three forms, for x64 and arm64, next to the Windows installer in the same release ([built](#phase-d-installing-and-updating-the-app-m)):
 
 | | For | Update now |
 |---|---|---|
-| `.deb` | Debian, Ubuntu, Mint | Asks for your password, as every install there does |
-| `.rpm` | Fedora, openSUSE | The same |
-| AppImage | Everything else | Replaces its own file, without a password |
+| `aria-desktop_<version>_amd64.deb` | Debian, Ubuntu, Mint | Asks for your password, as every install there does |
+| `aria-desktop-<version>.x86_64.rpm` | Fedora. openSUSE should do, and wasn't tried | The same |
+| `ARIA-<version>-x86_64.AppImage` | Everything else | Replaces its own file, without a password |
 
-The first two bring git, Bubblewrap and `slirp4netns` along, so the sandbox is there from the start, and suggest GitHub CLI and a keyring. The
-`.deb` also brings an AppArmor profile that lets ARIA start on Ubuntu 24.04 (`electron-builder` adds it).
-[Phase 0](#phase-0-the-rest-of-the-spike-s) finds out whether that covers the tasks' sandbox too. An AppImage can't bring any of this: there
-the doctor says what to install. On Ubuntu 24.04 it's expected not to start without extra steps, so the `.deb` is the way there.
+The first two bring git, Bubblewrap and `slirp4netns` along, so the sandbox is there from the start, bring GitHub CLI where the distribution has
+it, and suggest a keyring. The `.deb` also brings an AppArmor profile that lets ARIA start on Ubuntu 24.04 (`electron-builder` adds it). It holds
+for what ARIA starts, so it covers the tasks' sandbox too: a CI job tries that on a real Ubuntu. An AppImage can't bring any of this. The doctor
+says what to install, and on Ubuntu 24.04 also that ARIA's window runs without Chromium's sandbox there, since the AppImage leaves it out where
+the system doesn't allow one. So the `.deb` is the way on Ubuntu.
 
 **The service** is one file per kind of machine, `ARIA-Server-<version>-linux-x64.tar.gz` and `-arm64`: the bundled program, Node, the page, and
 Copilot's runtime, about 290 MB unpacked. With its own Node it doesn't depend on the distribution's. It needs git, GitHub CLI, Bubblewrap and
@@ -510,10 +511,11 @@ the same small program for it, which ARIA can only ask for *a version*:
 
 1. ARIA asks. The service writes the version down, and systemd starts the updater. The app starts it through the desktop's password question
    (`pkexec`), which names the version.
-2. The updater reads GitHub's release itself, takes only a newer version of the same app, and checks size and SHA-256 with the code ARIA has
-   ([download.ts](../packages/core/src/releases/download.ts)).
-3. It waits for ARIA to stop and copies the database. Then it installs the package with `apt` or `dnf`, or points the service's `current` folder to
-   the new version, and starts ARIA.
+2. The updater ([aria-update.sh](../apps/desktop/linux/aria-update.sh)) takes only a newer version of the same app. It reads that version's
+   checksums from GitHub itself (`SHA256SUMS`, a file in each release), copies what ARIA downloaded to where only `root` can change it, and
+   checks the copy. A shell script, since a package has no Node of its own to run ARIA's code with.
+3. It waits for ARIA to stop. Then it installs the package with `apt` or `dnf`, or points the service's `current` folder to the new version (and
+   copies the database first), and ARIA starts again. When it can't be installed, the old ARIA starts and says why.
 4. **The service goes back by itself.** If it isn't up within a minute, the old version returns **with the copy of the database**, since an older ARIA
    refuses a newer one, and ARIA says what happened. For the app the README says how, as on Windows.
 
@@ -621,12 +623,25 @@ of Windows. **Not tried:** a real GNOME or KDE session with its own lock screen,
 
 ### Phase D: Installing and updating the app (M)
 
-1. `.deb`, `.rpm` and AppImage, for x64 and arm64, from the release workflow, under the same tag as the Windows installer.
+**Built** (2026-12-29), except the last word: a real preview, installed by you.
+
+1. `.deb`, `.rpm` and AppImage, for x64 and arm64, from the release workflow, under the same tag as the Windows installer. A release appears once
+   everything in it is there.
 2. The check for updates by kind of machine and package, and the updater.
 3. ARIA Preview for Linux, next to ARIA.
 4. README, [SECURITY.md](../SECURITY.md) and `CONTRIBUTING.md` for Linux.
 
 **Done when** a preview installs on a clean Ubuntu, Debian and Fedora, runs a sandboxed task without another step, and updates itself to the next one.
+CI does that with each change ([test-package](../apps/desktop/test-package/run.sh)): two previews, a GitHub made up in the test, and the real
+package manager, `pkexec` and policy. In place of the task it's the command ARIA tries the sandbox with at each start.
+
+**Found on the way:** Electron's own files can be changed by every user of a PC, and a package keeps that, so ARIA takes those rights away before it
+packs them. The usual list of what a package needs misses the sound library. An AppImage puts its libraries in front of the system's for
+everything it starts, your tasks too: ARIA undoes that. And a packaged ARIA threw away `ARIA_PASS_ENV`. On a
+clean Fedora, `iptables` brings the older kind, which the sandbox's network can't use: the `.rpm` asks for the newer one, and the doctor knows
+the difference. An update of an `.rpm` took the program's command away, since `rpm` cleans up after the old version once the new one is there. And
+ARIA Preview's package had a file of ARIA's own in it, so the two couldn't be installed next to each other.
+
 **This is the first release with ARIA on Linux.**
 
 ### Phase E: One engine, two hosts (M)
@@ -702,7 +717,7 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
 | The app on another ARIA | An app and a server in two networks, as tried: the link, another authority, another address, an ended certificate; a toast and its click; hidden, idle and locked, and what the server then does; a server that's away and comes back; an older and a newer server; no engine here |
 | The bridge | Every message with wrong and oversized input. A page that isn't the server's gets no bridge. The list above is the whole list |
 | Coming in from the same machine | Another user gets in, once added. `aria`, a task in each sandbox mode and `--user` don't |
-| The updater | A wrong checksum, an older version, another app's version, a new version that doesn't start, no room on the disk |
+| The updater | **There** for the app: a wrong checksum, an older version, another app's version, nobody to ask for a password, a package manager that fails. For the service also a new version that doesn't start |
 | The packages and the service's installer | Clean Ubuntu, Debian and Fedora in CI: install, start, a sandboxed command, update, uninstall |
 | Both systems | Every phase runs Windows' tests as well |
 | By hand | Phase 0's and J's lists, on your Linux PC and your server |

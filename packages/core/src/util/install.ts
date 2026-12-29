@@ -13,10 +13,10 @@ const MANAGERS = [
   { program: "/sbin/apk", command: "sudo apk add" },
 ] as const;
 
-/** The command that installs packages on this Linux. Undefined when ARIA doesn't know its package manager. */
-export function installCommand(packages: string, exists: Exists = existsSync): string | undefined {
+/** The command that installs packages on this Linux. Undefined when ARIA doesn't know its package manager. `also`: by another name there. */
+export function installCommand(packages: string, exists: Exists = existsSync, also: Partial<Record<(typeof MANAGERS)[number]["program"], string>> = {}): string | undefined {
   const manager = MANAGERS.find(({ program }) => exists(program));
-  return manager && `${manager.command} ${packages}`;
+  return manager && `${manager.command} ${also[manager.program] ?? packages}`;
 }
 
 /** How to install Copilot's CLI or GitHub's, in Markdown: "`sudo apt install gh`". */

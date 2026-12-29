@@ -200,7 +200,9 @@ export type DoctorCheckId =
   /** Whether other devices can reach ARIA, when that's on (D109). */
   | "devices"
   /** Linux: whether there's a place for your keys (docs/linux-plan.md). */
-  | "keys";
+  | "keys"
+  /** Linux, and only when it's off: the window's own sandbox. */
+  | "window_sandbox";
 
 export interface DoctorCheck {
   id: DoctorCheckId;
@@ -346,7 +348,8 @@ export type UpdateStatus =
   | { phase: "idle" }
   | { phase: "downloading"; version: string; received: number; total: number }
   | { phase: "waiting"; version: string }
-  | { phase: "installing"; version: string }
+  /** `asks`: your desktop asks for an administrator's password first (Linux). */
+  | { phase: "installing"; version: string; asks?: boolean }
   | { phase: "failed"; version: string; reason: string };
 
 /** Check now (D80): what GitHub's latest release says, or why ARIA couldn't read it. */
@@ -1242,6 +1245,8 @@ export interface PcState {
   idle?: boolean;
   /** False: the quick prompt's hotkey couldn't be had, though it's on. */
   hotkey?: boolean;
+  /** False: ARIA's window runs without Chromium's sandbox, as an AppImage does on Ubuntu 24.04. */
+  windowSandbox?: boolean;
   /** The command that opens the quick prompt, for a shortcut of your desktop's own. */
   quickPromptCommand?: string;
 }

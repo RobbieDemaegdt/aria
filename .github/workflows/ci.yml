@@ -139,3 +139,87 @@ jobs:
           name: ui-specs
           path: apps/desktop/e2e/.artifacts
           retention-days: 7
+
+  # The packages a release would have, as two previews to update between. Compressed less, so they're there in a minute.
+  packages:
+    name: Build Linux packages (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04, kinds: deb rpm AppImage }
+          - { arch: arm64, runner: ubuntu-24.04-arm, kinds: deb }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install what makes an .rpm
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Build two previews
+        working-directory: apps/desktop
+        run: |
+          npm run build
+          for version in 99.0.0-beta.1 99.0.0-beta.2; do
+            npm pkg set version=$version
+            node scripts/dist.mjs ${{ matrix.kinds }} --quick
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages-${{ matrix.arch }}
+          path: |
+            apps/desktop/dist/*.deb
+            apps/desktop/dist/*.rpm
+            apps/desktop/dist/*.AppImage
+          compression-level: 0
+          retention-days: 3
+
+  # On a clean system: install, start, a sandbox that works without another step, and an update to the next version (test-package/run.sh).
+  try-packages:
+    name: ${{ matrix.name }}
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: The .deb on Ubuntu 24.04, runner: ubuntu-24.04, arch: x64, image: this-machine, kind: deb }
+          - { name: The .deb on Ubuntu 24.04 (arm64), runner: ubuntu-24.04-arm, arch: arm64, image: this-machine, kind: deb }
+          - { name: The .deb on Debian 12, runner: ubuntu-24.04, arch: x64, image: "debian:12", kind: deb }
+          - { name: The .deb on Debian 13, runner: ubuntu-24.04, arch: x64, image: "debian:13", kind: deb }
+          - { name: The .rpm on Fedora, runner: ubuntu-24.04, arch: x64, image: "fedora:latest", kind: rpm }
+          - { name: The AppImage, runner: ubuntu-24.04, arch: x64, image: "ubuntu:24.04", kind: appimage }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages-${{ matrix.arch }}
+          path: apps/desktop/dist
+
+      # Only Ubuntu has this limit, and a container here would get it from the machine around it.
+      - name: Let a container be another system
+        if: matrix.image != 'this-machine'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Try it
+        working-directory: apps/desktop
+        run: test-package/run.sh ${{ matrix.image }} ${{ matrix.kind }} 99.0.0-beta.1 99.0.0-beta.2

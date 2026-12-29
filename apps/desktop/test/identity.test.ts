@@ -58,8 +58,8 @@ describe("what each app is called, in every place that says it", () => {
   });
 
   it("knows which app a version is, and gives each its own download folder", () => {
-    expect(appIdentity("0.5.0")).toEqual({ edition: "stable", productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update", lanPort: LAN_PORT, linuxId: "dev.aria.ARIA" });
-    expect(appIdentity("0.5.0-beta.1")).toEqual({ edition: "preview", productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update", lanPort: LAN_PREVIEW_PORT, linuxId: "dev.aria.ARIAPreview" });
+    expect(appIdentity("0.5.0")).toEqual({ edition: "stable", productName: PRODUCT_NAME, appId: APP_ID, downloadFolder: "ARIA-update", lanPort: LAN_PORT, linuxId: "dev.aria.ARIA", linuxName: "aria-desktop" });
+    expect(appIdentity("0.5.0-beta.1")).toEqual({ edition: "preview", productName: PREVIEW_PRODUCT_NAME, appId: PREVIEW_APP_ID, downloadFolder: "ARIA-Preview-update", lanPort: LAN_PREVIEW_PORT, linuxId: "dev.aria.ARIAPreview", linuxName: "aria-preview-desktop" });
   });
 
   it("uses the identity of the running version in index.ts, and nowhere sets the data folder or the id another way", () => {
@@ -82,7 +82,7 @@ describe("what each app is called, in every place that says it", () => {
   it("finds and uploads the installer the workflow built, whichever app it is", () => {
     const globs = [...installer.matchAll(/apps\/desktop\/dist\/([^"'\s]*)/g)].map((m) => m[1]!);
     expect(globs.length).toBeGreaterThanOrEqual(2);
-    for (const glob of globs) expect(glob.startsWith("$env:INSTALLER-")).toBe(true);
+    for (const glob of globs.filter((g) => /\.exe/.test(g))) expect(glob).toMatch(/^\$(?:env:INSTALLER|\{\{ needs\.resolve\.outputs\.installer \}\})-/);
     const prefixes = [...installer.matchAll(/"(ARIA[A-Za-z-]*-Setup)"/g)].map((m) => m[1]!);
     expect(new Set(prefixes)).toEqual(new Set(["ARIA-Setup", "ARIA-Preview-Setup"]));
     expect(installerNameFor("0.5.0").startsWith("ARIA-Setup-")).toBe(true);

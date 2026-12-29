@@ -95,7 +95,9 @@ function BarBody({
     return (
       <>
         <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-warn" />
-        <span className="text-fg">Restarting {name} to install v{status.version}…</span>
+        <span className="text-fg">
+          {status.asks ? `Your desktop asks for an administrator's password to install ${name} v${status.version}. ${name} restarts after it.` : `Restarting ${name} to install v${status.version}…`}
+        </span>
       </>
     );
   }

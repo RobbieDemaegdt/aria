@@ -47,6 +47,7 @@ export interface Autostart {
   /** The name of the menu entry, without `.desktop`. */
   id: string;
   name: string;
+  icon: string;
   command: readonly string[];
   /** Runs from its source: it leaves the entry of an installed ARIA alone. */
   fromSource: boolean;
@@ -54,7 +55,7 @@ export interface Autostart {
 
 export const autostartDir = (env: NodeJS.ProcessEnv, home: string): string => path.join(env.XDG_CONFIG_HOME?.startsWith("/") ? env.XDG_CONFIG_HOME : path.join(home, ".config"), "autostart");
 
-export function autostartEntry({ id, name, command }: Pick<Autostart, "id" | "name" | "command">, args: readonly string[]): string {
+export function autostartEntry({ icon, name, command }: Pick<Autostart, "icon" | "name" | "command">, args: readonly string[]): string {
   return [
     "[Desktop Entry]",
     "Type=Application",
@@ -63,7 +64,7 @@ export function autostartEntry({ id, name, command }: Pick<Autostart, "id" | "na
     `Exec=${[...command, ...args].map(execWord).join(" ")}`,
     // Once ARIA is gone, your desktop skips this.
     `TryExec=${command[0]!.replaceAll("\\", "\\\\")}`,
-    `Icon=${id}`,
+    `Icon=${icon}`,
     "Terminal=false",
     "X-GNOME-Autostart-enabled=true",
     "",
