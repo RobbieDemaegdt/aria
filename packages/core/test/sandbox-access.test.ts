@@ -85,14 +85,17 @@ describe("the brief says what a task can reach (A1, A4)", () => {
 
 describe("gh in the sandbox (A2)", () => {
   it("disables interactive gh prompts without overriding GH_CONFIG_DIR so unsandboxed gh keeps your sign-in", () => {
-    const dirs = ariaDirs(tempDir());
-    prepareAriaDirs(dirs);
-    expect(path.dirname(dirs.ghConfig)).toBe(dirs.sandbox);
-    expect(readdirSync(dirs.ghConfig)).toEqual([]);
-    const init = readFileSync(dirs.initScript, "utf8");
-    expect(init).not.toContain("GH_CONFIG_DIR");
-    expect(init).toContain("$env:GH_PROMPT_DISABLED = '1'");
-    expect(init).toContain("$env:GH_NO_UPDATE_NOTIFIER = '1'");
+    for (const shell of ["powershell", "bash"] as const) {
+      const dirs = ariaDirs(tempDir(), shell);
+      prepareAriaDirs(dirs);
+      expect(path.dirname(dirs.ghConfig)).toBe(dirs.sandbox);
+      expect(readdirSync(dirs.ghConfig)).toEqual([]);
+      const init = readFileSync(dirs.initScript, "utf8");
+      const set = (name: string) => (shell === "bash" ? `export ${name}='1'` : `$env:${name} = '1'`);
+      expect(init).not.toContain("GH_CONFIG_DIR");
+      expect(init).toContain(set("GH_PROMPT_DISABLED"));
+      expect(init).toContain(set("GH_NO_UPDATE_NOTIFIER"));
+    }
   });
 });
 

@@ -196,6 +196,7 @@ const sandbox: WorkerSandbox = {
   readonly: ["C:\\repo\\.git"],
   allowedHosts: ["registry.npmjs.org"],
   blockedHosts: ["localhost", "127.0.0.1", "::1"],
+  shell: "powershell",
   initScript: "C:\\wt\\.aria\\sandbox\\aria-env.ps1",
   processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
 };
@@ -287,7 +288,7 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     const runtime = new CopilotRuntime(factory);
     await runtime.start({ tempDir: "C:\\wt\\.aria\\tmp" });
     // No program of its own to run here (a stand-in factory is given none): the SDK's own runtime.
-    expect(factory).toHaveBeenCalledWith({ TEMP: "C:\\wt\\.aria\\tmp", TMP: "C:\\wt\\.aria\\tmp" }, undefined);
+    expect(factory).toHaveBeenCalledWith({ TEMP: "C:\\wt\\.aria\\tmp", TMP: "C:\\wt\\.aria\\tmp", ...(process.platform === "win32" ? {} : { TMPDIR: "C:\\wt\\.aria\\tmp" }) }, undefined);
     client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({ supported: false, reason: "No ProcessContainer", capabilities: [] });
     expect(await runtime.sandboxSupport()).toEqual({ supported: false, reason: "No ProcessContainer" });
     client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({ supported: true, capabilities: [{ name: "shell", supported: true }, { name: "network_filtering", supported: false, reason: "Update Windows" }] });

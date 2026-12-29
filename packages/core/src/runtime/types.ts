@@ -20,6 +20,7 @@ import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
 import type { ServerEntry, ToolEntry } from "../integrations/scope.ts";
 import type { NativeSessionStore } from "./native/sessions.ts";
 import type { RuntimeName, SessionKind } from "./routing.ts";
+import type { HostShell } from "../util/host.ts";
 
 export interface RuntimeModel {
   id: string;
@@ -304,9 +305,28 @@ export interface WorkerSandbox {
   unfilteredNetwork?: boolean;
   /** Workspace sandbox mode: enable the runtime's standard developer tool grants (`allowDevToolAccess`). */
   allowDevToolAccess?: boolean;
-  /** A PowerShell script every command runs first (package caches). */
+  /** The shell the sandbox's commands run in. */
+  shell: HostShell;
+  /** A script for that shell, which every command runs first (package caches). */
   initScript: string;
+  /** What the shell is started with; none leaves it to the runtime. */
   processFlags: string[];
+}
+
+/** A command of ARIA's own for the sandbox (`AgentRuntime.runSandboxed`). */
+export interface SandboxedCommand {
+  /** Unset: outside any sandbox, to ask about the runtime itself. */
+  sandbox?: WorkerSandbox;
+  workingDirectory: string;
+  command: string;
+  timeoutMs?: number;
+}
+
+export interface SandboxedResult {
+  /** It ran and ended with 0. */
+  ok: boolean;
+  /** What it said, and what the sandbox said when it couldn't run it. */
+  output: string;
 }
 
 export interface CloudWorkerConfig {
@@ -418,9 +438,17 @@ export interface RuntimeFallback {
   version?: string;
 }
 
+export interface RuntimeStart {
+  tempDir?: string;
+  environment?: Record<string, string>;
+}
+
 export interface AgentRuntime {
-  /** `tempDir`: the runtime's TEMP/TMP (the sandbox grants the runtime's temp folder, so it shouldn't be the user's). */
-  start(options?: { tempDir?: string }): Promise<void>;
+  /**
+   * `tempDir`: the runtime's TEMP, TMP and TMPDIR (the sandbox grants the runtime's temp folder, so it shouldn't be the user's).
+   * `environment`: what it and every command get, when that isn't ARIA's own environment (`runtimeEnv`).
+   */
+  start(options?: RuntimeStart): Promise<void>;
   /** Set while the running runtime isn't the CLI ARIA looked for first; what to tell you about it. */
   runtimeFallback?(): RuntimeFallback | undefined;
   stop(): Promise<void>;
@@ -500,8 +528,10 @@ export interface AgentRuntime {
       disabledMcpServers?: string[];
     },
   ): Promise<DirectMcpTestResult | undefined>;
-  /** Whether this PC can run the runtime's sandbox (D20). */
+  /** Whether this PC can run the runtime's sandbox (D20), as far as the runtime can tell without running anything in it. */
   sandboxSupport(): Promise<{ supported: boolean; reason?: string }>;
+  /** Runs one command in this sandbox, in a session of its own that's gone afterwards. No model is asked. */
+  runSandboxed?(request: SandboxedCommand): Promise<SandboxedResult>;
   /**
    * The runtime's own programs that its built-in tools run inside a task's sandbox (`grep` and `glob` run its
    * ripgrep), for the sandbox to grant read-only. Known once it has started; empty when they aren't found, and then

@@ -318,6 +318,29 @@ describe("Copilot CLI & System Doctor (runDoctor)", () => {
     expect(byId.mcp_integrations?.status).toBe("warning");
     expect(byId.mcp_integrations?.summary).toContain("Work IQ Mail");
   });
+
+  it("says what to do about a sandbox that doesn't work, when ARIA knows", async () => {
+    const sandboxCheck = async (sandbox: { reason: string; fix?: string }) =>
+      (
+        await runDoctor({
+          tracker: () => acmeTracker,
+          env: { PATH: "/usr/bin" },
+          exists: () => false,
+          platform: "linux",
+          status: () => ({ state: "ready" }),
+          conductorSettings: () => ({}),
+          models: () => [],
+          runtimeAlive: async () => true,
+          worktreeRoot: () => ({ path: "/home/sam/.aria-wt" }),
+          projectsCount: () => 1,
+          sandbox: () => ({ supported: false, enabled: true, allowedHosts: [], allowedPaths: [], ...sandbox }),
+          github: () => ({ status: "no_cli", inbox: false }),
+          integrations: () => ({ servers: [], tools: [], runtimeUp: true, refreshing: false }),
+        })
+      ).checks.find((check) => check.id === "sandbox");
+    expect(await sandboxCheck({ reason: "Bubblewrap isn't installed", fix: "Run `sudo apt install bubblewrap`." })).toMatchObject({ status: "warning", summary: expect.stringContaining("Bubblewrap isn't installed"), remediation: "Run `sudo apt install bubblewrap`." });
+    expect(await sandboxCheck({ reason: "No ProcessContainer" })).toMatchObject({ status: "info" });
+  });
 });
 
 describe("AriaEngine onboarding, What's New card on update, and /doctor, /setup, /tour, /whats-new slash commands", () => {

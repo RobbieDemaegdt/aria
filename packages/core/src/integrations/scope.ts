@@ -9,6 +9,7 @@
  * changes something; anything else is a write (or destructive, or unrestricted).
  */
 import type { ToolClass } from "@aria/protocol";
+import { hostShell, type HostShell } from "../util/host.ts";
 
 export type { ToolClass };
 
@@ -195,16 +196,17 @@ export function conductorScope(tools: ToolEntry[], servers: ServerEntry[]): Cond
  * mode or a handler (Phase 2 probe): `task_complete` (autopilot), `ask_user` (with a question handler, D17) and
  * `exit_plan_mode` (plan mode; without it the worker ends its turn with the plan and never asks for a review, spike 12).
  */
-export const WORKER_BUILTINS = [
+export const workerBuiltins = (shell: HostShell = hostShell()): readonly string[] => [
   "view",
   "glob",
   "grep",
   "create",
   "edit",
-  "powershell",
-  "read_powershell",
-  "stop_powershell",
-  "list_powershell",
+  // The shell, and its commands that go on in the background. Not the tool that types into one: what it types isn't asked about.
+  shell,
+  `read_${shell}`,
+  `stop_${shell}`,
+  `list_${shell}`,
   "sql",
   "skill",
   "task",
@@ -214,7 +216,8 @@ export const WORKER_BUILTINS = [
   "task_complete",
   "ask_user",
   "exit_plan_mode",
-] as const;
+];
+export const WORKER_BUILTINS = workerBuiltins();
 
 /**
  * The worker's built-in tools that run the runtime's search program (ripgrep) inside the sandbox. A sandboxed task

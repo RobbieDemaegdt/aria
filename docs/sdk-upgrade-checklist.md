@@ -59,6 +59,8 @@ Before upgrading `@github/copilot-sdk`, verify that every class, method, RPC nam
 - **Callbacks**: `onPermissionRequest`, `onUserInputRequest`, `onExitPlanModeRequest`, `onAutoModeSwitchRequest`, `onEvent`.
   A shell request also has `shellType` (`bash` or `powershell`), which isn't in the SDK's types. ARIA picks its reader by it
   ([linux-plan.md](linux-plan.md#reading-bash)). For bash it has no paths and no addresses, and leaves out redirections: ARIA reads those itself.
+  On Linux the job *Tasks in the real sandbox* (`npm run test:sandbox -w @aria/core`) tries a new version's sandbox: it also notices when
+  `COPILOT_DISABLE_LOGIN_SHELL_ENV`, an undocumented switch that keeps your profile's variables from every command, stops working.
   Each bash command starts in a new shell in the task's folder. If a new version keeps the shell open, `cd` and variables of an earlier command count.
 - **Hooks**: `hooks.onPreToolUse` (enforces exact-payload and single-call invariants in `runMcpAction` and tool-free execution in `runUtilitySummary`).
 - **Events (`SessionEvent["type"]`)**:

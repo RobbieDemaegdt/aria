@@ -191,6 +191,11 @@ export function CustomizePermissions() {
                     ? "This PC can run the sandbox: a task can only change its own worktree, and its network only reaches the hosts below."
                     : `This PC can't run the sandbox${sandbox.reason ? ` (${sandbox.reason})` : ""}. Tasks run without it, and commands outside the safe list ask you first.`}
                 </div>
+                {!sandbox.supported && sandbox.fix && (
+                  <div className="mt-1 text-xs text-warn" data-testid="sandbox-fix">
+                    {sandbox.fix}
+                  </div>
+                )}
               </div>
             </div>
             <label className="flex items-center gap-2 text-sm">

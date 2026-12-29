@@ -1,7 +1,8 @@
 # Plan: ARIA on Linux
 
-> Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash, is built (2026-12-29, D116). The rest is proposed. ARIA doesn't run on
-> Linux yet: tasks have no shell there until Phase B. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of
+> Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), and [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
+> sandbox (D117), are built (2026-12-29). The rest is proposed. Started from source, ARIA runs tasks on Linux; there's no package yet, and
+> nobody has used it there for real work. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of
 > yours. Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
 > without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
 > [Decisions](#decisions) become a row in [the decisions log](../PLAN.md#03-decisions-log).
@@ -79,7 +80,7 @@ small desktops made for it: X11 with Openbox, Xfce's panel and GNOME's keyring, 
 | The unit tests | 3,321 of 3,357 passed, 29 failed, 7 were skipped. [Since Phase A](#phase-a-read-bash-l) none fails |
 
 **What's in the way.** 1 to 4 and 6 are what ARIA's rules said when they were asked about such a command. A task on Linux has no shell yet to run
-one with (7), so nobody was at risk; they would have been as soon as it gets one. **1 to 6 are solved** by Phase A. The table says how it was.
+one with (7), so nobody was at risk; they would have been as soon as it gets one. **1 to 6 are solved** by Phase A, **7 to 13** by Phase B. The table says how it was.
 
 *For both*
 
@@ -242,32 +243,47 @@ as on Windows. That's what the sandbox is for.
 
 ### The sandbox
 
-The runtime uses Bubblewrap on Linux. What a task may reach stays as it is ([sandbox-access-plan.md](sandbox-access-plan.md)); how it's set up changes:
+Built. The runtime uses Bubblewrap on Linux. What a task may reach stays as it is ([sandbox-access-plan.md](sandbox-access-plan.md)); how it's
+set up is Linux's own ([sandbox.ts](../packages/core/src/policy/sandbox.ts)):
 
-- **Bash's own start.** No process flags: the runtime's default for bash is `--norc --noprofile`. The init script gets a bash version
-  (`aria-env.sh`, `shell: "bash"`) with the same cache folders, and without the encoding lines, which are for PowerShell 5.1.
-- **`TMPDIR`** goes to ARIA's own folder too. Tried: `/tmp` in the sandbox is then empty and the task's own.
-- **Tools on `PATH`.** A link inside a folder that's granted as well is granted as the place it leads to. Any other link is granted by both names,
-  since `PATH` has the link's. The folder above a `bin` isn't granted when it's in your home, unless it's a toolchain ARIA knows (`~/.cargo`, a
-  version folder of `nvm` or `pyenv`). A folder that holds secrets or ARIA's data never is.
-- **Linux's places for secrets** join the list: `~/.local/share/keyrings`, `~/.local/share/kwalletd`, `~/.password-store`, `~/.config/gcloud`,
-  `~/.config/op`, `~/.terraform.d`, the browsers under `~/.config`, shell histories, ARIA's own folders, and Docker's socket.
-- **A short environment.** The runtime, and so every task, gets a list of known variables (`PATH`, `HOME`, `LANG`, `TZ`, proxies, toolchains), plus the
-  ones you name. Not ARIA's: `CREDENTIALS_DIRECTORY` and `NOTIFY_SOCKET` least of all. On Windows this stays as it is for now.
-- **Tried, not assumed.** At each start ARIA runs one small command in the sandbox and looks at what it could and couldn't do. The runtime has a
-  call for that which needs no model (`shell.executeUserRequested`, tried). Only then the sandbox counts as there. The doctor says what's
-  wrong and the command that fixes it:
+- **Bash's own start.** No process flags: the runtime's default for bash is `--norc --noprofile`. The init script has a bash version
+  (`aria-env.sh`) with the same cache folders, and without the encoding lines, which are for PowerShell 5.1.
+- **`TMPDIR`** goes to ARIA's own folder too. `/tmp` in the sandbox is then empty and the command's own.
+- **Tools on `PATH`.** A folder that's reached through a link is granted by both names. When the link itself is in another granted folder
+  (`/usr/local/go`), only by the place it leads to, since Bubblewrap stops at it. The folder above a `bin` isn't granted when it's in your home,
+  unless it's a toolchain ARIA knows (a version folder of `nvm`, `pyenv` and the like). Not `~/.cargo`, which has your crates.io token: its `bin`
+  is enough. A folder that holds secrets or ARIA's data never is.
+- **Linux's places for secrets** are on the list no grant opens: keyrings, `~/.password-store`, the browsers and cloud tools under `~/.config`,
+  shell histories, `/run/user`, and the sockets of Docker and Podman.
+- **A short environment** ([environment.ts](../packages/core/src/runtime/environment.ts)). The runtime, and so every task, gets a list of known
+  variables (`PATH`, `HOME`, `LANG`, `TZ`, proxies, toolchains), and none whose name says it's a secret. Your SSH agent isn't on it either.
+  `ARIA_PASS_ENV=MY_FEED,ACME_*` names more. On Windows this stays as it is for now.
+- **Your login shell is asked once, by ARIA.** Left alone the runtime runs `bash -l` when it starts, and gives every command all that your
+  profile exports, in the sandbox too. ARIA asks itself, keeps what's on the list, and turns that off (`COPILOT_DISABLE_LOGIN_SHELL_ENV`, the
+  runtime's own switch, which its documentation doesn't mention).
+- **Tried, not assumed** ([sandbox-trial.ts](../packages/core/src/policy/sandbox-trial.ts)). At each start ARIA runs one small command in the
+  sandbox, next to a file it mustn't read and a folder it mustn't write, and looks at what happened. No model is asked. Only then the sandbox
+  counts as there. If not, tasks run without it and ask more, and the doctor and *Customize › Permissions* say what's wrong and what to do:
 
 | It says | What's wrong | Fix |
 |---|---|---|
-| Bubblewrap isn't installed | | `apt install bubblewrap slirp4netns` (or `dnf`, `pacman`) |
-| The system doesn't allow sandboxes for normal users | Ubuntu 24.04 [limits user namespaces](https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007) with AppArmor | Its profile for `bwrap` (`bwrap-userns-restrict`), not the setting that lifts the limit for every program |
+| Bubblewrap, `slirp4netns`, `iptables` or `unshare` isn't installed | The runtime needs all four | The one line for `apt`, `dnf`, `pacman`, `zypper` or `apk` |
+| The system doesn't allow sandboxes for normal users | Ubuntu 24.04 [limits user namespaces](https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007) with AppArmor | One line that allows it for Copilot's runtime and for no other program, as Ubuntu does for Flatpak. ARIA fills in where the runtime is. Not the setting that lifts the limit for every program |
 | No network in the sandbox | `/dev/net/tun` is closed, usual in a container | Open it to ARIA's user |
+
+**Why the runtime, and not Bubblewrap:** in the default mode the runtime has `unshare` make the network, and `unshare`'s children finish it.
+Ubuntu's own profiles for `unshare` and `bwrap` take that right from the children, so with those only Strict works (tried on GitHub's Ubuntu).
+A program that may make sandboxes passes that on to what it starts. The app's package will bring such a profile for ARIA itself
+([Phase D](#phase-d-installing-and-updating-the-app-m)), and then there's nothing to do.
+
+`iptables` is in `/usr/sbin`, which Debian leaves off a normal user's `PATH`. ARIA adds it for the runtime.
 
 **What Bubblewrap can't do:** close the local network for a task while the internet is open
 ([GitHub's documentation](https://docs.github.com/en/copilot/concepts/about-cloud-and-local-sandboxes)). In the default mode
-(Workspace) a task can reach the server's address in your network, as on Windows. It couldn't reach `127.0.0.1` in the test. ARIA's own server
-already refuses what comes from its own machine, and a test will hold that for a sandboxed task.
+(Workspace) a task can reach the server's address in your network, as on Windows. It can't reach `127.0.0.1`. ARIA's own server
+hangs up on what comes from its own machine, and a test holds that for a sandboxed task.
+
+**What stays open:** in Workspace mode the runtime makes npm's cache in your home writable (`~/.npm`), as on Windows. Strict doesn't.
 
 ### The desktop app
 
@@ -559,16 +575,25 @@ and a real cloud task.
 
 ### Phase B: Tasks and the sandbox (M)
 
-1. The bash tools for tasks on Linux (`bash`, `read_bash`, `stop_bash`, `list_bash`), and their steps in the session view.
-2. The sandbox's settings: start, init script, `TMPDIR`, `PATH`, secret places, environment.
-3. The check at start and what the doctor says. On a desktop a task without a sandbox asks more, as on Windows.
-4. The brief, the prompts and the repair message for bash. The rules about PowerShell 5.1 and encodings only where they apply.
-5. Ending what a task or a push started, as `taskkill` does on Windows: by process group.
-6. A CI job with the real runtime, its real sandbox and the scripted model, on Ubuntu. It costs no credits, and
-   is ARIA's first test of a real sandbox that runs by itself.
+**Built** (2026-12-29), except the last word: a real task on your PC.
+
+1. The bash tools for tasks on Linux: `bash`, `read_bash`, `stop_bash` and `list_bash`, and their steps in the session view. Not `write_bash`:
+   what's typed into a running command isn't asked about.
+2. The sandbox's settings [above](#the-sandbox): start, init script, `TMPDIR`, `PATH`, secret places, environment.
+3. The trial at start, and what the doctor says. A task without a sandbox asks more, as on Windows.
+4. The brief is about bash, and says that each command starts a new shell. The rules about PowerShell 5.1 and encodings only come where they
+   apply. ARIA's prompt says *Linux PC*.
+5. What a push or a fetch started ends with it, by process group. What a task started ends with the task: the runtime does that, and a test
+   holds it to it.
+6. A CI job with the real runtime, its real sandbox and a scripted model, on Ubuntu (`npm run test:sandbox -w @aria/core`). It costs no
+   credits, and is ARIA's first test of a real sandbox that runs by itself.
 
 **Done when** that job shows every row of [Testing](#testing) about the sandbox, and a real task, started from source on your Linux PC, commits
-a tested change.
+a tested change. The job starts on an Ubuntu 24.04 that doesn't allow sandboxes, asks ARIA what to do, does that, and then runs the tests.
+
+**On your Linux PC**, from source: `npm ci`, `npm run build`, `npm start` in the project's folder. If Electron stops with a message about
+`chrome-sandbox`, do once what it says; the package will bring that in Phase D. ARIA's doctor says whether the sandbox works. Then one small task
+on a project of yours: a change, a test, a commit.
 
 ### Phase C: The desktop app (M)
 
@@ -655,8 +680,9 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
 | What runs by itself | **There:** with the real programs and a secret next to the worktree |
 | The rules on both systems | **There:** the same tests on either machine, since a task's folder says which system it is |
 | The desktop | The UI specs on Ubuntu, and new ones for: a locked keyring (ARIA goes on), none, the key file, no tray, the autostart file, a second start, the quick prompt by command |
-| The sandbox | The real runtime with a scripted model, on Ubuntu: a secret in the home folder, a folder next to the worktree, `/tmp`, git's hooks and config, `~/.local`, a link out, ARIA's environment, the control socket, ARIA's own server, Strict's network; and that commits, `npm ci` and a dev server work |
-| A sandbox that doesn't work | Bubblewrap missing, too old, no namespaces, no `/dev/net/tun`: the app asks more, the service starts no task, and the doctor says why |
+| The sandbox | **There** (`test-real/`), with the real runtime and a scripted model, on Ubuntu: secrets in the home folder, a folder next to the worktree, `/tmp`, git's hooks and config, `~/.local`, a link out, ARIA's environment, ARIA's own server, Strict's network; and that commits, tests and a dev server work. The control socket joins it with Phase F |
+| A task | **There**, the same way with the whole engine: a change that's tested and committed in the sandbox; without it a card for a file outside, and a refused push; and nothing left running after a cancel |
+| A sandbox that doesn't work | **There:** a program missing, no namespaces, no `/dev/net/tun`, and one that lets things out: tasks ask more, and the doctor says why. That the service then starts no task comes with Phase F |
 | Secrets | The key missing, another key, a key that comes back. Nothing readable in the database, the logs or a task's environment |
 | The control socket | Who may open it, broken requests, two terminals at once, the service stopping |
 | The page of the service | `ui-lan` against the service in place of the app, phone and laptop size |

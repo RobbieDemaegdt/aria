@@ -58,3 +58,35 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+  # A task's real sandbox: Copilot's runtime with Bubblewrap, and a scripted model on the same machine. No account and no credits.
+  sandbox:
+    name: Tasks in the real sandbox on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install what the sandbox needs
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
+
+      # Ubuntu doesn't allow sandboxes at first. ARIA says which line changes that: it's done here as it's said, so the advice is tried too.
+      - name: What ARIA says on a fresh Ubuntu
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          ARIA_ADVICE="$RUNNER_TEMP/advice.sh" npm run test:sandbox -w @aria/core -- advice
+          cat "$RUNNER_TEMP/advice.sh"
+          bash "$RUNNER_TEMP/advice.sh"
+
+      - name: Tasks in the sandbox
+        run: npm run test:sandbox -w @aria/core

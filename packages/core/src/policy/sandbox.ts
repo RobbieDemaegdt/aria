@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { hostShell, type HostShell } from "../util/host.ts";
 import { pathKey } from "../util/paths.ts";
 import { hostPathsOf, insideDir } from "../util/places.ts";
 import type { WorkerSandbox } from "../runtime/types.ts";
@@ -23,8 +24,9 @@ export interface AriaDirs {
   tmp: string;
   /** Pasted clipboard attachments saved by ARIA (granted per-file only to the tasks or chats that attach them). */
   attachments: string;
-  /** The shell init script (read-only in the sandbox). */
+  /** The shell init script (read-only in the sandbox), and the shell it's for. */
   sandbox: string;
+  shell: HostShell;
   initScript: string;
   /**
    * gh's config folder in the sandbox (`GH_CONFIG_DIR`): empty, and read-only since it's in `sandbox`. gh reads its
@@ -36,7 +38,7 @@ export interface AriaDirs {
   ghConfig: string;
 }
 
-export function ariaDirs(worktreeRoot: string): AriaDirs {
+export function ariaDirs(worktreeRoot: string, shell: HostShell = hostShell()): AriaDirs {
   const base = path.join(worktreeRoot, ".aria");
   const sandbox = path.join(base, "sandbox");
   return {
@@ -45,12 +47,14 @@ export function ariaDirs(worktreeRoot: string): AriaDirs {
     tmp: path.join(base, "tmp"),
     attachments: path.join(base, "attachments"),
     sandbox,
-    initScript: path.join(sandbox, "aria-env.ps1"),
+    shell,
+    initScript: path.join(sandbox, shell === "bash" ? "aria-env.sh" : "aria-env.ps1"),
     ghConfig: path.join(sandbox, "gh"),
   };
 }
 
 const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
+const bashQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
 /** The user's NuGet packages folder, used read-only as a fallback so restores don't download what's already there. */
 function userNugetPackages(): string {
@@ -62,13 +66,13 @@ function userNugetPackages(): string {
  * `gh` non-interactive without overriding `GH_CONFIG_DIR` (so inside the sandbox `%APPDATA%\GitHub CLI` remains ACL-blocked
  * and triggers `requestSandboxBypass`, while approved unsandboxed `gh` commands use the user's real GitHub sign-in).
  */
-export function sandboxEnvLines(cache: string, _ghConfig?: string): string[] {
+export function sandboxEnvLines(cache: string, shell: HostShell = hostShell()): string[] {
   const nuget = userNugetPackages();
-  const set = (name: string, value: string) => `$env:${name} = ${psQuote(value)}`;
+  const set = (name: string, value: string) => (shell === "bash" ? `export ${name}=${bashQuote(value)}` : `$env:${name} = ${psQuote(value)}`);
   return [
-    "$env:GH_PROMPT_DISABLED = '1'",
-    "$env:GH_NO_UPDATE_NOTIFIER = '1'",
-    "$env:GH_SPINNER_DISABLED = '1'",
+    set("GH_PROMPT_DISABLED", "1"),
+    set("GH_NO_UPDATE_NOTIFIER", "1"),
+    set("GH_SPINNER_DISABLED", "1"),
     set("npm_config_cache", path.join(cache, "npm")),
     set("npm_config_store_dir", path.join(cache, "pnpm")),
     set("YARN_CACHE_FOLDER", path.join(cache, "yarn")),
@@ -77,14 +81,14 @@ export function sandboxEnvLines(cache: string, _ghConfig?: string): string[] {
     set("NUGET_HTTP_CACHE_PATH", path.join(cache, "nuget", "http")),
     set("NUGET_PLUGINS_CACHE_PATH", path.join(cache, "nuget", "plugins")),
     ...(existsSync(nuget) ? [set("NUGET_FALLBACK_PACKAGES", nuget)] : []),
-    "$env:RestoreIgnoreFailedSources = 'true'",
+    set("RestoreIgnoreFailedSources", "true"),
     // The .NET CLI keeps its first-run and tool state under this instead of the user's profile.
     set("DOTNET_CLI_HOME", path.join(cache, "dotnet")),
-    "$env:DOTNET_NOLOGO = 'true'",
-    "$env:DOTNET_CLI_TELEMETRY_OPTOUT = 'true'",
-    "$env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = 'true'",
-    "$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'",
-    "$env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'",
+    set("DOTNET_NOLOGO", "true"),
+    set("DOTNET_CLI_TELEMETRY_OPTOUT", "true"),
+    set("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "true"),
+    set("DOTNET_ADD_GLOBAL_TOOLS_TO_PATH", "false"),
+    set("DOTNET_GENERATE_ASPNET_CERTIFICATE", "false"),
     set("PIP_CACHE_DIR", path.join(cache, "pip")),
     set("CARGO_HOME", path.join(cache, "cargo")),
     set("GOMODCACHE", path.join(cache, "go", "mod")),
@@ -110,12 +114,14 @@ export function sandboxEncodingLines(): string[] {
 /**
  * Writes the folders and the init script every sandboxed shell command runs first: the tools use ARIA's caches, a
  * private feed outside the allowed hosts gives a warning instead of failing every restore (MSBuild reads environment
- * variables as properties), and the shell reads files and command output as UTF-8.
+ * variables as properties), and Windows PowerShell reads files and command output as UTF-8, which bash does anyway.
  */
 export function prepareAriaDirs(dirs: AriaDirs): void {
-  for (const dir of [dirs.cache, dirs.tmp, dirs.attachments, dirs.sandbox, dirs.ghConfig]) mkdirSync(dir, { recursive: true });
-  const lines = ["# Written by ARIA for sandboxed tasks (D20). Changes are overwritten.", ...sandboxEnvLines(dirs.cache, dirs.ghConfig), ...sandboxEncodingLines(), ""];
-  const text = lines.join("\r\n");
+  // Yours only, on a system other people may use too. (Windows goes by the folder's own rights.)
+  for (const dir of [dirs.base, dirs.cache, dirs.tmp, dirs.attachments, dirs.sandbox, dirs.ghConfig]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const bash = dirs.shell === "bash";
+  const lines = ["# Written by ARIA for sandboxed tasks (D20). Changes are overwritten.", ...sandboxEnvLines(dirs.cache, dirs.shell), ...(bash ? [] : sandboxEncodingLines()), ""];
+  const text = lines.join(bash ? "\n" : "\r\n");
   if (!existsSync(dirs.initScript) || readFileSync(dirs.initScript, "utf8") !== text) writeFileSync(dirs.initScript, text);
 }
 
@@ -204,12 +210,55 @@ const CREDENTIAL_LOCATIONS = [
   "Library/Application Support/Google/Chrome",
 ];
 
+/** More of them on Linux: keyrings, password stores, other browsers and cloud tools, and what you typed in a shell. */
+const LINUX_CREDENTIAL_LOCATIONS = [
+  ".local/share/keyrings",
+  ".local/share/kwalletd",
+  ".password-store",
+  ".local/share/pass",
+  ".pki",
+  ".terraform.d",
+  ".cargo/credentials",
+  ".cargo/credentials.toml",
+  ".m2/settings.xml",
+  ".gradle/gradle.properties",
+  ".config/gcloud",
+  ".config/op",
+  ".config/doctl",
+  ".config/rclone",
+  ".config/containers",
+  ".config/chromium",
+  ".config/BraveSoftware",
+  ".config/microsoft-edge",
+  ".config/vivaldi",
+  ".config/opera",
+  ".config/1Password",
+  ".config/Bitwarden",
+  ".config/keepassxc",
+  ".thunderbird",
+  ".var/app",
+  "snap",
+  ".bash_history",
+  ".zsh_history",
+  ".python_history",
+  ".node_repl_history",
+  ".psql_history",
+  ".local/share/fish",
+  ".local/state",
+];
+/** Sockets there that do what they're told, for whoever reaches them: Docker's starts a container as root with your files in it. */
+const LINUX_SOCKETS = ["/run/user", "/run/docker.sock", "/var/run/docker.sock", "/run/podman", "/run/containerd", "/run/dbus"];
+
+const credentialPlaces = (home: string): string[] =>
+  [...CREDENTIAL_LOCATIONS, ...(process.platform === "linux" ? LINUX_CREDENTIAL_LOCATIONS : [])].map((place) => path.join(home, place));
+
 /** Whether a read grant here would reach the user's credentials or `protectedDirs`: inside one, or a folder above one. */
 export function reachesSecrets(target: string, protectedDirs: readonly string[] = [], home: string = os.homedir()): boolean {
   // Your home and ARIA's folder can be given by a link or a short (8.3) name as well, so their places count under both names.
   const both = (dir: string) => [...new Set([dir, realPath(dir)])];
   const places = [
-    ...both(home).flatMap((dir) => CREDENTIAL_LOCATIONS.map((place) => path.join(dir, place))),
+    ...both(home).flatMap(credentialPlaces),
+    ...(process.platform === "linux" ? LINUX_SOCKETS : []),
     ...both(path.dirname(ghConfigFile())),
     ...protectedDirs.flatMap(both),
   ];
@@ -260,7 +309,18 @@ export function namesPath(words: string, target: string): boolean {
   return sanitizeAllowedPaths(extractBriefPaths(words)).some((dir) => insideDir(target, dir) || insideDir(real, realPath(dir)));
 }
 
-const TOOLCHAIN_VARIABLES =["DOTNET_ROOT", "JAVA_HOME", "GOROOT", "VIRTUAL_ENV", "CONDA_PREFIX", "NVM_HOME", "NVM_SYMLINK", "PNPM_HOME", "VOLTA_HOME", "PYTHONHOME", "RUSTUP_HOME"];
+const TOOLCHAIN_VARIABLES = ["DOTNET_ROOT", "JAVA_HOME", "GOROOT", "VIRTUAL_ENV", "CONDA_PREFIX", "NVM_HOME", "NVM_SYMLINK", "PNPM_HOME", "VOLTA_HOME", "PYTHONHOME", "RUSTUP_HOME"];
+/**
+ * On Linux, the folders in your home that hold a tool and nothing else: a program in their bin needs the rest of them. Any other bin there
+ * is granted by itself. `~/.local/bin` is on most people's PATH, and `~/.local` has your keyring and every program's data.
+ */
+const HOME_TOOLCHAINS = [
+  /^\.nvm\/versions\/node\/[^/]+$/,
+  /^\.(?:pyenv|rbenv|asdf|volta|bun|deno|dotnet|juliaup|ghcup|sdkman|linuxbrew|nix-profile)(?:\/|$)/,
+  /^\.local\/share\/(?:fnm|mise|pnpm|uv|pipx|rtx)\//,
+  /^(?:ana|mini)conda3?$/,
+  /^(?:mini|mamba)forge(?:-?pypy3?|3)?$/,
+];
 
 /**
  * The toolchains a task's commands run, read-only: the folders on PATH (with the install folder above a bin, cmd or
@@ -268,21 +328,27 @@ const TOOLCHAIN_VARIABLES =["DOTNET_ROOT", "JAVA_HOME", "GOROOT", "VIRTUAL_ENV",
  * dev-tool grants would give these too, but also make some of the user's caches writable (Cargo's among them), where a
  * task could plant code for the user's next build.
  */
-export function toolchainPaths(env: NodeJS.ProcessEnv = process.env): string[] {
+export function toolchainPaths(env: NodeJS.ProcessEnv = process.env, protectedDirs: readonly string[] = [], home: string = os.homedir()): string[] {
+  const linux = process.platform === "linux";
   const found = new Map<string, string>();
   const add = (value: string | undefined) => {
     const dir = value?.trim().replace(/^"(.*)"$/, "$1");
     if (!dir || !path.isAbsolute(dir) || tooBroad(dir) || !existsSync(dir)) return;
+    if (linux && reachesSecrets(dir, protectedDirs, home)) return;
     const resolved = path.resolve(dir);
     found.set(process.platform === "win32" ? resolved.toLowerCase() : resolved, resolved);
   };
   for (const entry of (env.PATH ?? env.Path ?? "").split(path.delimiter)) {
     add(entry);
     const trimmed = entry.trim().replace(/^"(.*)"$/, "$1").replace(/[\\/]+$/, "");
-    if (/[\\/](bin|cmd|scripts)$/i.test(trimmed)) add(path.dirname(trimmed));
+    if (!/[\\/](bin|cmd|scripts)$/i.test(trimmed)) continue;
+    const above = path.dirname(trimmed);
+    if (!linux || !insideDir(above, home) || HOME_TOOLCHAINS.some((known) => known.test(path.relative(home, above)))) add(above);
   }
   for (const name of TOOLCHAIN_VARIABLES) add(env[name]);
-  add(path.join(os.homedir(), ".rustup"));
+  add(path.join(home, ".rustup"));
+  // Nix: every program is a link into its store.
+  if (linux && [...found.values()].some((dir) => insideDir(realPath(dir), "/nix"))) add("/nix/store");
   return [...found.values()];
 }
 
@@ -297,6 +363,27 @@ function userToolSettings(): string[] {
     ...(appData ? [path.join(appData, "NuGet")] : []),
     path.join(os.homedir(), ".npmrc"),
   ].filter((p) => existsSync(p));
+}
+
+/** Who you are to git, and its settings. On Linux they can be in `~/.config/git` too, next to `credentials`, which isn't one of these. */
+function gitSettings(home: string = os.homedir()): string[] {
+  const xdg = path.join(process.env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config"), "git");
+  return [path.join(home, ".gitconfig"), ...(process.platform === "win32" ? [] : ["config", "ignore", "attributes"].map((name) => path.join(xdg, name)))].filter((p) => existsSync(p));
+}
+
+/**
+ * The names a grant needs on Linux. Bubblewrap mounts a folder at the name it's given, and programs also use the place it really is, so a
+ * folder that's reached through a link is granted by both. Not when the link itself is in another granted folder: it's there already, and
+ * Bubblewrap stops at it (`/usr/local/go`, a link to `go1.27.5`, with `/usr/local` granted as well).
+ */
+export function mountNames(paths: readonly string[], all: readonly string[] = paths): string[] {
+  const names = paths.flatMap((name) => {
+    const real = realPath(name);
+    if (real === path.resolve(name)) return [name];
+    const linkIsIn = (other: string) => other !== name && insideDir(name, other) && path.join(realPath(other), path.relative(other, name)) !== real;
+    return all.some(linkIsIn) ? [real] : [name, real];
+  });
+  return [...new Set(names)];
 }
 
 /**
@@ -388,6 +475,13 @@ function bundledGitDirs(): string[] {
   }
 }
 
+/** How the sandbox's shell starts. Bash starts the runtime's own way, which reads none of your files (`--norc --noprofile`). */
+const shellStart = ({ shell, initScript }: AriaDirs): Pick<WorkerSandbox, "shell" | "initScript" | "processFlags"> => ({
+  shell,
+  initScript,
+  processFlags: shell === "bash" ? [] : ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
+});
+
 /** What the runtime gets for one task's session (types.ts `WorkerSandbox`). */
 export type SandboxSpec = WorkerSandbox;
 
@@ -425,13 +519,23 @@ export async function sandboxSpec(options: {
    * `dotnet test` and local dev servers run inside the sandbox without turning it off.
    */
   workspace?: boolean;
+  /** ARIA's own folders, which no grant opens. */
+  protectedDirs?: readonly string[];
+  /** What the task's commands get as their environment: its PATH says where the toolchains are. Unset: ARIA's own. */
+  env?: NodeJS.ProcessEnv | undefined;
 }): Promise<SandboxSpec> {
+  const spec = await sandboxGrants(options);
+  if (process.platform === "win32") return spec;
+  const all = [...spec.readwrite, ...spec.readonly];
+  return { ...spec, readwrite: mountNames(spec.readwrite, all), readonly: mountNames(spec.readonly, all) };
+}
+
+async function sandboxGrants(options: Parameters<typeof sandboxSpec>[0]): Promise<SandboxSpec> {
   const { worktree, dirs, sessionDir, extraReadonly, allowedPaths } = options;
   const workspace = options.workspace === true;
   const blockedHosts = workspace ? [] : [...LOOPBACK];
   const workspaceFlags = workspace ? { unfilteredNetwork: true, allowDevToolAccess: true } : {};
   const runtimeTools = sanitizeAllowedPaths(options.runtimeTools ?? []);
-  const gitconfig = path.join(os.homedir(), ".gitconfig");
   if (options.nonGit) {
     return {
       readwrite: [
@@ -440,10 +544,10 @@ export async function sandboxSpec(options: {
         ...(sessionDir ? [sessionDir] : []),
       ],
       readonly: [
-        ...(existsSync(gitconfig) ? [gitconfig] : []),
+        ...gitSettings(),
         ...bundledGitDirs(),
         dirs.sandbox,
-        ...toolchainPaths(),
+        ...toolchainPaths(options.env, options.protectedDirs),
         ...userToolSettings(),
         ...copilotExtensionReadonlyPaths(extraReadonly),
         ...runtimeTools,
@@ -452,8 +556,7 @@ export async function sandboxSpec(options: {
       allowedHosts: options.allowedHosts,
       blockedHosts,
       ...workspaceFlags,
-      initScript: dirs.initScript,
-      processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
+      ...shellStart(dirs),
     };
   }
   const common = await gitCommonDir(options.repoPath);
@@ -485,10 +588,10 @@ export async function sandboxSpec(options: {
       path.join(admin, "gitdir"),
       worktreeConfig,
       path.join(worktree, ".git"),
-      ...(existsSync(gitconfig) ? [gitconfig] : []),
+      ...gitSettings(),
       ...bundledGitDirs(),
       dirs.sandbox,
-      ...toolchainPaths(),
+      ...toolchainPaths(options.env, options.protectedDirs),
       ...userToolSettings(),
       ...copilotExtensionReadonlyPaths(extraReadonly),
       ...runtimeTools,
@@ -497,7 +600,6 @@ export async function sandboxSpec(options: {
     allowedHosts: options.allowedHosts,
     blockedHosts,
     ...workspaceFlags,
-    initScript: dirs.initScript,
-    processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
+    ...shellStart(dirs),
   };
 }

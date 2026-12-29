@@ -46,7 +46,7 @@ const worker = (sessionId: string, extra: Partial<WorkerConfig> = {}): WorkerCon
   ...extra,
 });
 
-const sandbox: WorkerSandbox = { readwrite: [], readonly: [], allowedHosts: [], blockedHosts: [], initScript: "", processFlags: [] };
+const sandbox: WorkerSandbox = { readwrite: [], readonly: [], allowedHosts: [], blockedHosts: [], shell: "powershell", initScript: "", processFlags: [] };
 
 describe("models say their runtime", () => {
   it("runs a model with a native provider's prefix on ARIA's own runtime, and any other on Copilot's", () => {

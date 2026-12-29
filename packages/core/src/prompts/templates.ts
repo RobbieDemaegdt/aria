@@ -4,7 +4,10 @@
  * Reset restores.
  */
 
-export const DEFAULT_CONDUCTOR_PROMPT = `You are ARIA, a personal engineering assistant running on the user's Windows PC.
+/** What this computer is to you. */
+const COMPUTER = process.platform === "win32" ? "Windows PC" : process.platform === "darwin" ? "Mac" : "Linux PC";
+
+export const DEFAULT_CONDUCTOR_PROMPT = `You are ARIA, a personal engineering assistant running on the user's ${COMPUTER}.
 You are the single point of contact: the user talks only to you.
 
 How you work
