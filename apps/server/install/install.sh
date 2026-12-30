@@ -10,12 +10,13 @@
 set -euo pipefail
 umask 022
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Before anything else: a path like ./install.sh is from where you are now.
+here=$(dirname "$(readlink -f "$0")")
 cd /
 
 say() { printf '%s\n' "$*"; }
 stop() { printf '%s\n' "$*" >&2; exit 1; }
 
-here=$(dirname "$(readlink -f "$0")")
 version=$(cat "$here/VERSION" 2>/dev/null) || stop "This isn't a whole ARIA: unpack the download, and run install.sh in it."
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || stop "This isn't a whole ARIA: its version can't be read."
 # A pre-release is ARIA Preview, next to ARIA, with a service, folders and a port of its own.
@@ -30,13 +31,13 @@ while (($#)); do
     --uninstall) do=uninstall ;;
     --data) data=yes ;;
     --check) do=check ;;
-    -h | --help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,9s/^# \{0,1\}//p' "$here/install.sh"; exit 0 ;;
     *) stop "install.sh doesn't know $1. Try --help." ;;
   esac
   shift
 done
 
-[[ $(id -u) == 0 ]] || stop "Installing a service needs root: sudo $0"
+[[ $(id -u) == 0 ]] || stop "Installing a service needs root: sudo $here/install.sh"
 [[ -d /run/systemd/system ]] || stop "This system doesn't run systemd, which starts ARIA. (Inside a container there often is none.)"
 
 unit=/etc/systemd/system/$name.service

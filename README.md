@@ -115,8 +115,10 @@ as on Ubuntu 22.04 or newer, Debian 12 or Fedora. Take `ARIA-Server-<version>-li
 sha256sum --check --ignore-missing SHA256SUMS
 tar -xzf ARIA-Server-<version>-linux-x64.tar.gz
 sudo apt install git gh bubblewrap slirp4netns iptables curl libnss-resolve
-sudo ./ARIA-Server-<version>-linux-x64/install.sh
+sudo "$PWD/ARIA-Server-<version>-linux-x64/install.sh"
 ```
+
+(v0.7.0-beta.5 wants that whole path. A newer one also takes `./ARIA-Server-…`.)
 
 From a pre-release it's ARIA Preview: a service, a user and a command `aria-preview`, next to ARIA's own. Below, read `aria-preview` for `aria`.
 

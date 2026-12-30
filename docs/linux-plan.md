@@ -5,7 +5,7 @@
 > installing and updating it (D119), [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120),
 > [Phase F](#phase-f-the-service-l), the service (D121), [Phase G](#phase-g-the-page-for-a-server-s), its pages (D123), and
 > [Phase H](#phase-h-installing-and-updating-the-service-s), its download and updates (D124), are built (2026-12-30). The rest is proposed. ARIA
-> Preview v0.7.0-beta.3 is the first release with ARIA on Linux, and the one after v0.7.0-beta.4 the first with a download for a server.
+> Preview v0.7.0-beta.3 is the first release with ARIA on Linux, and v0.7.0-beta.5 the first with a download for a server.
 > Nobody has used it there for real work yet. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of yours.
 > Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
 > without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
@@ -718,7 +718,9 @@ a real service in a laptop's browser and a phone's, and reads all they say.
 
 ### Phase H: Installing and updating the service (S)
 
-**Built** (2026-12-30), except the last word: a real release, and a real server that takes the next one.
+**Built** (2026-12-30), except the last word: a real server of yours. v0.7.0-beta.5 is the first release with the download. A build that called
+itself beta 4 updated to it from GitHub, in a container with Ubuntu 24.04, in 26 seconds. That release's `install.sh` only works by its whole path:
+it looked for itself after it had gone to another folder. The tries always gave a whole path, and now do as the README says.
 
 1. The download, from the same workflow.
 2. An updater like that of Phase D, started by systemd, and going back by itself.
