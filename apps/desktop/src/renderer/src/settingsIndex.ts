@@ -197,7 +197,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Spoken announcements", desktop: true, keywords: ["voice", "speak", "read aloud", "say", "tts", "text to speech", "system voice"], target: at("general", "voice") },
   { title: "Push-to-talk", keywords: ["voice", "microphone", "mic", "dictation", "speech to text", "stt", "whisper", "transcribe"], target: at("general", "voice") },
   { title: "Cloud voice endpoint and API key", keywords: ["voice", "openai", "tts", "stt", "key", "cloud"], target: at("general", "voice") },
-  { title: "Check for ARIA updates automatically", desktop: true, keywords: ["update", "upgrade", "new version", "release", "check now", "install"], target: at("general", "updates") },
+  { title: "Check for ARIA updates automatically", keywords: ["update", "upgrade", "new version", "release", "check now", "install"], target: at("general", "updates") },
   { title: "ARIA Preview: try new features in a separate app", desktop: true, keywords: ["preview", "beta", "pre-release", "prerelease", "channel", "track", "early access", "insider", "new features", "fall back", "stable"], target: at("general", "updates") },
   // Models & budget
   { title: "ARIA's model and reasoning effort", keywords: ["chat", "conductor", "model", "effort", "reasoning", "llm", "gpt", "claude"], target: at("models", "chat-model") },

@@ -15,7 +15,7 @@ import {
 import { useEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { useAria } from "../store";
-import { isRemote, isServer } from "../pc";
+import { isRemote, isServer, onServer } from "../pc";
 import { chooseVoice, listSystemVoices, speakAnnouncement } from "../voice";
 import { DevicesSection } from "./CustomizeDevices";
 import { SettingsSection, SettingsStatus } from "./Settings";
@@ -572,7 +572,7 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
 
 /** What Check now found, in a line. */
 function checkResultText(result: UpdateCheckResult, edition: AppEdition): string {
-  if (result.status === "available") return `${PRODUCT_NAMES[edition]} v${result.update.version} is available: the bar at the top of the window has it.`;
+  if (result.status === "available") return `${PRODUCT_NAMES[edition]} v${result.update.version} is available: the bar at the top of the ${isServer() ? "page" : "window"} has it.`;
   if (result.status === "latest") return edition === "preview" ? "You have the latest preview." : "You have the latest version.";
   return `Couldn't check. ${result.reason}`;
 }
@@ -587,6 +587,7 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
   const edition = useAria((s) => s.appEdition);
   const name = PRODUCT_NAMES[edition];
   const appVersion = useAria((s) => s.appVersion);
+  const canInstall = useAria((s) => s.canInstallUpdates);
   const setAttention = useAria((s) => s.setAttention);
   const checkForUpdates = useAria((s) => s.checkForUpdates);
   const [checking, setChecking] = useState(false);
@@ -605,16 +606,6 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
       setChecking(false);
     }
   };
-  if (isServer()) {
-    return (
-      <SettingsSection id="updates" testId="updates-section" className="space-y-1.5">
-        <div className="font-medium">Updates</div>
-        <p className="text-xs text-muted" data-testid="update-server">
-          The server has {name} v{appVersion}. It doesn&apos;t look for a newer version by itself yet: run the installer of the newer one on the server. It keeps everything.
-        </p>
-      </SettingsSection>
-    );
-  }
   return (
     <SettingsSection id="updates" testId="updates-section" className="space-y-1.5">
       <div className="font-medium">Updates</div>
@@ -626,7 +617,9 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
         {edition === "preview"
           ? "ARIA Preview reads ARIA's pre-releases on GitHub, without signing in,"
           : "ARIA reads its latest release on GitHub, without signing in,"}{" "}
-        when it starts, every 6 hours and after the PC wakes. A newer one shows in a bar at the top of the window and in the tray menu. Off: only when you press Check now.
+        {isServer()
+          ? "when it starts and every 6 hours. A newer one shows in a bar at the top of the page. Off: only when you press Check now."
+          : "when it starts, every 6 hours and after the PC wakes. A newer one shows in a bar at the top of the window and in the tray menu. Off: only when you press Check now."}
       </p>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button
@@ -639,7 +632,7 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
           {checking ? "Checking…" : "Check now"}
         </button>
         <span className="text-muted">
-          You have {name} v{appVersion}.
+          {isServer() ? "The server has" : "You have"} {name} v{appVersion}.
         </span>
         {result && (
           <span data-testid="update-check-result" data-status={result.status} className={result.status === "failed" ? "text-bad" : result.status === "available" ? "text-warn" : "text-ok"}>
@@ -647,7 +640,13 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
           </span>
         )}
       </div>
-      {edition === "preview" ? (
+      {isServer() ? (
+        <p className="pt-1 text-xs text-muted" data-testid="update-server">
+          {canInstall
+            ? `Update now has the server install it, after it has checked with GitHub what that version has to look like. When it doesn't keep running, the server goes back to the one before, with your data as it was. At the terminal: ${onServer("update")}`
+            : "This ARIA can't install one itself: run the installer of the newer one on the server. It keeps everything."}
+        </p>
+      ) : edition === "preview" ? (
         <p className="pt-1 text-xs text-muted" data-testid="update-edition-preview">
           This is ARIA Preview: pre-releases, with new features to try before they're in a release and the bugs that may come with them. It updates only to newer previews, and keeps its own settings, tasks and worktrees. ARIA, if you have it installed, is a separate app that stays as it is: open it to fall back.
         </p>

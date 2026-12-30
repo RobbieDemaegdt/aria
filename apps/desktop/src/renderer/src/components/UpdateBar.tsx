@@ -2,6 +2,7 @@ import { PRODUCT_NAMES, type AvailableUpdateInfo, type UpdateStatus } from "@ari
 import { Download, Hourglass, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { openPage } from "../openPage";
+import { isServer } from "../pc";
 import { canUpdateNow, tasksStoppedByRestart, updateBarShown, useAria } from "../store";
 import { Button } from "./CardParts";
 
@@ -74,7 +75,7 @@ function BarBody({
   const openWhatsNewModal = useAria((s) => s.openWhatsNewModal);
   // ARIA Preview's bar names it, so its updates never read as ARIA's (D94).
   const name = PRODUCT_NAMES[useAria((s) => s.appEdition)];
-  const download = () => openPage(update.installerUrl ?? update.releaseUrl);
+  const download = () => openPage((isServer() ? undefined : update.installerUrl) ?? update.releaseUrl);
 
   if (status.phase === "downloading") {
     const percent = status.total > 0 ? Math.min(100, Math.floor((status.received / status.total) * 100)) : 0;
@@ -159,9 +160,12 @@ function BarBody({
           Couldn't update to v{status.version}. <span className="text-muted">{status.reason}</span>
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
-          <Button testId="update-bar-download" onClick={download}>
-            Download instead
-          </Button>
+          {/* It would come to this device, and it's for the server. */}
+          {!isServer() && (
+            <Button testId="update-bar-download" onClick={download}>
+              Download instead
+            </Button>
+          )}
           <Button testId="update-bar-later" onClick={() => void snoozeUpdate()}>
             Later
           </Button>
@@ -197,8 +201,8 @@ function BarBody({
             Update now
           </Button>
         ) : (
-          <Button testId="update-bar-download" primary onClick={download} title="Opens the installer's download in your browser">
-            <Download className="h-3.5 w-3.5" /> Download
+          <Button testId="update-bar-download" primary onClick={download} title={isServer() ? "Its page on GitHub, with the download for the server" : "Opens the installer's download in your browser"}>
+            <Download className="h-3.5 w-3.5" /> {isServer() ? "See the release" : "Download"}
           </Button>
         )}
       </div>

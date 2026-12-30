@@ -4,6 +4,7 @@
 #   sudo ./install.sh                  as a user of its own, "aria"
 #   sudo ./install.sh --user <you>     as you: then its tasks can do what you can, when you approve something outside the sandbox
 #   sudo ./install.sh --uninstall      takes it away. Your data stays, unless you add --data
+#   sudo ./install.sh --check          only says what's missing
 #
 # It says what's missing first, and changes nothing until it can finish.
 set -euo pipefail
@@ -28,7 +29,8 @@ while (($#)); do
     --user) user=${2:-}; [[ -n $user ]] || stop "Which user? --user <name>"; shift ;;
     --uninstall) do=uninstall ;;
     --data) data=yes ;;
-    -h | --help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --check) do=check ;;
+    -h | --help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) stop "install.sh doesn't know $1. Try --help." ;;
   esac
   shift
@@ -44,8 +46,8 @@ link=/usr/local/bin/$name
 # ── taking it away ────────────────────────────────────────────────────────────────────────────────────────────────
 if [[ $do == uninstall ]]; then
   owner=$(stat -c %U "/var/lib/$name" 2>/dev/null || true)
-  systemctl disable --now "$name.service" 2>/dev/null || true
-  rm -f -- "$unit"
+  systemctl disable --now "$name-update.path" "$name.service" 2>/dev/null || true
+  rm -f -- "$unit" "/etc/systemd/system/$name-update.service" "/etc/systemd/system/$name-update.path"
   systemctl daemon-reload
   systemctl reset-failed "$name.service" 2>/dev/null || true
   [[ -L $link && $(readlink "$link") == "/opt/$name/"* ]] && rm -f -- "$link"
@@ -71,6 +73,10 @@ case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) stop "ARIA is 
 [[ -d $here/app/node_modules/@github/copilot-sdk-linux-$arch ]] || stop "This download is for another kind of machine. This one needs linux-$arch."
 "$here/bin/node" --version >/dev/null 2>&1 || stop "The Node this brings doesn't start here. ARIA needs a system with glibc 2.28 or newer, such as Debian 12, Ubuntu 22.04 or Fedora."
 
+for part in aria.service aria-update.sh aria-update.service aria-update.path; do
+  [[ -f $here/$part ]] || stop "This isn't a whole ARIA: $part isn't in it. Unpack the download again."
+done
+
 missing=()
 need() { command -v "$1" >/dev/null || missing+=("$2"); }
 need git git
@@ -91,6 +97,7 @@ if ((${#missing[@]})); then
   $how
 Then run this again. Nothing was changed."
 fi
+[[ $do != check ]] || exit 0
 
 # Installed before, it stays whose it was.
 before=$(sed -n 's/^User=//p' "$unit" 2>/dev/null || true)
@@ -193,13 +200,18 @@ SystemCallArchitectures=native"
 # Its own user has no business in anybody's home.
 [[ $user == "$name" ]] && hardening="$hardening
 ProtectHome=yes"
-text=$(<"$here/aria.service")
-text=${text//@NAME@/$name}
-text=${text//@PRODUCT@/$product}
-text=${text//@USER@/$user}
-text=${text//@GROUP@/$group}
-text=${text//@KEY@/$load}
-text=${text//@HARDENING@/$hardening}
+fill() {
+  local text
+  text=$(<"$here/$1")
+  text=${text//@NAME@/$name}
+  text=${text//@PRODUCT@/$product}
+  text=${text//@USER@/$user}
+  text=${text//@GROUP@/$group}
+  text=${text//@KEY@/$load}
+  text=${text//@HARDENING@/$hardening}
+  printf '%s\n' "$text"
+}
+service=$(fill aria.service) updater=$(fill aria-update.sh) update=$(fill aria-update.service) asked=$(fill aria-update.path)
 
 systemctl stop "$name.service" 2>/dev/null || true
 if [[ $here != "$target" ]]; then
@@ -216,16 +228,28 @@ mv -T -- "/opt/$name/current.new" "/opt/$name/current"
 if [[ -n $previous && $previous != "$version" ]]; then
   for old in "/opt/$name"/*/; do
     old=$(basename "$old")
-    [[ $old == "$version" || $old == current || $old == "$previous" ]] || rm -rf -- "/opt/${name:?}/$old"
+    [[ $old == "$version" || $old == current || $old == bin || $old == "$previous" ]] || rm -rf -- "/opt/${name:?}/$old"
   done
 fi
-printf '%s\n' "$text" >"$unit"
-chmod 0644 "$unit"
+# What puts a newer version here when ARIA asks for one (aria-update.sh). Outside the versions: while it's putting this one in, the one from
+# before sees that through, and takes this one's place itself once this version runs.
+printf '%s\n' "$updater" >"$target/bin/aria-update"
+chmod 0755 "$target/bin/aria-update"
+if [[ ! -e /opt/$name/underway ]]; then
+  install -d -m 0755 "/opt/$name/bin"
+  cp -- "$target/bin/aria-update" "/opt/$name/bin/aria-update.new"
+  mv -- "/opt/$name/bin/aria-update.new" "/opt/$name/bin/aria-update"
+fi
+printf '%s\n' "$service" >"$unit"
+printf '%s\n' "$update" >"/etc/systemd/system/$name-update.service"
+printf '%s\n' "$asked" >"/etc/systemd/system/$name-update.path"
+chmod 0644 "$unit" "/etc/systemd/system/$name-update.service" "/etc/systemd/system/$name-update.path"
 ln -sfn -- "/opt/$name/current/bin/aria" "$link"
 # Fedora's SELinux goes by labels, which a copy doesn't have.
-if command -v restorecon >/dev/null; then restorecon -RF "/opt/$name" "/etc/$name" "$unit" "$link" 2>/dev/null || true; fi
+if command -v restorecon >/dev/null; then restorecon -RF "/opt/$name" "/etc/$name" "$unit" "/etc/systemd/system/$name-update."* "$link" 2>/dev/null || true; fi
 systemctl daemon-reload
-systemctl enable "$name.service" 2>/dev/null
+systemctl enable "$name.service" "$name-update.path" 2>/dev/null
+systemctl start "$name-update.path"
 
 say "Starting it…"
 if ! systemctl restart "$name.service"; then
@@ -234,6 +258,7 @@ if ! systemctl restart "$name.service"; then
 fi
 say
 "$link" status || true
+[[ -z $previous ]] || exit 0
 say "
 Next, on this server:
   sudo $name sign-in        GitHub and Copilot
