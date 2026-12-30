@@ -247,7 +247,13 @@ test("a newer version is installed from the phone, whose page follows, and one t
   await read(phone);
   const bar = phone.getByTestId("update-bar");
   await expect(bar).toContainText(`ARIA Preview v${next} is available`);
-  expect(await phone.evaluate(phoneProblems)).toEqual([]);
+  // Letters are wider on one phone than on another, and so are phones.
+  for (const width of [390, 360, 320]) {
+    await phone.setViewportSize({ width, height: 844 });
+    expect(await phone.evaluate(phoneProblems), `${width} px`).toEqual([]);
+  }
+  await phone.screenshot({ path: path.join(shots, "service-update-phone.png") });
+  await phone.setViewportSize({ width: 390, height: 844 });
   await bar.getByTestId("update-bar-update").click();
   await givePin(phone);
   // The first time the server can't.

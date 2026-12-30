@@ -6,6 +6,10 @@ import { isServer } from "../pc";
 import { canUpdateNow, tasksStoppedByRestart, updateBarShown, useAria } from "../store";
 import { Button } from "./CardParts";
 
+/** On a phone the words have a line of their own: next to three buttons a long version runs under one of them. */
+const WORDS = "min-w-0 flex-1 text-fg phone:basis-4/5";
+const BUTTONS = "flex shrink-0 items-center gap-1.5 phone:ml-auto phone:max-w-full phone:shrink phone:flex-wrap phone:justify-end phone:gap-2";
+
 /**
  * The update bar (D80), across the top of the window: an update is available, with Update now and Later. Update now
  * downloads and installs it in the app (an installed build), or opens the download in the browser when ARIA can't.
@@ -107,10 +111,10 @@ function BarBody({
     return (
       <>
         <Hourglass className="h-3.5 w-3.5 shrink-0 text-warn" />
-        <span className="min-w-0 flex-1 text-fg" data-testid="update-bar-waiting">
+        <span className={WORDS} data-testid="update-bar-waiting">
           {name} v{status.version} is ready. It installs, and {name} restarts, once no task is in progress.
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className={BUTTONS}>
           <Button testId="update-bar-cancel-wait" onClick={() => void cancelUpdate()}>
             Cancel
           </Button>
@@ -132,10 +136,10 @@ function BarBody({
     return (
       <>
         <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-warn" />
-        <span className="min-w-0 flex-1 text-fg" data-testid="update-bar-question">
+        <span className={WORDS} data-testid="update-bar-question">
           {what}
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className={BUTTONS}>
           <Button testId="update-bar-cancel" onClick={cancelUpdateConfirm}>
             Cancel
           </Button>
@@ -156,10 +160,10 @@ function BarBody({
     return (
       <>
         <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-bad" />
-        <span className="min-w-0 flex-1 text-fg" data-testid="update-bar-error">
+        <span className={WORDS} data-testid="update-bar-error">
           Couldn't update to v{status.version}. <span className="text-muted">{status.reason}</span>
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className={BUTTONS}>
           {/* It would come to this device, and it's for the server. */}
           {!isServer() && (
             <Button testId="update-bar-download" onClick={download}>
@@ -182,14 +186,14 @@ function BarBody({
   return (
     <>
       <Download className="h-3.5 w-3.5 shrink-0 text-warn" />
-      <span className="min-w-0 flex-1 text-fg" data-testid="update-bar-text">
+      <span className={WORDS} data-testid="update-bar-text">
         <span className="font-semibold">
           {name} v{update.version}
         </span>{" "}
         is available{" "}
         <span className="text-muted">(you have v{appVersion})</span>
       </span>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className={BUTTONS}>
         <Button testId="update-bar-whats-new" onClick={() => openWhatsNewModal()}>
           What's new
         </Button>
