@@ -225,3 +225,51 @@ jobs:
       - name: Try it
         working-directory: apps/desktop
         run: test-package/run.sh ${{ matrix.image }} ${{ matrix.kind }} 99.0.0-beta.1 99.0.0-beta.2
+
+  # ARIA as a service on a server with systemd: installed, used by a phone from another network, and there again after the machine started
+  # again with nobody signed in. The machine itself has Ubuntu's AppArmor as it comes; the others are containers that boot.
+  service:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: The service on servers, runner: ubuntu-24.04, others: "ubuntu:22.04 debian:12 debian:13 fedora:latest" }
+          - { name: The service on Ubuntu 24.04 (arm64), runner: ubuntu-24.04-arm, others: "" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build it
+        run: npm run build -w @aria/server -- --version 99.0.0
+
+      - name: Install what install.sh asks for
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
+
+      - name: Try it on this machine
+        working-directory: apps/server
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          test-server/run.sh this-machine 99.0.0
+
+      - name: Try it on others
+        if: matrix.others != ''
+        working-directory: apps/server
+        run: |
+          # Only Ubuntu has this limit, and a container here would get it from the machine around it.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          for image in ${{ matrix.others }}; do
+            echo "── $image"
+            test-server/run.sh "$image" 99.0.0
+          done

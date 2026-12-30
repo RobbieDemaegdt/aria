@@ -4,8 +4,9 @@
  */
 import { randomUUID, X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import https from "node:https";
-import { createServer } from "node:net";
+import { createServer, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { FakeRuntime, newKey, type PcAddress } from "@aria/core";
@@ -14,7 +15,7 @@ import { explain, perform, type Cli } from "../src/cli/main.ts";
 import { Usage } from "../src/cli/devices.ts";
 import { plain, Stopped } from "../src/cli/terminal.ts";
 import { control } from "../src/control.ts";
-import { createService, type Service } from "../src/service.ts";
+import { createService, plainFetch, type Service } from "../src/service.ts";
 
 // systemd, its folders' modes and a socket in the file system are Linux'.
 const onLinux = describe.runIf(process.platform === "linux");
@@ -154,6 +155,25 @@ onLinux("the service", () => {
     expect(text()).toMatch(/^Keys +ARIA has no key/m);
     await expect(aria("devices", "on", "wg0")).rejects.toThrow("has no key on this server");
     await expect(cli.api.setPhonePushSecrets({ ntfyToken: "x" })).rejects.toThrow("Run the installer again");
+  });
+});
+
+describe("requests without Chromium", () => {
+  it("bring a redirect back instead of following it, and keep no cookies", async () => {
+    const met: Array<{ url: string | undefined; cookie: string | undefined }> = [];
+    const server = http.createServer((req, res) => {
+      met.push({ url: req.url, cookie: req.headers.cookie });
+      res.writeHead(302, { location: "/elsewhere", "set-cookie": "a=b" }).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const path of ["/one", "/two"]) {
+      const answer = await plainFetch(`${base}${path}`, { headers: { authorization: "Bearer x" } });
+      expect(answer.status).toBe(302);
+      expect(answer.headers.get("location")).toBe("/elsewhere");
+    }
+    expect(met).toEqual([{ url: "/one", cookie: undefined }, { url: "/two", cookie: undefined }]);
+    server.close();
   });
 });
 

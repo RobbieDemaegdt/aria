@@ -2,8 +2,9 @@
 
 > Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
 > sandbox (D117), [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), [Phase D](#phase-d-installing-and-updating-the-app-m),
-> installing and updating it (D119), and [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120), are built
-> (2026-12-30). The rest is proposed. ARIA Preview v0.7.0-beta.3 is the first release with ARIA on Linux.
+> installing and updating it (D119), [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120), and
+> [Phase F](#phase-f-the-service-l), the service (D121), are built (2026-12-30). The rest is proposed. ARIA Preview v0.7.0-beta.3 is the first
+> release with ARIA on Linux. The service has no download yet: you build it yourself.
 > Nobody has used it there for real work yet. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of yours.
 > Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
 > without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
@@ -397,10 +398,11 @@ second says that another program uses it). So where the service runs, the app is
 | `/run/aria/control.sock` | [The control socket](#at-the-servers-terminal) | `aria` and `root` |
 | `/etc/aria/aria.env` | `PATH` for the tools tasks need, a proxy | `root` |
 
-- **`PATH` needs care.** A service doesn't read `.bashrc`, so a Node from `nvm` isn't there. The installer looks for the usual tools and writes
-  them into `aria.env`. The doctor lists what a task finds: git, gh, node, dotnet, python, and where.
-- **Hardening systemd offers, one by one.** `NoNewPrivileges` and `ProtectSystem=full` are expected to work. `PrivateDevices`, `RestrictNamespaces`,
-  `ProtectKernelTunables` and `ProtectProc` are expected to break Bubblewrap. Each is kept only if a sandboxed command still runs.
+- **`PATH` needs care.** A service doesn't read `.bashrc`, so a Node from `nvm` isn't there. The installer looks for the usual folders and writes
+  them into `aria.env`, or with `--user` your own `PATH`. (Still to come: the doctor lists what a task finds.)
+- **Hardening systemd offers, one by one.** `NoNewPrivileges`, `ProtectSystem=full`, `ProtectHome`, `PrivateTmp` and some smaller ones stay.
+  `ProtectHostname` breaks Bubblewrap, and `PrivateDevices`, `RestrictNamespaces`, `ProtectKernelTunables` and `ProtectProc` aren't used, since they
+  take away what it needs. Each that stays was tried with a sandboxed command.
 - **Logs** go to ARIA's log files as today, and to the journal: `aria logs`, or `journalctl -u aria`.
 
 ### Secrets
@@ -414,7 +416,7 @@ ARIA's one key only.
 **A server** has no keyring, so what's asked is where the key is:
 
 1. **systemd hands it over**, as a credential: `LoadCredentialEncrypted`, bound to the machine (its TPM when it has one). From systemd 250.
-2. **On an older systemd**, a file only `root` can read (`/etc/aria/secret.key`), handed over in the same way.
+2. **On an older systemd**, as on Ubuntu 22.04, a file only `root` can read (`/etc/aria/secret.key`), handed over in the same way.
 
 ARIA reads the key once at start. It isn't in the environment or the data folder, and `/run`, where systemd puts it, isn't in the sandbox.
 
@@ -486,7 +488,7 @@ app's words per system, next to `onThePc` in [pc.ts](../apps/desktop/src/rendere
 
 ARIA's day is that of the machine: routines, the brief, working hours, the timesheet. A setting, **Time zone**, takes its place on a service. The
 first device you add proposes its own when the server's is another. ARIA sets it for its own process (`TZ`), so every place that asks for the
-time follows, and so do its tasks.
+time follows, and so do its tasks. Built: `aria devices add` asks at the terminal, and `aria timezone` changes it.
 
 ### Installing and updating
 
@@ -663,14 +665,27 @@ that's part of Phase I.
 
 ### Phase F: The service (L)
 
+**Built** (2026-12-30), except the last word: your server, with a real sign-in and a real task.
+
 1. `apps/server`: the service, its `Shell`, secrets, presence from devices, the time zone, private files.
 2. The control socket and the `aria` command.
 3. Choosing the network. *No sandbox, no task.*
 4. The unit file and a first `install.sh`, from a build of your own.
 5. Letting in people of its own machine, [by their user](#one-engine-on-a-machine), and never a task.
 
+**Found on the way.** systemd's `ProtectHostname` breaks Bubblewrap too, but only together with others. What stays is in
+[aria.service](../apps/server/install/aria.service), and each was tried with a sandboxed command. On a server a program can choose from which of
+the machine's addresses it comes, so all of them count as its own, also those ARIA doesn't answer on. ARIA's Node may make sandboxes on
+Ubuntu, so only ARIA's user and `root` can start it. And a sandboxed task has no `/run` at all: neither the control socket nor the key is there
+for it.
+
+**Not here yet:** an update by itself, and word of a new version (Phase H). Its pages say *your PC*, and an MCP server's sign-in in a browser
+doesn't come back to the server (Phase G).
+
 **Done when**, on your server, after a restart of the machine and with nobody signed in, a phone and a laptop open ARIA, and a device was
-added, limited and removed from the terminal.
+added, limited and removed from the terminal. CI does that with each change ([test-server](../apps/server/test-server/run.sh)): on Ubuntu 22.04 and
+24.04, Debian 12 and 13, and Fedora, with a phone in a network of its own, and a machine that starts again. In place of the sign-in it's a script
+that plays GitHub CLI's part.
 
 ### Phase G: The page, for a server (S)
 
@@ -718,17 +733,17 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
 | What runs by itself | **There:** with the real programs and a secret next to the worktree |
 | The rules on both systems | **There:** the same tests on either machine, since a task's folder says which system it is |
 | The desktop | **There** (`ui-linux`), with a session bus and a GNOME keyring of the test's own: locked (ARIA goes on), refused, none, the key file, a desktop Electron doesn't know, no tray, the autostart file, a second start, the quick prompt by command, signing out, and every page for a word about Windows. And all other UI specs, on Ubuntu |
-| The sandbox | **There** (`test-real/`), with the real runtime and a scripted model, on Ubuntu: secrets in the home folder, a folder next to the worktree, `/tmp`, git's hooks and config, `~/.local`, a link out, ARIA's environment, ARIA's own server, Strict's network; and that commits, tests and a dev server work. The control socket joins it with Phase F |
+| The sandbox | **There** (`test-real/`), with the real runtime and a scripted model, on Ubuntu: secrets in the home folder, a folder next to the worktree, `/tmp`, git's hooks and config, `~/.local`, a link out, ARIA's environment, ARIA's own server, `/run` with the service's control socket and key, Strict's network; and that commits, tests and a dev server work |
 | A task | **There**, the same way with the whole engine: a change that's tested and committed in the sandbox; without it a card for a file outside, and a refused push; and nothing left running after a cancel |
-| A sandbox that doesn't work | **There:** a program missing, no namespaces, no `/dev/net/tun`, and one that lets things out: tasks ask more, and the doctor says why. That the service then starts no task comes with Phase F |
+| A sandbox that doesn't work | **There:** a program missing, no namespaces, no `/dev/net/tun`, and one that lets things out: tasks ask more, and the doctor says why. The service then starts no task |
 | Secrets | **There** for the app: the key missing, another key, a key that comes back. Nothing readable in the database, the logs or a task's environment |
-| The control socket | Who may open it, broken requests, two terminals at once, the service stopping |
+| The control socket and the command | **There** (`apps/server/test`), with the whole service: who may open it, broken requests, a socket left behind, a second ARIA, no key, adding and refusing a device, the PIN, the firewall's line, the sign-in |
 | The page of the service | `ui-lan` against the service in place of the app, phone and laptop size |
 | The app on another ARIA | An app and a server in two networks, as tried: the link, another authority, another address, an ended certificate; a toast and its click; hidden, idle and locked, and what the server then does; a server that's away and comes back; an older and a newer server; no engine here |
 | The bridge | Every message with wrong and oversized input. A page that isn't the server's gets no bridge. The list above is the whole list |
-| Coming in from the same machine | Another user gets in, once added. `aria`, a task in each sandbox mode and `--user` don't |
+| Coming in from the same machine | **There:** another user gets the page. ARIA's own user, a container of its own and a connection nobody can tell the user of don't |
 | The updater | **There** for the app: a wrong checksum, an older version, another app's version, nobody to ask for a password, a package manager that fails. For the service also a new version that doesn't start |
-| The packages and the service's installer | Clean Ubuntu, Debian and Fedora in CI: install, start, a sandboxed command, update, uninstall |
+| The packages and the service's installer | **There**, on clean Ubuntu, Debian and Fedora in CI: install, start, a sandboxed command, uninstall; the packages' update, and the service after the machine started again |
 | Both systems | Every phase runs Windows' tests as well |
 | By hand | Phase 0's and J's lists, on your Linux PC and your server |
 

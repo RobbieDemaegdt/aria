@@ -209,9 +209,12 @@ export async function main(args: readonly string[]): Promise<number> {
   const development = process.env.ARIA_SERVICE_STATE;
   const at = places(development ? { STATE_DIRECTORY: development, RUNTIME_DIRECTORY: development } : installed, command);
   const io = terminal();
+  // `aria status | head` has read enough.
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => process.exit(error.code === "EPIPE" ? 0 : 1));
   const { api, about, certificate } = control(at.socket);
   const user = () => {
-    const found = ownerOf(at.data);
+    // Not a folder in it: that could be a link by now, to somebody else's.
+    const found = ownerOf(at.state);
     if (!found) throw new Error("ARIA isn't installed as a service here.");
     return found;
   };

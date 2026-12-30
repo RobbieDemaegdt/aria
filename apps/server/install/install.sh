@@ -119,7 +119,9 @@ if [[ $here != "$target" ]]; then
 fi
 
 install -d -m 0755 "/etc/$name"
-install -d -m 0700 -o "$user" -g "$group" "/var/lib/$name" "/var/lib/$name/data" "/var/lib/$name/projects" "/var/lib/$name/wt"
+install -d -m 0700 -o "$user" -g "$group" "/var/lib/$name"
+# What's in there is ARIA's, so ARIA's user makes it: root would follow a link somebody left in its place.
+runuser -u "$user" -- mkdir -p -m 0700 -- "/var/lib/$name/data" "/var/lib/$name/projects" "/var/lib/$name/wt"
 
 # ── its key ───────────────────────────────────────────────────────────────────────────────────────────────────────
 # Encrypted for this machine by systemd (with its TPM when it has one), or on an older systemd in a file only root can read.
@@ -161,7 +163,8 @@ PATH="$path"
 # A proxy, if this server needs one.
 #HTTPS_PROXY="http://proxy.example:3128"
 ENV
-  chmod 0644 "/etc/$name/aria.env"
+  # systemd reads it as root. A proxy can have a password in its address.
+  chmod 0600 "/etc/$name/aria.env"
 fi
 
 # Ubuntu 24.04 lets only programs it knows make a sandbox. This one is ARIA's, and it holds for what ARIA starts.
@@ -200,6 +203,9 @@ if [[ $here != "$target" ]]; then
   rm -rf -- "$target"
   mv -T -- "$target.new" "$target"
 fi
+# Its Node may do on Ubuntu what other programs may not (above), so it isn't for everyone here.
+chown "root:$group" "$target/bin/node"
+chmod 0750 "$target/bin/node"
 previous=$(readlink "/opt/$name/current" 2>/dev/null || true)
 ln -sfn -- "$version" "/opt/$name/current.new"
 mv -T -- "/opt/$name/current.new" "/opt/$name/current"
@@ -213,6 +219,8 @@ fi
 printf '%s\n' "$text" >"$unit"
 chmod 0644 "$unit"
 ln -sfn -- "/opt/$name/current/bin/aria" "$link"
+# Fedora's SELinux goes by labels, which a copy doesn't have.
+if command -v restorecon >/dev/null; then restorecon -RF "/opt/$name" "/etc/$name" "$unit" "$link" 2>/dev/null || true; fi
 systemctl daemon-reload
 systemctl enable "$name.service" 2>/dev/null
 

@@ -25,9 +25,10 @@ export class Stopped extends Error {
 
 export function terminal(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stdout): Terminal {
   const question = async (text: string, hidden: boolean): Promise<string> => {
-    if (hidden) output.write(plain(text));
     const nowhere = new Writable({ write: (_chunk, _encoding, done) => done() });
+    // From here on the terminal itself doesn't show what's typed. Only then the question: an answer can be quick.
     const lines = createInterface({ input, output: hidden ? nowhere : output, terminal: input.isTTY === true });
+    if (hidden) output.write(plain(text));
     try {
       return await new Promise<string>((resolve, reject) => {
         lines.on("SIGINT", () => reject(new Stopped()));

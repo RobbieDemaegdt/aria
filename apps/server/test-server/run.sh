@@ -15,9 +15,10 @@ build=$PWD/dist/ARIA-Server-$version-linux-$(node -p process.arch)
 
 if [ "$image" = this-machine ]; then
   [ "${CI-}" = true ] || { echo "This changes the machine it runs on: only in CI." >&2; exit 1; }
-  sudo ln -sfn "$PWD/test-server" /try
-  sudo ln -sfn "$build" /download
-  for part in install restart leave; do sudo "$build/bin/node" /try/try.mjs "$part" "$version"; done
+  # Copies, since others on this machine use them too, and may not come in here.
+  sudo cp -R "$PWD/test-server" /try
+  sudo cp -R "$build" /download
+  for part in install restart leave; do sudo /download/bin/node /try/try.mjs "$part" "$version"; done
   exit
 fi
 

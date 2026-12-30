@@ -22,6 +22,8 @@ export function serviceIdentity(version: string): ServiceIdentity {
 }
 
 export interface Places {
+  /** The folder all of it is in. The service's own, in one that's `root`'s. */
+  state: string;
   /** ARIA's own: the database, the logs, the trackers. No task reads it. */
   data: string;
   /** Your repositories. */
@@ -38,6 +40,7 @@ export function places(env: NodeJS.ProcessEnv, name: string, home: string = os.h
   // Started by hand, in a development run.
   const state = env.STATE_DIRECTORY || path.join(env.XDG_STATE_HOME || path.join(home, ".local", "state"), `${name}-service`);
   return {
+    state,
     data: path.join(state, "data"),
     projects: path.join(state, "projects"),
     worktrees: path.join(state, "wt"),

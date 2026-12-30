@@ -33,6 +33,10 @@ between the two. In scope:
   didn't add; a **Look only** device that changes something; a Full control device that makes a sensitive change without the PIN, or
   does what belongs to the PC, such as adding a device; a task on the PC, or a website open on a phone, that gets in; a removed
   device that still works; or ARIA's certificate vouching for anything but your PC's name and private addresses;
+- the **service on a Linux server** (`apps/server`): anyone but `root` and ARIA's own user who opens its control socket, reads its data or its
+  key; a sandboxed task that does; a task that starts without a working sandbox; a task, or another process of ARIA's user, that gets in by the
+  server for other devices from the same machine; ARIA answering on a network you didn't choose; or `install.sh` and the `aria` command, which run
+  as `root`, doing something for ARIA's user that user couldn't do;
 - the **updates**: ARIA installing anything but a newer version of itself from this repository's releases. On Linux that's also
   `aria-update`, the program that installs as root (`apps/desktop/linux/aria-update.sh`): anything ARIA, a task or another user of the PC
   can have it install, change or read.
@@ -49,6 +53,10 @@ What the server for other devices doesn't promise, so you can decide what to all
 - **A Look only device reads everything** the window shows, the code in your tasks' diffs included.
 - **Before a device has ARIA's certificate**, its browser can't tell your PC from another machine on the network that poses as it.
   Add devices on a network you trust, and install the certificate there.
+
+On a server, a task you let run **outside** the sandbox is ARIA's own user. It can read what that user can, GitHub CLI's token included, and open the
+control socket, which may let a device in. That's why the service has a user of its own, and why it starts no task when the sandbox doesn't work.
+With `install.sh --user <you>` that user is you.
 
 Not in scope: a flaw in Electron, the Copilot SDK, Copilot CLI, Git or a dependency that ARIA only uses (report those to their
 projects), and anything that needs the attacker to already control the PC or the signed-in user's account.

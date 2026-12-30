@@ -64,6 +64,7 @@ writeFileSync(
 # The aria command. With ARIA's own Node, and nothing of yours that would change how that starts.
 here=$(dirname "$(readlink -f "$0")")
 unset NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS
+[ -x "$here/node" ] || { echo "That needs sudo: sudo $(basename "$0") $*"; exit 1; }
 exec "$here/node" "$here/../app/cli.mjs" "$@"
 `,
 );

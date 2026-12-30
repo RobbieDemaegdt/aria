@@ -108,6 +108,8 @@ if (part === "install") {
   assert.match(signed, /got <hello>/);
   assert.match(signed, /Copilot wants a sign-in of its own/);
 
+  assert.equal(at(`/opt/${name}/current/bin/node`), "750 root");
+
   step("nobody but root and ARIA opens its door");
   if (run("getent", ["passwd", "sam"], { fails: !readFileSync("/etc/passwd", "utf8").includes("\nsam:") }) === "") run("useradd", ["--create-home", "sam"]);
   assert.match(run("runuser", ["--user", "sam", "--", `/usr/local/bin/${name}`, "status"], { fails: true, cwd: "/" }), /needs sudo/);
@@ -132,7 +134,7 @@ if (part === "install") {
     [/type this code there: (\S{4}-\S{4})/, (said) => {
       const code = /type this code there: (\S{4}-\S{4})/.exec(said)[1];
       request = phone("/api/pair", { code, name: "Pixel 8", timeZone: "Europe/Brussels" });
-      assert.equal(request.ok, true);
+      assert.equal(request.ok, true, `${code}: ${JSON.stringify(request)}\n${said}`);
       return undefined;
     }],
     [/four digits: {2}\d{4}[\s\S]*\[n\] no: $/, (said) => (/four digits: {2}(\d{4})/.exec(said)[1] === request.digits ? "l" : "n")],
@@ -179,8 +181,14 @@ if (part === "install") {
   step("it comes back when it's killed, and stops in order");
   const pid = show(name, "MainPID");
   run("kill", ["-KILL", pid]);
-  for (let tries = 0; tries < 30 && (show(name, "ActiveState") !== "active" || show(name, "MainPID") === pid); tries++) await sleep(1_000);
-  assert.equal(show(name, "ActiveState"), "active");
+  // Both in one look: between two, the one that was killed can still count as active.
+  const now = () => Object.fromEntries(run("systemctl", ["show", name, "--property", "ActiveState,MainPID"]).trim().split("\n").map((line) => line.split("=")));
+  const back = () => {
+    const { ActiveState, MainPID } = now();
+    return ActiveState === "active" && !["0", pid].includes(MainPID);
+  };
+  for (let tries = 0; tries < 60 && !back(); tries++) await sleep(500);
+  assert.ok(back(), JSON.stringify(now()));
   assert.match(aria("status"), /^ARIA/);
   run("systemctl", ["stop", name]);
   assert.equal(show(name, "Result"), "success");
