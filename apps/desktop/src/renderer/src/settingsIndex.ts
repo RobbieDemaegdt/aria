@@ -176,6 +176,8 @@ export interface SettingEntry {
   platform?: Platform;
   /** About a desktop, though its section isn't: not on a server. */
   desktop?: true;
+  /** Only on a server. */
+  server?: true;
 }
 
 const at = (page: CustomizePage, section?: string): SettingTarget => ({ view: "customize", page, ...(section ? { section } : {}) });
@@ -190,6 +192,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Where your keys are kept", keywords: ["keyring", "key file", "keychain", "gnome keyring", "kwallet", "wallet", "secrets", "tokens", "password", "locked", "unlock"], target: at("general", "keys"), platform: "linux" },
   { title: "Use ARIA from other devices", keywords: ["phone", "mobile", "android", "iphone", "tablet", "laptop", "network", "lan", "wifi", "remote", "browser", "qr code", "pair", "add a device"], target: at("general", "devices") },
   { title: "Keep this PC awake", desktop: true, keywords: ["sleep", "awake", "power", "device", "phone"], target: at("general", "devices") },
+  { title: "VS Code on this device, over SSH", server: true, keywords: ["editor", "vscode", "open in vs code", "remote", "worktree", "ssh"], target: at("general", "devices") },
   { title: "PIN for sensitive changes", keywords: ["pin", "device", "phone", "lock", "security"], target: at("general", "devices") },
   { title: "Spoken announcements", desktop: true, keywords: ["voice", "speak", "read aloud", "say", "tts", "text to speech", "system voice"], target: at("general", "voice") },
   { title: "Push-to-talk", keywords: ["voice", "microphone", "mic", "dictation", "speech to text", "stt", "whisper", "transcribe"], target: at("general", "voice") },
@@ -295,7 +298,7 @@ export function searchSettings(query: string, limit = 10, edition: AppEdition = 
   SETTINGS.forEach((setting, order) => {
     if (setting.edition && setting.edition !== edition) return;
     if (setting.platform && setting.platform !== platform) return;
-    if (server && (setting.desktop || isDesktops(setting.target))) return;
+    if (server ? setting.desktop || isDesktops(setting.target) : setting.server) return;
     const entry = platform === "linux" && setting.linuxTitle ? { ...setting, title: setting.linuxTitle } : setting;
     const where = whereText(entry.target);
     const title = normalizeSearch(entry.title);

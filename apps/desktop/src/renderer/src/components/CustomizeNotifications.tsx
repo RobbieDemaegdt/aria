@@ -576,7 +576,7 @@ export function CustomizeNotifications() {
               Focus mode
             </label>
             <p className="text-xs text-muted">
-              While you're away, only questions, approvals, plans, budget pauses and failures pop up. Finished tasks wait for the "while you were away" card, which then shows when you come back, however long you were gone. Also in the chat header and the tray menu.
+              While you're away, only questions, approvals, plans, budget pauses and failures pop up. Finished tasks wait for the "while you were away" card, which then shows when you come back, however long you were gone. {isServer() ? "Also in the chat header." : "Also in the chat header and the tray menu."}
             </p>
           </SettingsSection>
           <SettingsSection id="away-summary" className="space-y-1.5">

@@ -10,6 +10,7 @@ import { encode } from "uqr";
 import { errorText, useAria } from "../store";
 import { Certificate } from "../web/Certificate";
 import { HomeScreen, SpeakHereSetting } from "../web/ThisDevice";
+import { EditorSetting } from "./OpenInEditor";
 import { SettingsSection } from "./Settings";
 import { isServer, onServer, say } from "../pc";
 import { useWords } from "../words";
@@ -485,6 +486,7 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
       {remote && (
         <>
           <SpeakHereSetting />
+          {isServer() && <EditorSetting />}
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">ARIA as an app on this device</summary>
             <div className="pt-2">

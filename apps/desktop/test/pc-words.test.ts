@@ -18,6 +18,8 @@ const AT_THE_PC: Record<string, RegExp> = {
   "components/CustomizeDevices.tsx": /^(SaveCertificate|Progress|AddDevice|Pin|DevicesSection)$/,
   "components/CustomizeGeneral.tsx": /^(DesktopSection|KeysSection|VoiceSection|UpdatesSection)$/,
   "components/KeyringBar.tsx": /^KeyringBar$/,
+  // Its terminal, opened from a button there.
+  "components/Onboarding.tsx": /^handleTerminal$/,
   // Toasts.
   "components/CustomizeNotifications.tsx": /^CustomizeNotifications$/,
   // Copilot's sign-in page opening on the PC: a server's opens where you are.
@@ -33,15 +35,16 @@ interface Node {
   [key: string]: unknown;
 }
 
-/** The sentences about the PC that neither go through `say` nor stand next to one for a server. */
+/** The sentences about the PC, or about signing in or your folders there, that neither go through `say` nor stand next to one for a server. */
 function unsaid(name: string, code: string): string[] {
   const text = (node: unknown) => code.slice((node as Node).start, (node as Node).end);
   const found: string[] = [];
   const walk = (node: Node, inside: string): void => {
     if (node.type === "CallExpression" && text(node.callee) === "say") return;
     if (node.type === "ConditionalExpression" && text(node.test).includes("isServer()")) return;
+    if (node.type === "LogicalExpression" && text(node.left).startsWith("!isServer()")) return;
     const here = (node.type === "FunctionDeclaration" || node.type === "VariableDeclarator") && node.id ? text(node.id).replace(/:.*/s, "") : inside;
-    if (["Literal", "JSXText", "TemplateElement"].includes(node.type) && /\b(?:this|the|your) PC\b/i.test(text(node)) && !AT_THE_PC[name]?.test(here)) {
+    if (["Literal", "JSXText", "TemplateElement"].includes(node.type) && /\b(?:this|the|your) PC\b|`gh auth login`|run `copilot`|~\/Documents/i.test(text(node)) && !AT_THE_PC[name]?.test(here)) {
       found.push(`${name} (${here}): ${text(node).trim().replace(/\s+/g, " ").slice(0, 100)}`);
     }
     for (const value of Object.values(node)) {

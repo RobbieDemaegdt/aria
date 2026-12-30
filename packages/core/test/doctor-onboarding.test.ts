@@ -210,6 +210,33 @@ describe("GitHub for tasks (the doctor's task_github check, docs/sandbox-access-
 });
 
 describe("Copilot CLI & System Doctor (runDoctor)", () => {
+  it("says on a server what to do at its terminal, with no button for what only a PC does", async () => {
+    const bare = {
+      tracker: () => acmeTracker,
+      env: {},
+      exists: () => false,
+      platform: "linux" as const,
+      status: () => ({ state: "error" as const, detail: "Not logged in" }),
+      conductorSettings: () => ({}),
+      models: () => [],
+      runtimeAlive: async () => false,
+      worktreeRoot: () => ({ path: "/var/lib/aria/wt" }),
+      projectsCount: () => 1,
+      sandbox: () => ({ supported: false, required: true, enabled: true, reason: "This PC's sandbox lacks x", allowedHosts: [], allowedPaths: [] }),
+      github: () => ({ status: "signed_out" as const, inbox: false }),
+      integrations: () => ({ servers: [], tools: [], runtimeUp: false, refreshing: false }),
+      devices: async () => ({ enabled: true, added: 1, hasPin: true, items: [{ id: "firewall" as const, ok: false, text: "ufw keeps your devices from this PC." }] }),
+    };
+    const pc = await runDoctor(bare);
+    expect(pc.checks.find((c) => c.id === "github_cli")).toMatchObject({ remediation: expect.stringContaining("Run `gh auth login` in a terminal"), action: "open_gh_login" });
+    const server = await runDoctor({ ...bare, command: "aria" });
+    const check = (id: string) => server.checks.find((c) => c.id === id);
+    expect(check("copilot_runtime")?.remediation).toBe("Run `sudo aria sign-in` on the server, then click Reconnect.");
+    expect(check("github_cli")?.remediation).toBe("Run `sudo aria sign-in` on the server, then click Try again.");
+    expect(check("devices")).toMatchObject({ summary: "Other devices may not reach the server. ufw keeps your devices from the server.", remediation: "Run `sudo aria devices on` on the server: it says what's in the way." });
+    expect(JSON.stringify(server)).not.toMatch(/open_gh_login|open_copilot_login|gh auth login|(?:this|the|your) PC/i);
+  });
+
   it("reports all checks ok when Copilot CLI, runtime, worktrees, sandbox, GitHub CLI and MCP servers are ready", async () => {
     const cliExe = "C:\\Program Files\\GitHub Copilot\\copilot.exe";
     const ghExe = "C:\\Program Files\\GitHub CLI\\gh.exe";

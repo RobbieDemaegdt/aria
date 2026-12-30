@@ -3,18 +3,21 @@
  * folder, a phone over real HTTPS on this PC's loopback, and a terminal that plays your part. With systemd it's tried in test-server/.
  */
 import { randomUUID, X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { createServer, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { FakeRuntime, newKey, type PcAddress } from "@aria/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { VERSION } from "../src/build.ts";
 import { explain, perform, type Cli } from "../src/cli/main.ts";
 import { Usage } from "../src/cli/devices.ts";
 import { plain, Stopped } from "../src/cli/terminal.ts";
 import { control } from "../src/control.ts";
+import { serviceIdentity } from "../src/places.ts";
 import { createService, plainFetch, type Service } from "../src/service.ts";
 
 // systemd, its folders' modes and a socket in the file system are Linux'.
@@ -36,7 +39,7 @@ function machine() {
   const at = { state: path.join(base, "state"), run: path.join(base, "run"), credentials: path.join(base, "credentials"), web: path.join(base, "web") };
   for (const dir of [at.credentials, at.web]) mkdirSync(dir);
   writeFileSync(path.join(at.credentials, "aria-key"), `${newKey().toString("base64")}\n`);
-  writeFileSync(path.join(at.web, "web.html"), "<title>ARIA</title>");
+  writeFileSync(path.join(at.web, "web.html"), '<html lang="en"><title>ARIA</title></html>');
   const networks: PcAddress[] = [{ address: "127.0.0.1", adapter: "wg0" }];
   const runtime = new FakeRuntime();
   const make = (env: NodeJS.ProcessEnv = {}) =>
@@ -232,6 +235,61 @@ onLinux("the aria command", () => {
     await terminal(["y"]).aria("devices", "remove", "1");
     await expect(call("getState")).resolves.toMatchObject({ refused: "unpaired" });
     await expect(list.aria("devices", "remove", "1")).rejects.toThrow('no device "1"');
+  });
+
+  it("speaks of the server to a phone, with what to do there, and says so in the page before anyone is let in", async () => {
+    const { start, runtime, terminal, state } = machine();
+    runtime.inventoryResult = { servers: [{ name: "Mail", status: "needs-auth", source: "user" }], tools: [] };
+    runtime.signInScripts.set("Mail", { url: "https://login.example.invalid/authorize", comesBack: true });
+    const { host } = await start();
+    const { name } = serviceIdentity(VERSION);
+    const { api } = terminal().cli;
+    await api.setLanAccess({ enabled: true, networks: ["wg0"] });
+    const address = host.lan.state().addresses[0]!;
+    // As it is, and packed.
+    for (const headers of [{}, { "accept-encoding": "gzip" }]) {
+      const page = await new Promise<Buffer>((resolve, reject) => {
+        https
+          .get(address, { rejectUnauthorized: false, agent: false, headers }, (res) => {
+            const parts: Buffer[] = [];
+            res.on("data", (part: Buffer) => parts.push(part)).on("end", () => resolve(Buffer.concat(parts)));
+          })
+          .on("error", reject);
+      });
+      expect((page[0] === 0x1f ? gunzipSync(page) : page).toString()).toBe(`<html data-server="${name}" lang="en"><title>ARIA</title></html>`);
+    }
+
+    const ask = phone(address);
+    expect(await ask("/api/pair", { code: "AAAA-AAAA", name: "Pixel" })).toMatchObject({ error: `Run sudo ${name} devices add on the server first, and use the code it shows.` });
+    const { pairing } = await api.openPairing();
+    expect(await ask("/api/pair", { code: "AAAA-AAAA", name: "Pixel" })).toMatchObject({ error: "That isn't the code the server shows." });
+    const { request } = await ask("/api/pair", { code: pairing!.shortCode, name: "Pixel" });
+    await api.decidePairing({ requestId: host.lan.state().pairing!.request!.id, allow: true, access: "look" });
+    const { token } = await ask("/api/claim", { request });
+    const call = async (action: string, input?: unknown) => ask(`/api/call/${action}`, { input }, token as string);
+    expect(await call("sendMessage", { text: "hi" })).toMatchObject({ refused: "look", error: expect.stringContaining(`sudo ${name} devices access`) });
+    expect(await call("setKeyStore", { to: "file" })).toMatchObject({ refused: "pc", error: "This can only be done on the server itself." });
+    await api.setDeviceAccess({ deviceId: host.lan.state().devices[0]!.id, access: "full" });
+    const signIn = { server: "Mail" };
+    expect(await call("signIn", signIn)).toMatchObject({ refused: "no_pin", error: expect.stringContaining(`sudo ${name} devices pin`) });
+    // A folder is said, where a PC would open it.
+    expect(await call("openLogsFolder")).toMatchObject({ ok: true, value: { folder: path.join(state, "data", "logs") } });
+
+    await api.setLanPin({ pin: "246810" });
+    expect(await ask("/api/pin", { pin: "246810" }, token as string)).toEqual({ answer: "right" });
+    // ARIA's own errors too.
+    expect(await call("addProjectRoot", { path: "//elsewhere/share" })).toMatchObject({ ok: false, error: expect.stringContaining("on the server itself") });
+    // A sign-in's page goes to who asks for it, and to nobody else.
+    const { value } = (await call("signIn", signIn)) as { value: { url: string } };
+    const asked = new URL(value.url).searchParams;
+    expect(JSON.stringify(await call("getState"))).not.toContain(asked.get("state"));
+    const ends = `${asked.get("redirect_uri")}/?code=c0de&state=${asked.get("state")}`;
+    expect(await call("finishSignIn", { ...signIn, address: "https://login.example.invalid/authorize" })).toMatchObject({ ok: false, error: expect.stringContaining("starts with") });
+    expect(await call("finishSignIn", { ...signIn, address: ends })).toMatchObject({ ok: true });
+    await vi.waitFor(async () => expect((await api.getState()).integrations.signIn).toMatchObject({ state: "connected" }), { timeout: 10_000 });
+    // What was pasted is a key for a moment: no log has it.
+    const logs = path.join(state, "data", "logs");
+    expect(readdirSync(logs).map((file) => readFileSync(path.join(logs, file), "utf8")).join("")).not.toMatch(/c0de|redirect_uri/);
   });
 
   it("closes the door again when you stop, say no, or the code is over", async () => {

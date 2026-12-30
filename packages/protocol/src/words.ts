@@ -94,8 +94,8 @@ const LINUX: SystemWords = {
 /** A server without a screen (Phase G): what's about a desktop isn't shown there, so its words are never read. */
 const SERVER: SystemWords = {
   ...LINUX,
-  keychain: "ARIA's encrypted store on the server",
-  theKeychain: "ARIA's encrypted store on the server",
+  keychain: "ARIA's own store on the server",
+  theKeychain: "ARIA's own store on the server",
   // Your devices speak, each with a voice of its own.
   systemVoice: "Each device's own voice (free)",
   usingSystemVoice: "Each device speaks with its own voice.",

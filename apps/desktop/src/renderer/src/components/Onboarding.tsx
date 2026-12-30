@@ -37,7 +37,7 @@ import {
 import { useEffect, useLayoutEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { canUpdateNow, useHasTracker, useAria, useTracker } from "../store";
-import { isServer, onServer, onThePc } from "../pc";
+import { isServer, onServer, onThePc, say } from "../pc";
 import { useWords } from "../words";
 import { useBackLayer } from "../phone";
 import { trackerLabel, trackerServerHint } from "../tracker";
@@ -336,7 +336,7 @@ export function WelcomeSetupBanner() {
             </div>
             <div className="truncate text-muted">
               {visibleProjects.length > 0
-                ? `${visibleProjects.length} repo${visibleProjects.length === 1 ? "" : "s"} found in ~/Documents/GitHub`
+                ? `${visibleProjects.length} repo${visibleProjects.length === 1 ? "" : "s"} found`
                 : "Add or clone a repository to run tasks"}
             </div>
           </div>
@@ -357,7 +357,7 @@ export function WelcomeSetupBanner() {
             <div className="truncate text-muted">
               {githubReady
                 ? `Signed in${github.login ? ` as @${github.login}` : ""} · PRs & watches active`
-                : "Sign in with `gh auth login` for My work & CI"}
+                : say("Sign in with `gh auth login` for My work & CI")}
             </div>
           </div>
         </button>
@@ -839,12 +839,12 @@ export function OnboardingModal() {
 
                     {check.action && (
                       <div className="shrink-0">
-                        {check.action === "open_copilot_login" && (
+                        {!isServer() && check.action === "open_copilot_login" && (
                           <Button testId={`doctor-act-${check.id}`} onClick={() => void handleTerminal("copilot")}>
                             <Terminal className="h-3 w-3" /> Sign in (`copilot`)
                           </Button>
                         )}
-                        {check.action === "open_gh_login" && (
+                        {!isServer() && check.action === "open_gh_login" && (
                           <Button testId={`doctor-act-${check.id}`} onClick={() => void handleTerminal("gh_login")}>
                             <Terminal className="h-3 w-3" /> `gh auth login`
                           </Button>

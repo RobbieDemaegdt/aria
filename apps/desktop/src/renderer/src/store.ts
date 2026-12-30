@@ -280,6 +280,8 @@ interface AriaStore {
   memory: MemoryState;
   /** MCP servers and tools, and your rules for them (Customize › Integrations). */
   integrations: IntegrationsState;
+  /** On a server: asks how SSH gets there from this device (OpenInEditor.tsx). */
+  askingSshName?: boolean;
   /** On a server: the page of the sign-in started here, for you to open. */
   signInPage?: string | undefined;
   /** GitHub watches, newest first (PLAN.md §4.6). */

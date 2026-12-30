@@ -54,6 +54,9 @@ What the server for other devices doesn't promise, so you can decide what to all
 - **Before a device has ARIA's certificate**, its browser can't tell your PC from another machine on the network that poses as it.
   Add devices on a network you trust, and install the certificate there.
 
+A sign-in to an MCP server that you finish by pasting an address in ARIA goes to one place: the port of the server itself that this sign-in waits
+on, with this sign-in's own `state`, and once. An address that gets ARIA to open anything else is worth a report.
+
 On a server, a task you let run **outside** the sandbox is ARIA's own user. It can read what that user can, GitHub CLI's token included, and open the
 control socket, which may let a device in. That's why the service has a user of its own, and why it starts no task when the sandbox doesn't work.
 With `install.sh --user <you>` that user is you.

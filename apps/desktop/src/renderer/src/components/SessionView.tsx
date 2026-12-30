@@ -7,7 +7,6 @@ import {
   CircleQuestionMark,
   ClipboardList,
   Cloud,
-  Code,
   ExternalLink,
   GitBranch,
   Maximize2,
@@ -31,7 +30,8 @@ import { offerFor, refusedBy, yourWordsIn } from "../flow";
 import { offeredTo } from "../models";
 import { isPhone, usePhone } from "../phone";
 import { errorText, selectAgents, useHasTracker, useAria, useTracker, type SessionTab } from "../store";
-import { onThePc, say } from "../pc";
+import { say } from "../pc";
+import { OpenInEditor } from "./OpenInEditor";
 import { AgentSelectOptions } from "./AgentOptions";
 import {
   AttachmentButton,
@@ -1477,7 +1477,6 @@ export function SessionView() {
   const closeTask = useAria((s) => s.closeTask);
   const cancelTask = useAria((s) => s.cancelTask);
   const discardTask = useAria((s) => s.discardTask);
-  const openInEditor = useAria((s) => s.openInEditor);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const actionError = useAria((s) => s.actionError);
@@ -1621,11 +1620,7 @@ export function SessionView() {
                 </span>
               )
             )}
-            {task.worktreePath && (
-              <button data-testid="session-editor" onClick={() => void openInEditor(task.id)} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 hover:text-fg" title={task.worktreePath}>
-                <Code className="h-3 w-3" /> Open in VS Code{onThePc()}
-              </button>
-            )}
+            <OpenInEditor task={task} testId="session-editor" icon="h-3 w-3" className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 hover:text-fg" />
             {(isActive(task) || task.state === "queued") && (
               <button data-testid="session-stop" onClick={() => void cancelTask(task.id)} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 hover:text-fg">
                 <Square className="h-3 w-3" /> Stop

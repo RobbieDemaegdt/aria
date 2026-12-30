@@ -2,9 +2,10 @@
 
 > Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
 > sandbox (D117), [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), [Phase D](#phase-d-installing-and-updating-the-app-m),
-> installing and updating it (D119), [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120), and
-> [Phase F](#phase-f-the-service-l), the service (D121), are built (2026-12-30). The rest is proposed. ARIA Preview v0.7.0-beta.3 is the first
-> release with ARIA on Linux. The service has no download yet: you build it yourself.
+> installing and updating it (D119), [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120),
+> [Phase F](#phase-f-the-service-l), the service (D121), and [Phase G](#phase-g-the-page-for-a-server-s), its pages (D123), are built
+> (2026-12-30). The rest is proposed. ARIA Preview v0.7.0-beta.3 is the first release with ARIA on Linux. The service has no download yet: you
+> build it yourself.
 > Nobody has used it there for real work yet. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of yours.
 > Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
 > without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
@@ -469,7 +470,7 @@ the server, its address works at home and away.
 | Today | On a server |
 |---|---|
 | Pick a folder, files, a tracker's config; open a link | Works: another device has its own way already (D110) |
-| Open in VS Code | On a laptop, in the app or a browser: a link that opens VS Code there, over SSH (`vscode://vscode-remote/ssh-remote+<server>/<worktree>`). You give the server's SSH name once. Not shown on a phone |
+| Open in VS Code | On a laptop, in the app or a browser: a link that opens VS Code there, over SSH (`vscode://vscode-remote/ssh-remote+<server>/<worktree>`). Each laptop asks once what SSH calls the server there. Not shown on a phone |
 | Open the logs or the trackers folder | Shows the path, with a copy button |
 | Sign in to Copilot or GitHub CLI | *Run `sudo aria sign-in` on the server*. Later perhaps on the page: the runtime has calls for it (`login.begin`) |
 | Start at login, start hidden, the hotkey | The app's own, [for whichever ARIA is in front](#the-app-on-another-aria). Not shown in a browser |
@@ -478,11 +479,13 @@ the server, its address works at home and away.
 **Signing in to an MCP server.** The sign-in page sends your browser back to `http://localhost:<port>`, where ARIA waits. On a laptop that's
 the laptop. **In the app** that's fine: the app waits there and hands the answer on. **In a browser** the page can't be reached, and ARIA asks
 for its address: you copy it from the address bar and paste it in ARIA, which opens it on the server. It takes only an address that starts with
-exactly what this sign-in is waiting for (the port, and the `state` where it can be known), for five minutes, once. It's sensitive, so it needs
-the PIN. ARIA's own sign-in with a code (D95) needs none of this.
+exactly what this sign-in is waiting for (the port and the `state`), for five minutes, once. It's sensitive, so it needs
+the PIN. ARIA's own sign-in with a code (D95) needs none of this. A page that doesn't say where it comes back to can't be finished this way: ARIA
+says so at once, and that a token does it.
 
-**The words.** *The PC* becomes *the server* on a service. There are some 60 such texts in about 30 files. They go through the same place as the
-app's words per system, next to `onThePc` in [pc.ts](../apps/desktop/src/renderer/src/pc.ts), and a test finds the ones that don't.
+**The words.** *The PC* becomes *the server* on a service, and `gh auth login` becomes `sudo aria sign-in`. A sentence goes through `say` in
+[pc.ts](../apps/desktop/src/renderer/src/pc.ts), or has one for a server next to it. [A test](../apps/desktop/test/pc-words.test.ts) finds the ones
+that don't. ARIA's server writes its command in the page's first tag, so the page is right before a device is let in.
 
 ### Time
 
@@ -699,10 +702,18 @@ that plays GitHub CLI's part.
 
 ### Phase G: The page, for a server (S)
 
+**Built** (2026-12-30), except two last words: a real sign-in at a real MCP server, and VS Code itself.
+
 1. The words for a server, what isn't shown, onboarding.
 2. Pasting the address of an MCP sign-in. VS Code over SSH.
 
-**Done when** no page of ARIA on a server asks for something a server can't do.
+**Found on the way.** Copilot's runtime ends a sign-in at the first answer with a wrong `state`, so ARIA checks the address before it hands it on, and
+you can try again. That was seen with the runtime itself and a made-up sign-in server, which it then connected to. ARIA's user on a server has no
+login shell, so VS Code can't sign in as that one until you allow it: [three lines](../README.md#a-tasks-folder-in-vs-code), tried with a real SSH
+server.
+
+**Done when** no page of ARIA on a server asks for something a server can't do. [A spec](../apps/desktop/e2e/ui-service.spec.ts) opens the pages of
+a real service in a laptop's browser and a phone's, and reads all they say.
 
 ### Phase H: Installing and updating the service (S)
 

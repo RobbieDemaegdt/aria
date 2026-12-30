@@ -11,7 +11,7 @@ import { useFocusLater } from "../focus";
 import { accessText, canRetry, inboxLines } from "../github";
 import { canSignIn, effectLabel, filterTools, noteShown, orderedServers, runningTasks, shortDate, sourceLabel, statusLabel, workDataWarning, yourRules } from "../integrations";
 import { useAria, useTracker } from "../store";
-import { isRemote, isServer, onThePc } from "../pc";
+import { isRemote, isServer, onThePc, say } from "../pc";
 import { SignInElsewhere } from "./SignInElsewhere";
 import { stopChoice } from "../trackerSetup";
 import { TrackerSection, UseAsTrackerDialog } from "./CustomizeTracker";
@@ -47,8 +47,7 @@ function GitHubSection() {
       </p>
       {github.ignored?.length ? (
         <p className="text-xs text-muted" data-testid="github-ignored">
-          {github.ignored.join(" and ")} {github.ignored.length === 1 ? "is" : "are"} set in ARIA's environment but not used: ARIA reads GitHub with GitHub CLI's own sign-in (`gh auth login`), so a token meant for something
-          else (a Copilot app shell sets one) can't stand in for yours.
+          {github.ignored.join(" and ")} {github.ignored.length === 1 ? "is" : "are"} {say("set in ARIA's environment but not used: ARIA reads GitHub with GitHub CLI's own sign-in (`gh auth login`), so a token meant for something else (a Copilot app shell sets one) can't stand in for yours.")}
         </p>
       ) : null}
       {problem && (
