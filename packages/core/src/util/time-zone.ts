@@ -13,13 +13,13 @@ export function isTimeZone(name: string): boolean {
 
 export const timeZoneNow = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
-/** The machine's own, as this program was started with. */
+/** The machine's own, as this program was started with: what was said, and what that is. */
 const started = process.env.TZ;
+const machine = timeZoneNow();
 
 /** This whole program's from now on, and that of what it starts. Undefined: the machine's own again. */
 export function liveIn(name: string | undefined): void {
-  const next = name ?? started;
-  // Node looks at the time zone again when this changes.
-  if (next === undefined) delete process.env.TZ;
-  else process.env.TZ = next;
+  // Node looks at the time zone again when this changes. On Windows not when it goes, so it's the machine's own by name first.
+  process.env.TZ = name ?? started ?? machine;
+  if (name === undefined && started === undefined) delete process.env.TZ;
 }

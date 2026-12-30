@@ -546,7 +546,9 @@ export async function sandboxSpec(options: {
   const spec = await sandboxGrants(options);
   if (process.platform === "win32") return spec;
   const all = [...spec.readwrite, ...spec.readonly];
-  return { ...spec, readwrite: mountNames(spec.readwrite, all), readonly: mountNames(spec.readonly, all) };
+  // With the internet open a task may look up names, and on Fedora this is how. Without it, or with a list of hosts, nothing gets out this way.
+  const denied = options.workspace === true ? [] : nameServiceDoors();
+  return { ...spec, readwrite: mountNames(spec.readwrite, all), readonly: mountNames(spec.readonly, all), ...(denied.length > 0 ? { denied } : {}) };
 }
 
 async function sandboxGrants(options: Parameters<typeof sandboxSpec>[0]): Promise<SandboxSpec> {
