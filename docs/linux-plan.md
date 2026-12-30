@@ -681,8 +681,9 @@ Ubuntu, so only ARIA's user and `root` can start it. Of `/run` a sandboxed task 
 control socket nor the key. In that folder are the doors of `systemd-resolved`, though: in Strict a task could have the machine look up a name,
 and carry something out in it. ARIA closes them there now, for the app too. In Workspace it's the other way round: on Ubuntu the name server in
 `resolv.conf` is the machine's own address, which isn't in the sandbox, so **a task has the internet and finds no name**. The package
-`libnss-resolve` has programs ask through that door instead, and the service's installer asks for it. **The app needs the same**, and doesn't
-have it yet: v0.7.0-beta.3 is without it on Ubuntu.
+`libnss-resolve` has programs ask through that door instead, and the service's installer asks for it. For the app the doctor says it, and a
+task without names is told, so it asks you instead of trying again ([sandbox-names.ts](../packages/core/src/policy/sandbox-names.ts), D122).
+v0.7.0-beta.3 has neither.
 
 **Not here yet:** an update by itself, and word of a new version (Phase H). Its pages say *your PC*, and an MCP server's sign-in in a browser
 doesn't come back to the server (Phase G).
@@ -738,7 +739,7 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
 | What runs by itself | **There:** with the real programs and a secret next to the worktree |
 | The rules on both systems | **There:** the same tests on either machine, since a task's folder says which system it is |
 | The desktop | **There** (`ui-linux`), with a session bus and a GNOME keyring of the test's own: locked (ARIA goes on), refused, none, the key file, a desktop Electron doesn't know, no tray, the autostart file, a second start, the quick prompt by command, signing out, and every page for a word about Windows. And all other UI specs, on Ubuntu |
-| The sandbox | **There** (`test-real/`), with the real runtime and a scripted model, on Ubuntu: secrets in the home folder, a folder next to the worktree, `/tmp`, git's hooks and config, `~/.local`, a link out, ARIA's environment, ARIA's own server, `/run` with the service's control socket and key, Strict's network; and that commits, tests and a dev server work |
+| The sandbox | **There** (`test-real/`), with the real runtime and a scripted model, on Ubuntu: secrets in the home folder, a folder next to the worktree, `/tmp`, git's hooks and config, `~/.local`, a link out, ARIA's environment, ARIA's own server, `/run` with the service's control socket and key, looking up names in both modes, Strict's network; and that commits, tests and a dev server work |
 | A task | **There**, the same way with the whole engine: a change that's tested and committed in the sandbox; without it a card for a file outside, and a refused push; and nothing left running after a cancel |
 | A sandbox that doesn't work | **There:** a program missing, no namespaces, no `/dev/net/tun`, and one that lets things out: tasks ask more, and the doctor says why. The service then starts no task |
 | Secrets | **There** for the app: the key missing, another key, a key that comes back. Nothing readable in the database, the logs or a task's environment |

@@ -10,6 +10,7 @@ import path from "node:path";
 import { execa } from "execa";
 import { afterAll, describe, expect, it } from "vitest";
 import { workerBuiltins } from "../src/integrations/scope.ts";
+import { nameTrouble } from "../src/policy/sandbox-names.ts";
 import { allowOnUbuntu, explainSandbox, trySandbox, whyNoSandbox } from "../src/policy/sandbox-trial.ts";
 import { ariaDirs, mountNames, nameServiceDoors, prepareAriaDirs, reachesSecrets, sandboxSpec, toolchainPaths } from "../src/policy/sandbox.ts";
 import { loginEnvironment, runtimeEnv } from "../src/runtime/environment.ts";
@@ -218,6 +219,64 @@ describe.runIf(process.platform === "linux")("the machine's name service", () =>
       door.close();
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe("looking up names in the sandbox", () => {
+  const [stub, network] = ["# made by a program\nnameserver 127.0.0.53\noptions edns0 trust-ad\nsearch .\n", "nameserver 192.168.1.1\n"];
+  const ubuntu = "passwd:  files systemd\nhosts:          files mdns4_minimal [NOTFOUND=return] dns\nnetworks: files\n";
+  const fedora = "hosts:      files myhostname mdns4_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] dns\n";
+  const at = (resolv: string | undefined, nsswitch: string | undefined, { apt = false, service = true } = {}) =>
+    nameTrouble({
+      read: (file) => {
+        const text = file === "/etc/resolv.conf" ? resolv : nsswitch;
+        if (text === undefined) throw new Error("ENOENT");
+        return text;
+      },
+      exists: (file) => apt && file === "/usr/bin/apt",
+      doors: () => (service ? ["/run/systemd/resolve/io.systemd.Resolve", "/run/systemd/resolve/io.systemd.Resolve.Monitor"] : []),
+    });
+
+  it("fails on Ubuntu as it comes, and ARIA says which package solves it", () => {
+    const said = at(stub, ubuntu, { apt: true })!;
+    expect(said.reason).toContain("this PC's own address (127.0.0.53)");
+    expect(said.fix).toContain("`sudo apt install libnss-resolve`");
+    expect(at(stub, ubuntu.replace("] dns", "] resolve [!UNAVAIL=return] dns"), { apt: true })).toBeUndefined();
+  });
+
+  it("works on Fedora, and where a name server on the network is named", () => {
+    expect(at(stub, fedora)).toBeUndefined();
+    for (const resolv of [network, stub + network, "nameserver fe80::1%eth0\n"]) expect(at(resolv, ubuntu, { apt: true }), resolv).toBeUndefined();
+  });
+
+  it("says something else where that package wouldn't help", () => {
+    expect(at(stub, ubuntu)!.fix).toContain("/etc/nsswitch.conf");
+    // A name server of your own (dnsmasq), without systemd's.
+    for (const resolv of ["nameserver 127.0.0.1\n", "nameserver ::1\n"]) {
+      const said = at(resolv, ubuntu, { apt: true, service: false })!;
+      expect(said.fix, resolv).toContain("your router");
+      expect(said.fix).not.toContain("apt");
+    }
+    // Asking for it doesn't make it be there.
+    expect(at(stub, fedora, { service: false })).toBeDefined();
+    // `resolve` in a comment is none.
+    expect(at(stub, "hosts: files dns # no resolve\n")).toBeDefined();
+  });
+
+  it("isn't spoken of without a network or on a system with other files", () => {
+    expect(at("", ubuntu)).toBeUndefined();
+    expect(at(undefined, ubuntu)).toBeUndefined();
+    expect(at(stub, undefined)).toBeUndefined();
+  });
+
+  it("is in the brief of a task that has the internet, so it asks you instead of trying again", () => {
+    const trouble = at(stub, ubuntu, { apt: true })!;
+    const rules = environmentRules(true, { workspaceSandbox: true, nameTrouble: trouble, shell: "bash" });
+    expect(rules).toMatch(/can't look up host names[^\n]*sudo apt install libnss-resolve/);
+    expect(environmentRules(true, { workspaceSandbox: true, shell: "bash" })).not.toContain("host names");
+    // Strict has no such network, and its hosts are looked up outside.
+    expect(environmentRules(true, { nameTrouble: trouble, shell: "bash" })).not.toContain("host names");
+    expect(environmentRules(false, { nameTrouble: trouble, shell: "bash" })).not.toContain("host names");
   });
 });
 

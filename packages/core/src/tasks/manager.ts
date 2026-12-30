@@ -53,6 +53,7 @@ import { GIT_COMMANDS, readGhAliases } from "../policy/aliases.ts";
 import { canonicalPath, readCommands } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
 import { insideDir, insideWorktree, leadsOut } from "../util/places.ts";
+import type { NameTrouble } from "../policy/sandbox-names.ts";
 import { reachesSecrets, grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
 import { shellOf } from "../policy/shell/index.ts";
 import { decideWorker, type PolicyDecision, type PermissionRequestDetails, type WorkerPolicyContext } from "../policy/worker.ts";
@@ -243,6 +244,8 @@ export interface TaskManagerDeps {
    * sandboxed task doesn't get them, and its brief names the shell's search commands (C3). Unset: they do.
    */
   sandboxSearchTools?: () => boolean;
+  /** Linux: why a sandboxed task that has the internet can't look up names, when it can't. Its brief says so. */
+  sandboxNames?: () => NameTrouble | undefined;
   /** Allowed paths configured in sandbox settings: everyone's, and the project's own (C2). */
   allowedSandboxPaths?: (repoId?: number) => readonly string[];
   /** Allowed hosts configured in sandbox settings: everyone's, and the project's own (C2). */
@@ -1444,11 +1447,17 @@ export class TaskManager {
   }
 
   /** Which of ARIA's own tools a task's session gets, for its brief (as `workerToolsFor` gives them). */
-  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; workspaceSandbox: boolean } {
+  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; workspaceSandbox: boolean; nameTrouble?: NameTrouble | undefined } {
     const local = record.where !== "cloud";
     const nonGit = record.kind === "chat" || record.kind === "folder";
     const on = this.fetchesForTasks();
-    return { fetchRef: on && local && !nonGit && this.deps.refFetch !== undefined, requestAccess: on && local && record.sandboxed === true, workspaceSandbox: record.sandboxed === true && record.sandboxProfile === "workspace" };
+    const workspaceSandbox = record.sandboxed === true && record.sandboxProfile === "workspace";
+    return {
+      fetchRef: on && local && !nonGit && this.deps.refFetch !== undefined,
+      requestAccess: on && local && record.sandboxed === true,
+      workspaceSandbox,
+      ...(workspaceSandbox && local ? { nameTrouble: this.deps.sandboxNames?.() } : {}),
+    };
   }
 
   /** Phase D's switch for what ARIA fetches and asks for tasks (B2–B4): on unless you turned it off. */

@@ -16,6 +16,7 @@ import {
   runDoctor,
   type EngineOptions,
 } from "../src/index.ts";
+import type { NameTrouble } from "../src/policy/sandbox-names.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { acmeTracker } from "./helpers/acme.ts";
 import { commitFile, makeRepo } from "./helpers.ts";
@@ -320,7 +321,7 @@ describe("Copilot CLI & System Doctor (runDoctor)", () => {
   });
 
   it("says what to do about a sandbox that doesn't work, when ARIA knows", async () => {
-    const sandboxCheck = async (sandbox: { reason: string; fix?: string }) =>
+    const check = async (id: string, sandbox: { supported?: boolean; enabled?: boolean; reason?: string; fix?: string }, sandboxNames?: () => NameTrouble | undefined) =>
       (
         await runDoctor({
           tracker: () => acmeTracker,
@@ -336,10 +337,24 @@ describe("Copilot CLI & System Doctor (runDoctor)", () => {
           sandbox: () => ({ supported: false, enabled: true, allowedHosts: [], allowedPaths: [], ...sandbox }),
           github: () => ({ status: "no_cli", inbox: false }),
           integrations: () => ({ servers: [], tools: [], runtimeUp: true, refreshing: false }),
+          ...(sandboxNames ? { sandboxNames } : {}),
         })
-      ).checks.find((check) => check.id === "sandbox");
+      ).checks.find((one) => one.id === id);
+    const sandboxCheck = (sandbox: { reason: string; fix?: string }) => check("sandbox", sandbox);
     expect(await sandboxCheck({ reason: "Bubblewrap isn't installed", fix: "Run `sudo apt install bubblewrap`." })).toMatchObject({ status: "warning", summary: expect.stringContaining("Bubblewrap isn't installed"), remediation: "Run `sudo apt install bubblewrap`." });
     expect(await sandboxCheck({ reason: "No ProcessContainer" })).toMatchObject({ status: "info" });
+
+    // One that works, and finds no names.
+    const trouble = () => ({ reason: "the name server is this PC", fix: "Run `sudo apt install libnss-resolve`." });
+    expect(await check("sandbox_names", { supported: true }, trouble)).toMatchObject({
+      status: "warning",
+      summary: expect.stringMatching(/can't look up an address there.*the name server is this PC\.$/),
+      remediation: "Run `sudo apt install libnss-resolve`.",
+    });
+    expect(await check("sandbox_names", { supported: true }, () => undefined)).toBeUndefined();
+    // Without a sandbox in use there's nothing to say about it.
+    expect(await check("sandbox_names", { supported: true, enabled: false }, trouble)).toBeUndefined();
+    expect(await check("sandbox_names", {}, trouble)).toBeUndefined();
   });
 });
 

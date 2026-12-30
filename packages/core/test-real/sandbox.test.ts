@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { currentCertificates, isPrivateAddress } from "../src/lan/certificates.ts";
 import { LanServer } from "../src/lan/server.ts";
 import { fromAnotherUser, type Ends } from "../src/lan/own-machine.ts";
+import { nameTrouble } from "../src/policy/sandbox-names.ts";
 import { nameServiceDoors } from "../src/policy/sandbox.ts";
 import { trySandbox } from "../src/policy/sandbox-trial.ts";
 import { git, KEY, place, RealRuntime, type Place } from "./setup.ts";
@@ -195,12 +196,13 @@ describe("this machine's name service", () => {
     expect((await p.run(ask)).output).toContain("answer: {");
   });
 
-  // Ubuntu needs a package for it (libnss-resolve): the name server in its resolv.conf is this machine's own address, which isn't in the sandbox.
-  const byDoor = door !== undefined && /^hosts:.*\bresolve\b/m.test(readFileSync("/etc/nsswitch.conf", "utf8"));
-  it.runIf(byDoor)("finds names for a task with the internet, and none without", async () => {
+  // On Ubuntu that takes the package ARIA speaks of (policy/sandbox-names.ts), so this is that advice's test too, both ways.
+  it.runIf(door)("finds names for a task with the internet where ARIA says it does, and none without", async () => {
     // The way out of this network, which the name service knows by itself.
     const find = "getent ahostsv4 _gateway | head -1; echo looked";
-    expect((await p.run(find)).output).toMatch(/^\d+(?:\.\d+){3} [\s\S]*looked/);
+    const { output } = await p.run(find);
+    if (nameTrouble()) expect(output.trim()).toBe("looked");
+    else expect(output).toMatch(/^\d+(?:\.\d+){3} [\s\S]*looked/);
     expect((await p.run(find, { strict: true })).output.trim()).toBe("looked");
   });
 });

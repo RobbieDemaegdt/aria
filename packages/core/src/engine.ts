@@ -204,6 +204,7 @@ import {
 } from "./attachments.ts";
 import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, reachesSecrets, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
 import { loginEnvironment, runtimeEnv } from "./runtime/environment.ts";
+import { nameTrouble, type NameTrouble } from "./policy/sandbox-names.ts";
 import { trySandbox, whyNoSandbox, type SandboxSupport } from "./policy/sandbox-trial.ts";
 import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSettings } from "./policy/settings.ts";
 import { PromptLibrary } from "./prompts/library.ts";
@@ -893,6 +894,7 @@ export class AriaEngine {
       sandboxFor: (task) => this.sandboxFor(task),
       sandboxProfile: (repoId) => this.policyStore.taskProfile(repoId),
       sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
+      sandboxNames: () => this.sandboxNames(),
       allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedPaths ?? [])],
       allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedHosts ?? [])],
       refFetch: (repoId) => this.refFetchOptions(repoId),
@@ -4660,6 +4662,11 @@ ${digest.text}` : note, note } : digest;
     return tried;
   }
 
+  /** Looked at each time: it's solved without starting ARIA again. A scripted runtime has no sandbox to speak of. */
+  private sandboxNames(): NameTrouble | undefined {
+    return process.platform === "linux" && this.options.runtime.runSandboxed ? nameTrouble() : undefined;
+  }
+
   /** "Always allow this" on a sandbox card: for every project, or only for `repoId`'s (C2). */
   private persistSandboxException(exception: SandboxPermission, repoId?: number): void {
     if (!exception.persistent) throw new Error("That sandbox block cannot be saved safely.");
@@ -5344,6 +5351,7 @@ ${digest.text}` : note, note } : digest;
         this.store
           ? this.policySettings().sandbox
           : { ...this.sandboxSupport, enabled: true, allowedHosts: [], allowedPaths: [] },
+      sandboxNames: () => this.sandboxNames(),
       github: () => this.watchers?.githubState() ?? { status: "off", inbox: false },
       integrations: () => this.integrationsState(),
       trackerRead: () => this.trackerWatcher?.view(),

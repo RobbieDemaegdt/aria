@@ -191,6 +191,8 @@ export type DoctorCheckId =
   | "environment"
   | "git_worktree"
   | "sandbox"
+  /** Linux, and only when it's wrong: whether tasks can look up names in the sandbox. */
+  | "sandbox_names"
   | "github_cli"
   /** Whether tasks have GitHub's read tools: in the sandbox, they're how a task reads github.com (docs/sandbox-access-plan.md, A5). */
   | "task_github"

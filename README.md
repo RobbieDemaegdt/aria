@@ -83,6 +83,10 @@ The first two bring what ARIA needs: git, and the programs for the tasks' sandbo
 the line that lets ARIA make sandboxes on Ubuntu 24.04. An AppImage can't bring any of that: the doctor says what to install. **On Ubuntu,
 take the `.deb`.** Ubuntu doesn't let an AppImage have a sandbox, so its window would run without one.
 
+**On Ubuntu, and what's made from it such as Mint, install one package more:** `sudo apt install libnss-resolve`. Without it a task has the
+internet in its sandbox but can't look up an address there, so `npm install` fails. The doctor says so too, and a task then asks you for it.
+Debian and Fedora don't need it, and the `.deb` doesn't bring it: on Debian it would change how the whole system looks up names.
+
 You need Copilot's CLI to sign in (`curl -fsSL https://gh.io/copilot-install | bash`), and a keyring for your keys, which GNOME and KDE
 have. ARIA keeps its data in `~/.config/ARIA`, and removing the package leaves that folder alone.
 

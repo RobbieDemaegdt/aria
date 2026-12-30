@@ -78,15 +78,17 @@ jobs:
         run: npm ci
 
       - name: Install what the sandbox needs
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables libnss-resolve
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
 
-      # Ubuntu doesn't allow sandboxes at first. ARIA says which line changes that: it's done here as it's said, so the advice is tried too.
+      # Ubuntu doesn't allow sandboxes at first, and they find no names there. ARIA says which lines change that: they're done here as they're
+      # said, so the advice is tried too.
       - name: What ARIA says on a fresh Ubuntu
         run: |
           sysctl kernel.apparmor_restrict_unprivileged_userns
           ARIA_ADVICE="$RUNNER_TEMP/advice.sh" npm run test:sandbox -w @aria/core -- advice
           cat "$RUNNER_TEMP/advice.sh"
-          bash "$RUNNER_TEMP/advice.sh"
+          bash -e "$RUNNER_TEMP/advice.sh"
+          grep '^hosts:' /etc/nsswitch.conf
 
       - name: Tasks in the sandbox
         run: npm run test:sandbox -w @aria/core
