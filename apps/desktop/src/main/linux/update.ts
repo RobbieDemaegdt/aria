@@ -155,7 +155,8 @@ export function installPackage(options: InstallOptions): Promise<void> {
     });
     child.stderr.on("data", (chunk: Buffer) => log(chunk.toString("utf8").trim()));
     child.on("error", (error) => reject(error));
-    child.on("exit", (code) => {
+    // Not `exit`: that can come before the last of what it said, which is the reason.
+    child.on("close", (code) => {
       if (!ready) reject(new DownloadError(whyNot(code ?? 0, options.package, file)));
     });
   });

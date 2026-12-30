@@ -58,8 +58,9 @@ describe("the release workflow builds a release from main only (D97)", () => {
     expect(publish).toContain("contents: write");
     expect(workflow.match(/contents: write/g)).toHaveLength(1);
     // The program that installs as root on Linux goes by these (linux/aria-update.sh).
-    expect(step("Write the checksums").script).toContain("sha256sum -- *.exe *.deb *.rpm *.AppImage > SHA256SUMS");
+    expect(step("Write the checksums").script).toContain("sha256sum -- *.exe *.deb *.rpm *.AppImage *.tar.gz > SHA256SUMS");
     expect(readFileSync(path.join(repoRoot, "apps", "desktop", "linux", "aria-update.sh"), "utf8")).toContain('"$RELEASES/v$version/SHA256SUMS"');
+    expect(readFileSync(path.join(repoRoot, "apps", "server", "install", "aria-update.sh"), "utf8")).toContain('"$RELEASES/v$new/SHA256SUMS"');
   });
 
   const hasPwsh = childProcess.spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { windowsHide: true }).status === 0;

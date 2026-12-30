@@ -68,7 +68,7 @@ unset NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS
 exec "$here/node" "$here/../app/cli.mjs" "$@"
 `,
 );
-for (const file of ["install.sh", "aria.service"]) cpSync(path.join(here, "install", file), path.join(out, file));
+for (const file of ["install.sh", "aria.service", "aria-update.sh", "aria-update.service", "aria-update.path"]) cpSync(path.join(here, "install", file), path.join(out, file));
 cpSync(path.join(repo, "LICENSE"), path.join(out, "LICENSE"));
 writeFileSync(path.join(out, "VERSION"), `${version}\n`);
 for (const file of ["bin/node", "bin/aria", "install.sh"]) chmodSync(path.join(out, file), 0o755);

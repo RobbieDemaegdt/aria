@@ -75,6 +75,7 @@ function machine() {
       hand: async () => 0,
       wait: { moment: () => new Promise((resolve) => setTimeout(resolve, 10)), stopped: () => ({ now: () => false, end: () => undefined }) },
       user: () => ({ name: "aria", uid: 990, home: "/var/lib/aria" }),
+      underway: () => false,
       ...over,
     };
     return { cli, said, text: () => said.join("\n"), aria: (...args: string[]) => perform(cli, args) };

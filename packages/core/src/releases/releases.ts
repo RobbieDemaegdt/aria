@@ -341,17 +341,19 @@ export function resolveOnboardingStartup(
 }
 
 /** What ARIA was installed from, which is what it updates with: a release has one file for each (docs/linux-plan.md, "Installing and updating"). */
-export type ReleasePackage = "windows" | `${"deb" | "rpm" | "appimage"}-${"x64" | "arm64"}`;
+export type ReleasePackage = "windows" | `${"deb" | "rpm" | "appimage" | "server"}-${"x64" | "arm64"}`;
 
 /**
  * The file the release workflow publishes for a version, by the kind of package: `ARIA-Setup-<version>.exe` for a release
  * (electron-builder.yml's `artifactName`), `ARIA-Preview-Setup-<version>.exe` for a pre-release, which installs ARIA
- * Preview (electron-builder.preview.yml's, D94). Each kind of Linux package has its own words for the kind of machine.
+ * Preview (electron-builder.preview.yml's, D94). Each kind of Linux package has its own words for the kind of machine. The service's
+ * (`apps/server/scripts/build.mjs`) has one name for both, since its version says which it is.
  */
 export function installerNameFor(version: string, pkg: ReleasePackage = "windows"): string {
   const preview = isPrereleaseVersion(version);
   if (pkg === "windows") return `${preview ? "ARIA-Preview-Setup" : "ARIA-Setup"}-${version}.exe`;
-  const [kind, arch] = pkg.split("-") as ["deb" | "rpm" | "appimage", "x64" | "arm64"];
+  const [kind, arch] = pkg.split("-") as ["deb" | "rpm" | "appimage" | "server", "x64" | "arm64"];
+  if (kind === "server") return `ARIA-Server-${version}-linux-${arch}.tar.gz`;
   const name = preview ? "aria-preview-desktop" : "aria-desktop";
   if (kind === "deb") return `${name}_${version}_${arch === "x64" ? "amd64" : "arm64"}.deb`;
   if (kind === "rpm") return `${name}-${version}.${arch === "x64" ? "x86_64" : "aarch64"}.rpm`;

@@ -242,7 +242,7 @@ jobs:
       matrix:
         include:
           - { name: The service on servers, runner: ubuntu-24.04, others: "ubuntu:22.04 debian:12 debian:13 fedora:latest" }
-          - { name: The service on Ubuntu 24.04 (arm64), runner: ubuntu-24.04-arm, others: "" }
+          - { name: The service on Ubuntu 24.04 (arm64), runner: ubuntu-24.04-arm, others: "ubuntu:22.04" }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -258,8 +258,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Three more, ARIA Preview's, to update from one to the next.
       - name: Build it
-        run: npm run build -w @aria/server -- --version 99.0.0
+        run: |
+          npm run build -w @aria/server -- --version 99.0.0
+          for n in 1 2 3; do
+            npm run build -w @aria/server -- --version "99.0.0-beta.$n" --page "$PWD/apps/desktop/out/renderer" --tar
+          done
 
       - name: Install what install.sh asks for
         run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables libnss-resolve
@@ -271,14 +276,20 @@ jobs:
           test-server/run.sh this-machine 99.0.0
 
       - name: Try it on others
-        if: matrix.others != ''
         working-directory: apps/server
         run: |
           # Only Ubuntu has this limit, and a container here would get it from the machine around it.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          failed=
+          # Side by side: each waits a lot, for a machine to start or a version to fail.
+          declare -A tries
           for image in ${{ matrix.others }}; do
+            test-server/run.sh "$image" 99.0.0-beta.1 99.0.0-beta.2 99.0.0-beta.3 > "/tmp/${image/:/-}.log" 2>&1 &
+            tries[$image]=$!
+          done
+          failed=
+          for image in "${!tries[@]}"; do
+            wait "${tries[$image]}" || failed="$failed $image"
             echo "── $image"
-            test-server/run.sh "$image" 99.0.0 || failed="$failed $image"
+            cat "/tmp/${image/:/-}.log"
           done
           [ -z "$failed" ] || { echo "It doesn't work on:$failed"; exit 1; }

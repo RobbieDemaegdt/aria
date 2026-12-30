@@ -20,10 +20,13 @@ function ownUi(storage: Storage): UiState {
 export interface Asks {
   folder(title: string, list: AriaApi["listPcFolders"]): Promise<string | undefined>;
   confirm(question: string): boolean;
+  /** Loads the page again: ARIA was updated while it was open, and this is the page of the version before. */
+  renew(): void;
 }
 
 export function webApi(connection: PcConnection, storage: Storage, asks: Asks): AriaApi {
   const api = ariaClient({ call: (action, input) => connection.call(action, input), onEvent: (listener) => connection.onEvent(listener) });
+  let version: string | undefined;
   // The browser gives a page the files you paste or drop, and never a path: they go to the PC as they are.
   delete api.getPathForFile;
   delete api.readClipboardFiles;
@@ -38,7 +41,12 @@ export function webApi(connection: PcConnection, storage: Storage, asks: Asks): 
   };
   return {
     ...api,
-    getState: async () => ({ ...(await api.getState()), ui: ownUi(storage) }),
+    getState: async () => {
+      const state = await api.getState();
+      if (version !== undefined && version !== state.appVersion) asks.renew();
+      version = state.appVersion;
+      return { ...state, ui: ownUi(storage) };
+    },
     setUiState: async (patch) => storage.setItem(UI_KEY, JSON.stringify({ ...ownUi(storage), ...patch })),
     openExternal: async (raw) => {
       const url = new URL(raw);

@@ -3,7 +3,7 @@
  * running service over its control socket, so it needs `sudo`, as only ARIA's user and `root` can open that.
  */
 import { X509Certificate } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isTimeZone } from "@aria/core";
 import type { AppState, AriaApi, DoctorReport, Task } from "@aria/protocol";
@@ -14,6 +14,7 @@ import { devices, listen, Usage } from "./devices.ts";
 import { hand, ownerOf, run, type Hand, type Run, type User } from "./programs.ts";
 import { signIn } from "./sign-in.ts";
 import { Stopped, terminal, yes, type Terminal } from "./terminal.ts";
+import { update } from "./update.ts";
 
 export interface Waiter {
   /** A short while, between two looks. */
@@ -35,6 +36,8 @@ export interface Cli {
   wait: Waiter;
   /** The user ARIA runs as, and the folder its files are in. */
   user(): User;
+  /** A version was just installed, and may still be taken back (install/aria-update.sh). */
+  underway(): boolean;
 }
 
 const HELP = (command: string, name: string) => `${name} on this server. Most of it needs sudo.
@@ -56,6 +59,7 @@ const HELP = (command: string, name: string) => `${name} on this server. Most of
   ${command} timezone [zone]        The time zone your routines and timesheet are in
   ${command} logs [-f]              What the service said
   ${command} restart
+  ${command} update                 Installs a newer version, and goes back when that doesn't run
   ${command} uninstall [--data]     Takes ARIA away. Your data stays, unless you say --data
   ${command} version`;
 
@@ -89,7 +93,7 @@ export async function perform(cli: Cli, [what, ...rest]: readonly string[]): Pro
     case "timezone":
       return timezone(cli, rest[0]);
     case "logs":
-      await open("journalctl", ["--unit", command, "--lines", "100", "--no-hostname", ...(rest.includes("-f") ? ["--follow"] : [])]);
+      await open("journalctl", ["--unit", command, "--unit", `${command}-update`, "--lines", "100", "--no-hostname", ...(rest.includes("-f") ? ["--follow"] : [])]);
       return;
     case "restart": {
       const working = await tasksNow(api);
@@ -98,7 +102,7 @@ export async function perform(cli: Cli, [what, ...rest]: readonly string[]): Pro
       return io.say("Restarted.");
     }
     case "update":
-      throw new Error("ARIA can't update itself on a server yet. Run the installer of the new version: it keeps everything.");
+      return update(cli, await tasksNow(api));
     case "uninstall": {
       const data = rest.includes("--data");
       if (io.interactive && !(await yes(io, data ? "Take ARIA away with all its data, your projects on this server included?" : "Take ARIA away? Its data and your projects stay.", "no"))) return;
@@ -132,7 +136,7 @@ function tasksLine(state: AppState): string {
 }
 
 async function status({ io, api, command, productName }: Cli, about: About): Promise<void> {
-  const line = (title: string, text: string) => io.say(`${title.padEnd(12)}${text}`);
+  const line = (title: string, text: string) => io.say(`${title.padEnd(Math.max(10, productName.length) + 2)}${text}`);
   line(productName, `${about.version}, runs since ${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(about.startedAt)}`);
   if (about.keyProblem) line("Keys", `ARIA has no key, so it keeps none of yours and lets no device in. ${about.keyProblem} Run install.sh again.`);
   if (!about.ready) return io.say("It's still starting.");
@@ -142,6 +146,7 @@ async function status({ io, api, command, productName }: Cli, about: About): Pro
   line("GitHub", github.status === "ok" ? `signed in${github.login ? ` as ${github.login}` : ""}` : github.status === "signed_out" ? signIn : (github.message ?? github.status));
   line("Copilot", signedOut(state) ? signIn : state.status.state === "error" ? (state.status.detail ?? "doesn't work") : state.status.state === "starting" ? "starting" : `ready${state.status.model ? ` (${state.status.model})` : ""}`);
   line("Tasks", tasksLine(state));
+  if (state.availableUpdate) line("Update", `${state.availableUpdate.version} is there (sudo ${command} update)`);
   const { sandbox } = state.policy;
   line("Sandbox", sandbox.supported ? "works" : `doesn't work, so no task starts: ${sandbox.reason ?? "see the doctor"}`);
   line("Devices", !lan.enabled ? `off (sudo ${command} devices on)` : (lan.problem ?? `${lan.addresses.join(", ")} – ${count(lan.devices.length, "device")}, ${lan.devices.filter((device) => device.connected).length} open now`));
@@ -219,7 +224,7 @@ export async function main(args: readonly string[]): Promise<number> {
     return found;
   };
   try {
-    await perform({ command, productName, api, about, certificate, io, run, hand, wait: waiter, user }, args);
+    await perform({ command, productName, api, about, certificate, io, run, hand, wait: waiter, user, underway: () => existsSync(`/opt/${command}/underway`) }, args);
     return 0;
   } catch (error) {
     if (error instanceof Stopped) {

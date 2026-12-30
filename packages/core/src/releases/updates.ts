@@ -56,7 +56,7 @@ export interface AppUpdatesDeps {
 
 /** An installer, or what's left of one, that ARIA or ARIA Preview downloaded (each has a folder of its own). */
 const DOWNLOADED =
-  /^(?:ARIA-(?:Preview-)?Setup-[0-9A-Za-z.-]+\.exe|aria-(?:preview-)?desktop[_-][0-9A-Za-z._-]+\.(?:deb|rpm)|ARIA-(?:Preview-)?[0-9A-Za-z._-]+\.AppImage)(?:\.partial)?$/;
+  /^(?:ARIA-(?:Preview-)?Setup-[0-9A-Za-z.-]+\.exe|aria-(?:preview-)?desktop[_-][0-9A-Za-z._-]+\.(?:deb|rpm)|ARIA-(?:Preview-)?[0-9A-Za-z._-]+\.AppImage|ARIA-Server-[0-9A-Za-z._-]+\.tar\.gz)(?:\.partial)?$/;
 
 export class AppUpdates {
   private available: AvailableUpdateInfo | undefined;

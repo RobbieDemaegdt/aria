@@ -156,7 +156,7 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  # A .deb, an .rpm and an AppImage, each on the kind of machine it's for: npm brings the programs of the machine it runs on.
+  # A .deb, an .rpm, an AppImage and the service, each on the kind of machine it's for: npm brings the programs of the machine it runs on.
   build-linux:
     name: Build Linux packages (${{ matrix.arch }})
     needs: resolve
@@ -191,6 +191,12 @@ jobs:
       - name: Build Linux packages
         run: npm run dist
 
+      # With the page that was just built for the packages.
+      - name: Build the service for servers
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          npm run build -w @aria/server -- --version "$version" --page "$PWD/apps/desktop/out/renderer" --tar
+
       # The names ARIA looks for (installerNameFor in packages/core/src/releases/releases.ts): one that's missing is an update nobody gets.
       - name: Verify the packages
         env:
@@ -200,9 +206,9 @@ jobs:
           node --experimental-transform-types --no-warnings --input-type=module -e "
             import { statSync } from 'node:fs';
             import { installerNameFor } from './packages/core/src/releases/releases.ts';
-            for (const kind of ['deb', 'rpm', 'appimage']) {
+            for (const kind of ['deb', 'rpm', 'appimage', 'server']) {
               const name = installerNameFor('$version', kind + '-' + process.env.ARCH);
-              console.log(name, (statSync('apps/desktop/dist/' + name).size / 1e6).toFixed(1) + ' MB');
+              console.log(name, (statSync('apps/' + (kind === 'server' ? 'server' : 'desktop') + '/dist/' + name).size / 1e6).toFixed(1) + ' MB');
             }"
 
       - name: Keep the packages for the release
@@ -213,6 +219,16 @@ jobs:
             apps/desktop/dist/*.deb
             apps/desktop/dist/*.rpm
             apps/desktop/dist/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      # On its own, since an artifact keeps the folders its files have in common.
+      - name: Keep the service for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-server-${{ matrix.arch }}
+          path: apps/server/dist/*.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -233,11 +249,11 @@ jobs:
           path: assets
           merge-multiple: true
 
-      # What installs an update as root on Linux reads these itself (apps/desktop/linux/aria-update.sh).
+      # What installs an update as root on Linux reads these itself (apps/desktop/linux and apps/server/install, aria-update.sh).
       - name: Write the checksums
         working-directory: assets
         run: |
-          sha256sum -- *.exe *.deb *.rpm *.AppImage > SHA256SUMS
+          sha256sum -- *.exe *.deb *.rpm *.AppImage *.tar.gz > SHA256SUMS
           cat SHA256SUMS
 
       - name: Publish the installers to GitHub Releases
@@ -263,5 +279,5 @@ jobs:
             echo
             echo "- **Release page:** $(gh release view "$TAG" --json url --jq .url)"
             [ "$PRERELEASE" = true ] && echo "- **Pre-release:** the installers are ARIA Preview's, a separate app next to ARIA. Only ARIA Preview offers them as an update."
-            gh release view "$TAG" --json assets --jq '.assets[] | select(.name | test("[.](exe|deb|rpm|AppImage)$")) | "- [\(.name)](\(.url)) (\(.size / 1048576 | round) MB)"'
+            gh release view "$TAG" --json assets --jq '.assets[] | select(.name | test("[.](exe|deb|rpm|AppImage|tar[.]gz)$")) | "- [\(.name)](\(.url)) (\(.size / 1048576 | round) MB)"'
           } >> "$GITHUB_STEP_SUMMARY"

@@ -37,6 +37,8 @@ between the two. In scope:
   key; a sandboxed task that does; a task that starts without a working sandbox; a task, or another process of ARIA's user, that gets in by the
   server for other devices from the same machine; ARIA answering on a network you didn't choose; or `install.sh` and the `aria` command, which run
   as `root`, doing something for ARIA's user that user couldn't do;
+- the **service's updates** (`apps/server/install/aria-update.sh`, which runs as `root`): anything ARIA, a task or another user of the server can
+  have it install, change or read, other than a newer version of the same ARIA from this repository's releases;
 - the **updates**: ARIA installing anything but a newer version of itself from this repository's releases. On Linux that's also
   `aria-update`, the program that installs as root (`apps/desktop/linux/aria-update.sh`): anything ARIA, a task or another user of the PC
   can have it install, change or read.

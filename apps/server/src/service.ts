@@ -5,7 +5,7 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fromAnotherUser, ghAccounts, ghToken, ghTokenForUser, type AgentRuntime, type FetchLike, type PcAddress } from "@aria/core";
+import { fromAnotherUser, ghAccounts, ghToken, ghTokenForUser, type AgentRuntime, type EngineOptions, type FetchLike, type PcAddress } from "@aria/core";
 import { createHost, dropDevSwitches, githubOptions, isTestRun, ownRepo } from "@aria/host";
 import { PACKAGED, VERSION } from "./build.ts";
 import { ControlServer } from "./control.ts";
@@ -13,6 +13,7 @@ import { serviceKey } from "./key.ts";
 import { places, serviceIdentity } from "./places.ts";
 import { serviceShell } from "./shell.ts";
 import { tellSystemd } from "./systemd.ts";
+import { updateOptions } from "./update.ts";
 
 /**
  * Node's own requests, by the rules GitHub's code counts on (the app's github-fetch.ts): a redirect comes back instead of being followed,
@@ -27,6 +28,7 @@ export interface ServiceOptions {
   /** For tests: a scripted runtime, and addresses of this PC's loopback in place of a network. */
   scripted?: AgentRuntime;
   lan?: { addresses: () => PcAddress[]; allowOwnAddress?: boolean; port: number };
+  updates?: Pick<EngineOptions, "updateCheckFetch" | "updateInstaller" | "updatePackage" | "updateFailed">;
 }
 
 export interface Service {
@@ -35,7 +37,7 @@ export interface Service {
   stop(): Promise<void>;
 }
 
-export function createService({ env, webRoot, scripted, lan }: ServiceOptions): Service {
+export function createService({ env, webRoot, scripted, lan, updates }: ServiceOptions): Service {
   const identity = serviceIdentity(VERSION);
   const at = places(env, identity.name);
   // Yours alone, and so is whatever ARIA and its tasks make from here on.
@@ -84,7 +86,9 @@ export function createService({ env, webRoot, scripted, lan }: ServiceOptions): 
       projectRoots: [at.projects],
       excludePaths: PACKAGED ? [] : ownRepo(path.dirname(fileURLToPath(import.meta.url))),
       trackerLinkFetch: plainFetch,
-      // No check for updates yet: there's no download for a service to offer (Phase H).
+      // From its source there's no version to compare with.
+      ...(PACKAGED ? updateOptions({ dir: path.join(at.data, "update"), command: identity.name, fetch: plainFetch }) : {}),
+      ...updates,
     },
     env,
     warn: (message) => console.warn(message),

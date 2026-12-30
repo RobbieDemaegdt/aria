@@ -1093,7 +1093,7 @@ function ReleaseBody({
       {release.features.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">New Features</div>
-          <ul className="space-y-1.5">
+          <ul className="space-y-1.5 phone:space-y-2">
             {release.features.map((feat) => (
               <li
                 key={feat.title}
@@ -1131,7 +1131,7 @@ function ReleaseBody({
       {release.newSettings && release.newSettings.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">New Settings to Configure</div>
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-1.5 phone:gap-2 sm:grid-cols-2">
             {release.newSettings.map((s) => (
               <button
                 key={s.title}

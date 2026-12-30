@@ -1,0 +1,11 @@
+# @PRODUCT@ leaves a note here when it wants to be updated. The second is there while an update is under way: after a power cut in the
+# middle of one, it's finished, or taken back.
+[Unit]
+Description=Waits for @PRODUCT@ to ask for an update
+
+[Path]
+PathExists=/var/lib/@NAME@/data/update/request
+PathExists=/opt/@NAME@/underway
+
+[Install]
+WantedBy=multi-user.target

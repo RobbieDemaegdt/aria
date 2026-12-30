@@ -116,6 +116,7 @@ function Device() {
     window.aria = webApi(made, localStorage, {
       folder: (title, list) => new Promise((answer) => setPicking({ title, list: (path) => list(path === undefined ? {} : { path }), answer })),
       confirm: (question) => window.confirm(question),
+      renew: () => location.reload(),
     });
     window.ariaRemote = true;
     made.start();
