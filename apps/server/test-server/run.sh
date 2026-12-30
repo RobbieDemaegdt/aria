@@ -32,7 +32,15 @@ docker run --detach --privileged --cgroupns private --hostname my-server --name 
   --volume "$PWD/test-server:/try:ro" --volume "$build:/download:ro" "$tag" \
   /bin/sh -c 'mount --make-rshared / && chmod 0666 /dev/net/tun && exec /sbin/init' > /dev/null
 # (What a machine has and a container hasn't: mounts that reach every service, as its key does, and a network device its users may open.)
-up() { for _ in $(seq 60); do case $(docker exec "$name" systemctl is-system-running 2> /dev/null) in running | degraded) return ;; esac; sleep 0.5; done; echo "It doesn't boot." >&2; exit 1; }
+up() {
+  for _ in $(seq 60); do
+    # Degraded is fine: a container lacks a thing or two a machine has. It's said with an error, so not what this returns.
+    case $(docker exec "$name" systemctl is-system-running 2> /dev/null) in running | degraded) return 0 ;; esac
+    sleep 0.5
+  done
+  echo "It doesn't boot." >&2
+  exit 1
+}
 up
 docker exec "$name" /download/bin/node /try/try.mjs install "$version"
 echo "== the machine starts again"
