@@ -3,7 +3,7 @@
  * connected over typed IPC). Inputs that cross the boundary are validated with these zod schemas in the main process.
  */
 import { z } from "zod";
-import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, OpenPairingInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput } from "./lan.ts";
+import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, OpenPairingInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput, SetTimeZoneInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
 import type {
   FilterDecider,
@@ -1242,6 +1242,8 @@ export interface PcState {
   platform: "win32" | "linux" | "darwin";
   /** Absent: the app. */
   kind?: HostKind;
+  /** A service only: the time zone ARIA lives in, and whether you chose it. Without that it's the machine's, which is often UTC. */
+  timeZone?: { name: string; chosen: boolean };
   /** Linux only: elsewhere the system always has a place for keys. */
   keys?: KeyStoreState;
   /** False: this desktop shows no icons in a tray, so closing the window can't leave ARIA there. */
@@ -2092,6 +2094,8 @@ export interface SandboxStatus {
   fix?: string;
   /** Your setting: run tasks in the sandbox when the PC can. */
   enabled: boolean;
+  /** A service: where the sandbox doesn't work, tasks don't start. On a PC they run without it, and ask more. */
+  required?: boolean;
   /** Hosts sandboxed tasks may reach (package registries by default). */
   allowedHosts: string[];
   /** Local directories or files sandboxed tasks may read outside their worktrees. */
@@ -4016,6 +4020,8 @@ export interface AriaApi {
   /** Turns the server on or off. How it went is in the state (`problem`). */
   setLanAccess(input: z.infer<typeof SetLanAccessInput>): Promise<LanState>;
   setLanPin(input: z.infer<typeof SetLanPinInput>): Promise<LanState>;
+  /** A service: the time zone your routines, working hours and timesheet are in. `null`: the machine's own. */
+  setTimeZone(input: z.infer<typeof SetTimeZoneInput>): Promise<void>;
   /** Add a device: opens it for five minutes, with a new code. With a device, the new one takes its place. */
   openPairing(input?: z.infer<typeof OpenPairingInput>): Promise<LanState>;
   closePairing(): Promise<LanState>;

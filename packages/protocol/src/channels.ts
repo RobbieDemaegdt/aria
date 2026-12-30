@@ -198,6 +198,7 @@ export const CHANNELS = {
   getLanState: "aria:get-lan-state",
   setLanAccess: "aria:set-lan-access",
   setLanPin: "aria:set-lan-pin",
+  setTimeZone: "aria:set-time-zone",
   openPairing: "aria:open-pairing",
   closePairing: "aria:close-pairing",
   decidePairing: "aria:decide-pairing",

@@ -424,6 +424,16 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       remediation: "Turn on 'Run tasks in the sandbox' in Customize › Permissions for stronger isolation.",
       action: "open_permissions",
     });
+  } else if (sandbox.required && sandbox.enabled) {
+    checks.push({
+      id: "sandbox",
+      title: "Task sandbox",
+      category: "required",
+      status: "error",
+      summary: `Tasks don't start: on a server they only run in the sandbox, which doesn't work here${sandbox.reason ? ` (${sandbox.reason})` : ""}.`,
+      ...(sandbox.fix ? { remediation: sandbox.fix } : {}),
+      action: "open_permissions",
+    });
   } else {
     checks.push({
       id: "sandbox",

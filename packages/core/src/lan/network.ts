@@ -60,6 +60,17 @@ export function routedAddress(to = "192.0.2.1"): Promise<string | undefined> {
 /** This PC's addresses now, the likeliest first. */
 export const pcAddresses = async (): Promise<PcAddress[]> => privateAddresses(os.networkInterfaces(), await routedAddress());
 
+/** Networks between this machine and its own containers and virtual machines: nobody's phone is on one. */
+const INSIDE = /^(?:docker|br-|veth|virbr|vnet|podman|cni|flannel|cali|kube|lxcbr|lxdbr|incusbr|vethernet)/i;
+/** A VPN of your own, which works at home and away. */
+const OWN_VPN = /^(?:wg|wireguard)/i;
+
+/** What a server can offer to answer on: your VPN first, and none that only its own containers are on. */
+export const offeredNetworks = (addresses: readonly PcAddress[]): PcAddress[] => {
+  const offered = addresses.filter(({ adapter }) => !INSIDE.test(adapter));
+  return [...offered.filter(({ adapter }) => OWN_VPN.test(adapter)), ...offered.filter(({ adapter }) => !OWN_VPN.test(adapter))];
+};
+
 /** The name other devices find this PC by (Windows answers for it), or none when the PC's name can't be one. */
 export function localName(hostname: string = os.hostname()): string | undefined {
   const name = hostname.split(".")[0]!.toLowerCase();
