@@ -17,6 +17,7 @@ import {
   downloadInstaller,
   installProblem,
   ManualClock,
+  installerNameFor,
   parseLatestGitHubRelease,
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_SNOOZE_MS,
@@ -569,6 +570,14 @@ describe("the packages for Linux (docs/linux-plan.md, Phase D)", () => {
     expect(made.asked.filter((url) => url === CDN_URL)).toHaveLength(2);
   });
 
+  it("has a file for a service too, whose version says whether it's ARIA Preview's", () => {
+    expect(installerNameFor("0.8.0", "server-x64")).toBe("ARIA-Server-0.8.0-linux-x64.tar.gz");
+    expect(installerNameFor("0.8.0-beta.1", "server-arm64")).toBe("ARIA-Server-0.8.0-beta.1-linux-arm64.tar.gz");
+    // What the program that installs it asks GitHub for.
+    const script = readFileSync(path.resolve(import.meta.dirname, "../../../apps/server/install/aria-update.sh"), "utf8");
+    expect(script).toContain("file=ARIA-Server-$new-linux-$arch.tar.gz");
+  });
+
   it("has nothing to install when it came from none of them, and says so", async () => {
     const { updates, fetch } = linux({ package: null });
     const none = linux({ checkFetch: fetch, package: null, installer: { fetch, dir: tempDir(), launch: () => {} } });
@@ -585,7 +594,7 @@ describe("the packages for Linux (docs/linux-plan.md, Phase D)", () => {
 
   it("deletes the packages it downloaded at the next start, and nothing else", async () => {
     const dir = tempDir();
-    const mine = [DEB, `${DEB}.partial`, "aria-preview-desktop-0.2.0-beta.1.x86_64.rpm", "ARIA-0.2.0-x86_64.AppImage", "ARIA-Preview-0.2.0-beta.1-arm64.AppImage"];
+    const mine = [DEB, `${DEB}.partial`, "aria-preview-desktop-0.2.0-beta.1.x86_64.rpm", "ARIA-0.2.0-x86_64.AppImage", "ARIA-Preview-0.2.0-beta.1-arm64.AppImage", "ARIA-Server-0.2.0-linux-x64.tar.gz", "ARIA-Server-0.2.0-beta.1-linux-arm64.tar.gz.partial"];
     for (const name of [...mine, "notes.txt", "other_1.0_amd64.deb"]) writeFileSync(path.join(dir, name), "x");
     const { updates, fetch } = linux();
     void updates;

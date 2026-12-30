@@ -227,7 +227,7 @@ if (part === "install") {
   appendFileSync("/etc/hosts", "127.0.0.1 github.com api.github.com release-assets.githubusercontent.com\n");
   // ARIA's own Node has a list of its own, and a version made to fail doesn't have to be waited for that long.
   copyFileSync("/var/tmp/github/ca.pem", `/etc/${name}/made-up.pem`);
-  appendFileSync(`/etc/${name}/aria.env`, `NODE_EXTRA_CA_CERTS=/etc/${name}/made-up.pem\nARIA_UPDATE_START=25\nARIA_UPDATE_STAY=4\n`);
+  appendFileSync(`/etc/${name}/aria.env`, `NODE_EXTRA_CA_CERTS=/etc/${name}/made-up.pem\nARIA_UPDATE_START=45\nARIA_UPDATE_STAY=4\n`);
   run("chmod", ["0644", `/etc/${name}/made-up.pem`]);
   publish(next);
   const github = childProcess.spawn(node, ["/try/github.mjs", releases, "/var/tmp/github"], { stdio: ["ignore", "pipe", "inherit"] });
@@ -358,9 +358,25 @@ process.exit(1);
   assert.equal(readFileSync([`/etc/${name}/aria-key.cred`, `/etc/${name}/secret.key`].find(existsSync), "utf8"), before);
   assert.match(aria("timezone"), /Europe\/Brussels/);
 
+  const stable = `/builds/ARIA-Server-99.0.0-linux-${process.arch}/install.sh`;
+  if (name === "aria-preview" && existsSync(stable)) {
+    step("ARIA and ARIA Preview are two services next to each other");
+    run(stable, []);
+    const both = () => ["aria", name].map((service) => [show(service, "ActiveState"), show(service, "User")].join(" "));
+    assert.deepEqual(both(), ["active aria", `active ${name}`]);
+    assert.match(run("/usr/local/bin/aria", ["status"]), /^ARIA {2,}99\.0\.0, /);
+    assert.match(aria("status"), new RegExp(`^ARIA Preview {2}${version.replaceAll(".", "\\.")}, `));
+    // Not each other's: another user, whose folder nobody else can open.
+    assert.match(run("runuser", ["--user", "aria", "--", "ls", `/var/lib/${name}`], { fails: true, cwd: "/" }), /Permission denied/);
+    run("/usr/local/bin/aria", ["uninstall", "--data"]);
+    assert.equal(show(name, "ActiveState"), "active");
+    assert.match(aria("timezone"), /Europe\/Brussels/);
+  }
+
   step("taking it away leaves your data, and with --data nothing");
   aria("uninstall");
-  for (const gone of [`/opt/${name}`, `/usr/local/bin/${name}`, `/etc/systemd/system/${name}.service`, `/etc/apparmor.d/${name}-service`]) assert.equal(existsSync(gone), false, gone);
+  for (const gone of [`/opt/${name}`, `/usr/local/bin/${name}`, `/etc/systemd/system/${name}.service`, `/etc/systemd/system/${name}-update.path`, `/etc/systemd/system/${name}-update.service`, `/etc/apparmor.d/${name}-service`]) assert.equal(existsSync(gone), false, gone);
+  assert.equal(show(`${name}-update.path`, "ActiveState"), "inactive");
   assert.ok(existsSync(`/var/lib/${name}/data/aria.db`));
   run("/download/install.sh", []);
   assert.match(aria("timezone"), /Europe\/Brussels/);

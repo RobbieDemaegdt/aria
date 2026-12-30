@@ -107,15 +107,18 @@ always fall back to it. More in
 
 ### On a Linux server
 
-ARIA can run on a server without a screen, always on, and your laptop and phone use it in their browser. **This is new**, and there's no
-download yet: you build it on a machine of the same kind, with Node 24. It needs systemd, such as on Ubuntu 22.04 or newer, Debian 12 or Fedora.
+ARIA can run on a server without a screen, always on, and your laptop and phone use it in their browser. **This is new.** It needs systemd, such
+as on Ubuntu 22.04 or newer, Debian 12 or Fedora. Take `ARIA-Server-<version>-linux-x64.tar.gz` from a release (from v0.7.0-beta.5 on), or
+`-arm64` for an ARM machine, and `SHA256SUMS` next to it:
 
 ```bash
-npm ci
-npm run build -w @aria/server      # its last line is the folder it made
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf ARIA-Server-<version>-linux-x64.tar.gz
 sudo apt install git gh bubblewrap slirp4netns iptables curl libnss-resolve
-sudo <that folder>/install.sh
+sudo ./ARIA-Server-<version>-linux-x64/install.sh
 ```
+
+From a pre-release it's ARIA Preview: a service, a user and a command `aria-preview`, next to ARIA's own. Below, read `aria-preview` for `aria`.
 
 The installer makes a user `aria`, whose files nobody else can read, and a service that starts with the machine. Then, on the server:
 
@@ -131,8 +134,11 @@ have to be on the `PATH` in `/etc/aria/aria.env`.
 **Signing in to an MCP server** ends on a page your browser can't open, because it's on the server. Copy that page's address and paste it in ARIA,
 which asks for it.
 
-A newer build goes over it with its own `install.sh`, and `sudo aria uninstall` takes ARIA away and leaves your data. It doesn't update itself
-yet: [what comes next](docs/linux-plan.md#phase-h-installing-and-updating-the-service-s).
+**Updates** work as in the app: a bar on your devices' pages offers **Update now**, which asks for your PIN, and `sudo aria update` does the same
+at the terminal. ARIA only asks for a version. A small program that isn't ARIA's checks GitHub's own checksum for it and installs it. **When the
+new version doesn't start, or doesn't stay up, the server goes back to the one before by itself**, with your data as it was, and says why.
+
+`sudo aria uninstall` takes ARIA away and leaves your data.
 
 #### A task's folder in VS Code
 
@@ -157,7 +163,8 @@ npm run build    # a production build into apps/desktop/out
 npm run dist     # the installer, in apps/desktop/dist
 ```
 
-On Linux `npm run dist` makes the `.deb`, the `.rpm` (with `rpmbuild`, from the package `rpm`) and the AppImage.
+On Linux `npm run dist` makes the `.deb`, the `.rpm` (with `rpmbuild`, from the package `rpm`) and the AppImage. `npm run build -w @aria/server`
+makes the service for a server like the machine it's built on, in a folder with its `install.sh`: its last line says where.
 `npm run dist -w @aria/desktop -- deb --quick` makes one of them, faster and larger. To run from source on Ubuntu, Electron asks once for a
 change to its `chrome-sandbox`: do what it says.
 

@@ -3,9 +3,9 @@
 > Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
 > sandbox (D117), [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), [Phase D](#phase-d-installing-and-updating-the-app-m),
 > installing and updating it (D119), [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120),
-> [Phase F](#phase-f-the-service-l), the service (D121), and [Phase G](#phase-g-the-page-for-a-server-s), its pages (D123), are built
-> (2026-12-30). The rest is proposed. ARIA Preview v0.7.0-beta.3 is the first release with ARIA on Linux. The service has no download yet: you
-> build it yourself.
+> [Phase F](#phase-f-the-service-l), the service (D121), [Phase G](#phase-g-the-page-for-a-server-s), its pages (D123), and
+> [Phase H](#phase-h-installing-and-updating-the-service-s), its download and updates (D124), are built (2026-12-30). The rest is proposed. ARIA
+> Preview v0.7.0-beta.3 is the first release with ARIA on Linux, and the one after v0.7.0-beta.4 the first with a download for a server.
 > Nobody has used it there for real work yet. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of yours.
 > Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
 > without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
@@ -510,22 +510,23 @@ says what to install, and on Ubuntu 24.04 also that ARIA's window runs without C
 the system doesn't allow one. So the `.deb` is the way on Ubuntu.
 
 **The service** is one file per kind of machine, `ARIA-Server-<version>-linux-x64.tar.gz` and `-arm64`: the bundled program, Node, the page, and
-Copilot's runtime, about 290 MB unpacked. With its own Node it doesn't depend on the distribution's. It needs git, GitHub CLI, Bubblewrap and
+Copilot's runtime, 115 MB, and about 290 MB unpacked. With its own Node it doesn't depend on the distribution's. It needs git, GitHub CLI, Bubblewrap and
 `slirp4netns` from the distribution, and a glibc system with systemd: Debian 12, Ubuntu 22.04 or newer, and Fedora are the aim. The installer
 (`install.sh`, in the download) says what's missing, and changes nothing until it can finish.
 
-**One updater for what needs `root`.** A package and the service's folder belong to `root`, and ARIA must not decide what `root` installs. So both have
-the same small program for it, which ARIA can only ask for *a version*:
+**A small program for what needs `root`.** A package and the service's folder belong to `root`, and ARIA must not decide what `root` installs. So
+each has a small program for it ([the packages'](../apps/desktop/linux/aria-update.sh) and [the service's](../apps/server/install/aria-update.sh)),
+which ARIA can only ask for *a version*:
 
 1. ARIA asks. The service writes the version down, and systemd starts the updater. The app starts it through the desktop's password question
    (`pkexec`), which names the version.
-2. The updater ([aria-update.sh](../apps/desktop/linux/aria-update.sh)) takes only a newer version of the same app. It reads that version's
-   checksums from GitHub itself (`SHA256SUMS`, a file in each release), copies what ARIA downloaded to where only `root` can change it, and
-   checks the copy. A shell script, since a package has no Node of its own to run ARIA's code with.
-3. It waits for ARIA to stop. Then it installs the package with `apt` or `dnf`, or points the service's `current` folder to the new version (and
-   copies the database first), and ARIA starts again. When it can't be installed, the old ARIA starts and says why.
-4. **The service goes back by itself.** If it isn't up within a minute, the old version returns **with the copy of the database**, since an older ARIA
-   refuses a newer one, and ARIA says what happened. For the app the README says how, as on Windows.
+2. The updater takes only a newer version of the same app. It reads that version's checksums from GitHub itself (`SHA256SUMS`, a file in each
+   release), copies what ARIA downloaded to where only `root` can change it, and checks the copy. A shell script, since a package has no Node of
+   its own to run ARIA's code with.
+3. The app's waits for ARIA to stop, and installs the package with `apt` or `dnf`. The service's first asks the new version what it needs, then stops
+   ARIA, copies the database, and has the new version's own `install.sh` do the rest. When it can't be installed, the old ARIA goes on and says why.
+4. **The service goes back by itself.** If the new version doesn't start, or doesn't stay up, the old one returns **with the copy of the database**,
+   since an older ARIA refuses a newer one, and ARIA says what happened. For the app the README says how, as on Windows.
 
 So a task that gets hold of ARIA's user can at most ask for a real, newer ARIA. *Update when they're done*, the 6-hour check and ARIA Preview work the
 same. Preview stays an app, or a service, of its own next to ARIA: `aria-preview-desktop` and `aria-preview`, with their own folders and port 47801.
@@ -692,7 +693,7 @@ and carry something out in it. ARIA closes them there now, for the app too. In W
 task without names is told, so it asks you instead of trying again ([sandbox-names.ts](../packages/core/src/policy/sandbox-names.ts), D122).
 v0.7.0-beta.3 has neither.
 
-**Not here yet:** an update by itself, and word of a new version (Phase H). Its pages say *your PC*, and an MCP server's sign-in in a browser
+**Not here in this phase:** an update by itself, and word of a new version (Phase H). Its pages say *your PC*, and an MCP server's sign-in in a browser
 doesn't come back to the server (Phase G).
 
 **Done when**, on your server, after a restart of the machine and with nobody signed in, a phone and a laptop open ARIA, and a device was
@@ -717,9 +718,19 @@ a real service in a laptop's browser and a phone's, and reads all they say.
 
 ### Phase H: Installing and updating the service (S)
 
+**Built** (2026-12-30), except the last word: a real release, and a real server that takes the next one.
+
 1. The download, from the same workflow.
-2. The updater of Phase D, started by systemd, and going back by itself.
+2. An updater like that of Phase D, started by systemd, and going back by itself.
 3. ARIA Preview as a service.
+
+**Found on the way.** The updater was in the folder of the version that's in use. When the power goes in the middle of an update, that's the new one,
+whose updater may not be whole, or may be what's broken. So it's outside the versions now, the old one sees an update through, and the new one takes
+its place once its version runs. While an update is under way a file says so, and systemd starts the updater again for it at the next start.
+
+**Tried** in CI on Ubuntu 22.04, Debian 12 and 13, and Fedora, with a made-up GitHub ([test-server](../apps/server/test-server/try.mjs)): from a phone;
+one that fails after it changed the database; the power gone in the middle; notes that ask for something else; other checksums; a program that's
+missing.
 
 **Done when** a preview installs on a clean Debian and Ubuntu, updates itself from a phone, and comes back by itself from a version made to fail.
 
@@ -763,7 +774,7 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
 | The app on another ARIA | An app and a server in two networks, as tried: the link, another authority, another address, an ended certificate; a toast and its click; hidden, idle and locked, and what the server then does; a server that's away and comes back; an older and a newer server; no engine here |
 | The bridge | Every message with wrong and oversized input. A page that isn't the server's gets no bridge. The list above is the whole list |
 | Coming in from the same machine | **There:** another user gets the page. ARIA's own user, a container of its own and a connection nobody can tell the user of don't |
-| The updater | **There** for the app: a wrong checksum, an older version, another app's version, nobody to ask for a password, a package manager that fails. For the service also a new version that doesn't start |
+| The updater | **There** for the app: a wrong checksum, an older version, another app's version, nobody to ask for a password, a package manager that fails. **There** for the service too, with a new version that doesn't start and a power cut |
 | The packages and the service's installer | **There**, on clean Ubuntu, Debian and Fedora in CI: install, start, a sandboxed command, uninstall; the packages' update, and the service after the machine started again |
 | Both systems | Every phase runs Windows' tests as well |
 | By hand | Phase 0's and J's lists, on your Linux PC and your server |
