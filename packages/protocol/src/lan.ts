@@ -30,6 +30,8 @@ export interface LanLink {
   host: string;
   /** What Windows calls the network adapter with this address. None: it's the PC's name. */
   adapter?: string;
+  /** The same for ARIA's app on another computer: with the certificate's fingerprint, so nothing has to be trusted by hand (in-app.ts). */
+  appLink?: string;
 }
 
 /** A network a server is on, by the name the system gives it (`wg0`). Without an address it isn't there now. */

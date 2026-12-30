@@ -27,12 +27,15 @@ interface Kept {
   taskId?: string;
   /** Steps of ARIA's own session: only while the inspector is open there. */
   inspector?: true;
+  /** Only for ARIA's app on another computer, which can show it (docs/linux-plan.md, Phase I). */
+  toast?: true;
 }
 
 interface Listener {
   sink: StreamSink;
   tasks: Set<string>;
   inspecting: boolean;
+  toasts: boolean;
   sent: number;
 }
 
@@ -62,18 +65,16 @@ export class EventStream {
       this.deltaTimer ??= setTimeout(() => this.flushDeltas(), DELTA_MS);
       return;
     }
-    // Shown and said by the PC, for whoever is there.
-    if (event.type === "toast") return;
     this.flushDeltas();
     this.add(event);
   }
 
   /** A device's page connects: `after` is the last event it has, of `run`. `id` is the page's own. */
-  connect(id: string, sink: StreamSink, from: { run?: string | undefined; after?: number | undefined; tasks?: readonly string[]; inspecting?: boolean }): () => void {
+  connect(id: string, sink: StreamSink, from: { run?: string | undefined; after?: number | undefined; tasks?: readonly string[]; inspecting?: boolean; toasts?: boolean }): () => void {
     this.flushDeltas();
     this.listeners.get(id)?.sink.end();
     const known = from.run === this.run && from.after !== undefined && from.after <= this.seq && from.after >= this.dropped;
-    const listener: Listener = { sink, tasks: new Set(from.tasks), inspecting: from.inspecting === true, sent: this.seq };
+    const listener: Listener = { sink, tasks: new Set(from.tasks), inspecting: from.inspecting === true, toasts: from.toasts === true, sent: this.seq };
     this.listeners.set(id, listener);
     const start = known ? from.after! : this.seq;
     listener.sent = start;
@@ -132,6 +133,7 @@ export class EventStream {
       line: line({ kind: "event", seq, event }),
       ...(event.type === "transcript" ? { taskId: event.taskId } : {}),
       ...(event.type === "conductor_transcript" ? { inspector: true as const } : {}),
+      ...(event.type === "toast" ? { toast: true as const } : {}),
     };
     this.kept.push(kept);
     this.chars += kept.line.length;
@@ -144,7 +146,7 @@ export class EventStream {
   }
 
   private send(id: string, listener: Listener, event: Kept): void {
-    if ((event.taskId !== undefined && !listener.tasks.has(event.taskId)) || (event.inspector && !listener.inspecting)) return;
+    if ((event.taskId !== undefined && !listener.tasks.has(event.taskId)) || (event.inspector && !listener.inspecting) || (event.toast && !listener.toasts)) return;
     listener.sent = event.seq;
     this.write(id, listener, event.line);
   }

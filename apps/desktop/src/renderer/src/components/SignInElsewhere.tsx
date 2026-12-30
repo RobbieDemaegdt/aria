@@ -4,8 +4,9 @@
  */
 import type { SignInState } from "@aria/protocol";
 import { ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAria } from "../store";
+import { inApp, onSignedIn } from "../web/in-app";
 import { Button } from "./CardParts";
 
 export function SignInElsewhere({ state }: { state: SignInState }) {
@@ -15,16 +16,32 @@ export function SignInElsewhere({ state }: { state: SignInState }) {
   const [busy, setBusy] = useState(false);
   const [given, setGiven] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const finish = async () => {
+  /** The app waits for the address itself. `paste`: it can't, so it's as in a browser. */
+  const [app, setApp] = useState<"offers" | "waits" | "paste">(inApp() && state.endsOn ? "offers" : "paste");
+  const finish = async (ended: string) => {
     setBusy(true);
-    const failed = await finishSignIn(state.server, address);
+    const failed = await finishSignIn(state.server, ended);
     setError(failed);
     setGiven(!failed);
     setBusy(false);
   };
+  useEffect(() =>
+    onSignedIn((answer) => {
+      if (answer.server !== state.server) return;
+      setApp("paste");
+      if (answer.address) void finish(answer.address);
+    }),
+  );
   return (
     <div className="basis-full space-y-2 rounded border border-line bg-canvas/40 p-3 text-xs" data-testid="sign-in-elsewhere">
-      {page ? (
+      {page && app !== "paste" ? (
+        <>
+          <Button testId="sign-in-open-app" primary disabled={app === "waits"} onClick={() => (setApp("waits"), inApp()?.say({ say: "signIn", server: state.server, page }))}>
+            <ExternalLink className="h-3 w-3" /> Open the sign-in page
+          </Button>
+          <p className="text-muted">{app === "waits" ? "Sign in in your browser. ARIA goes on by itself once you have." : "It opens in your browser, and the app hands the answer to ARIA."}</p>
+        </>
+      ) : page ? (
         <a
           href={page}
           target="_blank"
@@ -37,12 +54,12 @@ export function SignInElsewhere({ state }: { state: SignInState }) {
       ) : (
         <p className="text-muted">The sign-in page was opened on another device, or before this page was loaded again. Lost it? Cancel, and sign in again.</p>
       )}
-      {state.endsOn && (
+      {state.endsOn && app === "paste" && (
         <form
           className="space-y-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (address.trim() && !busy) void finish();
+            if (address.trim() && !busy) void finish(address);
           }}
         >
           <p className="text-muted">

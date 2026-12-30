@@ -122,6 +122,7 @@ export function QuickPromptBar() {
   const close = useAria((s) => s.closeQuickPrompt);
   const setView = useAria((s) => s.setView);
   const tasks = useAria((s) => s.tasks);
+  const where = useAria((s) => s.where);
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(0);
   const [pickedTask, setPickedTask] = useState<{ id: string; slug: string; questionId?: string } | null>(null);
@@ -319,6 +320,11 @@ export function QuickPromptBar() {
             }}
             className="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted"
           />
+          {where && (
+            <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-xs text-muted" data-testid="quick-prompt-where" title="Ctrl+Tab: the next ARIA">
+              {where}
+            </span>
+          )}
           <button
             type="button"
             data-testid="quick-prompt-ptt"

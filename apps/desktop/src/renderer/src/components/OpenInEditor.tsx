@@ -1,11 +1,12 @@
 /** Open in VS Code: at the PC ARIA opens it there. For a task on a server it's VS Code on your laptop, over SSH. */
-import type { AppEdition, Task } from "@aria/protocol";
+import { editorLink, isSshName, type AppEdition, type Task } from "@aria/protocol";
 import { Code } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { isServer, onThePc } from "../pc";
 import { useAria } from "../store";
 import { useDeviceKind } from "../web/deviceKind";
-import { editorLink, isSshName, setSshName, useSshName } from "../web/ssh";
+import { inApp } from "../web/in-app";
+import { setSshName, useSshName } from "../web/ssh";
 import { Button } from "./CardParts";
 import { FullScreen } from "./PhoneParts";
 
@@ -28,7 +29,8 @@ export function OpenInEditor({ task, testId, className, role, icon, done }: { ta
       <Code className={icon} /> Open in VS Code{isServer() ? "" : onThePc()}
     </>
   );
-  if (isServer() && name) {
+  const app = inApp();
+  if (isServer() && name && !app) {
     return (
       <a role={role} data-testid={testId} href={editorLink(name, task.worktreePath)} onClick={done} className={className} title={`${task.worktreePath} on ${name}`}>
         {label}
@@ -36,7 +38,9 @@ export function OpenInEditor({ task, testId, className, role, icon, done }: { ta
     );
   }
   const open = async () => {
-    if (isServer()) useAria.setState({ askingSshName: true });
+    // The app has its own name for this ARIA, and asks for it when it hasn't.
+    if (isServer() && app) app.say({ say: "folder", path: task.worktreePath! });
+    else if (isServer()) useAria.setState({ askingSshName: true });
     else await openInEditor(task.id);
     done?.();
   };

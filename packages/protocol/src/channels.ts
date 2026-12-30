@@ -216,3 +216,6 @@ export const CHANNELS = {
 export type ActionName = Exclude<keyof typeof CHANNELS, "event">;
 
 export const ACTION_NAMES = Object.keys(CHANNELS).filter((name): name is ActionName => name !== "event");
+
+/** `window.ariaApp` (app-shell.ts). */
+export const APP_SHELL_CHANNELS = { state: "aria-app:state", changed: "aria-app:changed", closeQuick: "aria-app:close-quick", do: "aria-app:do" } as const;

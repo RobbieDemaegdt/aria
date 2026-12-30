@@ -178,7 +178,7 @@ const code = (link: string): string =>
     .map((line) => `\u001b[97;40m${line}\u001b[0m`)
     .join("\n");
 
-function show(io: Terminal, links: readonly LanLink[], shortCode: string): void {
+function show(io: Terminal, links: readonly LanLink[], shortCode: string, fingerprint: string | undefined): void {
   const [first, ...others] = links;
   if (!first) throw new Error("ARIA isn't reachable just now. Try again in a moment.");
   io.say("Scan this with your phone:");
@@ -186,6 +186,10 @@ function show(io: Terminal, links: readonly LanLink[], shortCode: string): void 
   io.draw(code(first.link));
   io.say();
   io.say(`Or open https://${new URL(first.link).host} in a browser, and type this code there: ${shortCode}`);
+  if (first.appLink) {
+    io.say(`Or in ARIA's app on a laptop: Add an ARIA…, and paste this link there: ${first.appLink}`);
+    if (fingerprint) io.say(`  With only the address and the code, the app shows a fingerprint. It has to be ${fingerprint}`);
+  }
   if (others.length > 0) io.say(`Other addresses that may work: ${others.map(({ link }) => `https://${new URL(link).host}`).join(", ")}`);
   io.say();
   io.say("The browser warns the first time, since the certificate is ARIA's own. Go on past it.");
@@ -200,7 +204,7 @@ async function add(cli: Cli, rest: readonly string[]): Promise<void> {
   if (!opened.pairing) throw new Error("ARIA couldn't start adding a device.");
   const stopped = wait.stopped();
   try {
-    show(io, opened.pairing.links, opened.pairing.shortCode);
+    show(io, opened.pairing.links, opened.pairing.shortCode, opened.certificate?.fingerprint);
     let here = false;
     for (;;) {
       await wait.moment();

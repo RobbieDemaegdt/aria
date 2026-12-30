@@ -4,6 +4,7 @@
  * often you went on past its warning, so ARIA's own (sw.js) tells.
  */
 import { useSyncExternalStore } from "react";
+import { inApp } from "./in-app";
 
 /** `unknown`: no answer, for example without a connection. It's never taken for a yes. */
 export type Trust = "unknown" | "yes" | "no";
@@ -27,7 +28,8 @@ export async function askBrowser(worker: Worker | undefined): Promise<Trust> {
   }
 }
 
-let trust: Trust = "unknown";
+/** ARIA's app knows this ARIA by its certificate, or it wouldn't show this page. So there it's a yes, and nothing is asked. */
+let trust: Trust = inApp() ? "yes" : "unknown";
 let asking = false;
 const listeners = new Set<() => void>();
 

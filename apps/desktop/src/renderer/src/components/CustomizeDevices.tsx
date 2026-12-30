@@ -9,7 +9,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { encode } from "uqr";
 import { errorText, useAria } from "../store";
 import { Certificate } from "../web/Certificate";
+import { inApp } from "../web/in-app";
 import { HomeScreen, SpeakHereSetting } from "../web/ThisDevice";
+import { Copyable } from "./Copyable";
 import { EditorSetting } from "./OpenInEditor";
 import { SettingsSection } from "./Settings";
 import { isServer, onServer, say } from "../pc";
@@ -129,7 +131,7 @@ export function Progress({ reached, waitedMs, byName, several }: { reached: bool
 }
 
 /** Add a device: the code, then the question whether to let it in. */
-function AddDevice({ pairing, devices, close, act }: { pairing: LanPairing; devices: LanDevice[]; close: () => void; act: (what: () => Promise<LanState>) => Promise<void> }) {
+function AddDevice({ pairing, fingerprint, devices, close, act }: { pairing: LanPairing; fingerprint: string | undefined; devices: LanDevice[]; close: () => void; act: (what: () => Promise<LanState>) => Promise<void> }) {
   const element = useRef<HTMLDialogElement>(null);
   const [host, setHost] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -244,6 +246,17 @@ function AddDevice({ pairing, devices, close, act }: { pairing: LanPairing; devi
               {pairing.shortCode}
             </span>
           </p>
+          {shown?.appLink && (
+            <div className="space-y-1 text-xs text-muted">
+              <p>In ARIA&apos;s app on another computer: Add an ARIA…, and paste this link there.</p>
+              <Copyable text={shown.appLink} testId="add-device-app-link" />
+              {fingerprint && (
+                <p>
+                  Or type the address and the code there, and compare this: <span className="select-all font-mono wrap-anywhere" data-testid="add-device-fingerprint">{fingerprint}</span>
+                </p>
+              )}
+            </div>
+          )}
           {shown && pairing.links.length > 1 && (
             <div className="space-y-1 text-xs text-muted">
               <label className="flex items-center gap-2">
@@ -486,7 +499,11 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
       {remote && (
         <>
           <SpeakHereSetting />
-          {isServer() && <EditorSetting />}
+          {isServer() && !inApp() && <EditorSetting />}
+        </>
+      )}
+      {remote && !inApp() && (
+        <>
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">ARIA as an app on this device</summary>
             <div className="pt-2">
@@ -507,7 +524,7 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
           {error ?? checks.error}
         </div>
       )}
-      {lan?.pairing && !remote && <AddDevice pairing={lan.pairing} devices={lan.devices} act={act} close={() => void act(() => window.aria.closePairing())} />}
+      {lan?.pairing && !remote && <AddDevice fingerprint={lan.certificate?.fingerprint} pairing={lan.pairing} devices={lan.devices} act={act} close={() => void act(() => window.aria.closePairing())} />}
     </SettingsSection>
   );
 }

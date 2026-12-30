@@ -20,7 +20,8 @@ export default defineConfig({
     build: {
       externalizeDeps: bundleWorkspace,
       rollupOptions: {
-        input: { index: resolve(here, "src/preload/index.ts") },
+        // The window's own, and the one for the page of an ARIA elsewhere, which gets much less.
+        input: { index: resolve(here, "src/preload/index.ts"), elsewhere: resolve(here, "src/preload/elsewhere.ts") },
         // Sandboxed preload scripts must be CommonJS.
         output: { format: "cjs", entryFileNames: "[name].cjs" },
       },

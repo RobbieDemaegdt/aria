@@ -16,7 +16,7 @@ const files = (dir: string): string[] =>
 const AT_THE_PC: Record<string, RegExp> = {
   // The window's own dialog for adding a device, and Desktop & shortcuts, the keyring and updates.
   "components/CustomizeDevices.tsx": /^(SaveCertificate|Progress|AddDevice|Pin|DevicesSection)$/,
-  "components/CustomizeGeneral.tsx": /^(DesktopSection|KeysSection|VoiceSection|UpdatesSection)$/,
+  "components/CustomizeGeneral.tsx": /^(DesktopSection|Keys|VoiceSection|UpdatesSection)$/,
   "components/KeyringBar.tsx": /^KeyringBar$/,
   // Its terminal, opened from a button there.
   "components/Onboarding.tsx": /^handleTerminal$/,
@@ -24,6 +24,11 @@ const AT_THE_PC: Record<string, RegExp> = {
   "components/CustomizeNotifications.tsx": /^CustomizeNotifications$/,
   // Copilot's sign-in page opening on the PC: a server's opens where you are.
   "components/CustomizeIntegrations.tsx": /^SignIn$/,
+  // The app's own screens, around the ARIAs it shows: only in its window on a PC.
+  "shell/AddAria.tsx": /./,
+  "shell/AppSettings.tsx": /./,
+  "shell/FirstStart.tsx": /./,
+  "shell/Shell.tsx": /./,
   // Left out of the search on a server.
   "settingsIndex.ts": /^SETTINGS$/,
 };
@@ -96,7 +101,7 @@ describe("a server's pages", () => {
 
   it("leave out what's about a desktop, in the menu and in the search", () => {
     const sections = (server: boolean) => CUSTOMIZE_PAGES.flatMap((p) => sectionsIn(p, "stable", "linux", server).map((s) => s.id));
-    expect(sections(false).filter((id) => !sections(true).includes(id))).toEqual(["desktop", "keys", "toasts"]);
+    expect(sections(false).filter((id) => !sections(true).includes(id))).toEqual(["desktop", "keys", "elsewhere", "toasts"]);
     for (const query of ["start aria", "tray", "hotkey", "keyring", "keep awake", "toasts"]) {
       expect(searchSettings(query, 10, "stable", "linux").length, query).toBeGreaterThan(0);
       expect(searchSettings(query, 10, "stable", "linux", true), query).toEqual([]);

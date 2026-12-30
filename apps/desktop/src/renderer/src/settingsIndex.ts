@@ -39,6 +39,7 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
       { id: "desktop", title: "Desktop & shortcuts", desktop: true },
       { id: "keys", title: "Your keys", platform: "linux", desktop: true },
       { id: "devices", title: "Devices" },
+      { id: "elsewhere", title: "ARIA on other computers", desktop: true },
       { id: "voice", title: "Voice & push-to-talk" },
       { id: "updates", title: "Updates" },
     ],

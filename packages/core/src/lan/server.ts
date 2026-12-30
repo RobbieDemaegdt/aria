@@ -462,7 +462,7 @@ export class LanServer {
     const leave = this.deps.stream.connect(
       id,
       { write: (text) => (res.write(text), res.writableLength < BEHIND_LIMIT), end: () => res.destroy() },
-      { run: query.get("run") ?? undefined, after: Number.isSafeInteger(after) ? after : undefined, tasks: (query.get("tasks") ?? "").split(",").filter(Boolean).slice(0, 50), inspecting: query.get("inspecting") === "1" },
+      { run: query.get("run") ?? undefined, after: Number.isSafeInteger(after) ? after : undefined, tasks: (query.get("tasks") ?? "").split(",").filter(Boolean).slice(0, 50), inspecting: query.get("inspecting") === "1", toasts: query.get("toasts") === "1" },
     );
     res.on("close", () => {
       leave();
