@@ -91,7 +91,9 @@ async function letIn(access, more = []) {
 if (part === "install") {
   network();
   step(`installing ARIA ${version}`);
-  const said = run("/download/install.sh", []);
+  // As the README says it: from the folder the download was unpacked in.
+  assert.match(run("./download/install.sh", ["--help"], { cwd: "/" }), /install\.sh --uninstall/);
+  const said = run("./install.sh", [], { cwd: "/download" });
   assert.match(said, /Installing ARIA/);
   assert.equal(show(name, "ActiveState"), "active");
   assert.equal(show(name, "User"), name);
