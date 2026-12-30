@@ -2,8 +2,8 @@
 
 ARIA can be used from more places than the computer it runs on. This chapter covers three ways to reach it:
 
-1. **From a phone, a tablet or another PC** in your own home or office network, through its web browser. This is new in the
-   current release, and it is off until you turn it on.
+1. **From a phone, a tablet or another PC** in your own home or office network, through its web browser. It arrived in ARIA
+   0.6.0, and it is off until you turn it on.
 2. **From the ARIA app on another computer**, which can open an ARIA that runs on a server or on another PC, next to your own.
 3. **From a Linux server**, where ARIA runs without a screen. This is covered in [chapter 13](13-linux-server.md).
 
