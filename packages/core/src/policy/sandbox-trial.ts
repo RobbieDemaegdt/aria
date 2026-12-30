@@ -134,7 +134,14 @@ export async function trySandbox(
       return { supported: false, reason: "The sandbox here doesn't keep a command in its folder, so ARIA doesn't use it", detail: result.output.replaceAll(secret, "[the file]").slice(0, 600) };
     }
     const ran = path.join(inside, "ran");
-    if (result.output.includes(mark) && existsSync(ran) && readFileSync(ran, "utf8").trim() === mark) return { supported: true };
+    const wrote = () => existsSync(ran) && readFileSync(ran, "utf8").trim() === mark;
+    if (result.output.includes(mark)) {
+      // The command wrote the file in its worktree (the mark it printed comes after that write), and that worktree is a bind mount, so
+      // the host holds the same file. On some filesystems, under load, the host sees the write a moment after the command ends (seen on
+      // Fedora's overlay in CI). Give it that moment before deciding the sandbox couldn't write in its own folder.
+      for (let waited = 0; waited < 2_000 && !wrote(); waited += 100) await new Promise((resolve) => setTimeout(resolve, 100));
+      if (wrote()) return { supported: true };
+    }
     return { ...(await whyNoSandbox(result.output, run, inside)), detail: result.output.replace(/\s+/g, " ").trim().slice(0, 600) };
   } catch (error) {
     return explainSandbox(error instanceof Error ? error.message : String(error));
