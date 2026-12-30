@@ -317,7 +317,7 @@ and not affiliated with GitHub or Microsoft. Issues are welcome. There is no sup
 
 ## Links
 
-[`PLAN.md`](PLAN.md) (the design and the decision log) · [`docs/trackers.md`](docs/trackers.md) ·
+[The ARIA manual](docs/manual/README.md) (how to use it, every feature and setting) · [`PLAN.md`](PLAN.md) (the design and the decision log) · [`docs/trackers.md`](docs/trackers.md) ·
 [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) · [`LICENSE`](LICENSE)
 
 ## License
