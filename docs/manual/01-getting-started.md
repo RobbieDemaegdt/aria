@@ -37,6 +37,14 @@ how to keep an eye on that in [chapter 10](10-models-and-budget.md).
 | A GitHub Copilot subscription | Its models and AI credits | ARIA signs in to Copilot through the Copilot CLI, see below. |
 | The Copilot CLI (`copilot`) | ARIA's connection to Copilot | Must be installed and signed in once. |
 
+On Linux, install the Copilot CLI with this command, and then run `copilot` once in a terminal to sign in:
+
+```bash
+curl -fsSL https://gh.io/copilot-install | bash
+```
+
+On Windows, install the Copilot CLI as GitHub's documentation describes, and run `copilot` once to sign in.
+
 Optional extras, which you can add later: a phone push service (ntfy or Pushover), a Telegram bot for two-way chat, the
 Microsoft 365 Work IQ server (mail, calendar and Teams), and `whisper.cpp` for voice input. Each one has its own chapter.
 
@@ -99,8 +107,8 @@ The first time ARIA starts, it asks one question: **where does your ARIA run?**
 You can change this later in the app's own settings (the gear at the bottom of the strip on the left, see
 [chapter 2](02-the-window.md)). Chapter 12 explains the "another computer" options.
 
-After that, the chat shows a **Welcome to ARIA — Getting Started** panel. It lists what is still missing, such as a project,
-a GitHub sign-in or a model. Work through it from top to bottom. Every item has a button that takes you to the right place.
+After that, the chat shows a **Welcome to ARIA — Getting Started** panel. It lists what is still missing, such as Copilot,
+a GitHub sign-in or a project folder. Work through it from top to bottom. Most items have a button that takes you to the right place.
 You can dismiss the panel at any time. You can bring it back with the chat command `/setup`.
 
 ### Check that everything works: the doctor
@@ -137,11 +145,11 @@ your phone ([chapter 12](12-phone-and-other-computers.md)).
 This walkthrough takes about ten minutes. It starts a real background task in one of your projects.
 
 1. Click **New session** in the sidebar, or press **Ctrl+N**. An empty page opens. Its title is **New session**.
-2. At the top, pick your project in the **Project** list. Leave the other options as they are for now.
+2. Below the box, pick your project in the **Project** list. Leave the other options as they are for now.
 3. In the large box, describe the work in your own words. Be specific about what should change and what must be checked. For
    example: "Add a dark mode toggle to the settings page. Run the tests before you finish."
 4. Click **Start**, or press **Enter**. (Shift+Enter starts a new line.)
-5. The page closes, and a card for the new task appears in the chat. While it works, you can leave the chat as it is.
+5. A card for the new task appears in the chat. While it works, you can carry on with anything else.
 6. When the task asks a question, or wants to run a command that changes things, a card waits for you in the chat. Read it,
    then click the button you want. Chapter 3 explains each card.
 7. When the task is done, its card says so. Click **Open** to see what it did: its messages, the commands it ran, and its

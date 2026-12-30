@@ -104,8 +104,8 @@ that clears them from the chat. Dismissing a card never changes your project or 
 
 ### Inspect ARIA
 
-The **Inspect ARIA** button in the sidebar opens a view of what ARIA's own chat did: each turn, the tools it used and what it
-got back. Use it when ARIA did something you did not expect, or when you want to see how it reached an answer.
+The **Inspect ARIA** button in the sidebar opens a view of what ARIA was sent with each message, and what it did in reply: each
+turn, and the tools it used. Use it when ARIA did something you did not expect, or when you want to see how it reached an answer.
 
 ## The main views
 
