@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { installerNameFor } from "@aria/core";
 import { describe, expect, it } from "vitest";
-import { dropDevSwitches } from "../src/main/hardening";
+import { dropDevSwitches } from "@aria/host";
 import { APP_ID, appIdentity, PREVIEW_APP_ID, PREVIEW_PRODUCT_NAME, PRODUCT_NAME, userDataDir } from "../src/main/identity";
 
 const appDir = path.resolve(import.meta.dirname, "..");
@@ -103,7 +103,7 @@ describe("what each app is called, in every place that says it", () => {
         if (scope) scopes.add(scope);
       }
     }
-    expect(workspaces).toBe(4);
+    expect(workspaces).toBe(5);
     expect([...scopes]).toHaveLength(1);
     const scope = [...scopes][0]!;
     expect(builder).toContain(`"!node_modules/${scope}/**"`);

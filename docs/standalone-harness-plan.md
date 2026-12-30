@@ -65,7 +65,7 @@ is the first build where all of them can be tried. Not yet tried for real:
 ARIA runs every model session on the Copilot CLI runtime, through `@github/copilot-sdk` (D5). Only
 [copilot.ts](../packages/core/src/runtime/copilot.ts) and [sdk-transcript.ts](../packages/core/src/runtime/sdk-transcript.ts)
 import the SDK. The rest of ARIA talks to the `AgentRuntime` interface in [types.ts](../packages/core/src/runtime/types.ts), and
-the desktop app picks the runtime in one place ([index.ts](../apps/desktop/src/main/index.ts): `new CopilotRuntime()`, or the
+ARIA picks the runtime in one place ([host.ts](../packages/host/src/host.ts): `new CopilotRuntime()`, or the
 scripted `FakeRuntime` for UI tests).
 
 That boundary has held. The runtime behind it has cost something:
@@ -116,7 +116,7 @@ directly. It moves one kind of session at a time, and some things stay on Copilo
 - **GitHub through Octokit**, with the token from gh ([access.ts](../packages/core/src/github/access.ts)).
 - **Its own transcript format**: `TranscriptEntry` in [@aria/protocol](../packages/protocol/src/index.ts). The window and the
   inspector never see an SDK event.
-- **Encrypted secrets** in the OS keychain ([secret-settings.ts](../apps/desktop/src/main/secret-settings.ts)).
+- **Encrypted secrets** in the OS keychain ([secret-settings.ts](../packages/host/src/secret-settings.ts)).
 - **A runtime without the SDK.** `FakeRuntime` ([fake.ts](../packages/core/src/runtime/fake.ts)) implements `AgentRuntime`, and
   49 test files run on it.
 

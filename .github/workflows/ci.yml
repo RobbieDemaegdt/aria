@@ -138,6 +138,8 @@ jobs:
         with:
           name: ui-specs
           path: apps/desktop/e2e/.artifacts
+          # A folder with a dot is left out otherwise.
+          include-hidden-files: true
           retention-days: 7
 
   # The packages a release would have, as two previews to update between. Compressed less, so they're there in a minute.

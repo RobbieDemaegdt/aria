@@ -2,7 +2,7 @@
  * What a Linux desktop says about you being there, and about its tray (docs/linux-plan.md). The lock comes from systemd's `logind`, or the
  * desktop's screen saver where it doesn't tell `logind`. How long you've been idle only some desktops say: any on X11, and GNOME.
  */
-import type { IdleState } from "../presence.ts";
+import type { IdleState } from "@aria/host";
 import type { Bus } from "./dbus.ts";
 
 const LOGIND = "org.freedesktop.login1";

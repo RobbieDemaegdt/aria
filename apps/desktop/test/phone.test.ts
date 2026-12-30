@@ -164,7 +164,12 @@ describe("the back gesture", () => {
         next.fn();
       }
     };
-    return { layers, wait, depth: () => at };
+    /** You go back one step from the entry the browser thinks it's at. */
+    const back = ({ from }: { from: number }) => {
+      at = from - 1;
+      layers.moved();
+    };
+    return { layers, wait, back, depth: () => at };
   }
 
   it("goes back once for each thing that closes, also when the next closes a second later", () => {
@@ -193,6 +198,40 @@ describe("the back gesture", () => {
     form();
     b.wait(5_000);
     expect(screen).not.toHaveBeenCalled();
+    expect(b.depth()).toBe(1);
+  });
+
+  it("closes one screen for one step back, also when the browser took it before it knew of the newest entry", () => {
+    const b = slowly([]);
+    const tasks = vi.fn();
+    const closed: string[] = [];
+    const open = (name: string) => {
+      const done = b.layers.open(() => {
+        closed.push(name);
+        done();
+      });
+    };
+    b.layers.open(tasks);
+    open("session");
+    b.wait(5_000);
+    // The file is on the screen, you go back at once, and only then its entry is made: the browser left from the session's.
+    open("file");
+    b.wait(10);
+    b.back({ from: 2 });
+    b.wait(10);
+    expect(closed).toEqual(["file"]);
+    expect(b.depth()).toBe(2);
+    // The next one counts from there, and later two at once are two again (a long press shows a list to pick from).
+    b.back({ from: 2 });
+    b.wait(10);
+    expect(closed).toEqual(["file", "session"]);
+    open("another session");
+    open("another file");
+    b.wait(5_000);
+    b.back({ from: 2 });
+    b.wait(10);
+    expect(closed).toEqual(["file", "session", "another file", "another session"]);
+    expect(tasks).not.toHaveBeenCalled();
     expect(b.depth()).toBe(1);
   });
 

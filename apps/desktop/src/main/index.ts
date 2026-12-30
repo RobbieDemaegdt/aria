@@ -1,19 +1,18 @@
 /**
- * Electron main process: window, tray, toasts, IPC, and the ARIA engine (PLAN.md §4.1: the engine runs in the main
- * process at first; the window is only a view onto it). ARIA keeps running in the tray when the window is closed.
+ * Electron main process: window, tray, toasts and IPC. ARIA itself runs in here too, put together by packages/host (PLAN.md §4.1);
+ * the window is only a view onto it. ARIA keeps running in the tray when the window is closed.
  */
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { AnthropicProvider, ariaActions, AriaSignIns, LanAccess, CopilotRuntime, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, AriaEngine, isInstallable, linuxFirewall, loginEnvironment, ManualClock, NATIVE_KINDS, NativeRuntime, nativeSwitch, OllamaProvider, OpenAIProvider, parseCreditsPerUsd, RoutingRuntime, type AnthropicKeyStore, type EngineOptions, type FetchLike, type LanCertificates, type McpSecretStore, type McpServerSecrets, type OpenAIKeyStore, type PhonePushSecrets, type PhoneSecretStore, type StoredAriaSignIn, type TelegramSecretStore, type VoiceSecretStore, windowsFirewall } from "@aria/core";
+import { encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, isInstallable, linuxFirewall, loginEnvironment, ManualClock, type EngineOptions, type FetchLike, windowsFirewall } from "@aria/core";
+import { createHost, dropDevSwitches, githubOptions, IDLE_AWAY_SECONDS, isTestRun, ownRepo, type IdleState, type PresenceController, type WindowState } from "@aria/host";
 import { ACTION_NAMES, CHANNELS, type AttentionSettings, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
 import { fakeRuntime } from "./fake-runtime.ts";
 import { fakeUpdateFetch } from "./fake-update.ts";
 import { chromiumFetch } from "./github-fetch.ts";
-import { githubOptions, isTestRun } from "./github-options.ts";
-import { allowsPermission, dropDevSwitches } from "./hardening.ts";
+import { allowsPermission } from "./hardening.ts";
 import { appIdentity, userDataDir } from "./identity.ts";
 import { IMAGE_FILES } from "./image-files.ts";
 import { createImages } from "./images.ts";
@@ -21,8 +20,6 @@ import { linuxDesktop, QUICK_PROMPT_SWITCH, type LinuxDesktop } from "./linux/in
 import { runAsAdministrator, runProgram } from "./linux/programs.ts";
 import { pcShell } from "./pc-shell.ts";
 import { runElevated, runPowerShell } from "./powershell.ts";
-import { IDLE_AWAY_SECONDS, PresenceController, type IdleState, type WindowState } from "./presence.ts";
-import { needKeychain, secretRecord, secretValue, type SecretCipher, type SecretSlots } from "./secret-settings.ts";
 import { ShellSync } from "./shell-sync.ts";
 import { ToastShower, type ToastEvent } from "./toasts.ts";
 
@@ -44,18 +41,6 @@ app.setAppUserModelId(identity.appId);
 
 const firstInstance = app.requestSingleInstanceLock();
 if (!firstInstance) app.quit();
-
-/** ARIA's own repository (in dev) is never a project. */
-function selfRepo(): string[] {
-  let dir = app.getAppPath();
-  for (let i = 0; i < 5; i++) {
-    if (existsSync(path.join(dir, "PLAN.md")) && existsSync(path.join(dir, "apps", "desktop"))) return [dir];
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return [];
-}
 
 // Test switches work only in a development build: a stray value in a packaged one changes nothing.
 const devBuild = !app.isPackaged;
@@ -193,8 +178,6 @@ const testModes = [fakeScenario ? "fake runtime" : "", hooks ? "test hooks" : ""
 const windowTitle = testModes.length ? `${identity.productName} (${testModes.join(", ")})` : identity.productName;
 if (testModes.length) console.warn(`ARIA is running with ${testModes.join(" and ")} (ARIA_FAKE_RUNTIME, ARIA_E2E_HOOKS, ARIA_TEST_RUN): not for normal use.`);
 
-let engine!: AriaEngine;
-
 /** What a Linux desktop does its own way: its keyring, its tray, whether you're there, and starting with you. */
 const linux: LinuxDesktop | undefined =
   process.platform === "linux"
@@ -207,114 +190,12 @@ const linux: LinuxDesktop | undefined =
           if ((keys.state !== "keyring" && keys.state !== "file") || !engine.isOpen()) return;
           engine.keysReadable();
           // Its certificate is one of the things that wait for the key.
-          void lan.set({});
+          void host.lan.set({});
         },
         idleKnown: (idle) => engine.setPc({ idle }),
         warn: (message) => (engine.logger("shell") ?? console).warn(message),
       })
     : undefined;
-/** What encrypts your keys and tokens: Windows itself, or on Linux a key of ARIA's own that the keyring keeps. */
-const cipher: SecretCipher = linux?.keys.cipher ?? safeStorage;
-
-const secretSlots: SecretSlots = {
-  get: (key) => engine?.getEncryptedSetting(key),
-  set: (key, value) => engine.setEncryptedSetting(key, value),
-};
-const voiceKey = secretValue(cipher, secretSlots, "voiceCloudApiKey", "the cloud voice API key");
-const mcpSecrets = secretRecord<Record<string, McpServerSecrets>>(cipher, secretSlots, "mcpSecrets", "MCP secrets", console.warn);
-/**
- * ARIA's own sign-ins to remote MCP servers, as apps your organization registered (docs/standalone-harness-plan.md,
- * Phase 2): kept in the OS keychain, and the same for the engine (its MCP client, Customize › Integrations) and the
- * native runtime's sessions.
- */
-const ariaSignIns = new AriaSignIns({
-  store: secretRecord<Record<string, StoredAriaSignIn>>(cipher, secretSlots, "ariaSignIns", "ARIA's own sign-ins", console.warn),
-  log: (line) => console.warn(line),
-});
-const phoneSecrets = secretRecord<PhonePushSecrets>(cipher, secretSlots, "phonePushSecrets", "phone push credentials", console.warn);
-const telegramToken = secretValue(cipher, secretSlots, "telegramBotToken", "the Telegram bot token");
-/** The Anthropic API key ARIA Preview's own runtime signs in with (Customize › Models & budget, D96). */
-const anthropicKey = secretValue(cipher, secretSlots, "anthropicApiKey", "the Anthropic API key");
-const anthropicKeyStore: AnthropicKeyStore = {
-  hasKey: () => anthropicKey.has(),
-  getKey: () => anthropicKey.read(),
-  setKey: (key) => anthropicKey.write(key),
-};
-/** The OpenAI API key ARIA Preview's own runtime signs in with (Customize › Models & budget, D92, D96). */
-const openaiKey = secretValue(cipher, secretSlots, "openaiApiKey", "the OpenAI API key");
-const openaiKeyStore: OpenAIKeyStore = {
-  hasKey: () => openaiKey.has(),
-  getKey: () => openaiKey.read(),
-  setKey: (key) => openaiKey.write(key),
-};
-
-const lanCertificates = secretValue(cipher, secretSlots, "lanCertificates", "the certificate for other devices");
-
-const voiceSecretStore: VoiceSecretStore = {
-  hasKey: () => voiceKey.has(),
-  getKey: () => voiceKey.read(),
-  setKey: (key) => voiceKey.write(key),
-};
-
-const mcpSecretStore: McpSecretStore = {
-  getServerSecrets(serverName: string): McpServerSecrets | undefined {
-    // A locked keyring: the servers that need none work, and the others once it's open.
-    if (linux && !cipher.isEncryptionAvailable()) return undefined;
-    const secrets = mcpSecrets.read()[serverName];
-    return secrets ? structuredClone(secrets) : undefined;
-  },
-  setServerSecrets(serverName: string, secrets: McpServerSecrets | null): void {
-    mcpSecrets.update((all) => {
-      const next = { ...all };
-      if (!secrets || (!secrets.bearerToken && !secrets.fullUrl && !Object.keys(secrets.headers ?? {}).length && !Object.keys(secrets.env ?? {}).length)) {
-        delete next[serverName];
-      } else {
-        next[serverName] = structuredClone(secrets);
-      }
-      return next;
-    });
-  },
-  hasSecrets(serverName: string): boolean {
-    const s = this.getServerSecrets(serverName);
-    if (!s) return false;
-    return Boolean(
-      s.bearerToken?.trim() ||
-        (s.headers && Object.keys(s.headers).length > 0) ||
-        (s.env && Object.keys(s.env).length > 0) ||
-        s.fullUrl,
-    );
-  },
-};
-
-const phoneSecretStore: PhoneSecretStore = {
-  getSecrets: () => phoneSecrets.read(),
-  setSecrets(patch): void {
-    phoneSecrets.update((current) => {
-      const next: PhonePushSecrets = { ...current };
-      for (const field of ["ntfyToken", "pushoverAppToken", "pushoverUserKey"] as const) {
-        const value = patch[field];
-        if (value === undefined) continue;
-        if (value && value.trim()) next[field] = value.trim();
-        else delete next[field];
-      }
-      return next;
-    });
-  },
-  hasNtfyToken(): boolean {
-    return Boolean(this.getSecrets().ntfyToken?.trim());
-  },
-  hasPushoverCredentials(): boolean {
-    const s = this.getSecrets();
-    return Boolean(s.pushoverAppToken?.trim() && s.pushoverUserKey?.trim());
-  },
-};
-
-const telegramSecretStore: TelegramSecretStore = {
-  hasBotToken: () => telegramToken.has(),
-  getBotToken: () => telegramToken.read(),
-  setBotToken: (token) => telegramToken.write(token?.trim() || null),
-};
-
 /**
  * Update now (D80): the installer to start once ARIA has stopped (before-quit, below). Set when the engine has
  * downloaded and checked it.
@@ -384,131 +265,63 @@ const updateOpts = updateOptions();
 /** Update now installs in the app (an installed build, or the made-up release): the tray offers it too. */
 const canInstallUpdates = updateOpts.updateInstaller !== undefined;
 
-const copilotRuntime = fakeScenario ? fakeRuntime(fakeScenario) : new CopilotRuntime();
-// The UI tests reach the scripted runtime itself, not the routing in front of it.
-if (hooks) hooks.runtime = copilotRuntime;
-// ARIA_NATIVE_RUNTIME=utility: the kinds of session that start on ARIA's own runtime instead of Copilot's
-// (docs/standalone-harness-plan.md, D92). It runs them on Anthropic's models, with the key ARIA Preview keeps in the OS
-// keychain or else the credentials the Anthropic SDK finds itself (ANTHROPIC_API_KEY, or the profile `ant auth login`
-// saved), on OpenAI's, with the key ARIA Preview keeps or else OPENAI_API_KEY (with neither, they aren't offered), and
-// on local models from Ollama (OLLAMA_HOST, else 127.0.0.1:11434) once ARIA Preview's section turns them on;
-// a scripted run keeps everything on its script. Its costs count in AI credits at ARIA_NATIVE_CREDITS_PER_USD,
-// else the rate ARIA Preview's section sets, else the one Copilot's prices give. Both switches are for development: a
-// packaged build drops them.
-// ARIA Preview has a switch of its own for those kinds, in Customize › Models & budget (D96), so it always has ARIA's own
-// runtime to move them to: that costs nothing until a session starts on it. ARIA_NATIVE_RUNTIME, when set, wins over it.
-const nativeKinds = nativeSwitch(process.env.ARIA_NATIVE_RUNTIME, fakeScenario ? [] : NATIVE_KINDS);
-for (const warning of nativeKinds.warnings) console.warn(warning);
-const nativeFromEnvironment = Boolean(process.env.ARIA_NATIVE_RUNTIME?.trim());
-const creditsPerUsd = parseCreditsPerUsd(process.env.ARIA_NATIVE_CREDITS_PER_USD);
-// Off until ARIA Preview's section turns it on: until then ARIA doesn't connect to Ollama.
-const ollama = new OllamaProvider();
-const nativeRuntime =
-  nativeKinds.kinds.length > 0 || identity.edition === "preview"
-    ? new NativeRuntime({
-        providers: [
-          new AnthropicProvider(undefined, identity.edition === "preview" ? () => anthropicKeyStore.getKey() : undefined),
-          new OpenAIProvider(undefined, identity.edition === "preview" ? openaiKeyStore : undefined),
-          ollama,
-        ],
-        copilotModels: () => copilotRuntime.listModels(),
-        ...(creditsPerUsd !== undefined ? { creditsPerUsd } : {}),
-        log: (line) => console.warn(line),
-        mcpAccessToken: (server, url) => ariaSignIns.tokenFor(server, url),
-        // GitHub's own MCP server, read-only, with the account gh has active: none in a test run (github-options.ts).
-        githubToken: () => engine.githubMcpToken(),
-      })
-    : undefined;
-const activeRuntime = new RoutingRuntime({ copilot: copilotRuntime, ...(nativeRuntime ? { native: nativeRuntime } : {}), nativeKinds: nativeKinds.kinds });
-
-engine = new AriaEngine({
-  dataDir: app.getPath("userData"),
-  runtime: activeRuntime,
-  appVersion,
-  ...(hooks ? { attentionClock: hooks.clock } : {}),
-  heardElsewhere: () => lan.anyone(),
-  devices: () => lan.view(),
-  deviceLink: (target) => lan.link(target),
-  ...(github ? { github } : {}),
-  ...updateOpts,
-  trackerLinkFetch,
-  // The scripted runtime's spec moves the clock itself: no jitter, so intervals are exact.
-  ...(fakeScenario ? { watchJitter: 0 } : {}),
-  // ARIA_FAKE_TRACKER=<config id>: with the scripted runtime only, stands in for a missing tracker setting.
-  ...(fakeScenario && process.env.ARIA_FAKE_TRACKER ? { trackerConfig: process.env.ARIA_FAKE_TRACKER } : {}),
-  voiceSecretStore,
-  mcpSecretStore,
-  ariaSignIns,
-  nativeRuntimeFromEnvironment: nativeFromEnvironment,
-  ...(identity.edition === "preview" ? { anthropicKeyStore, openaiKeyStore, localModels: ollama } : {}),
-  phoneSecretStore,
-  telegramSecretStore,
-  ...(devBuild && process.env.ARIA_FAKE_PUSHOVER_URL ? { pushoverEndpoint: process.env.ARIA_FAKE_PUSHOVER_URL } : {}),
-  ...(devBuild && process.env.ARIA_FAKE_TELEGRAM_URL ? { telegramApiBaseUrl: process.env.ARIA_FAKE_TELEGRAM_URL } : {}),
-  ...(process.env.ARIA_CLI_MCP_CONFIG ? { cliMcpConfigPath: path.resolve(process.env.ARIA_CLI_MCP_CONFIG) } : {}),
-  ...(fakeScenario
-    ? {
-        voiceTranscriber: async () => hooks?.fakeTranscript ?? "Check the status of Moonrise",
-        voiceSynthesizer: async () => ({
-          audioBase64: encodeMonoWav(new Int16Array(1600), 16_000).toString("base64"),
-          mimeType: "audio/wav",
-        }),
-      }
-    : {}),
-  excludePaths: selfRepo(),
-  ...(process.env.ARIA_PROJECT_ROOTS ? { projectRoots: process.env.ARIA_PROJECT_ROOTS.split(path.delimiter).filter(Boolean) } : {}),
-  ...(process.env.ARIA_CONDUCTOR_ID ? { conductorSessionId: process.env.ARIA_CONDUCTOR_ID } : {}),
-  ...(process.env.ARIA_MODEL ? { defaultModel: process.env.ARIA_MODEL } : {}),
-  ...(process.env.ARIA_WORKTREE_ROOT ? { worktreeRoot: path.resolve(process.env.ARIA_WORKTREE_ROOT) } : {}),
-});
-
-/**
- * Other devices on the network (D109): the same actions as the window's, over ARIA's own server. A test's server is on
- * loopback at a free port, and this PC may reach it.
- */
-let lanWatched = false;
-/** Where ARIA made its rule in ufw, on Linux: ARIA may not read it there. */
-const firewallNetworks = {
-  read: () => engine.lanSettings().read().firewallNetworks ?? [],
-  write: (networks: readonly string[]) => engine.lanSettings().write({ ...engine.lanSettings().read(), firewallNetworks: [...networks] }),
-};
-/** The blocker that keeps the PC awake for them, while there is one. */
+/** The blocker that keeps the PC awake for your other devices, while there is one. */
 let awake: number | undefined;
-const lan: LanAccess = new LanAccess({
-  settings: engine.lanSettings(),
-  secrets: {
-    read() {
-      // On Linux ARIA may not have its key yet: then it says so, and doesn't make another certificate, which devices wouldn't know.
-      needKeychain(cipher, "store", "the certificate for other devices");
-      try {
-        const kept = lanCertificates.read();
-        return kept ? (JSON.parse(kept) as LanCertificates) : undefined;
-      } catch {
-        // Not readable (another keychain) or not whole: ARIA makes a new one.
-        return undefined;
-      }
+
+const host = createHost({
+  kind: "desktop",
+  appVersion,
+  edition: identity.edition,
+  productName: identity.productName,
+  dataDir: app.getPath("userData"),
+  // Windows itself, or on Linux a key of ARIA's own that the keyring keeps.
+  cipher: linux?.keys.cipher ?? safeStorage,
+  github,
+  scripted: fakeScenario ? fakeRuntime(fakeScenario) : undefined,
+  shell: (engine) => pcShell({ engine, window: () => win!, openExternal, openSignInPage, keys: linux?.keys, hooks }),
+  onEvent: onEngineEvent,
+  screen: { window: windowNow, idle: idleNow },
+  lan: {
+    webRoot: path.join(here, "../renderer"),
+    // A test's server is on loopback at a free port, and this PC may reach it.
+    port: hooks ? 0 : identity.lanPort,
+    ...(hooks ? { addresses: () => [{ address: "127.0.0.1", adapter: "Wi-Fi" }], allowOwnAddress: true } : {}),
+    keepAwake(on) {
+      if (awake !== undefined) powerSaveBlocker.stop(awake);
+      // The screen may still go off.
+      awake = on ? powerSaveBlocker.start("prevent-app-suspension") : undefined;
     },
-    write: (certificates) => lanCertificates.write(JSON.stringify(certificates)),
+    ...(process.platform === "win32" && !hooks ? { firewall: () => windowsFirewall({ program: process.execPath, run: (script) => runPowerShell(script), runElevated }) } : {}),
+    ...(linux && !hooks ? { firewall: (allowed) => linuxFirewall({ run: runProgram, runElevated: runAsAdministrator, allowed }) } : {}),
   },
-  actions: () => actions,
-  webRoot: path.join(here, "../renderer"),
-  appName: identity.productName,
-  port: hooks ? 0 : identity.lanPort,
-  emit: (event) => send(event),
-  keepAwake(on) {
-    if (awake !== undefined) powerSaveBlocker.stop(awake);
-    // The screen may still go off.
-    awake = on ? powerSaveBlocker.start("prevent-app-suspension") : undefined;
+  engine: {
+    ...updateOpts,
+    trackerLinkFetch,
+    excludePaths: ownRepo(app.getAppPath()),
+    ...(hooks ? { attentionClock: hooks.clock } : {}),
+    ...(devBuild && process.env.ARIA_FAKE_PUSHOVER_URL ? { pushoverEndpoint: process.env.ARIA_FAKE_PUSHOVER_URL } : {}),
+    ...(devBuild && process.env.ARIA_FAKE_TELEGRAM_URL ? { telegramApiBaseUrl: process.env.ARIA_FAKE_TELEGRAM_URL } : {}),
+    ...(fakeScenario
+      ? {
+          // The scripted runtime's spec moves the clock itself: no jitter, so intervals are exact.
+          watchJitter: 0,
+          // ARIA_FAKE_TRACKER=<config id>: with the scripted runtime only, stands in for a missing tracker setting.
+          ...(process.env.ARIA_FAKE_TRACKER ? { trackerConfig: process.env.ARIA_FAKE_TRACKER } : {}),
+          voiceTranscriber: async () => hooks?.fakeTranscript ?? "Check the status of Moonrise",
+          voiceSynthesizer: async () => ({
+            audioBase64: encodeMonoWav(new Int16Array(1600), 16_000).toString("base64"),
+            mimeType: "audio/wav",
+          }),
+        }
+      : {}),
   },
-  watched(watched) {
-    lanWatched = watched;
-    presence.recompute();
-  },
-  log: () => engine.logger("lan"),
-  ...(hooks ? { addresses: () => [{ address: "127.0.0.1", adapter: "Wi-Fi" }], allowOwnAddress: true } : {}),
-  ...(process.platform === "win32" && !hooks ? { firewall: windowsFirewall({ program: process.execPath, run: (script) => runPowerShell(script), runElevated }) } : {}),
-  ...(linux && !hooks ? { firewall: linuxFirewall({ run: runProgram, runElevated: runAsAdministrator, allowed: firewallNetworks }) } : {}),
+  env: process.env,
+  now: () => (hooks ? hooks.clock.now() : Date.now()),
+  warn: (message) => console.warn(message),
 });
+const { engine, presence, actions } = host;
+// The UI tests reach the scripted runtime itself, not the routing in front of it.
+if (hooks) hooks.runtime = host.copilot;
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -593,8 +406,8 @@ const shellSync = new ShellSync({
   unregisterHotkey: () => globalShortcut.unregister(QUICK_PROMPT_ACCELERATOR),
   now: () => Date.now(),
   warn(message) {
-    // This can come before the engine is there to log it.
-    const log = engine?.logger("shell");
+    // This can come before the engine has its log.
+    const log = engine.logger("shell");
     if (log) log.warn(message);
     else console.warn(message);
   },
@@ -860,7 +673,6 @@ function toast(event: ToastEvent): void {
 
 function onEngineEvent(event: EngineEvent): void {
   send(event);
-  lan.publish(event);
   if (event.type === "task") {
     tasks.set(event.task.id, event.task);
     updateAttention();
@@ -884,25 +696,22 @@ function onEngineEvent(event: EngineEvent): void {
 
 // ── whether you're there (PLAN.md §4.5, D25) ──────────────────────────────────────────────────────────────────────
 
-const presence = new PresenceController({
-  window: () =>
-    hooks?.window ??
-    (win && !win.isDestroyed() ? { exists: true, visible: win.isVisible(), minimized: win.isMinimized(), focused: win.isFocused() } : { exists: false, visible: false, minimized: false, focused: false }),
-  idle: () => {
-    if (hooks?.idle) return hooks.idle;
-    if (linux) {
-      void trayHere(linux);
-      return linux.idle();
-    }
-    const state = powerMonitor.getSystemIdleState(IDLE_AWAY_SECONDS);
-    return { state, seconds: state === "idle" ? powerMonitor.getSystemIdleTime() : 0 };
-  },
-  elsewhere: () => lanWatched,
-  report: (present, since, locked) => engine.setPresence(present, since, locked),
-  now: () => (hooks ? hooks.clock.now() : Date.now()),
-  setTimer: (fn, ms) => setTimeout(fn, ms),
-  clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
-});
+function windowNow(): WindowState {
+  if (hooks?.window) return hooks.window;
+  if (!win || win.isDestroyed()) return { exists: false, visible: false, minimized: false, focused: false };
+  return { exists: true, visible: win.isVisible(), minimized: win.isMinimized(), focused: win.isFocused() };
+}
+
+function idleNow(): IdleState | Promise<IdleState> {
+  if (hooks?.idle) return hooks.idle;
+  if (linux) {
+    void trayHere(linux);
+    return linux.idle();
+  }
+  const state = powerMonitor.getSystemIdleState(IDLE_AWAY_SECONDS);
+  return { state, seconds: state === "idle" ? powerMonitor.getSystemIdleTime() : 0 };
+}
+
 if (hooks) {
   hooks.presence = presence;
   hooks.clickToast = (id) => {
@@ -919,9 +728,6 @@ if (hooks) {
 }
 
 // ── IPC ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Everything a client can ask (core's api/actions.ts): the window over IPC, other devices through `lan`. */
-const actions = ariaActions(engine, pcShell({ engine, window: () => win!, openExternal, openSignInPage, keys: linux?.keys, hooks }), lan);
 
 /** For our own window only: nobody else may call the engine this way. */
 function registerIpc(): void {
@@ -944,12 +750,10 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
     callback(allowsPermission(permission, "mediaTypes" in details ? details.mediaTypes : undefined));
   });
-  engine.onEvent(onEngineEvent);
   registerIpc();
   createTray();
   createWindow();
   presence.attachPower(powerMonitor);
-  presence.start();
   // Timers drift across a sleep: GitHub's watchers look at what's due as soon as the PC is back.
   powerMonitor.on("resume", () => engine.systemResumed());
   powerMonitor.on("unlock-screen", () => engine.systemResumed());
@@ -976,7 +780,7 @@ async function findPrograms(): Promise<void> {
 }
 
 function startEngine(): void {
-  const starting = engine.start();
+  const starting = host.start();
   // Its first step opens the database, which the rest of the start can take a while after (the runtime, projects, models).
   syncDesktopShellSettings(engine.attentionSettings());
   starting.then(
@@ -986,7 +790,6 @@ function startEngine(): void {
       // The settings are known now that the database is open.
       shownFocusMode = undefined;
       updateAttention();
-      void lan.start();
     },
     (error: unknown) => {
       // No database, no ARIA: a window that stays empty wouldn't say why.
@@ -1017,8 +820,7 @@ app.on("before-quit", (event) => {
   if (stopping || !firstInstance) return;
   stopping = true;
   event.preventDefault();
-  presence.stop();
-  void Promise.all([engine.stop(), lan.stop()]).finally(() => {
+  void host.stop().finally(() => {
     tray?.destroy();
     tray = null;
     linux?.close();

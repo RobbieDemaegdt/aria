@@ -48,6 +48,9 @@ export interface BackHistory {
   go(delta: number): void;
 }
 
+/** How long the browser may take to answer, or to know of a new entry. */
+const BROWSER_MS = 1_000;
+
 /**
  * Each thing open on top of the chat (a screen, a session, a form) has one entry in the browser's history, so back closes the
  * topmost and leaves ARIA only from the chat. An entry is added when a tap opens something, never while going back: Chrome
@@ -61,6 +64,8 @@ export class BackLayers {
   private going: { to: number } | undefined;
   /** Where a `go` leads that the browser hasn't answered for a second. It can still come. */
   private overdue: number | undefined;
+  /** The newest entry is so new that a step back may have left from the one before it. */
+  private fresh: object | undefined;
   private planned = false;
 
   constructor(
@@ -85,14 +90,18 @@ export class BackLayers {
   /** The browser moved in its history (popstate). */
   moved(): void {
     const was = this.entries;
+    const fresh = this.fresh !== undefined;
+    this.fresh = undefined;
     this.entries = this.history.depth();
     if (this.going || this.overdue === this.entries) {
       this.going = this.overdue = undefined;
       this.plan();
       return;
     }
+    // Went back in the moment between a tap and its entry, the browser is one further than you meant: that's one step all the same.
+    const steps = Math.min(was - this.entries, fresh ? 1 : Infinity);
     // Closed from the top. One that stays open anyway gets its entry again, and so does nothing after a "forward".
-    for (const layer of this.layers.slice().reverse().slice(0, Math.max(0, was - this.entries))) layer.close();
+    for (const layer of this.layers.slice().reverse().slice(0, Math.max(0, steps))) layer.close();
     this.plan();
   }
 
@@ -108,7 +117,13 @@ export class BackLayers {
 
   private sync(): void {
     if (this.going) return;
-    while (this.entries < this.layers.length) this.history.push(++this.entries);
+    if (this.entries < this.layers.length) {
+      while (this.entries < this.layers.length) this.history.push(++this.entries);
+      const mark = (this.fresh = {});
+      this.later(() => {
+        if (this.fresh === mark) this.fresh = undefined;
+      }, BROWSER_MS);
+    }
     if (this.entries > this.layers.length && this.overdue === undefined) {
       const step = { to: this.layers.length };
       this.going = step;
@@ -120,7 +135,7 @@ export class BackLayers {
         this.going = undefined;
         this.overdue = step.to;
         this.plan();
-      }, 1_000);
+      }, BROWSER_MS);
     }
   }
 }

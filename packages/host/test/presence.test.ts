@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDLE_AWAY_SECONDS, PresenceController, type IdleState, type WindowState } from "../src/main/presence";
+import { IDLE_AWAY_SECONDS, PresenceController, type IdleState, type WindowState } from "../src/presence.ts";
 
 /** Stands in for a BrowserWindow or powerMonitor: only `on` and `emit`. */
 class EventEmitter {

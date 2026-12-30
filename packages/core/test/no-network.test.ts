@@ -164,7 +164,7 @@ describe("no-network guard", () => {
 
   it("no code under test imports what the guard can't see", () => {
     const root = fileURLToPath(new URL("../../..", import.meta.url));
-    const folders = ["packages/core/src", "packages/core/test", "packages/protocol/src", "apps/desktop/src", "apps/desktop/test"];
+    const folders = ["packages/core/src", "packages/core/test", "packages/protocol/src", "packages/host/src", "packages/host/test", "apps/desktop/src", "apps/desktop/test"];
     const files = folders.flatMap((folder) =>
       (readdirSync(path.join(root, folder), { recursive: true }) as string[]).filter((f) => /\.(?:[cm]?[jt]sx?)$/.test(f)).map((f) => path.join(root, folder, f)),
     );

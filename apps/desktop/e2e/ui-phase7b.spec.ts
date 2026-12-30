@@ -18,7 +18,7 @@ import { _electron as electron, expect, test, type ElectronApplication } from "@
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
 import { ACME_BROWSE, ACME_LABEL, useAcmeTracker } from "./acme.ts";
 import { MockGitHub } from "../../../packages/core/test/mock-github.ts";
-import { TEST_GITHUB_TOKEN } from "../src/main/github-options.ts";
+import { TEST_GITHUB_TOKEN } from "@aria/host";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 let base = "";

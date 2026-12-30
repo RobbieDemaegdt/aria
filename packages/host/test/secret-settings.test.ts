@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { secretRecord, secretValue, type SecretCipher, type SecretSlots } from "../src/main/secret-settings";
+import { secretRecord, secretValue, type SecretCipher, type SecretSlots } from "../src/secret-settings.ts";
 
 /** Decrypts only what the current key encrypted, like DPAPI after a profile change or a locked keyring. */
 function setup() {
