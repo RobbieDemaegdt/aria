@@ -1,6 +1,7 @@
 /** `window.aria` for a page on another device: the same calls as in the window, and the device's own way for what needs a screen. */
 import type { AriaApi, UiState } from "@aria/protocol";
 import { ariaClient } from "@aria/protocol/client";
+import { isServer, onServer } from "../pc";
 import type { PcConnection } from "./connection";
 
 const UI_KEY = "aria.ui";
@@ -76,7 +77,7 @@ export function webApi(connection: PcConnection, storage: Storage, asks: Asks): 
       }
       return result.status === "exists" ? { status: "failed", error: `${result.file} is in the trackers folder already.` } : result;
     },
-    openCliTerminal: async () => ({ launched: false, error: "This needs the PC's own keyboard: sign in there, then tap Reconnect." }),
+    openCliTerminal: async () => ({ launched: false, error: isServer() ? `Run ${onServer("sign-in")} on the server, then tap Reconnect.` : "This needs the PC's own keyboard: sign in there, then tap Reconnect." }),
   };
 }
 

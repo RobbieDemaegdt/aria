@@ -15,6 +15,7 @@ import { watchInstall } from "./install";
 import { PinDialog } from "./PinDialog";
 import { watchTarget } from "./target";
 import { checkTrust, onTrust, trusts, useTrust, watchTrust } from "./trust";
+import { isServer } from "../pc";
 
 const TOKEN_KEY = "aria.token";
 /** For this tab only: it's there again when the browser drops the page while you're in the phone's Settings. */
@@ -52,11 +53,11 @@ function Connected({ connection, link, asking, setAsking }: { connection: PcConn
         <div role="status" data-testid="reconnecting" className="flex shrink-0 items-center justify-center gap-2 bg-warn/15 px-3 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-sm text-warn">
           <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" />
           <span>
-            Reconnecting to your PC… It may be asleep, or on another network.
+            {isServer() ? "Reconnecting to the server… It may be off, or on another network." : "Reconnecting to your PC… It may be asleep, or on another network."}
             {long && (
               <>
                 {" "}
-                If it&apos;s awake and ARIA runs there,{" "}
+                {isServer() ? "If it's on and ARIA runs there," : "If it's awake and ARIA runs there,"}{" "}
                 <a href="/?check" data-testid="reconnecting-check" className="underline">
                   see what your browser says
                 </a>

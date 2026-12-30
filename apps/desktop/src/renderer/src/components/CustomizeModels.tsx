@@ -16,6 +16,7 @@ import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
 import { SettingsSection } from "./Settings";
 import { useWords } from "../words";
+import { say } from "../pc";
 
 const PRICE_WORDS: Record<string, string> = { low: "Low cost", medium: "Medium cost", high: "High cost", very_high: "Very high cost" };
 const CATEGORY_ORDER = ["lightweight", "versatile", "powerful"];
@@ -491,7 +492,7 @@ function LocalModelsField({ ollama }: { ollama: OllamaState }) {
         )}
       </div>
       <div className={warn ? "text-warn" : "text-muted"} data-testid="ollama-status">
-        They run on this PC and cost nothing. {status}
+        {say("They run on this PC and cost nothing.")} {status}
       </div>
       {failed && actionError && (
         <div className="text-bad" role="alert">

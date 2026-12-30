@@ -25,6 +25,8 @@ export interface EngineOptions {
   runtime: AgentRuntime;
   /** What it runs in, so the page can say the right words (default: the desktop app). */
   host?: HostKind;
+  /** A service's own command (`aria`), for ARIA's sentences about what to do on the server. */
+  command?: string | undefined;
   /** The task tracker, as it is (tests). Without it `start()` chooses one: the setting, or the tracker of the data. */
   tracker?: TaskTracker;
   /** A config id (in `<dataDir>/trackers`) that stands in for a missing tracker setting: dev and e2e runs only. */

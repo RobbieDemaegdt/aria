@@ -8,7 +8,7 @@
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { GitHubAccountState, GitHubState, GitHubStatus } from "@aria/protocol";
+import { forHost, type GitHubAccountState, type GitHubState, type GitHubStatus } from "@aria/protocol";
 import { execa } from "execa";
 import { howToInstall, usualFolders } from "../util/install.ts";
 import type { Clock } from "../attention/clock.ts";
@@ -417,6 +417,8 @@ export interface AccessDeps {
   searchRepos?: () => ReadonlySet<string>;
   /** Tests: false turns off the throttling plugin's real-time spacing (client.ts). */
   throttle?: boolean;
+  /** A service's own command: signing in is done with that. */
+  command?: string | undefined;
 }
 
 export class GitHubAccess {
@@ -503,9 +505,10 @@ export class GitHubAccess {
 
   /** `always`: tell even when only the pause moved. */
   private set(status: GitHubStatus, message?: string, always = false): void {
-    const changed = status !== this.status || message !== this.message;
+    const said = message === undefined ? undefined : forHost(this.deps.command, message);
+    const changed = status !== this.status || said !== this.message;
     this.status = status;
-    this.message = message;
+    this.message = said;
     if (changed || always) this.deps.changed();
   }
 

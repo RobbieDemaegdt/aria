@@ -72,6 +72,7 @@ export function createService({ env, webRoot, scripted, lan }: ServiceOptions): 
       webRoot,
       port: identity.port,
       choosesNetworks: true,
+      command: identity.name,
       // Avahi says a server's name on the network, and many servers don't have it.
       answersToName: () => existsSync("/run/avahi-daemon/pid"),
       // Somebody at this machine who isn't ARIA's own user: a task always is.

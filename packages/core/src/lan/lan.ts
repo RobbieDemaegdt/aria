@@ -81,6 +81,8 @@ export interface LanAccessOptions {
   now?: () => number;
   /** A server, which can be on more networks than you'd think: it answers only on those you chose. A PC answers on all that are private. */
   choosesNetworks?: boolean;
+  /** A server's own command (`aria`): what's decided at a PC's window is decided there, and what devices are told says so. */
+  command?: string | undefined;
   /** Whether anything on the network answers for this machine's name (`my-server.local`): Avahi does on Linux. Without it, yes. */
   answersToName?: () => boolean;
   /** Whether a connection from this very machine is yours, and not a task's. Without it none is (own-machine.ts). */
@@ -91,8 +93,8 @@ export interface LanAccessOptions {
   allowOwnAddress?: boolean;
 }
 
-const noNetwork = (chosen: readonly string[]): string =>
-  chosen.length === 0 ? "No network is chosen yet for ARIA to answer on. On the server: sudo aria listen" : `${chosen.join(" and ")} ${chosen.length === 1 ? "isn't" : "aren't"} there now. ARIA looks again every half a minute.`;
+const noNetwork = (chosen: readonly string[], command = "aria"): string =>
+  chosen.length === 0 ? `No network is chosen yet for ARIA to answer on. On the server: sudo ${command} listen` : `${chosen.join(" and ")} ${chosen.length === 1 ? "isn't" : "aren't"} there now. ARIA looks again every half a minute.`;
 
 export class LanAccess implements LanControl {
   private readonly devices: LanDevices;
@@ -119,7 +121,7 @@ export class LanAccess implements LanControl {
   constructor(private readonly options: LanAccessOptions) {
     this.now = options.now ?? Date.now;
     this.devices = new LanDevices(options.settings, this.now);
-    this.pairing = new Pairing(this.now, () => this.tell());
+    this.pairing = new Pairing(this.now, () => this.tell(), options.command);
     this.server = new LanServer({
       actions: options.actions,
       devices: this.devices,
@@ -127,6 +129,7 @@ export class LanAccess implements LanControl {
       stream: this.stream,
       webRoot: options.webRoot,
       appName: options.appName ?? "ARIA",
+      command: options.command,
       authorityCert: () => this.authorityCert ?? "",
       names: () => this.names(),
       ...(options.allowOwnAddress ? { allowOwnAddress: true } : {}),
@@ -349,7 +352,7 @@ export class LanAccess implements LanControl {
     this.listeningFor = wanted;
     if (on) {
       try {
-        if (addresses.length === 0) throw new Error(choosesNetworks ? noNetwork(settings.networks ?? []) : "This PC isn't on a network.");
+        if (addresses.length === 0) throw new Error(choosesNetworks ? noNetwork(settings.networks ?? [], this.options.command) : "This PC isn't on a network.");
         this.listening = await this.server.listen(addresses, this.options.port, this.certificates(addresses));
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;

@@ -47,7 +47,7 @@ export interface AriaHostOptions {
   onEvent(event: EngineEvent): void;
   /** The screen ARIA is on, if it has one. Without it you're there when one of your devices has ARIA open. */
   screen?: { window(): WindowState; idle(): IdleState | Promise<IdleState> };
-  lan: Pick<LanAccessOptions, "webRoot" | "port" | "keepAwake" | "addresses" | "allowOwnAddress" | "choosesNetworks" | "answersToName" | "fromYou"> & {
+  lan: Pick<LanAccessOptions, "webRoot" | "port" | "keepAwake" | "addresses" | "allowOwnAddress" | "choosesNetworks" | "command" | "answersToName" | "fromYou"> & {
     firewall?: ((allowed: KeptNetworks) => Firewall) | undefined;
   };
   /** What else only this host has, such as how it installs an update. */
@@ -96,6 +96,7 @@ export function createHost(options: AriaHostOptions): AriaHost {
     runtime,
     appVersion: options.appVersion,
     host: options.kind,
+    command: options.lan.command,
     heardElsewhere: () => lan.anyone(),
     devices: () => lan.view(),
     deviceLink: (target) => lan.link(target),

@@ -13,6 +13,7 @@ import type {
   MyWorkTrackerState,
   SandboxStatus,
 } from "@aria/protocol";
+import { forHost } from "@aria/protocol";
 import { findGh } from "../github/access.ts";
 import type { NameTrouble } from "../policy/sandbox-names.ts";
 import { howToInstall } from "../util/install.ts";
@@ -62,6 +63,8 @@ export interface DoctorDeps {
   /** False when ARIA's window has no sandbox of its own (an AppImage where the system doesn't allow it). */
   windowSandbox?: () => boolean | undefined;
   logDir?: string;
+  /** ARIA is a service: its own command (`aria`). There's no window there to click in, and signing in is done with that. */
+  command?: string | undefined;
 }
 
 export function classifyCliSource(
@@ -78,16 +81,17 @@ export function classifyCliSource(
   return "path";
 }
 
-function classifyRuntimeError(detail: string | undefined): {
+function classifyRuntimeError(detail: string | undefined, command?: string): {
   summary: string;
   remediation: string;
   action: NonNullable<DoctorCheck["action"]>;
 } {
   const text = (detail ?? "").trim();
+  const signIn = command && `Run \`sudo ${command} sign-in\` on the server, then click Reconnect.`;
   if (/not logged in|sign[\s-]?in|auth|unauthorized|401|403|entitlement|subscription|login/i.test(text)) {
     return {
       summary: "Copilot CLI needs you to sign in with your GitHub Copilot account.",
-      remediation: "Open a terminal and run `copilot` once to finish signing in, then click Reconnect.",
+      remediation: signIn || "Open a terminal and run `copilot` once to finish signing in, then click Reconnect.",
       action: "open_copilot_login",
     };
   }
@@ -100,7 +104,7 @@ function classifyRuntimeError(detail: string | undefined): {
   }
   return {
     summary: text ? `Copilot runtime connection failed: ${text}` : "ARIA couldn't connect to the Copilot runtime.",
-    remediation: "Run `copilot` in a terminal to verify it starts and is signed in, then click Reconnect.",
+    remediation: signIn || "Run `copilot` in a terminal to verify it starts and is signed in, then click Reconnect.",
     action: "open_copilot_login",
   };
 }
@@ -337,7 +341,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       action: "reconnect",
     });
   } else {
-    const diag = classifyRuntimeError(status.detail);
+    const diag = classifyRuntimeError(status.detail, deps.command);
     checks.push({
       id: "copilot_runtime",
       title: "Copilot runtime & models",
@@ -386,7 +390,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       status: "error",
       summary: "ARIA couldn't create the folder for task worktrees.",
       ...(wt.error ? { detail: wt.error } : {}),
-      remediation: platform === "win32" ? "Ensure C:\\wt or your user home directory is writable." : "Ensure ~/.aria-wt, or the folder it would be in, is writable.",
+      remediation: platform === "win32" ? "Ensure C:\\wt or your user home directory is writable." : deps.command ? "Ensure ARIA's user can write in its folder on the server." : "Ensure ~/.aria-wt, or the folder it would be in, is writable.",
     });
   } else if (projectsCount === 0) {
     checks.push({
@@ -598,7 +602,18 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     cliSource,
     ...(wt.path ? { worktreeRoot: wt.path } : {}),
     ...(deps.logDir ? { logDir: deps.logDir } : {}),
-    checks,
+    checks: deps.command ? checks.map((check) => onServer(check, deps.command!)) : checks,
+  };
+}
+
+/** What only a click at a PC does, a server's terminal does. */
+function onServer({ action, ...check }: DoctorCheck, command: string): DoctorCheck {
+  const remediation = check.id === "devices" && check.status === "warning" ? `Run \`sudo ${command} devices on\` on the server: it says what's in the way.` : check.remediation;
+  return {
+    ...check,
+    summary: forHost(command, check.summary),
+    ...(remediation ? { remediation: forHost(command, remediation) } : {}),
+    ...(action && action !== "open_copilot_login" && action !== "open_gh_login" ? { action } : {}),
   };
 }
 

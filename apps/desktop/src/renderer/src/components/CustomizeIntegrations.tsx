@@ -11,7 +11,8 @@ import { useFocusLater } from "../focus";
 import { accessText, canRetry, inboxLines } from "../github";
 import { canSignIn, effectLabel, filterTools, noteShown, orderedServers, runningTasks, shortDate, sourceLabel, statusLabel, workDataWarning, yourRules } from "../integrations";
 import { useAria, useTracker } from "../store";
-import { isRemote, onThePc } from "../pc";
+import { isRemote, isServer, onThePc } from "../pc";
+import { SignInElsewhere } from "./SignInElsewhere";
 import { stopChoice } from "../trackerSetup";
 import { TrackerSection, UseAsTrackerDialog } from "./CustomizeTracker";
 import { SettingsSection } from "./Settings";
@@ -115,12 +116,13 @@ function SignIn({ server }: { server: IntegrationServer }) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="sign-in-state" data-state={mine!.state}>
         <span className="text-muted">
-          {mine!.state === "starting" ? "Starting the sign-in…" : `Finish signing in in your browser${onThePc()}${mine!.host ? ` (${mine!.host})` : ""}.`}
+          {mine!.state === "starting" ? "Starting the sign-in…" : `Finish signing in in your browser${isServer() ? "" : onThePc()}${mine!.host ? ` (${mine!.host})` : ""}.`}
         </span>
         <button data-testid="sign-in-cancel" className={button} disabled={cancelling} onClick={() => void cancel()}>
           Cancel
         </button>
         {error && <span className="text-bad">{error}</span>}
+        {isServer() && mine!.state === "waiting" && <SignInElsewhere state={mine!} />}
       </div>
     );
   }
@@ -145,12 +147,12 @@ function SignIn({ server }: { server: IntegrationServer }) {
         data-testid="sign-in"
         className={button}
         disabled={busy || busyElsewhere || !runtimeUp}
-        title={busyElsewhere ? "Another sign-in is waiting" : `Opens the sign-in page in your browser${onThePc()}`}
+        title={busyElsewhere ? "Another sign-in is waiting" : isServer() ? "Gets the sign-in page, for you to open" : `Opens the sign-in page in your browser${onThePc()}`}
         onClick={() => void act(() => signIn(server.name))}
       >
         <LogIn className="h-3 w-3" /> {ended ? "Try again" : "Sign in"}
       </button>
-      {isRemote() && <span className="text-muted">The sign-in page opens on the PC.</span>}
+      {isRemote() && !isServer() && <span className="text-muted">The sign-in page opens on the PC.</span>}
       {error && <span className="text-bad">{error}</span>}
     </div>
   );
@@ -205,17 +207,18 @@ function AriaSignIn({ server }: { server: IntegrationServer }) {
             "Starting ARIA's own sign-in…"
           ) : mine!.userCode ? (
             <>
-              Enter the code <code className="rounded bg-canvas px-1 font-mono text-fg" data-testid="aria-sign-in-code">{mine!.userCode}</code> on the page that opened in your browser
+              Enter the code <code className="rounded bg-canvas px-1 font-mono text-fg" data-testid="aria-sign-in-code">{mine!.userCode}</code> on the {isServer() ? "page below" : `page that opened in your browser${onThePc()}`}
               {mine!.host ? ` (${mine!.host})` : ""}.
             </>
           ) : (
-            `Finish ARIA's own sign-in in your browser${mine!.host ? ` (${mine!.host})` : ""}.`
+            `Finish ARIA's own sign-in in your browser${isServer() ? "" : onThePc()}${mine!.host ? ` (${mine!.host})` : ""}.`
           )}
         </span>
         <button data-testid="aria-sign-in-cancel" className={button} disabled={busy} onClick={() => void act(cancelSignIn)}>
           Cancel
         </button>
         {error && <span className="text-bad">{error}</span>}
+        {isServer() && mine!.state === "waiting" && <SignInElsewhere state={mine!} />}
       </div>
     );
   }
@@ -286,7 +289,7 @@ function AriaSignIn({ server }: { server: IntegrationServer }) {
         data-testid="aria-sign-in"
         className={button}
         disabled={busy || busyElsewhere}
-        title={busyElsewhere ? "Another sign-in is waiting" : own.useCode ? "Shows a code to enter on the provider's page" : "Opens the sign-in page in your browser"}
+        title={busyElsewhere ? "Another sign-in is waiting" : own.useCode ? "Shows a code to enter on the provider's page" : isServer() ? "Gets the sign-in page, for you to open" : `Opens the sign-in page in your browser${onThePc()}`}
         onClick={() => void act(() => signIn(server.name, "aria"))}
       >
         <LogIn className="h-3 w-3" /> {own.signedIn ? "Sign in again" : "Sign in as ARIA"}

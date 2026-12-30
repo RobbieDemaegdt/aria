@@ -1,4 +1,5 @@
 import type { BranchList, BranchOption, TaskLocation } from "@aria/protocol";
+import { say } from "./pc";
 
 /** A line of New session's list of branches (docs/branch-picker-plan.md). */
 export interface BranchRow {
@@ -90,7 +91,7 @@ export function branchGroups(list: BranchList | null, { first, where, query, now
   const state = own && note(own.branch, where);
   return [
     { rows: first.name.toLowerCase().includes(wanted) ? [{ name: first.name || "Default branch", base: first.base, note: state ? `${first.note} · ${state}` : first.note }] : [], more: 0 },
-    group("On this PC", others.filter((o) => !o.branch.remote)),
+    group(say("On this PC"), others.filter((o) => !o.branch.remote)),
     ...remotes.map((remote) => group(`On ${remote}`, others.filter((o) => o.branch.remote === remote))),
     group("ARIA's sessions", matching.filter((o) => ARIA_BRANCH.test(o.branch.name)), true),
   ].filter((g) => g.rows.length > 0);

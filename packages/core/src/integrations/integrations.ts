@@ -7,6 +7,7 @@ import type { Store } from "../store/store.ts";
 import { buildTrackerSetup, type SetupContext, type SetupInput } from "../trackers/setup.ts";
 import type { TaskTracker } from "../trackers/types.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
+import { answerIn, comesBackTo, handOn, type ComesBack } from "./sign-in-back.ts";
 import { AriaSignIns, memoryAriaSignInStore, type AriaSignInApp } from "./aria-sign-in.ts";
 import { EMPTY_MCP_CONFIG, isLoopbackHost, McpConfigStore, redactedServerMetadata, type McpConfigState, type McpSecretStore, type McpServerSecrets } from "./config.ts";
 import { buildMcpRequestHeaders, NativeMcpClient, type McpDirectClient } from "./mcp-client.ts";
@@ -34,6 +35,9 @@ import {
 /** Customize › Integrations: how often Refresh may check your setup, and how long a sign-in may take. */
 const REFRESH_COOLDOWN_MS = 30_000;
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
+const NOT_A_PAGE = "The sign-in page's address isn't one ARIA opens: it has to start with https:// and have no user name in it.";
+/** On a server, for a page that doesn't say where it sends your browser, or sends it somewhere else than back here. */
+const NO_WAY_BACK = "ARIA can't finish this server's sign-in from another device: its page doesn't come back to ARIA. Give the server a token instead.";
 /** How long the check of your setup waits for a server ARIA lists with its own sign-in. */
 const OWN_SIGN_IN_LIST_MS = 15_000;
 
@@ -85,7 +89,7 @@ export class Integrations {
   private lastRefreshAt = 0;
   private refreshError: string | undefined;
   private signInState: SignInState | undefined;
-  signInRun: { server: string; cancel: () => Promise<void> } | undefined;
+  signInRun: { server: string; cancel: () => Promise<void>; back?: ComesBack | undefined; handedOn?: boolean } | undefined;
   mcpConfigStore: McpConfigStore | undefined;
   mcpClient: McpDirectClient | undefined;
   /** ARIA's own sign-ins (aria-sign-in.ts): the engine option's, else in memory. */
@@ -785,16 +789,18 @@ export class Integrations {
     }
     startingOver();
     const page = start.url !== undefined ? signInPage(start.url) : undefined;
-    if (start.url !== undefined && !page) {
+    const back = page && this.backFrom(page.url);
+    const cannot = start.url === undefined ? undefined : !page ? NOT_A_PAGE : this.elsewhere && !back ? NO_WAY_BACK : undefined;
+    if (cannot) {
       await start.cancel().catch(ignoreCleanupFailure);
       this.deps.helperSessions.helperDone(id);
       if (this.signInRun === starting) this.signInRun = undefined;
-      this.signInState = { server, state: "failed", message: "The sign-in page's address isn't one ARIA opens: it has to start with https:// and have no user name in it.", at: Date.now() };
+      this.signInState = { server, state: "failed", message: cannot, at: Date.now() };
       this.emitIntegrations();
       throw new Error(this.signInState.message);
     }
-    this.signInRun = { server, cancel: () => start.cancel() };
-    this.signInState = { server, state: "waiting", ...(page ? { host: page.host } : {}), at: Date.now() };
+    this.signInRun = { server, cancel: () => start.cancel(), back };
+    this.signInState = { server, state: "waiting", ...(page ? { host: page.host } : {}), ...(back ? { endsOn: back.start } : {}), at: Date.now() };
     this.emitIntegrations();
     void start.done.then(async (outcome) => {
       this.deps.helperSessions.helperDone(id);
@@ -855,15 +861,17 @@ export class Integrations {
     }
     startingOver();
     const page = signInPage(start.url);
-    if (!page) {
+    const back = page && !start.userCode ? this.backFrom(page.url) : undefined;
+    const cannot = !page ? NOT_A_PAGE : this.elsewhere && !start.userCode && !back ? NO_WAY_BACK : undefined;
+    if (!page || cannot) {
       await start.cancel().catch(ignoreCleanupFailure);
       if (this.signInRun === starting) this.signInRun = undefined;
-      this.signInState = { server, state: "failed", by: "aria", message: "The sign-in page's address isn't one ARIA opens: it has to start with https:// and have no user name in it.", at: Date.now() };
+      this.signInState = { server, state: "failed", by: "aria", message: cannot ?? NOT_A_PAGE, at: Date.now() };
       this.emitIntegrations();
       throw new Error(this.signInState.message);
     }
-    this.signInRun = { server, cancel: () => start.cancel() };
-    this.signInState = { server, state: "waiting", by: "aria", host: page.host, ...(start.userCode ? { userCode: start.userCode } : {}), at: Date.now() };
+    this.signInRun = { server, cancel: () => start.cancel(), back };
+    this.signInState = { server, state: "waiting", by: "aria", host: page.host, ...(start.userCode ? { userCode: start.userCode } : {}), ...(back ? { endsOn: back.start } : {}), at: Date.now() };
     this.emitIntegrations();
     void start.done.then(async (outcome) => {
       if (this.signInRun?.server === server) this.signInRun = undefined;
@@ -887,5 +895,24 @@ export class Integrations {
 
   async cancelSignIn(): Promise<void> {
     await this.signInRun?.cancel();
+  }
+
+  /** On a server your browser is somewhere else, and doesn't find the address a sign-in ends on. */
+  private get elsewhere(): boolean {
+    return this.deps.options.host === "service";
+  }
+
+  private backFrom(page: string): ComesBack | undefined {
+    return this.elsewhere ? comesBackTo(page) : undefined;
+  }
+
+  /** The address the sign-in to `server` ended on in your browser: ARIA opens it here, once (sign-in-back.ts). */
+  async finishSignIn(server: string, address: string): Promise<void> {
+    const run = this.signInRun;
+    if (!run?.back || run.server !== server) throw new Error("No sign-in waits for an address now. Start it again.");
+    const answer = answerIn(address, run.back);
+    if (run.handedOn) throw new Error("This sign-in has its address already.");
+    run.handedOn = true;
+    await handOn(answer);
   }
 }

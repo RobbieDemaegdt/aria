@@ -47,10 +47,11 @@ export function pcShell(deps: PcShellDeps): Shell {
     async openFolder(kind, folder) {
       if (hooks) {
         hooks.opened.push(`${kind}:${folder}`);
-        return;
+        return {};
       }
       mkdirSync(folder, { recursive: true });
       await shell.openPath(folder);
+      return {};
     },
     async saveCertificate(certificate) {
       const file = saveBeside(app.getPath("downloads"), "aria-ca.crt", certificate);

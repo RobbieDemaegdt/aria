@@ -176,6 +176,7 @@ export class GitHub {
         ...(this.deps.options.githubThrottle === false ? { throttle: false } : {}),
         // The fetch guard lets a search name only these (D38).
         searchRepos: () => new Set(this.githubProjects().keys()),
+        command: this.deps.options.command,
       });
       this.githubAccess = this.githubPool.primary;
     }

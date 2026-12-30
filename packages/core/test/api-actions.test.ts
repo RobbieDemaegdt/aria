@@ -58,6 +58,7 @@ const SENSITIVE: ActionName[] = [
   "approveAndSaveOffer",
   "checkTrackerLink",
   "draftTrackerConfig",
+  "finishSignIn",
   "forgetIntegrationServer",
   "importCliMcp",
   "importTrackerDraft",

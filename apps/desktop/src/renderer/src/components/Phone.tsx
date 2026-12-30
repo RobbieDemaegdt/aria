@@ -22,6 +22,7 @@ import { ChatsSection, ProjectsSection, SessionRow } from "./Sidebar";
 import { byAttention, needsYou } from "./tasks";
 import { TimeView } from "./TimeView";
 import { UpdateBar } from "./UpdateBar";
+import { say } from "../pc";
 
 /** `boundary` wraps a screen, so one that breaks leaves the others (and the bar) working. */
 export function PhoneApp({ boundary }: { boundary: (key: string, back: () => void, screen: ReactNode) => ReactNode }) {
@@ -160,7 +161,7 @@ function PhoneMore() {
     { id: "search", label: "Search", what: "Transcripts, tasks, projects and memories", icon: Search, open: openSearch },
     { id: "automations", label: "Automations", what: "Routines and reminders", icon: CalendarClock, count: due, open: openAutomations },
     { id: "customize", label: "Customize", what: "Models, permissions, integrations and more", icon: Settings, open: () => setView("customize") },
-    ...(window.ariaRemote ? [{ id: "device", label: "This device", what: unknown ? "Your browser doesn't recognize this PC yet" : "The home screen, its certificate, announcements aloud", warn: unknown, icon: Smartphone, open: () => setDevice(true) }] : []),
+    ...(window.ariaRemote ? [{ id: "device", label: "This device", what: unknown ? say("Your browser doesn't recognize this PC yet") : "The home screen, its certificate, announcements aloud", warn: unknown, icon: Smartphone, open: () => setDevice(true) }] : []),
     { id: "setup", label: "Setup guide", what: "What ARIA is connected to, and checks for when something fails", icon: Wrench, open: openOnboardingModal },
     { id: "news", label: "What's new", what: "The changes in each version", icon: BookOpen, open: openWhatsNewModal },
     { id: "inspect", label: "Inspect ARIA", what: "What it was sent with each message, and what it did", icon: ScanSearch, open: () => openInspector() },

@@ -11,6 +11,7 @@ import { errorText, useAria } from "../store";
 import { Certificate } from "../web/Certificate";
 import { HomeScreen, SpeakHereSetting } from "../web/ThisDevice";
 import { SettingsSection } from "./Settings";
+import { isServer, onServer, say } from "../pc";
 import { useWords } from "../words";
 
 const small = "rounded border border-line px-2 py-1 text-xs text-fg hover:border-accent disabled:opacity-40";
@@ -374,7 +375,7 @@ function DeviceRow({ device, now, remote, act }: { device: LanDevice; now: numbe
         <div className="flex flex-wrap items-center gap-2 text-warn" data-testid="lan-device-lost">
           <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 flex-1">
-            It knows this PC as <span className="font-mono">{device.lostHost}</span>, and the PC isn&apos;t there now. On another network that&apos;s normal: it works again back on the old one. Otherwise, add it again.
+            {say("It knows this PC as")} <span className="font-mono">{device.lostHost}</span>, {say("and the PC isn't there now. On another network that's normal: it works again back on the old one. Otherwise, add it again.")}
           </span>
           {!remote && (
             <button type="button" data-testid="lan-device-again" className={small} onClick={() => void act(() => window.aria.openPairing({ deviceId: device.id }))}>
@@ -428,7 +429,11 @@ export function DevicesSection({ onSaved }: { onSaved: (msg: string | null) => v
     <SettingsSection id="devices" testId="devices-section" className="space-y-3">
       <div className="font-medium">Devices</div>
       {remote ? (
-        <p className="text-xs text-muted">The devices that can use ARIA. Adding one, and what each may do, is decided at the PC.</p>
+        <p className="text-xs text-muted">
+          {isServer()
+            ? `The devices that can use ARIA. Adding one, what each may do and the PIN are decided on the server, with ${onServer("devices")}.`
+            : "The devices that can use ARIA. Adding one, and what each may do, is decided at the PC."}
+        </p>
       ) : (
         <>
           <label className="flex items-center gap-2 font-medium">

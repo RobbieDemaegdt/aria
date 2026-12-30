@@ -335,7 +335,7 @@ function unreachable(error: unknown): boolean {
 
 /** What to tell you about a failed request to Ollama, in words. */
 export function ollamaError(error: unknown, where: { host: string; model?: string; timedOut?: boolean }): string {
-  if (where.timedOut) return "Ollama didn't answer in time. A model that's still loading, or too big for this PC, can take long.";
+  if (where.timedOut) return "Ollama didn't answer in time. A model that's still loading, or too big for this computer, can take long.";
   if (unreachable(error)) return `ARIA couldn't reach Ollama at ${where.host}. Start Ollama, or set OLLAMA_HOST to where it runs.`;
   const text = error instanceof Error ? error.message : String(error);
   const status = (error as { status_code?: unknown } | undefined)?.status_code;

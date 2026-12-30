@@ -52,6 +52,8 @@ export class Pairing {
   constructor(
     private readonly now: () => number,
     private readonly changed: () => void,
+    /** A server's command: the code comes from there. */
+    private readonly command?: string,
   ) {}
 
   /** `replaces`: the device whose place the new one takes. */
@@ -102,11 +104,12 @@ export class Pairing {
   ask(code: string, name: string, timeZone?: string): LanPairAnswer {
     const open = this.live();
     const no = (error: string) => ({ ok: false as const, error });
-    if (!open) return no("Open Add a device on the PC first, and use the code it shows.");
+    if (!open) return no(this.command ? `Run sudo ${this.command} devices add on the server first, and use the code it shows.` : "Open Add a device on the PC first, and use the code it shows.");
     if (open.request) return no("Another device is being added. Try again in a moment.");
     if (!equal(code, open.code) && !equal(plain(code), plain(open.shortCode))) {
       if (++open.wrong >= TRIES) open.ended = "tries";
       this.changed();
+      if (this.command) return no(open.ended ? `Too many wrong codes. Run sudo ${this.command} devices add on the server again.` : "That isn't the code the server shows.");
       return no(open.ended ? "Too many wrong codes. Start Add a device on the PC again." : "That isn't the code on the PC's screen.");
     }
     const request: Request = { id: randomUUID(), name: cleanName(name), digits: String(randomInt(10_000)).padStart(4, "0"), claim: randomBytes(24).toString("base64url"), ...(timeZone && isTimeZone(timeZone) ? { timeZone } : {}) };

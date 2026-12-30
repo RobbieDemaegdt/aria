@@ -13,7 +13,7 @@ import path from "node:path";
 import type { AddressInfo, Socket } from "node:net";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
-import { ACTION_NAMES, CALL_ID_HEADER, type ActionName, type LanAnswer, type LanRefusal, type LanState } from "@aria/protocol";
+import { ACTION_NAMES, CALL_ID_HEADER, forHost, type ActionName, type LanAnswer, type LanRefusal, type LanState } from "@aria/protocol";
 import type { ActionTable, Asker } from "../api/actions.ts";
 import type { Logger } from "../util/logger.ts";
 import { isPrivateAddress, type LanCertificates } from "./certificates.ts";
@@ -74,6 +74,15 @@ const REFUSED: Record<LanRefusal, string> = {
   refused: "ARIA doesn't take this request.",
 };
 
+/** The same from a server, where it's decided at the terminal. */
+const refusedBy = (command: string): Record<LanRefusal, string> => ({
+  ...REFUSED,
+  look: `This device can only look. You can change that on the server: sudo ${command} devices access`,
+  pc: "This can only be done on the server itself.",
+  pin_locked: `Too many wrong PINs. Allow this device to try again on the server: sudo ${command} devices unlock`,
+  no_pin: `Sensitive changes need a PIN. Set one on the server: sudo ${command} devices pin`,
+});
+
 export interface LanServerDeps {
   actions: () => ActionTable;
   devices: LanDevices;
@@ -83,6 +92,8 @@ export interface LanServerDeps {
   webRoot: string;
   /** What it's called on a home screen. */
   appName: string;
+  /** A server's command, which its page and its answers name (lan.ts). */
+  command?: string | undefined;
   authorityCert: () => string;
   /** This PC's name on the network, and its addresses. */
   names: () => readonly string[];
@@ -141,8 +152,12 @@ export class LanServer {
   private readonly zipped = new Map<string, Promise<Buffer>>();
   private beat: NodeJS.Timeout | undefined;
   private readonly gone = new Set<NodeJS.Timeout>();
+  /** Why a request is refused, in words that fit a PC or a server. */
+  private readonly refused: Record<LanRefusal, string>;
 
-  constructor(private readonly deps: LanServerDeps) {}
+  constructor(private readonly deps: LanServerDeps) {
+    this.refused = deps.command ? refusedBy(deps.command) : REFUSED;
+  }
 
   /** Listens on each address (never on all of them at once: only these are private). The addresses it got. */
   async listen(addresses: readonly string[], port: number, certificates: LanCertificates): Promise<{ address: string; port: number }[]> {
@@ -238,7 +253,7 @@ export class LanServer {
       const url = new URL(req.url ?? "/", "https://aria.invalid");
       if (!url.pathname.startsWith("/api/")) return await this.file(req, res, url.pathname);
       if (req.method === "GET" && url.pathname === "/api/events") return this.events(req, res, url.searchParams);
-      if (req.method !== "POST" || !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) throw new Refusal(405, REFUSED.refused);
+      if (req.method !== "POST" || !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) throw new Refusal(405, this.refused.refused);
       const route = url.pathname.slice("/api/".length);
       if (route === "pair") return await this.pair(req, res);
       if (route === "claim") return await this.claim(req, res);
@@ -246,7 +261,7 @@ export class LanServer {
       if (route.startsWith("call/")) return await this.call(req, res, device, route.slice("call/".length));
       if (route === "pin") return await this.pin(req, res, device);
       if (route === "presence") return await this.presence(req, res, device);
-      throw new Refusal(404, REFUSED.refused);
+      throw new Refusal(404, this.refused.refused);
     } catch (error) {
       if (res.headersSent) {
         res.destroy();
@@ -262,7 +277,7 @@ export class LanServer {
 
   /** Only for a name or an address of this PC: another website whose name was pointed here isn't answered. */
   private checkHost(req: IncomingMessage): void {
-    if (!this.deps.names().includes(hostOf(req))) throw new Refusal(421, REFUSED.refused);
+    if (!this.deps.names().includes(hostOf(req))) throw new Refusal(421, this.refused.refused);
   }
 
   private device(req: IncomingMessage): StoredDevice {
@@ -272,7 +287,7 @@ export class LanServer {
     const device = this.deps.devices.byToken(token);
     if (device) return device;
     if (token) this.failed(from);
-    throw new Refusal(401, REFUSED.unpaired, "unpaired");
+    throw new Refusal(401, this.refused.unpaired, "unpaired");
   }
 
   private checkFailures(from: string): void {
@@ -300,9 +315,9 @@ export class LanServer {
     try {
       parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     } catch {
-      throw new Refusal(400, REFUSED.refused);
+      throw new Refusal(400, this.refused.refused);
     }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Refusal(400, REFUSED.refused);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Refusal(400, this.refused.refused);
     return parsed as Record<string, unknown>;
   }
 
@@ -322,7 +337,7 @@ export class LanServer {
     const from = req.socket.remoteAddress ?? "";
     this.checkFailures(from);
     const { code, name, timeZone } = await this.body(req, STRANGER_LIMIT);
-    if (typeof code !== "string" || code.length > 200 || typeof name !== "string" || name.length > 200) throw new Refusal(400, REFUSED.refused);
+    if (typeof code !== "string" || code.length > 200 || typeof name !== "string" || name.length > 200) throw new Refusal(400, this.refused.refused);
     const answer = this.deps.pairing.ask(code, name, typeof timeZone === "string" ? timeZone : undefined);
     if (!answer.ok) this.failed(from);
     await this.json(req, res, answer);
@@ -336,17 +351,17 @@ export class LanServer {
   // ── a device's requests ──────────────────────────────────────────────────────────────────────────────────────────
 
   private async call(req: IncomingMessage, res: ServerResponse, device: StoredDevice, name: string): Promise<void> {
-    if (!(ACTION_NAMES as readonly string[]).includes(name)) throw new Refusal(404, REFUSED.refused);
+    if (!(ACTION_NAMES as readonly string[]).includes(name)) throw new Refusal(404, this.refused.refused);
     const action = name as ActionName;
     const { input } = await this.body(req, LARGE_BODIES[action]);
     const page = String(req.headers["x-aria-page"] ?? "");
     const refused = this.refusal(device, action, input);
     if (refused) {
-      await this.json(req, res, { ok: false, refused, error: REFUSED[refused] } satisfies LanAnswer);
+      await this.json(req, res, { ok: false, refused, error: this.refused[refused] } satisfies LanAnswer);
       return;
     }
     const id = String(req.headers[CALL_ID_HEADER] ?? "");
-    if (!/^[\w-]{8,64}$/.test(id)) throw new Refusal(400, REFUSED.refused);
+    if (!/^[\w-]{8,64}$/.test(id)) throw new Refusal(400, this.refused.refused);
     const answers = this.answers.get(device.id) ?? new Map<string, Promise<LanAnswer>>();
     this.answers.set(device.id, answers);
     let answer = answers.get(id);
@@ -391,7 +406,7 @@ export class LanServer {
       const value = await this.does(action, input, asker);
       return { ok: true, seq: stream.last, ...(value === undefined ? {} : { value }) };
     } catch (error) {
-      return { ok: false, seq: stream.last, error: error instanceof Error ? error.message : String(error) };
+      return { ok: false, seq: stream.last, error: forHost(this.deps.command, error instanceof Error ? error.message : String(error)) };
     }
   }
 
@@ -412,7 +427,7 @@ export class LanServer {
 
   private async pin(req: IncomingMessage, res: ServerResponse, device: StoredDevice): Promise<void> {
     const { pin } = await this.body(req);
-    if (device.access === "look") throw new Refusal(403, REFUSED.look, "look");
+    if (device.access === "look") throw new Refusal(403, this.refused.look, "look");
     const answer = typeof pin === "string" && pin.length <= 20 ? this.deps.devices.tryPin(device.id, pin) : "wrong";
     if (answer === "locked") this.deps.changed();
     await this.json(req, res, { answer });
@@ -432,9 +447,9 @@ export class LanServer {
   private events(req: IncomingMessage, res: ServerResponse, query: URLSearchParams): void {
     const device = this.device(req);
     const id = String(req.headers["x-aria-page"] ?? "");
-    if (!/^[\w-]{8,64}$/.test(id)) throw new Refusal(400, REFUSED.refused);
+    if (!/^[\w-]{8,64}$/.test(id)) throw new Refusal(400, this.refused.refused);
     // Another device can't take this one's place under the same id.
-    if (this.pages.has(id) && this.pages.get(id)!.deviceId !== device.id) throw new Refusal(409, REFUSED.refused);
+    if (this.pages.has(id) && this.pages.get(id)!.deviceId !== device.id) throw new Refusal(409, this.refused.refused);
     req.socket.setTimeout(0);
     req.socket.setNoDelay(true);
     res.writeHead(200, { "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
@@ -470,10 +485,17 @@ export class LanServer {
     this.gone.add(timer);
   }
 
+  /** A server's page says whose it is: it has words of its own, also before a device is let in. */
+  private read(file: string): Buffer {
+    const { command } = this.deps;
+    if (!command || path.extname(file) !== ".html") return readFileSync(file);
+    return Buffer.from(readFileSync(file, "utf8").replace(/<html\b/, `<html data-server="${command}"`));
+  }
+
   // ── the web client's files ───────────────────────────────────────────────────────────────────────────────────────
 
   private async file(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
-    if (req.method !== "GET" && req.method !== "HEAD") throw new Refusal(405, REFUSED.refused);
+    if (req.method !== "GET" && req.method !== "HEAD") throw new Refusal(405, this.refused.refused);
     if (pathname === "/aria-ca.crt") {
       const certificate = Buffer.from(this.deps.authorityCert());
       res.writeHead(200, { "Content-Type": "application/x-x509-ca-cert", "Content-Disposition": 'attachment; filename="aria-ca.crt"', "Content-Length": certificate.length });
@@ -490,7 +512,7 @@ export class LanServer {
     try {
       name = decodeURIComponent(pathname === "/" ? "/web.html" : pathname);
     } catch {
-      throw new Refusal(400, REFUSED.refused);
+      throw new Refusal(400, this.refused.refused);
     }
     const file = path.join(root, name);
     const type = TYPES[path.extname(file).toLowerCase()];
@@ -514,11 +536,15 @@ export class LanServer {
     }
     if (/^(text|application)\//.test(type) && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) {
       // Once per file: they don't change while ARIA runs.
-      const ready = this.zipped.get(file) ?? zip(readFileSync(file));
+      const ready = this.zipped.get(file) ?? zip(this.read(file));
       this.zipped.set(file, ready);
       const body = await ready;
       res.writeHead(200, { "Content-Encoding": "gzip", "Content-Length": body.length });
       res.end(body);
+      return;
+    }
+    if (path.extname(file) === ".html") {
+      res.end(this.read(file));
       return;
     }
     res.writeHead(200, { "Content-Length": size });

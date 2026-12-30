@@ -221,7 +221,7 @@ export class CiFixes {
     const current = typeof now?.commit?.sha === "string" ? now.commit.sha : undefined;
     if (current && current !== sha) notes.push(`${defaultBranch} has moved on since (it's at ${current.slice(0, 7)} on GitHub now): the fix starts from ${sha.slice(0, 7)}, the commit CI ran on. Check whether it's still red there.`);
     const local = (await git(project.path, ["cat-file", "-e", `${sha}^{commit}`])).ok;
-    if (!local) notes.push(`ARIA fetched ${sha.slice(0, 7)} from GitHub first (it wasn't on this PC).`);
+    if (!local) notes.push(`ARIA fetched ${sha.slice(0, 7)} from GitHub first (it wasn't here yet).`);
     return { how: "start", project, branch: defaultBranch, sha, fetch: !local, notes, label: `CI · ${githubText(p.title, 80)}`, digestWhat: `${digestText(defaultBranch, 60)} being red` };
   }
 

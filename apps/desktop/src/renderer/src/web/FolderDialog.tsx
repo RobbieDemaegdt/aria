@@ -3,6 +3,7 @@ import type { PcFolders } from "@aria/protocol";
 import { CornerLeftUp, Folder, FolderGit2, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FullScreen } from "../components/PhoneParts";
+import { say } from "../pc";
 
 export function FolderDialog({ title, list, close }: { title: string; list: (path?: string) => Promise<PcFolders>; close: (folder: string | undefined) => void }) {
   const [at, setAt] = useState<PcFolders | null>(null);
@@ -36,7 +37,7 @@ export function FolderDialog({ title, list, close }: { title: string; list: (pat
       }
     >
       <p className="mb-2 text-xs text-muted wrap-anywhere" data-testid="folder-path">
-        {at?.path ?? "The folders of your PC"}
+        {at?.path ?? say("The folders of your PC")}
       </p>
       {error && (
         <p className="mb-2 text-sm text-bad" data-testid="folder-error">

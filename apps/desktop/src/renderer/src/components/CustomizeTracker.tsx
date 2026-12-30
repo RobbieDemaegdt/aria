@@ -2,7 +2,8 @@ import type { MyWorkTrackerState, TrackerChangePreview, TrackerImportResult, Tra
 import { FlaskConical, FolderOpen, Link2, TriangleAlert, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAria } from "../store";
-import { onThePc } from "../pc";
+import { isServer, onThePc } from "../pc";
+import { WhereItIs } from "./Copyable";
 import { useBackLayer } from "../phone";
 import {
   activeText,
@@ -361,7 +362,8 @@ export function TrackerPanel({
   trying?: boolean;
   tryResult?: TrackerTryResult | undefined;
   onImport: () => void;
-  onOpenFolder: () => void;
+  /** Answers where it is, on a server. */
+  onOpenFolder: () => Promise<string | undefined> | undefined;
   onTry?: () => void;
   /** Opens Use as task tracker for a server with a config picked. */
   onUse?: (config: string, server: string) => void;
@@ -387,9 +389,15 @@ export function TrackerPanel({
             <Link2 className="h-3 w-3" /> From link…
           </button>
         )}
-        <button data-testid="tracker-open-folder" className={button} title="Opens ARIA's trackers folder" onClick={onOpenFolder}>
-          <FolderOpen className="h-3 w-3" /> Open folder{onThePc()}
-        </button>
+        {isServer() ? (
+          <WhereItIs testId="tracker-open-folder" find={onOpenFolder}>
+            Where the folder is
+          </WhereItIs>
+        ) : (
+          <button data-testid="tracker-open-folder" className={button} title="Opens ARIA's trackers folder" onClick={() => void onOpenFolder()}>
+            <FolderOpen className="h-3 w-3" /> Open folder{onThePc()}
+          </button>
+        )}
       </div>
       {link}
       {setup && (
@@ -543,7 +551,7 @@ export function TrackerSection({ onUse }: { onUse?: (config: string, server: str
       trying={trying}
       tryResult={tryResult}
       onImport={() => void handleImport()}
-      onOpenFolder={() => void openTrackerFolder()}
+      onOpenFolder={openTrackerFolder}
       onTry={() => void handleTry()}
       {...(onUse ? { onUse } : {})}
       onLink={() => (linkOpen ? closeLink() : setLinkOpen(true))}

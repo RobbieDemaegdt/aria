@@ -31,7 +31,7 @@ import { offerFor, refusedBy, yourWordsIn } from "../flow";
 import { offeredTo } from "../models";
 import { isPhone, usePhone } from "../phone";
 import { errorText, selectAgents, useHasTracker, useAria, useTracker, type SessionTab } from "../store";
-import { onThePc } from "../pc";
+import { onThePc, say } from "../pc";
 import { AgentSelectOptions } from "./AgentOptions";
 import {
   AttachmentButton,
@@ -1255,7 +1255,7 @@ export function SafetyLine({ task }: { task: Task }) {
           </span>
         )}
         {task.sandboxed === false && task.sandboxProfile !== "off" && (
-          <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title="This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first">
+          <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title={say("This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first")}>
             <ShieldOff className="h-3 w-3" /> Not sandboxed
           </span>
         )}

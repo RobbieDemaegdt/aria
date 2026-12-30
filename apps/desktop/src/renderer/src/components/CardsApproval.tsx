@@ -8,6 +8,7 @@ import { AlwaysAllow } from "./Flow";
 import { Markdown } from "./Markdown";
 import { Button, oneLine, Receipt, Shell, ShortId, useTask } from "./CardParts";
 import { FullScreen, ReadFirstButton, useReadFirst } from "./PhoneParts";
+import { say } from "../pc";
 
 const PERMISSION_DECIDED: Record<PermissionDecision | "expired", string> = {
   once: "Approved once",
@@ -171,7 +172,7 @@ function PermissionReasons({ ask }: { ask: PermissionAsk }) {
       {ask.where && <div className="truncate phone:whitespace-normal phone:wrap-anywhere">In: {ask.where}</div>}
       <div data-testid="permission-reason">{ask.reason}</div>
       {ask.sandbox && <div className="text-warn" data-testid="permission-sandbox-risk">Allowing this exception would {ask.sandbox.label}.</div>}
-      {ask.sandboxed === false && <div className="text-warn">This task isn't sandboxed: what you approve runs with your own access to this PC.</div>}
+      {ask.sandboxed === false && <div className="text-warn">{say("This task isn't sandboxed: what you approve runs with your own access to this PC.")}</div>}
     </div>
   );
 }

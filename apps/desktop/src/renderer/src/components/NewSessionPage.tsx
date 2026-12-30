@@ -10,6 +10,7 @@ import { AttachmentStrip, useAttachments } from "./AttachmentStrip";
 import { BranchPicker } from "./BranchPicker";
 import { BackButton } from "./PhoneParts";
 import { useWords } from "../words";
+import { isServer, say } from "../pc";
 
 const field = "w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-60";
 const chipBase = "max-w-[18rem] phone:w-full phone:max-w-none truncate rounded-md border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-accent/60 focus:border-accent disabled:opacity-60";
@@ -182,9 +183,9 @@ function Page({ kind }: { kind: NewSessionKind }) {
               )}
               {isGit && (
                 <select aria-label="Where to run" data-testid="new-session-where" className={chip} value={where} onChange={(e) => edit({ where: e.target.value as TaskLocation })}>
-                  <option value="local">Local worktree (on this PC)</option>
+                  <option value="local">{say("Local worktree (on this PC)")}</option>
                   <option value="cloud" disabled={!canRunInCloud}>
-                    GitHub Cloud (Mission Control — keeps running when PC sleeps){!canRunInCloud ? " (requires GitHub remote)" : ""}
+                    {isServer() ? "GitHub Cloud (Mission Control)" : "GitHub Cloud (Mission Control — keeps running when PC sleeps)"}{!canRunInCloud ? " (requires GitHub remote)" : ""}
                   </option>
                 </select>
               )}
@@ -249,7 +250,7 @@ function Page({ kind }: { kind: NewSessionKind }) {
               ? "Runs as an interactive chat session under CHATS in the sidebar so general questions and notes stay organized outside the main ARIA chat."
               : isFolder
                 ? "Runs directly in this local folder (non-git folder). What needs your approval, its questions and its plan show up in the chat and in its session."
-                : "It runs in its own worktree and branch (in the sandbox when this PC can), commits its work and never pushes. What needs your approval, its questions and its plan show up in the chat and in its session."}
+                : `It runs in its own worktree and branch (in the sandbox${isServer() ? "" : " when this PC can"}), commits its work and never pushes. What needs your approval, its questions and its plan show up in the chat and in its session.`}
           </div>
         </div>
       </div>
