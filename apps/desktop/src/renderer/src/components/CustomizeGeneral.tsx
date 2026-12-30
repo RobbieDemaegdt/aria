@@ -17,6 +17,7 @@ import { openPage } from "../openPage";
 import { useAria } from "../store";
 import { isRemote, isServer, onServer } from "../pc";
 import { chooseVoice, listSystemVoices, speakAnnouncement } from "../voice";
+import { Button } from "./CardParts";
 import { DevicesSection } from "./CustomizeDevices";
 import { SettingsSection, SettingsStatus } from "./Settings";
 import { useWords } from "../words";
@@ -154,12 +155,17 @@ function KeysSection() {
   const keys = useAria((s) => s.pc?.keys);
   const setKeyStore = useAria((s) => s.setKeyStore);
   const platform = useAria((s) => s.pc?.platform);
+  if (platform !== "linux" || !keys) return null;
+  return <Keys keys={keys} change={setKeyStore} remote={isRemote()} />;
+}
+
+/** Also in the app's own settings, when no ARIA runs here (shell/AppSettings.tsx). */
+export function Keys({ keys, change, remote }: { keys: KeyStoreState; change: (to: "unlock" | "file" | "keyring") => Promise<string | null>; remote: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (platform !== "linux" || !keys) return null;
   const go = async (to: "unlock" | "file" | "keyring") => {
     setBusy(true);
-    setError(await setKeyStore(to));
+    setError(await change(to));
     setBusy(false);
   };
   const button = "rounded border border-line px-2.5 py-1 text-xs text-fg hover:border-accent disabled:opacity-40";
@@ -169,7 +175,7 @@ function KeysSection() {
       <p className={`text-xs ${keys.state === "locked" || keys.state === "refused" || keys.state === "none" ? "text-warn" : "text-muted"}`} data-testid="keys-state" data-state={keys.state}>
         {KEYS_NOW[keys.state]}
       </p>
-      {isRemote() ? (
+      {remote ? (
         <p className="text-xs text-muted">You can change this on the PC itself.</p>
       ) : (
         <>
@@ -577,6 +583,27 @@ function checkResultText(result: UpdateCheckResult, edition: AppEdition): string
   return `Couldn't check. ${result.reason}`;
 }
 
+/** The way in to an ARIA on another computer (docs/linux-plan.md, Phase I). The app's own window does it, so on another device it only says so. */
+function ElsewhereSection() {
+  const app = typeof window === "undefined" ? undefined : window.ariaApp;
+  return (
+    <SettingsSection id="elsewhere" testId="elsewhere-section" className="space-y-2">
+      <div className="font-medium">ARIA on other computers</div>
+      <p className="text-xs text-muted">ARIA&apos;s app can also open an ARIA that runs on your server or on another PC, next to this one or in its place.{!app && isRemote() && " That's set up in the app itself."}</p>
+      {app && (
+        <div className="flex flex-wrap gap-2">
+          <Button testId="elsewhere-add" onClick={() => void app.do({ do: "panel", panel: { show: "add" } })}>
+            Add an ARIA…
+          </Button>
+          <Button testId="elsewhere-app-settings" onClick={() => void app.do({ do: "panel", panel: { show: "app" } })}>
+            The app&apos;s settings
+          </Button>
+        </div>
+      )}
+    </SettingsSection>
+  );
+}
+
 /**
  * Updates (D80): whether the app checks for a newer version by itself, and Check now. Which versions it offers follows
  * from which app it is (D94): ARIA offers releases, ARIA Preview newer pre-releases. ARIA points at ARIA Preview, a
@@ -681,6 +708,7 @@ export function CustomizeGeneral() {
           {!isServer() && <DesktopSection onSaved={setSaved} />}
           <KeysSection />
           <DevicesSection onSaved={setSaved} />
+          {!isServer() && <ElsewhereSection />}
           <VoiceSection onSaved={setSaved} />
           <UpdatesSection onSaved={setSaved} />
         </SettingsStatus>

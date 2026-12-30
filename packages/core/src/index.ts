@@ -1,4 +1,6 @@
 export { ariaActions, type Action, type ActionLevel, type ActionTable, type LanControl, type Shell } from "./api/actions.ts";
+export { isPrivateAddress } from "./lan/certificates.ts";
+export { answerIn, comesBackTo, type ComesBack } from "./integrations/sign-in-back.ts";
 export { LanAccess, LAN_PORT, LAN_PREVIEW_PORT, windowsFirewall, type Firewall, type LanAccessOptions, type LanSecretStore, type LanSystem } from "./lan/lan.ts";
 export { linuxFirewall, type LinuxFirewallDeps } from "./lan/linux-firewall.ts";
 export { fromAnotherUser, type Ends } from "./lan/own-machine.ts";

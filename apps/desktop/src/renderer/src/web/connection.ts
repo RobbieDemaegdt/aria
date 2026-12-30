@@ -21,6 +21,8 @@ export interface PcConnectionOptions {
   visible: () => boolean;
   /** Whether the browser trusts ARIA's certificate, once that's known: the PC shows it. */
   trusts?: () => boolean | undefined;
+  /** ARIA's app shows this page, and can show toasts. */
+  toasts?: boolean;
   /** For tests. */
   waitMs?: number;
 }
@@ -189,6 +191,7 @@ export class PcConnection {
       const query = new URLSearchParams({ visible: this.options.visible() ? "1" : "0", tasks: [...this.tasks].join(","), inspecting: this.inspecting ? "1" : "0" });
       const trusts = this.options.trusts?.();
       if (trusts !== undefined) query.set("trusts", trusts ? "1" : "0");
+      if (this.options.toasts) query.set("toasts", "1");
       if (this.run !== undefined) {
         query.set("run", this.run);
         query.set("after", String(this.seen));

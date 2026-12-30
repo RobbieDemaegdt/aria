@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { FakeRuntime, newKey, type PcAddress } from "@aria/core";
+import { readAppLink } from "@aria/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VERSION } from "../src/build.ts";
 import { explain, perform, type Cli } from "../src/cli/main.ts";
@@ -210,6 +211,10 @@ onLinux("the aria command", () => {
       if (claim) return;
       const { pairing } = service.host.lan.state();
       expect(adding.text()).toContain(pairing!.shortCode);
+      // For ARIA's app on a laptop: a link that says which server it is, and the same to compare by hand.
+      const appLink = readAppLink(/paste this link there: (\S+)/.exec(adding.text())![1]!)!;
+      expect(appLink.fingerprint).toMatch(/^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+      expect(adding.text()).toContain(`It has to be ${appLink.fingerprint}`);
       const asked = await ask("/api/pair", { code: pairing!.shortCode, name: "Pixel \u001b[31m8", timeZone: "Asia/Tokyo" });
       claim = asked.request as string;
       digits = asked.digits as string;

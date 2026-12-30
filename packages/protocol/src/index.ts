@@ -3693,7 +3693,7 @@ export const ReminderIdInput = z.object({ reminderId: itemId });
 
 // ── IPC channels and the API the preload script exposes as `window.aria` ─────────────────────────────────────
 
-export { ACTION_NAMES, CHANNELS, type ActionName } from "./channels.ts";
+export { ACTION_NAMES, APP_SHELL_CHANNELS, CHANNELS, type ActionName } from "./channels.ts";
 
 export interface AriaApi {
   /** Everything the window shows, including the model catalog. Later changes arrive as events (`onEvent`). */
@@ -4071,3 +4071,5 @@ export const SetKeyStoreInput = z.object({ to: z.enum(["unlock", "file", "keyrin
 
 export * from "./lan.ts";
 export { forHost, systemWords, type SystemWords } from "./words.ts";
+export * from "./in-app.ts";
+export * from "./app-shell.ts";

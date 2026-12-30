@@ -3,12 +3,17 @@
  * the window is only a view onto it. ARIA keeps running in the tray when the window is closed.
  */
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
-import { encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, isInstallable, linuxFirewall, loginEnvironment, ManualClock, type EngineOptions, type FetchLike, windowsFirewall } from "@aria/core";
-import { createHost, dropDevSwitches, githubOptions, IDLE_AWAY_SECONDS, isTestRun, ownRepo, type IdleState, type PresenceController, type WindowState } from "@aria/host";
-import { ACTION_NAMES, CHANNELS, type AttentionSettings, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
+import { AppUpdates, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, isInstallable, linuxFirewall, loginEnvironment, ManualClock, realClock, type EngineOptions, type FetchLike, windowsFirewall } from "@aria/core";
+import { createHost, dropDevSwitches, githubOptions, IDLE_AWAY_SECONDS, isTestRun, ownRepo, watchPresence, type IdleState, type PresenceController, type WindowState } from "@aria/host";
+import { ACTION_NAMES, APP_SHELL_CHANNELS, AppAction, CHANNELS, HERE, HERE_NAME, type AppDesktop, type AppShellState, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
+import { IN_APP_CHANNELS } from "../shared/in-app-channels.ts";
+import { AppStore } from "./elsewhere/app-file.ts";
+import { Elsewhere } from "./elsewhere/index.ts";
+import { serviceHere } from "./elsewhere/service-here.ts";
 import { fakeRuntime } from "./fake-runtime.ts";
 import { fakeUpdateFetch } from "./fake-update.ts";
 import { chromiumFetch } from "./github-fetch.ts";
@@ -90,6 +95,12 @@ interface E2EHooks {
   runtime?: unknown;
   /** The installer Update now would have started (ARIA_FAKE_UPDATE): never started under the hooks. */
   updateInstaller?: string;
+  /** VS Code's links and the browser's pages an ARIA elsewhere had opened (none is opened under the hooks). */
+  editor: string[];
+  /** What the question about the microphone is answered. */
+  microphone?: boolean;
+  /** Turned on again after it was off: ARIA would start anew. */
+  relaunched?: boolean;
   /** The tray menu's items as they are now, and a click on one (by its id). */
   trayItems(): Array<{ id?: string; label?: string; enabled: boolean }>;
   clickTrayItem(id: string): void;
@@ -107,6 +118,7 @@ const hooks: E2EHooks | undefined =
         spoken: [],
         opened: [],
         external: [],
+        editor: [],
         trackerLinks: {},
         window: { exists: true, visible: !launchedHidden, minimized: false, focused: !launchedHidden },
         idle: { state: "active", seconds: 0 },
@@ -178,6 +190,13 @@ const testModes = [fakeScenario ? "fake runtime" : "", hooks ? "test hooks" : ""
 const windowTitle = testModes.length ? `${identity.productName} (${testModes.join(", ")})` : identity.productName;
 if (testModes.length) console.warn(`ARIA is running with ${testModes.join(" and ")} (ARIA_FAKE_RUNTIME, ARIA_E2E_HOOKS, ARIA_TEST_RUN): not for normal use.`);
 
+/** What the app keeps next to ARIA's own database, or without one: the ARIAs elsewhere, and whether one runs here. */
+const appStore = new AppStore(path.join(app.getPath("userData"), "app.json"));
+/** Nothing of ARIA is here yet, so the app asks first what it should be. A test says so when it's about that. */
+let first = !appStore.existed && !existsSync(path.join(app.getPath("userData"), "aria.db")) && (testRun ? devBuild && process.env.ARIA_ASK_FIRST === "1" : true);
+/** ARIA runs on this computer, and not only in the window. */
+const runsHere = (): boolean => !first && appStore.get().here;
+
 /** What a Linux desktop does its own way: its keyring, its tray, whether you're there, and starting with you. */
 const linux: LinuxDesktop | undefined =
   process.platform === "linux"
@@ -187,6 +206,8 @@ const linux: LinuxDesktop | undefined =
         testRun,
         keysChanged(keys) {
           engine.setPc({ keys });
+          if (keys.state === "keyring" || keys.state === "file") elsewhere.keysReadable();
+          tellShell();
           if ((keys.state !== "keyring" && keys.state !== "file") || !engine.isOpen()) return;
           engine.keysReadable();
           // Its certificate is one of the things that wait for the key.
@@ -280,7 +301,8 @@ const host = createHost({
   scripted: fakeScenario ? fakeRuntime(fakeScenario) : undefined,
   shell: (engine) => pcShell({ engine, window: () => win!, openExternal, openSignInPage, keys: linux?.keys, hooks }),
   onEvent: onEngineEvent,
-  screen: { window: windowNow, idle: idleNow },
+  // Behind an ARIA elsewhere you aren't at this one.
+  screen: { window: () => ({ ...windowNow(), ...(elsewhere.isHere ? {} : { focused: false }) }), idle: idleNow },
   lan: {
     webRoot: path.join(here, "../renderer"),
     // A test's server is on loopback at a free port, and this PC may reach it.
@@ -325,6 +347,258 @@ if (hooks) hooks.runtime = host.copilot;
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
+
+// ── the ARIAs elsewhere (docs/linux-plan.md, Phase I) ────────────────────────────────────────────────────────────────
+
+const elsewhere: Elsewhere = new Elsewhere({
+  store: appStore,
+  cipher: linux?.keys.cipher ?? safeStorage,
+  nameHere: HERE_NAME,
+  window: () => win,
+  preload: path.join(here, "../preload/elsewhere.cjs"),
+  openPage: openExternal,
+  openEditor(link) {
+    if (hooks) hooks.editor.push(link);
+    else void shell.openExternal(link).catch(() => console.warn("VS Code couldn't be opened."));
+  },
+  toast(from, event) {
+    const said: ToastEvent = { ...event, id: `${from.id}/${event.id}`, title: `${from.name}: ${event.title}`, ...(event.replaces ? { replaces: `${from.id}/${event.replaces}` } : {}) };
+    // Windows drops a toast while the screen is locked, and that ARIA can't know.
+    if (away.locked) away.held.push({ id: from.id, event: said });
+    else toastElsewhere(from.id, said);
+  },
+  async askMicrophone(name) {
+    if (hooks) return hooks.microphone === true;
+    const { response } = await dialog.showMessageBox(win!, {
+      type: "question",
+      title: identity.productName,
+      message: `Let ${name} use this computer's microphone?`,
+      detail: "For push-to-talk in its page. You can take it back in the app's settings, at the bottom of the strip.",
+      buttons: ["Let it", "Don't"],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    return response === 0;
+  },
+  changed() {
+    lookWhetherYoureHere();
+    updateAttention();
+    presence.recompute();
+    tellShell();
+  },
+  quickHere: (open) => (open ? send({ type: "quick_prompt" }) : closeQuickHere()),
+  warn: (message) => (engine.logger("shell") ?? console).warn(message),
+  now: () => Date.now(),
+});
+/** Whether you're at the app at all, whichever ARIA is in front. The engine's own looks only at ARIA here. */
+const away: { locked: boolean; held: Array<{ id: string; event: ToastEvent }> } = { locked: false, held: [] };
+const atTheApp = watchPresence({
+  window: windowNow,
+  idle: idleNow,
+  report(present, _since, locked) {
+    away.locked = locked;
+    elsewhere.presence(present);
+    if (!locked) for (const { id, event } of away.held.splice(0)) toastElsewhere(id, event);
+  },
+});
+/** From the first ARIA elsewhere on: until then there's nobody to tell. */
+let watching = false;
+function lookWhetherYoureHere(): void {
+  if (watching || elsewhere.list().length === 0) return;
+  watching = true;
+  atTheApp.start();
+}
+/** ARIA as a service on this computer, once it was looked for. */
+let service: AppShellState["service"];
+/** ARIA here is turned off once its tasks are done. */
+let ending = false;
+let started = false;
+let stoppedHere = false;
+
+const AT_WORK = new Set<Task["state"]>(["queued", "starting", "running"]);
+const atWork = () => [...tasks.values()].filter((task) => AT_WORK.has(task.state)).length;
+
+function shellState(): AppShellState {
+  return {
+    productName: identity.productName,
+    version: appVersion,
+    edition: identity.edition,
+    first,
+    here: { on: runsHere(), ending, tasks: atWork() },
+    selected: elsewhere.selected,
+    elsewhere: elsewhere.list(),
+    ...(elsewhere.panel ? { panel: elsewhere.panel } : {}),
+    ...(elsewhere.adding ? { adding: elsewhere.adding } : {}),
+    ...(service ? { service } : {}),
+    ...(runsHere()
+      ? {}
+      : {
+          desktop: appStore.get().desktop,
+          ...(linux ? { keys: linux.keys.state } : {}),
+          ...(availableUpdate ? { update: { version: availableUpdate.version, status: updateStatus, canInstall: canInstallUpdates && isInstallable(availableUpdate, appVersion, updateOpts.updatePackage ?? undefined) } } : {}),
+        }),
+  };
+}
+
+function tellShell(): void {
+  if (win && !win.isDestroyed()) win.webContents.send(APP_SHELL_CHANNELS.changed, shellState());
+  const many = elsewhere.list().length > 0;
+  win?.setTitle(many && !first ? `${elsewhere.panel ? "" : `${elsewhere.nameOf(elsewhere.selected)} – `}${windowTitle}` : windowTitle);
+}
+
+/** The window's own quick prompt closes: it goes to an ARIA elsewhere. */
+function closeQuickHere(): void {
+  if (win && !win.isDestroyed()) win.webContents.send(APP_SHELL_CHANNELS.closeQuick);
+}
+
+/** What the app does by itself when no ARIA runs here: those settings are ARIA's otherwise. */
+function desktopNow(): AppDesktop {
+  if (!runsHere()) return appStore.get().desktop;
+  const settings = engine.attentionSettings();
+  return {
+    startAtLogin: settings.startAtLogin === true,
+    startMinimized: settings.startMinimized !== false,
+    quickPromptHotkey: settings.quickPromptHotkey !== false,
+    closeWithoutTray: settings.closeWithoutTray ?? null,
+    autoUpdateCheck: settings.autoUpdateCheck !== false,
+  };
+}
+
+/** Without an ARIA here the app looks for a newer version of itself. */
+let ownUpdates: AppUpdates | undefined;
+function startWithoutAria(): void {
+  ownUpdates ??= new AppUpdates({
+    appVersion,
+    clock: hooks?.clock ?? realClock,
+    ...(updateOpts.updateCheckFetch ? { checkFetch: updateOpts.updateCheckFetch } : {}),
+    ...(updateOpts.updateInstaller ? { installer: updateOpts.updateInstaller } : {}),
+    ...(updateOpts.updatePackage !== undefined ? { package: updateOpts.updatePackage } : {}),
+    ...(updateOpts.updateFailed ? { failed: updateOpts.updateFailed } : {}),
+    edition: identity.edition,
+    autoCheck: () => appStore.get().desktop.autoUpdateCheck,
+    emit: onEngineEvent,
+    logFailure: (step) => (error) => console.warn(`${step} failed: ${error instanceof Error ? error.message : String(error)}`),
+  });
+  ownUpdates.start();
+  syncDesktopShellSettings(appStore.get().desktop);
+  updateAttention();
+  tellShell();
+}
+
+/** The app's settings say how many are at work, and with "Turn off when they're done" this may have been the last one. */
+function tasksChanged(): void {
+  if (ending && atWork() === 0) void turnOffHere();
+  else if (elsewhere.panel) tellShell();
+}
+
+/** ARIA here stops, in order. The app goes on with those elsewhere. */
+async function turnOffHere(): Promise<void> {
+  ending = false;
+  const desktop = desktopNow();
+  const known = appStore.get().known[0]?.id;
+  // Its own settings go along, so the app starts at login as before.
+  appStore.set({ here: false, desktop, ...(elsewhere.selected === HERE && known ? { selected: known } : {}) });
+  stoppedHere = started;
+  tasks.clear();
+  availableUpdate = null;
+  elsewhere.arrange();
+  tellShell();
+  if (started) await host.stop();
+  startWithoutAria();
+  elsewhere.focusPage();
+}
+
+function turnOnHere(): void {
+  appStore.set({ here: true });
+  ownUpdates?.stop();
+  ownUpdates = undefined;
+  if (stoppedHere) {
+    // An ARIA that was stopped doesn't start again: another one does, with the app.
+    if (hooks) hooks.relaunched = true;
+    else {
+      const [execPath, ...args] = linux?.command ?? [];
+      app.relaunch(execPath ? { execPath, args } : undefined);
+      quitting = true;
+      app.quit();
+    }
+    return;
+  }
+  startEngine(appStore.get().desktop);
+  elsewhere.select(HERE);
+}
+
+/** What the window asks of the app itself (protocol's app-shell.ts). Throws why not, in words for you. */
+async function perform(action: AppAction): Promise<void> {
+  switch (action.do) {
+    case "select":
+      return elsewhere.select(action.id);
+    case "panel":
+      if (action.panel?.show === "add") void lookForService();
+      return elsewhere.show(action.panel);
+    case "add":
+      return elsewhere.add(action.link, action.code);
+    case "same":
+      return elsewhere.same();
+    case "stopAdding":
+      elsewhere.stopAdding();
+      return tellShell();
+    case "retry":
+      return elsewhere.retry(action.id);
+    case "rename":
+      return elsewhere.rename(action.id, action.name);
+    case "move":
+      return elsewhere.move(action.id, action.address);
+    case "ssh":
+      return elsewhere.setSsh(action.id, action.name);
+    case "microphone":
+      return elsewhere.setMicrophone(action.id, action.on);
+    case "remove":
+      return elsewhere.remove(action.id);
+    case "here":
+      if (action.on) {
+        ending = false;
+        return runsHere() ? tellShell() : turnOnHere();
+      }
+      if (!runsHere()) return;
+      ending = action.whenIdle === true && atWork() > 0;
+      return ending ? tellShell() : turnOffHere();
+    case "choose":
+      if (!first) return;
+      first = false;
+      appStore.set({ here: action.what !== "elsewhere" });
+      if (action.what === "elsewhere") startWithoutAria();
+      else startEngine();
+      return elsewhere.show(action.what === "here" ? undefined : { show: "add" });
+    case "desktop":
+      if (runsHere()) return;
+      appStore.set({ desktop: { ...appStore.get().desktop, ...action.patch } as AppDesktop });
+      if (action.patch.autoUpdateCheck !== undefined) ownUpdates?.autoCheckChanged();
+      syncDesktopShellSettings(appStore.get().desktop);
+      updateAttention();
+      return tellShell();
+    case "keys":
+      if (action.to === "unlock") await linux?.keys.unlock();
+      else if (action.to === "file") linux?.keys.useFile();
+      else await linux?.keys.useKeyring();
+      return tellShell();
+    case "checkForUpdates": {
+      const found = await ownUpdates?.checkNow();
+      if (found?.status === "failed") throw new Error(found.reason);
+      return tellShell();
+    }
+    case "installUpdate":
+      ownUpdates?.install();
+      return tellShell();
+    case "quick":
+      return elsewhere.isHere ? elsewhere.quickIs(action.open) : undefined;
+  }
+}
+
+async function lookForService(): Promise<void> {
+  if (!linux || (testRun && !process.env.ARIA_ASK_FIRST)) return;
+  service = await serviceHere(identity.edition === "preview").catch(() => undefined);
+  tellShell();
+}
 /** The window icon, the tray icon and the taskbar dot (images.ts). */
 const images = createImages(IMAGE_FILES);
 /** Set once you really quit (tray menu, or the OS), so closing the window doesn't just hide it. */
@@ -378,7 +652,9 @@ function send(event: EngineEvent): void {
 
 /** Global hotkey (`Ctrl+Alt+Space`, Phase 6C, PLAN.md §4.1, §5.5): brings the window up and opens the Quick prompt bar. In-window shortcut remains `Ctrl+Space`. */
 function openQuickPrompt(): void {
-  showWindowWith({ type: "quick_prompt" });
+  showWindow();
+  if (!elsewhere.isHere) elsewhere.quick();
+  else if (runsHere()) showWindowWith({ type: "quick_prompt" });
 }
 
 /** Brings the window up and sends it an event once its page has loaded. */
@@ -413,11 +689,10 @@ const shellSync = new ShellSync({
   },
 });
 
-function syncDesktopShellSettings(settings: AttentionSettings): void {
-  const startAtLogin = settings.startAtLogin === true;
-  const startMinimized = settings.startMinimized !== false;
+function syncDesktopShellSettings(settings: AppDesktop): void {
+  const { startAtLogin, startMinimized } = settings;
   const loginItemArgs = startAtLogin ? (startMinimized ? ["--startup", "--hidden"] : ["--startup"]) : [];
-  const hotkeyEnabled = settings.quickPromptHotkey !== false;
+  const hotkeyEnabled = settings.quickPromptHotkey;
   if (hooks) {
     hooks.startAtLogin = startAtLogin;
     hooks.startMinimized = startMinimized;
@@ -426,7 +701,7 @@ function syncDesktopShellSettings(settings: AttentionSettings): void {
     hooks.quickPromptHotkeyRegistered = hotkeyEnabled;
   }
   // Until the database is open these are only the defaults: applied, they'd take ARIA out of start at login on every launch.
-  if (!engine.isOpen()) return;
+  if (first || (runsHere() && !engine.isOpen())) return;
   shellSync.apply({ startAtLogin, loginItemArgs, hotkey: hotkeyEnabled && !testRun && app.isReady() });
 }
 
@@ -457,7 +732,7 @@ function createWindow(options: { showOnReady?: boolean } = {}): void {
     win.once("ready-to-show", () => win?.show());
   }
   // The page's own <title> ("ARIA") would replace the app's name (ARIA Preview, D94) and the test switches that are on.
-  if (windowTitle !== "ARIA") win.on("page-title-updated", (event) => event.preventDefault());
+  win.on("page-title-updated", (event) => event.preventDefault());
   // Closing the window keeps ARIA running in the tray; Quit in the tray menu really quits.
   win.on("close", (event) => {
     if (quitting || !tray) return;
@@ -467,8 +742,17 @@ function createWindow(options: { showOnReady?: boolean } = {}): void {
   });
   win.on("closed", () => {
     win = null;
+    elsewhere.detach();
   });
   presence.attachWindow(win);
+  atTheApp.attachWindow(win);
+  win.on("focus", () => elsewhere.focusPage());
+  win.webContents.on("before-input-event", (event, input) => {
+    if (elsewhere.pressed(input)) event.preventDefault();
+  });
+  elsewhere.attach(win);
+  elsewhere.start();
+  lookWhetherYoureHere();
   // Links from chat open in the browser; the window itself never navigates away or opens popups.
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternal(url);
@@ -500,7 +784,7 @@ async function closeOnLinux(desktop: LinuxDesktop): Promise<void> {
   if (closing) return;
   closing = true;
   try {
-    let answer = (await trayHere(desktop)) ? "keep" : engine.attentionSettings().closeWithoutTray;
+    let answer = (await trayHere(desktop)) ? "keep" : desktopNow().closeWithoutTray;
     if (!answer) {
       const name = identity.productName;
       const said = hooks
@@ -521,7 +805,8 @@ async function closeOnLinux(desktop: LinuxDesktop): Promise<void> {
       if (said === undefined || said === "cancel") return;
       answer = said;
       // Closed before ARIA opened its database, the answer counts this once.
-      if (engine.isOpen()) engine.setAttention({ closeWithoutTray: said });
+      if (!runsHere()) appStore.set({ desktop: { ...appStore.get().desktop, closeWithoutTray: said } });
+      else if (engine.isOpen()) engine.setAttention({ closeWithoutTray: said });
     }
     if (answer === "keep") {
       win?.hide();
@@ -552,17 +837,21 @@ let updateStatus: Extract<EngineEvent, { type: "update_status" }>["updateStatus"
 let trayTemplate: MenuItemConstructorOptions[] = [];
 
 function updateAttention(): void {
-  const count = [...tasks.values()].filter(needsYou).length;
-  const att = engine.attentionSettings();
-  const focusMode = att.focusMode;
-  const startAtLogin = att.startAtLogin === true;
-  syncDesktopShellSettings(att);
+  const own = [...tasks.values()].filter(needsYou).length;
+  const others = elsewhere.list();
+  const count = own + elsewhere.needsYou();
+  const focusMode = runsHere() && engine.attentionSettings().focusMode;
+  const desktop = desktopNow();
+  const { startAtLogin } = desktop;
+  syncDesktopShellSettings(desktop);
   const updateItem = trayUpdateItem();
-  const updateKey = updateItem ? `${updateItem.label ?? ""}|${updateItem.enabled !== false}` : "";
+  // Also which ARIAs there are, and how many things need you in each: the menu names them.
+  const updateKey = JSON.stringify([updateItem ? [updateItem.label, updateItem.enabled !== false] : "", runsHere(), others.map((one) => [one.name, one.needsYou]), others.length > 0 ? own : 0]);
   if (count === shownCount && focusMode === shownFocusMode && startAtLogin === shownStartAtLogin && updateKey === shownUpdateItem && win) return;
   shownCount = count;
   const name = identity.productName;
-  const label = `${count === 0 ? name : `${name} · ${count} need${count === 1 ? "s" : ""} you`}${focusMode ? " · focus mode" : ""}`;
+  const where = [...(runsHere() ? [[HERE_NAME, own] as const] : []), ...others.map((one) => [one.name, one.needsYou] as const)].filter(([, n]) => n > 0).map(([place, n]) => `${place} ${n}`);
+  const label = `${count === 0 ? name : `${name} · ${count} need${count === 1 ? "s" : ""} you${others.length > 0 ? ` (${where.join(", ")})` : ""}`}${focusMode ? " · focus mode" : ""}`;
   tray?.setImage(images.trayIcon(count > 0));
   tray?.setToolTip(label);
   if (tray && (focusMode !== shownFocusMode || startAtLogin !== shownStartAtLogin || updateKey !== shownUpdateItem)) {
@@ -588,19 +877,31 @@ function trayUpdateItem(): MenuItemConstructorOptions | undefined {
   if (status === "downloading") return { id: "update", label: `Downloading ${name} v${v}…`, enabled: false };
   if (status === "installing") return { id: "update", label: `Restarting to install ${name} v${v}…`, enabled: false };
   if (status === "waiting") return { id: "update", label: `${name} v${v} installs when the tasks are done`, click: showWindow };
-  if (!canInstallUpdates || !isInstallable(update, engine.appVersion(), updateOpts.updatePackage ?? undefined)) {
+  if (!canInstallUpdates || !isInstallable(update, appVersion, updateOpts.updatePackage ?? undefined)) {
     return { id: "update", label: `Download ${name} v${v}…`, click: () => openExternal(update.installerUrl ?? update.releaseUrl) };
   }
-  return { id: "update", label: `Update to ${name} v${v}…`, click: () => showWindowWith({ type: "update_prompt" }) };
+  return { id: "update", label: `Update to ${name} v${v}…`, click: () => (runsHere() ? (elsewhere.isHere || elsewhere.select(HERE), showWindowWith({ type: "update_prompt" })) : (showWindow(), elsewhere.show({ show: "app" }))) };
 }
 
 function trayMenu(focusMode: boolean, startAtLogin: boolean, updateItem: MenuItemConstructorOptions | undefined): Menu {
+  const others = elsewhere.list();
+  const open = (id: string) => () => {
+    showWindow();
+    elsewhere.select(id);
+  };
+  const named = (name: string, count: number) => `Open ${name}${count > 0 ? ` (${count})` : ""}`;
   trayTemplate = [
     ...(updateItem ? [updateItem, { type: "separator" as const }] : []),
-    { label: "Open ARIA", click: showWindow },
+    ...(others.length === 0
+      ? [{ label: "Open ARIA", click: showWindow }]
+      : [
+          ...(runsHere() ? [{ id: "open-here", label: named(HERE_NAME, [...tasks.values()].filter(needsYou).length), click: open(HERE) }] : []),
+          ...others.map((one) => ({ id: `open-${one.id}`, label: named(one.name, one.needsYou), click: open(one.id) })),
+        ]),
     { label: "Quick prompt (Ctrl+Alt+Space)", click: openQuickPrompt },
     {
-      label: "Focus mode",
+      label: others.length > 0 ? `Focus mode (${HERE_NAME})` : "Focus mode",
+      visible: runsHere(),
       type: "checkbox",
       checked: focusMode,
       click: (item) => {
@@ -619,7 +920,8 @@ function trayMenu(focusMode: boolean, startAtLogin: boolean, updateItem: MenuIte
       checked: startAtLogin,
       click: (item) => {
         try {
-          engine.setAttention({ startAtLogin: item.checked });
+          if (runsHere()) engine.setAttention({ startAtLogin: item.checked });
+          else void perform({ do: "desktop", patch: { startAtLogin: item.checked } });
         } catch {
           shownStartAtLogin = undefined;
           updateAttention();
@@ -657,6 +959,7 @@ function createTray(): void {
 /** Clicking a toast brings the window up at that card. */
 function onToastClick(event: ToastEvent): void {
   showWindow();
+  if (!elsewhere.isHere) elsewhere.select(HERE);
   send({ type: "focus", ...(event.taskId ? { taskId: event.taskId } : {}), ...(event.cardId ? { cardId: event.cardId } : {}) });
 }
 
@@ -668,17 +971,39 @@ const toasts = new ToastShower({
 
 function toast(event: ToastEvent): void {
   if (hooks) hooks.toasts.push(event);
-  else toasts.show(event);
+  // With more than one ARIA, each says which one it is.
+  else toasts.show(elsewhere.list().length > 0 ? { ...event, title: `${HERE_NAME}: ${event.title}` } : event);
+}
+
+/** One of an ARIA elsewhere, by its id. */
+const fromElsewhere = new Map<string, string>();
+function onElsewhereClick(id: string, event: ToastEvent): void {
+  showWindow();
+  elsewhere.clicked(id, event);
+}
+const elsewhereToasts = new ToastShower({
+  create: (options) => (Notification.isSupported() ? new Notification(options) : undefined),
+  onClick: (event) => onElsewhereClick(event.id.split("/")[0]!, event),
+  log: (text) => console.warn(text),
+});
+function toastElsewhere(id: string, event: ToastEvent): void {
+  if (hooks) {
+    hooks.toasts.push(event);
+    fromElsewhere.set(event.id, id);
+  } else elsewhereToasts.show(event);
 }
 
 function onEngineEvent(event: EngineEvent): void {
   send(event);
-  if (event.type === "task") {
+  // Those that stop because ARIA here is turned off need nobody.
+  if (event.type === "task" && runsHere()) {
     tasks.set(event.task.id, event.task);
     updateAttention();
+    tasksChanged();
   } else if (event.type === "task_removed") {
     tasks.delete(event.taskId);
     updateAttention();
+    tasksChanged();
   } else if (event.type === "toast") {
     toast(event);
   } else if (event.type === "speak") {
@@ -688,9 +1013,11 @@ function onEngineEvent(event: EngineEvent): void {
   } else if (event.type === "available_update") {
     availableUpdate = event.availableUpdate;
     updateAttention();
+    if (!runsHere()) tellShell();
   } else if (event.type === "update_status") {
     updateStatus = event.updateStatus;
     updateAttention();
+    if (!runsHere()) tellShell();
   }
 }
 
@@ -716,7 +1043,9 @@ if (hooks) {
   hooks.presence = presence;
   hooks.clickToast = (id) => {
     const event = hooks.toasts.find((t) => t.id === id);
-    if (event) onToastClick(event);
+    const from = fromElsewhere.get(id);
+    if (event && from) onElsewhereClick(from, event);
+    else if (event) onToastClick(event);
   };
   hooks.openQuickPrompt = () => openQuickPrompt();
   hooks.trayItems = () =>
@@ -737,6 +1066,21 @@ function registerIpc(): void {
       return actions[name].run(arg);
     });
   }
+  const ours = (event: Electron.IpcMainInvokeEvent) => {
+    if (!win || event.sender !== win.webContents) throw new Error("Unknown sender");
+  };
+  ipcMain.handle(APP_SHELL_CHANNELS.state, (event) => (ours(event), shellState()));
+  ipcMain.handle(APP_SHELL_CHANNELS.do, async (event, raw: unknown) => {
+    ours(event);
+    try {
+      await perform(AppAction.parse(raw));
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  });
+  // From the page of an ARIA elsewhere, which looks whether it's one of its own.
+  ipcMain.on(IN_APP_CHANNELS.say, (event, raw: unknown) => elsewhere.take(event, raw));
 }
 
 app.on("second-instance", (_event, argv) => {
@@ -754,20 +1098,36 @@ app.whenReady().then(() => {
   createTray();
   createWindow();
   presence.attachPower(powerMonitor);
+  atTheApp.attachPower(powerMonitor);
   // Timers drift across a sleep: GitHub's watchers look at what's due as soon as the PC is back.
-  powerMonitor.on("resume", () => engine.systemResumed());
-  powerMonitor.on("unlock-screen", () => engine.systemResumed());
+  const awake = () => (runsHere() ? engine.systemResumed() : ownUpdates?.wake());
+  powerMonitor.on("resume", awake);
+  powerMonitor.on("unlock-screen", awake);
+  if (first) void lookForService();
   if (!linux) {
-    startEngine();
+    begin();
     return;
   }
   // An AppImage's start script leaves the window's sandbox out where the system doesn't let it make one.
   const unprotected = app.isPackaged && app.commandLine.hasSwitch("no-sandbox");
   engine.setPc({ quickPromptCommand: linux.quickPromptCommand, ...(unprotected ? { windowSandbox: false } : {}) });
-  void linux.onLock(() => presence.poll());
+  void linux.onLock(() => {
+    presence.poll();
+    atTheApp.poll();
+  });
   // The keyring first, which takes no time when it's open. ARIA doesn't wait for one that's locked.
-  void Promise.all([linux.keys.start(), findPrograms()]).then(startEngine);
+  void Promise.all([linux.keys.start(), findPrograms()]).then(() => {
+    elsewhere.keysReadable();
+    begin();
+  });
 });
+
+/** What runs from the start: ARIA here, or only the window onto those elsewhere, or nothing until you chose. */
+function begin(): void {
+  if (runsHere()) startEngine();
+  else if (!first) startWithoutAria();
+  if (process.argv.includes(QUICK_PROMPT_SWITCH)) openQuickPrompt();
+}
 
 /** Started from the desktop's menu, ARIA doesn't have your shell's PATH, where `gh`, `git` and Copilot may be. */
 async function findPrograms(): Promise<void> {
@@ -779,12 +1139,19 @@ async function findPrograms(): Promise<void> {
   await Promise.race([found, new Promise((resolve) => setTimeout(resolve, 3_000))]);
 }
 
-function startEngine(): void {
+/** `desktop`: what the app did by itself until now, for ARIA to go on with. */
+function startEngine(desktop?: AppDesktop): void {
+  started = true;
   const starting = host.start();
   // Its first step opens the database, which the rest of the start can take a while after (the runtime, projects, models).
-  syncDesktopShellSettings(engine.attentionSettings());
+  if (!desktop) syncDesktopShellSettings(desktopNow());
+  tellShell();
   starting.then(
     () => {
+      if (desktop) {
+        const { closeWithoutTray, ...rest } = desktop;
+        engine.setAttention({ ...rest, ...(closeWithoutTray ? { closeWithoutTray } : {}) });
+      }
       for (const task of engine.getState().tasks) tasks.set(task.id, task);
       engine.logger("shell")?.info(images.describe());
       // The settings are known now that the database is open.
@@ -799,7 +1166,6 @@ function startEngine(): void {
       app.quit();
     },
   );
-  if (process.argv.includes(QUICK_PROMPT_SWITCH)) openQuickPrompt();
 }
 
 app.on("window-all-closed", () => {
@@ -820,7 +1186,10 @@ app.on("before-quit", (event) => {
   if (stopping || !firstInstance) return;
   stopping = true;
   event.preventDefault();
-  void host.stop().finally(() => {
+  atTheApp.stop();
+  ownUpdates?.stop();
+  void (started ? host.stop() : Promise.resolve()).finally(() => {
+    elsewhere.stop();
     tray?.destroy();
     tray = null;
     linux?.close();

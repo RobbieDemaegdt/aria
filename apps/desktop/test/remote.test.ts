@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { readTarget } from "../src/renderer/src/web/target";
 import { isSaidHere } from "../src/renderer/src/web/speech";
-import { editorLink, isSshName } from "../src/renderer/src/web/ssh";
+import { editorLink, isSshName } from "@aria/protocol";
 
 describe("what a device says aloud", () => {
   it("goes by its own choice", () => {

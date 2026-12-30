@@ -34,6 +34,8 @@ export interface LinuxDesktop {
   trayShown(): Promise<boolean>;
   setLoginItem(openAtLogin: boolean, args: readonly string[]): void;
   quickPromptCommand: string;
+  /** What starts this app again. */
+  command: readonly string[];
   /** What this ARIA was installed from, if that's something a release has. */
   package: ReleasePackage | undefined;
   /** How an update gets in its place. Undefined when it can't: then ARIA offers the download. */
@@ -95,6 +97,7 @@ export function linuxDesktop({ identity, dataDir, testRun, keysChanged, idleKnow
       setAutostart({ dir, id: identity.linuxId, name: identity.productName, icon: identity.linuxName, command: ownCommand(program), fromSource: !program.packaged }, openAtLogin, args);
     },
     quickPromptCommand: typedCommand(program, QUICK_PROMPT_SWITCH),
+    command: ownCommand(program),
     package: pkg,
     installer: updateInstaller(program, pkg, identity, warn),
     updateFailed: updateFailedIn(process.argv, pkg),

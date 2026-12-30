@@ -310,6 +310,16 @@ describe("the event stream", () => {
     expect(stream.last).toBe(3);
   });
 
+  it("gives toasts only to ARIA's app on another computer, which asks for them", () => {
+    const stream = new EventStream();
+    const [browser, app] = [page(stream, "p1"), page(stream, "p2", { toasts: true })];
+    stream.publish({ type: "toast", id: "t", priority: "blocking", title: "A question", body: "", silent: false });
+    stream.publish(status("a"));
+    expect([browser.seqs(), app.seqs()]).toEqual([[2], [1, 2]]);
+    // One that was away for a moment gets those it missed.
+    expect(page(stream, "p2", { toasts: true, run: stream.run, after: 0 }).seqs()).toEqual([1, 2]);
+  });
+
   it("lets a page go that doesn't keep up, and leaves toasts to the PC", () => {
     const stream = new EventStream();
     let room = true;
@@ -320,7 +330,8 @@ describe("the event stream", () => {
     stream.publish(status("a"));
     expect(p.ended()).toBe(true);
     stream.publish(status("b"));
-    expect(p.seqs()).toEqual([1]);
+    // The toast was the first, and isn't for a browser.
+    expect(p.seqs()).toEqual([2]);
   });
 });
 

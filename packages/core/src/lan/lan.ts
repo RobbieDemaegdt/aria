@@ -4,7 +4,7 @@
  * folder and what it needs of Windows.
  */
 import os from "node:os";
-import type { DeviceAccess, EngineEvent, LanCheckItem, LanLink, LanNetwork, LanState } from "@aria/protocol";
+import { appLink, type DeviceAccess, type EngineEvent, type LanCheckItem, type LanLink, type LanNetwork, type LanState } from "@aria/protocol";
 import type { ActionTable, LanControl } from "../api/actions.ts";
 import type { Logger } from "../util/logger.ts";
 import { currentCertificates, fingerprint, type LanCertificates } from "./certificates.ts";
@@ -395,7 +395,11 @@ export class LanAccess implements LanControl {
   private links(code: string): LanLink[] {
     const port = this.listening[0]?.port;
     if (port === undefined) return [];
-    const link = (host: string) => ({ link: `https://${host}:${port}/#add=${code}`, host });
+    const print = this.authorityCert && fingerprint(this.authorityCert);
+    const link = (host: string) => {
+      const plain = `https://${host}:${port}/#add=${code}`;
+      return { link: plain, host, ...(print ? { appLink: appLink(plain, print) } : {}) };
+    };
     return [...this.reachable().map(({ address, adapter }) => ({ ...link(address), adapter })), ...(this.host ? [link(this.host)] : [])];
   }
 

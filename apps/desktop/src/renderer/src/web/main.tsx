@@ -13,6 +13,7 @@ import { FolderDialog } from "./FolderDialog";
 import { Pair } from "./Pair";
 import { watchInstall } from "./install";
 import { PinDialog } from "./PinDialog";
+import { inApp, isThere, joinApp } from "./in-app";
 import { watchTarget } from "./target";
 import { checkTrust, onTrust, trusts, useTrust, watchTrust } from "./trust";
 import { isServer } from "../pc";
@@ -27,7 +28,8 @@ const LONG_MS = 20_000;
 
 /** The code in the link you scanned. It works once, so it goes from the address (and the history) right away. */
 function takeCode(): string | null {
-  const code = /^#add=([\w-]+)$/.exec(location.hash)?.[1] ?? null;
+  // With a fingerprint after it, it's the link for ARIA's app, and a browser can use it all the same.
+  const code = /^#add=([\w-]+)(?:&ca=[\w-]+)?$/.exec(location.hash)?.[1] ?? null;
   if (code) history.replaceState(null, "", "/");
   return code;
 }
@@ -103,6 +105,8 @@ function Device() {
   useEffect(() => {
     if (!token) return;
     let pin: Promise<boolean> | undefined;
+    const app = inApp();
+    const visible = () => (app ? isThere() : document.visibilityState === "visible");
     const made = new PcConnection({
       token,
       fetch: (...args) => fetch(...args),
@@ -110,8 +114,9 @@ function Device() {
       onReset: () => void useAria.getState().reload(),
       // Two changes that need it at once ask once.
       askPin: () => (pin ??= new Promise<boolean>((answer) => setAsking({ answer })).finally(() => (pin = undefined))),
-      visible: () => document.visibilityState === "visible",
+      visible,
       trusts,
+      toasts: app !== undefined,
     });
     window.aria = webApi(made, localStorage, {
       folder: (title, list) => new Promise((answer) => setPicking({ title, list: (path) => list(path === undefined ? {} : { path }), answer })),
@@ -122,15 +127,17 @@ function Device() {
     made.start();
     setConnection(made);
     const shown = () => {
-      made.shown(document.visibilityState === "visible");
-      if (document.visibilityState === "visible") made.look();
+      made.shown(visible());
+      if (visible()) made.look();
     };
     const look = () => made.look();
-    const known = onTrust(() => made.shown(document.visibilityState === "visible"));
+    const known = onTrust(() => made.shown(visible()));
+    const left = app && joinApp(app, made);
     document.addEventListener("visibilitychange", shown);
     window.addEventListener("online", look);
     window.addEventListener("pageshow", look);
     return () => {
+      left?.();
       known();
       document.removeEventListener("visibilitychange", shown);
       window.removeEventListener("online", look);
@@ -187,7 +194,8 @@ function Device() {
   );
 }
 
-watchInstall();
+// In the app there's nothing to install.
+if (!inApp()) watchInstall();
 watchTrust();
 watchTarget();
 createRoot(document.getElementById("root")!).render(

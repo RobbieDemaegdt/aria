@@ -30,14 +30,19 @@ function open(): void {
   else if (taskId && tasks.some((task) => task.id === taskId)) openTask(taskId);
 }
 
+/** The same for a toast that was clicked in ARIA's app. */
+export function openTarget(target: Target): void {
+  waiting = target;
+  open();
+}
+
 /** Takes the target from the address, now and whenever a link opens in this same page. */
 export function watchTarget(): void {
   const take = () => {
     const target = readTarget(location.hash);
     if (!target) return;
     history.replaceState(null, "", "/");
-    waiting = target;
-    open();
+    openTarget(target);
   };
   take();
   window.addEventListener("hashchange", take);

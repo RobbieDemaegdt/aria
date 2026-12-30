@@ -17,7 +17,7 @@ import {
   type Shell,
 } from "@aria/core";
 import type { AppEdition, EngineEvent, HostKind } from "@aria/protocol";
-import { PresenceController, type IdleState, type WindowState } from "./presence.ts";
+import { watchPresence, type IdleState, type PresenceController, type WindowState } from "./presence.ts";
 import { runtimes } from "./runtimes.ts";
 import type { SecretCipher } from "./secret-settings.ts";
 import { secretStores } from "./secret-stores.ts";
@@ -138,14 +138,12 @@ export function createHost(options: AriaHostOptions): AriaHost {
   });
 
   // Whether you're there (PLAN.md §4.5, D25).
-  const presence = new PresenceController({
+  const presence: PresenceController = watchPresence({
     window: () => options.screen?.window() ?? { exists: false, visible: false, minimized: false, focused: false },
     idle: () => options.screen?.idle() ?? { state: "unknown", seconds: 0 },
     elsewhere: () => watched,
     report: (present, since, locked) => engine.setPresence(present, since, locked),
-    now: options.now ?? Date.now,
-    setTimer: (fn, ms) => setTimeout(fn, ms),
-    clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
+    now: options.now,
   });
 
   const actions = ariaActions(engine, options.shell(engine), lan);
