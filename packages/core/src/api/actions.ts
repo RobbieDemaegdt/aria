@@ -17,6 +17,7 @@ import {
   CheckTrackerLinkInput,
   CiFixProfileInput,
   CloneProjectInput,
+  FinishSignInInput,
   ConductorTranscriptInput,
   ConfirmActionInput,
   ConfirmPrInput,
@@ -158,6 +159,7 @@ import {
   type DeviceAccess,
   type LanCheckItem,
   type LanState,
+  type OpenedFolder,
   type ResolvedAttachment,
   type TrackerImportResult,
 } from "@aria/protocol";
@@ -203,9 +205,10 @@ export interface Shell {
   pickFiles(title: string): Promise<string[]>;
   readClipboardFiles(): Promise<ResolvedAttachment[]>;
   openExternal(url: string): void;
-  openSignInPage(url: string): void;
+  /** Left out where there's no browser (a server): whoever asked gets the page, and opens it. */
+  openSignInPage?(url: string): void;
   openInEditor(folder: string): Promise<void>;
-  openFolder(kind: "trackers" | "logs", folder: string): Promise<void>;
+  openFolder(kind: "trackers" | "logs", folder: string): Promise<OpenedFolder>;
   openCliTerminal(target: z.infer<typeof OpenCliTerminalInput>["target"]): { launched: boolean; error?: string };
   /** Linux: where your keys are kept (the desktop app's linux/key-store.ts). */
   setKeyStore(to: z.infer<typeof SetKeyStoreInput>["to"]): Promise<void>;
@@ -424,12 +427,13 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     setIntegrationRule: take("sensitive", SetIntegrationRuleInput, (input) => engine.setIntegrationRule(input)),
     signIn: take("sensitive", SignInInput, async (input) => {
       const started = await engine.signIn(input.server, input.as);
-      if (started.url) shell.openSignInPage(started.url);
+      if (started.url) shell.openSignInPage?.(started.url);
       // The window gets the page's host only (and a code to enter there, signing in with one).
-      return { ...(started.host ? { host: started.host } : {}), ...(started.connected ? { connected: true } : {}), ...(started.userCode ? { userCode: started.userCode } : {}) };
+      return { ...(started.url && !shell.openSignInPage ? { url: started.url } : {}), ...(started.host ? { host: started.host } : {}), ...(started.connected ? { connected: true } : {}), ...(started.userCode ? { userCode: started.userCode } : {}) };
     }),
     setAriaSignInApp: take("sensitive", SetAriaSignInAppInput, (input) => engine.setAriaSignInApp(input)),
     cancelSignIn: call("act", () => engine.cancelSignIn()),
+    finishSignIn: take("sensitive", FinishSignInInput, (input) => engine.finishSignIn(input.server, input.address)),
     moveIntegrationRules: take("sensitive", MoveIntegrationRulesInput, (input) => engine.moveIntegrationRules(input)),
     forgetIntegrationServer: take("sensitive", IntegrationServerInput, (input) => engine.forgetIntegrationServer(input)),
     importCliMcp: takeOptional("sensitive", ImportCliMcpInput, (input) => engine.importCliMcp(input)),

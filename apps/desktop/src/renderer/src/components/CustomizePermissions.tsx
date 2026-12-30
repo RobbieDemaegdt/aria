@@ -7,6 +7,7 @@ import { ProjectSandboxSettings } from "./ProjectSandboxSettings";
 import { SandboxRolloutSettings } from "./SandboxRolloutSettings";
 import { SettingsSection, SettingsStatus } from "./Settings";
 import { useWords } from "../words";
+import { isServer, say } from "../pc";
 
 type DraftRule = Omit<PolicyRule, "exact" | "scope"> & { exact?: boolean | undefined; scope?: RuleScope | undefined; fresh?: boolean };
 
@@ -190,8 +191,8 @@ export function CustomizePermissions() {
                 <div className="font-medium">Sandbox for background tasks</div>
                 <div className="text-xs text-muted" data-testid="sandbox-status">
                   {sandbox.supported
-                    ? "This PC can run the sandbox: a task can only change its own worktree, and its network only reaches the hosts below."
-                    : `This PC can't run the sandbox${sandbox.reason ? ` (${sandbox.reason})` : ""}. Tasks run without it, and commands outside the safe list ask you first.`}
+                    ? say("This PC can run the sandbox: a task can only change its own worktree, and its network only reaches the hosts below.")
+                    : `${say("This PC can't run the sandbox")}${sandbox.reason ? ` (${sandbox.reason})` : ""}. ${isServer() ? "On a server no task runs without it." : "Tasks run without it, and commands outside the safe list ask you first."}`}
                 </div>
                 {!sandbox.supported && sandbox.fix && (
                   <div className="mt-1 text-xs text-warn" data-testid="sandbox-fix">

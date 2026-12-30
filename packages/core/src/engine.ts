@@ -98,7 +98,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { editionForVersion, encodingDamageText, MAX_NATIVE_CREDITS_PER_USD, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
+import { editionForVersion, encodingDamageText, forHost, MAX_NATIVE_CREDITS_PER_USD, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -1119,7 +1119,8 @@ export class AriaEngine {
       }
       await this.helperSessions.sweepHelpers();
       if (this.stopped) return;
-      this.sandboxSupport = await this.checkSandbox();
+      const support = await this.checkSandbox();
+      this.sandboxSupport = { ...support, ...(support.reason ? { reason: forHost(this.options.command, support.reason) } : {}) };
       if (this.stopped) return;
       this.emitPolicy();
       this.setStatus({ state: "starting", detail: "Scanning your projects" });
@@ -1799,6 +1800,7 @@ ${digest.text}` : note, note } : digest;
 
   private slashDeps(): SlashCommandDeps {
     return {
+      command: this.options.command,
       tracker: () => this.tracker,
       status: () => this.status,
       attention: () => this.attentionSettings(),
@@ -1875,7 +1877,7 @@ ${digest.text}` : note, note } : digest;
   private conductorSystemPrompt(): string {
     const visibleIds = new Set(this.db.listRepos().filter((r) => !r.hidden).map((r) => r.id));
     const memory = conductorMemoryBlock(conductorNotes(this.db.listMemories(), visibleIds).shown);
-    return conductorPrompt({ projectRoots: this.projectRoots, memory }, this.prompts.active("conductor"));
+    return conductorPrompt({ projectRoots: this.projectRoots, memory, server: this.options.host === "service" }, this.prompts.active("conductor"));
   }
 
   private conductorUsable(): boolean {
@@ -4994,6 +4996,10 @@ ${digest.text}` : note, note } : digest;
     return this.integrations.cancelSignIn();
   }
 
+  finishSignIn(server: string, address: string): Promise<void> {
+    return this.integrations.finishSignIn(server, address);
+  }
+
   // ── marketplaces, plugins, agents & skills (Customize › Integrations) ────────────────────────────────────────
 
   addMarketplace(input: { source: string } | string): Promise<{ state: IntegrationsState; name: string }> {
@@ -5371,6 +5377,7 @@ ${digest.text}` : note, note } : digest;
       keys: () => this.pc.keys,
       windowSandbox: () => this.pc.windowSandbox,
       logDir: this.logDir(),
+      command: this.options.command,
     });
     this.latestDoctorReport = report;
     if (!this.stopped) {

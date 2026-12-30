@@ -79,6 +79,7 @@ export function ariaClient({ call, ...rest }: AriaConnection): AriaApi {
     setIntegrationRule: (input) => call("setIntegrationRule", input),
     signIn: (input) => call("signIn", input),
     cancelSignIn: () => call("cancelSignIn"),
+    finishSignIn: (input) => call("finishSignIn", input),
     setAriaSignInApp: (input) => call("setAriaSignInApp", input),
     moveIntegrationRules: (input) => call("moveIntegrationRules", input),
     forgetIntegrationServer: (input) => call("forgetIntegrationServer", input),

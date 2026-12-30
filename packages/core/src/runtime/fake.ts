@@ -7,12 +7,14 @@ import type {
   MarketplaceCatalogPlugin,
   TranscriptEntry,
 } from "@aria/protocol";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { toTranscriptAttachments, type RuntimeAttachment } from "../attachments.ts";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
+import { openLoopback } from "../integrations/aria-sign-in.ts";
 import { sanitizeInputSchema, untrusted } from "../integrations/rules.ts";
 import { serverWirePrefix, type ToolEntry } from "../integrations/scope.ts";
 import { openFakeWorker, type FakeWorkerScript, type FakeWorkerSession } from "./fake-worker.ts";
@@ -179,7 +181,8 @@ export class FakeRuntime implements AgentRuntime {
    * open (none: a stored token works), how it ends (`waits`: only on cancel or time-out), after how long, and the tools
    * the server lists once connected. Without one: a page, then connected after 50 ms.
    */
-  signInScripts = new Map<string, { startMs?: number; url?: string; outcome?: SignInOutcome["status"] | "waits"; error?: string; afterMs?: number; tools?: ToolEntry[] }>();
+  /** `comesBack`: it ends as a real one does, once a browser opens the address on this machine that the page sends it to. */
+  signInScripts = new Map<string, { comesBack?: boolean; startMs?: number; url?: string; outcome?: SignInOutcome["status"] | "waits"; error?: string; afterMs?: number; tools?: ToolEntry[] }>();
   signInCalls: Array<{ serverName: string; sessionId: string; installationId?: string }> = [];
   /** Sessions deleted (helpers included), in order. */
   deletedSessions: string[] = [];
@@ -791,6 +794,20 @@ export class FakeRuntime implements AgentRuntime {
     }
     if (options.signal?.aborted) finish({ status: "cancelled" });
     if (finished) return ended;
+    if (script.comesBack && script.url) {
+      const loopback = await openLoopback();
+      const abort = new AbortController();
+      const page = new URL(script.url);
+      const state = randomUUID();
+      page.searchParams.set("redirect_uri", loopback.redirectUri);
+      page.searchParams.set("state", state);
+      loopback.answer(state, abort.signal).then((query) => finish(query.has("error") ? { status: "failed", error: query.get("error")! } : { status: "connected" }), () => undefined);
+      void done.then(() => {
+        abort.abort();
+        loopback.close();
+      });
+      return { ...ended, url: page.toString() };
+    }
     if (!script.url) finish({ status: "connected" });
     else if (script.outcome !== "waits") {
       const status = script.outcome ?? "connected";

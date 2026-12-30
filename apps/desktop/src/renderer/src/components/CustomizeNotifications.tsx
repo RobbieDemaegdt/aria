@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { SettingsSection, SettingsStatus } from "./Settings";
 import { useWords } from "../words";
+import { isServer, say } from "../pc";
 
 /**
  * Phone push notifications section in Customize › Notifications (Phase 8B, PLAN.md §4.7, §10 Phase 8B, D73).
@@ -35,7 +36,8 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
     <SettingsSection id="phone-push" testId="phone-push-section">
       <div className="font-medium">Phone push notifications</div>
       <p className="text-xs text-muted">
-        Pushes sanitized plain-text notifications to your phone when you're away from your desk (including while your PC screen is locked). Milestones coalesce on a 30-second window.
+        Pushes sanitized plain-text notifications to your phone{" "}
+        {isServer() ? "while ARIA isn't open on any of your devices." : "when you're away from your desk (including while your PC screen is locked)."} Milestones coalesce on a 30-second window.
       </p>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -332,7 +334,7 @@ function PushLinks({ provider, onSaved }: { provider: PhonePushProvider; onSaved
         A tap on a notification opens its card in ARIA
       </label>
       <p className="text-muted">
-        Your PC&apos;s address on your network then goes through {service}. It lets nobody in: only a device you added can open it, on the same network as the PC.
+        {say(`Your PC's address on your network then goes through ${service}. It lets nobody in: only a device you added can open it, on the same network as the PC.`)}
       </p>
       {on && lan && !ready && (
         <p className="text-warn" data-testid="phone-push-links-missing">
@@ -574,7 +576,7 @@ export function CustomizeNotifications() {
               Focus mode
             </label>
             <p className="text-xs text-muted">
-              While you're away, only questions, approvals, plans, budget pauses and failures pop up. Finished tasks wait for the "while you were away" card, which then shows when you come back, however long you were gone. Also in the chat header and the tray menu.
+              While you're away, only questions, approvals, plans, budget pauses and failures pop up. Finished tasks wait for the "while you were away" card, which then shows when you come back, however long you were gone. {isServer() ? "Also in the chat header." : "Also in the chat header and the tray menu."}
             </p>
           </SettingsSection>
           <SettingsSection id="away-summary" className="space-y-1.5">
@@ -617,6 +619,7 @@ export function CustomizeNotifications() {
           </SettingsSection>
           <PhonePushSection onSaved={(msg) => setSaved(msg)} />
           <TelegramSection onSaved={(msg) => setSaved(msg)} />
+          {!isServer() && (
           <SettingsSection id="toasts" className="space-y-1 text-xs text-muted">
             <div className="text-sm font-medium text-fg">Toasts</div>
             <p>
@@ -624,6 +627,7 @@ export function CustomizeNotifications() {
             </p>
             <p>{words.toasts}</p>
           </SettingsSection>
+          )}
         </SettingsStatus>
       </div>
     </div>

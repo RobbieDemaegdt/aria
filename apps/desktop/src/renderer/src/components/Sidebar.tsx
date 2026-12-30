@@ -8,7 +8,6 @@ import {
   CircleX,
   Clock,
   Cloud,
-  Code,
   ExternalLink,
   Folder,
   FolderPlus,
@@ -31,7 +30,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { expandedByDefault, projectMarks, projectWatches, rows, watchStatus } from "../rows";
 import { FILES_KEY, hasContent } from "../newSession";
 import { useAria } from "../store";
-import { onThePc } from "../pc";
+import { OpenInEditor } from "./OpenInEditor";
 import { formatHoursMinutes } from "./Cards";
 import { WatchIcon } from "./MyWork";
 import { SidebarHelpFooter } from "./Onboarding";
@@ -159,7 +158,7 @@ function ProjectMenu({ project, ciWatch, close, opener }: { project: Project; ci
   })();
   const showAccountPicker = Boolean(onGitHub && (accountChoices.length > 1 || project.githubAccount));
   const item = "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-muted hover:bg-panel hover:text-fg focus:bg-panel focus:text-fg focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
-  const items = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not([disabled])') ?? [])];
+  const items = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [])];
   useEffect(() => {
     items()[0]?.focus();
     const outside = (e: MouseEvent) => {
@@ -299,7 +298,6 @@ function SessionMenu({
 }) {
   const cancelTask = useAria((s) => s.cancelTask);
   const discardTask = useAria((s) => s.discardTask);
-  const openInEditor = useAria((s) => s.openInEditor);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -307,7 +305,7 @@ function SessionMenu({
   const item =
     "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-muted hover:bg-panel hover:text-fg focus:bg-panel focus:text-fg focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
   const items = () => [
-    ...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not([disabled])') ?? []),
+    ...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? []),
   ];
 
   useEffect(() => {
@@ -364,20 +362,7 @@ function SessionMenu({
           Stop session
         </button>
       )}
-      {task.worktreePath && (
-        <button
-          role="menuitem"
-          data-testid="session-menu-editor"
-          onClick={async () => {
-            await openInEditor(task.id);
-            close();
-          }}
-          className={item}
-        >
-          <Code className="h-3.5 w-3.5" />
-          Open in VS Code{onThePc()}
-        </button>
-      )}
+      <OpenInEditor task={task} role="menuitem" testId="session-menu-editor" icon="h-3.5 w-3.5" className={item} done={close} />
       {task.pr && (
         <button
           role="menuitem"

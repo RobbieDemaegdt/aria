@@ -9,6 +9,7 @@ import { FullScreen } from "../components/PhoneParts";
 import { usePhone } from "../phone";
 import { isFirefox, useDeviceKind, type DeviceKind } from "./deviceKind";
 import { useTrust } from "./trust";
+import { isServer, onServer, say } from "../pc";
 
 const FILE = "aria-ca.crt";
 const button = "flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 font-medium text-white disabled:opacity-40";
@@ -48,7 +49,7 @@ export function DownloadCertificate({ kind, onSaved }: { kind: DeviceKind; onSav
   return (
     <button type="button" className={button} data-testid={failed ? "certificate-retry" : "certificate-loading"} disabled={!failed} onClick={() => void get()}>
       {failed ? (
-        "Your PC didn't answer. Try again"
+        say("Your PC didn't answer. Try again")
       ) : (
         <>
           <LoaderCircle className="h-4 w-4 animate-spin" /> Getting the certificate…
@@ -92,7 +93,9 @@ const STEPS: Record<Exclude<DeviceKind, "android" | "samsung">, ReactNode[]> = {
 
 const FromThePc = () => (
   <p className="text-xs text-muted">
-    Doesn&apos;t it download? On the PC, Customize › General › Devices › Save the certificate… puts the same file there. Send it here by cable, Quick Share or mail.
+    {isServer()
+      ? `Doesn't it download? ${onServer("certificate aria-ca.crt")} puts the same file on the server. Send it here by cable, Quick Share or mail.`
+      : "Doesn't it download? On the PC, Customize › General › Devices › Save the certificate… puts the same file there. Send it here by cable, Quick Share or mail."}
   </p>
 );
 
@@ -111,7 +114,7 @@ const HELP: Array<[says: string, todo: string]> = [
   ["The file is grey, or isn't in the list", "Choose Downloads in the menu of that list. Still grey? Move the file to another folder with the phone's Files app."],
   ["It wants a screen lock first", "Android only does this on a phone with a PIN, a pattern or a password."],
   ["There's no CA certificate in Settings", "Search in the language of the phone. On a work phone, the company may have switched it off."],
-  ["It's installed, and the browser still warns", "Close the browser completely. Then look in Settings under Trusted credentials › User: ARIA on your PC's name has to be there."],
+  ["It's installed, and the browser still warns", say("Close the browser completely. Then look in Settings under Trusted credentials › User: ARIA on your PC's name has to be there.")],
 ];
 
 const STEP_KEY = "aria.certificate.step";
@@ -181,7 +184,7 @@ export function AndroidGuide({ kind, start }: { kind: "android" | "samsung"; sta
       what: (
         <>
           <p>Close the browser completely, also from the list of recent apps, and open ARIA again.</p>
-          <p>The warning is gone then, and ARIA says that this browser recognizes your PC.</p>
+          <p>{say("The warning is gone then, and ARIA says that this browser recognizes your PC.")}</p>
         </>
       ),
     },
@@ -269,14 +272,16 @@ export function Certificate() {
   if (trust === "yes") {
     return (
       <p className="flex items-start gap-2 text-sm" data-testid="certificate-trusted">
-        <Check className="mt-0.5 h-4 w-4 shrink-0 text-ok" /> This browser recognizes your PC: ARIA&apos;s certificate is installed.
+        <Check className="mt-0.5 h-4 w-4 shrink-0 text-ok" /> {say("This browser recognizes your PC: ARIA's certificate is installed.")}
       </p>
     );
   }
   return (
     <div className="space-y-3 text-sm">
       <p>
-        ARIA makes its own certificate, so your browser warns that it doesn&apos;t know it. Install it on this device once, at home, and the warning goes. It only counts for your PC&apos;s name and for addresses inside a home network, so nobody can imitate a website with it.
+        {say(
+          "ARIA makes its own certificate, so your browser warns that it doesn't know it. Install it on this device once, at home, and the warning goes. It only counts for your PC's name and for addresses inside a home network, so nobody can imitate a website with it.",
+        )}
       </p>
       <CertificateSteps kind={kind} firefox={isFirefox(navigator.userAgent)} />
     </div>
@@ -302,9 +307,9 @@ export function Recognize({ onLater }: { onLater: () => void }) {
       }
     >
       <div className="mx-auto max-w-md space-y-4">
-        <h2 className="text-lg font-semibold">Let this {what} recognize your PC</h2>
+        <h2 className="text-lg font-semibold">{say(`Let this ${what} recognize your PC`)}</h2>
         <p className="text-sm">
-          ARIA works now. But your browser can&apos;t tell yet that it&apos;s really your PC on the other side, so it calls the connection not secure. Installing ARIA&apos;s certificate, once, ends that.
+          {say("ARIA works now. But your browser can't tell yet that it's really your PC on the other side, so it calls the connection not secure. Installing ARIA's certificate, once, ends that.")}
         </p>
         <CertificateSteps kind={kind} firefox={isFirefox(navigator.userAgent)} />
         <p className="text-xs text-muted">You find this again under {phone ? "More › This device" : "Customize › General › Devices"}.</p>

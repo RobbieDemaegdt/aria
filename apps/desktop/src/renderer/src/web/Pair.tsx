@@ -2,6 +2,7 @@
 import type { LanClaimAnswer, LanPairAnswer } from "@aria/protocol";
 import { LoaderCircle, MonitorSmartphone } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isServer, onServer, say } from "../pc";
 
 const field = "w-full rounded-lg border border-line bg-canvas px-3 py-2 outline-none focus:border-accent";
 
@@ -41,7 +42,7 @@ export function Pair({ code, removed, onPaired }: { code: string | null; removed
           if (answer.state === "allowed") onPaired(answer.token);
           else {
             setAsked(null);
-            setError("It wasn't allowed on the PC, or it took too long. Start Add a device there again.");
+            setError(isServer() ? `It wasn't allowed on the server, or it took too long. Run ${onServer("devices add")} there again.` : "It wasn't allowed on the PC, or it took too long. Start Add a device there again.");
           }
         })
         .catch(() => {
@@ -62,7 +63,7 @@ export function Pair({ code, removed, onPaired }: { code: string | null; removed
       if (answer.ok) setAsked(answer);
       else setError(answer.error);
     } catch {
-      setError("The PC doesn't answer. Is this device on the same network?");
+      setError(say("The PC doesn't answer. Is this device on the same network?"));
     }
     setBusy(false);
   };
@@ -75,12 +76,16 @@ export function Pair({ code, removed, onPaired }: { code: string | null; removed
       </div>
       {asked ? (
         <div className="space-y-4" data-testid="pair-waiting">
-          <p>Your PC asks whether to let this device in. Check that it shows the same number, then click Allow there.</p>
+          <p>
+            {isServer()
+              ? "The server's terminal asks whether to let this device in. Check that it shows the same number, then answer yes there."
+              : "Your PC asks whether to let this device in. Check that it shows the same number, then click Allow there."}
+          </p>
           <div className="rounded-xl border border-line bg-panel py-6 text-center font-mono text-4xl tracking-[0.3em]" data-testid="pair-digits">
             {asked.digits}
           </div>
           <div className="flex items-center justify-center gap-2 text-sm text-muted">
-            <LoaderCircle className="h-4 w-4 animate-spin" /> Waiting for the PC…
+            <LoaderCircle className="h-4 w-4 animate-spin" /> {say("Waiting for the PC…")}
           </div>
         </div>
       ) : (
@@ -94,7 +99,11 @@ export function Pair({ code, removed, onPaired }: { code: string | null; removed
           {removed && <p className="rounded-lg border border-warn/50 bg-warn/10 px-3 py-2 text-sm">This device was removed from ARIA. Add it again to go on.</p>}
           {!code && (
             <>
-              <p className="text-sm text-muted">On the PC, open ARIA and go to Customize › General › Devices › Add a device. Scan the code there, or type the short one:</p>
+              <p className="text-sm text-muted">
+                {isServer()
+                  ? `On the server, run ${onServer("devices add")}. Scan the code it shows, or type the short one:`
+                  : "On the PC, open ARIA and go to Customize › General › Devices › Add a device. Scan the code there, or type the short one:"}
+              </p>
               <label className="block space-y-1">
                 <span className="text-sm text-muted">Code</span>
                 <input data-testid="pair-code" className={`${field} font-mono uppercase tracking-widest`} autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false} placeholder="XXXX-XXXX" value={typed} maxLength={12} onChange={(e) => setTyped(e.target.value)} />

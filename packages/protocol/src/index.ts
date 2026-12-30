@@ -1239,6 +1239,12 @@ export interface KeyStoreState {
 /** What ARIA runs in: the app with its window, or a service on a computer that may have no screen (docs/linux-plan.md). */
 export type HostKind = "desktop" | "service";
 
+/** A folder ARIA was asked to open. */
+export interface OpenedFolder {
+  /** A server has no screen to open it on: where it is. */
+  folder?: string;
+}
+
 /** The PC ARIA runs on, for what only the PC can say. Another device shows it too, about the PC. */
 export interface PcState {
   platform: "win32" | "linux" | "darwin";
@@ -1941,6 +1947,8 @@ export interface SignInState {
   host?: string;
   /** The code to enter on that page, when ARIA signs in with a code. */
   userCode?: string;
+  /** On a server: what the address starts with that the sign-in ends on, which you give ARIA (`finishSignIn`). */
+  endsOn?: string;
   message?: string;
   at: number;
 }
@@ -3063,6 +3071,7 @@ export const SetIntegrationRuleInput = z.object({
 export const IntegrationServerInput = z.object({ server: serverName });
 /** Sign in to a server: through Copilot's runtime, or (`as: "aria"`) as the app set for ARIA's own sign-in. */
 export const SignInInput = z.object({ server: serverName, as: z.literal("aria").optional() });
+export const FinishSignInInput = z.object({ server: serverName, address: z.string().trim().min(1).max(8_192) });
 /** The app ARIA signs in to a server as (its client ID, and for Entra the directory), or `clientId: null` to forget it. */
 export const SetAriaSignInAppInput = z.object({
   server: serverName,
@@ -3797,7 +3806,10 @@ export interface AriaApi {
    * Starts signing in to a server: main opens the sign-in page; the window only gets its host (and, signing in with a
    * code as ARIA, the code to enter there).
    */
-  signIn(input: z.infer<typeof SignInInput>): Promise<{ host?: string; connected?: boolean; userCode?: string }>;
+  /** `url`: the sign-in page, for you to open: ARIA runs on a server, which has no browser. */
+  signIn(input: z.infer<typeof SignInInput>): Promise<{ host?: string; connected?: boolean; userCode?: string; url?: string }>;
+  /** On a server: the address the sign-in ended on in your browser. */
+  finishSignIn(input: z.infer<typeof FinishSignInInput>): Promise<void>;
   /** Sets (or forgets) the app ARIA signs in to a server as. */
   setAriaSignInApp(input: z.infer<typeof SetAriaSignInAppInput>): Promise<IntegrationsState>;
   cancelSignIn(): Promise<void>;
@@ -3847,7 +3859,7 @@ export interface AriaApi {
   /** Import after From link…: writes the text that was checked to the trackers folder, as Import config… would. */
   importTrackerLink(input: z.infer<typeof ImportTrackerLinkInput>): Promise<TrackerImportResult>;
   /** Opens the trackers folder in the file manager. */
-  openTrackerFolder(): Promise<void>;
+  openTrackerFolder(): Promise<OpenedFolder>;
 
   // GitHub watches (PLAN.md §4.6)
   /** Stops a watch (the inbox's too: that turns the inbox switch off). */
@@ -4010,7 +4022,7 @@ export interface AriaApi {
   openCliTerminal(input: z.infer<typeof OpenCliTerminalInput>): Promise<{ launched: boolean; error?: string }>;
   /** Where your keys are kept, on Linux: ask the keyring again, use a key file, or go from that to the keyring. */
   setKeyStore(input: z.infer<typeof SetKeyStoreInput>): Promise<void>;
-  openLogsFolder(): Promise<void>;
+  openLogsFolder(): Promise<OpenedFolder>;
 
   // Customize › General › Devices: other devices on the network (D109)
   /** Changes arrive as `lan` events. */
@@ -4058,4 +4070,4 @@ export const SetKeyStoreInput = z.object({ to: z.enum(["unlock", "file", "keyrin
 // ── other devices on the network (D109) ─────────────────────────────────────────────────────────────────────────
 
 export * from "./lan.ts";
-export { systemWords, type SystemWords } from "./words.ts";
+export { forHost, systemWords, type SystemWords } from "./words.ts";

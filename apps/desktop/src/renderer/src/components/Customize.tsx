@@ -1,6 +1,7 @@
 import type { CustomizePage } from "@aria/protocol";
 import { ChevronRight, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { isServer } from "../pc";
 import { CUSTOMIZE_PAGES, FIRST_CUSTOMIZE_PAGE, pageInfo, searchSettings, sectionsIn, settingDomId, type SettingMatch } from "../settingsIndex";
 import { usePhone } from "../phone";
 import { SidebarToggle } from "../sidebar";
@@ -164,7 +165,7 @@ export function Customize() {
   const edition = useAria((s) => s.appEdition);
   const [query, setQuery] = useState("");
   const platform = useAria((s) => s.pc?.platform);
-  const results = useMemo(() => searchSettings(query, 10, edition, platform), [query, edition, platform]);
+  const results = useMemo(() => searchSettings(query, 10, edition, platform, isServer()), [query, edition, platform]);
   const highlighted = useScrollToSection();
   const info = pageInfo(page);
   const Page = PAGE_VIEWS[info.page];
@@ -198,7 +199,7 @@ export function Customize() {
                     <button type="button" data-testid={`customize-${p.page}`} onClick={() => setPage(p.page)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left active:bg-raised">
                       <span className="min-w-0 flex-1">
                         <span className="block font-medium">{p.label}</span>
-                        <span className="block text-xs text-muted">{p.description}</span>
+                        <span className="block text-xs text-muted">{(isServer() && p.serverDescription) || p.description}</span>
                       </span>
                       <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
                     </button>
@@ -228,7 +229,7 @@ export function Customize() {
               <ul className="flex flex-wrap gap-1 @4xl/customize:block @4xl/customize:space-y-0.5">
                 {CUSTOMIZE_PAGES.map((p) => {
                   const current = p.page === info.page;
-                  const sections = sectionsIn(p, edition, platform);
+                  const sections = sectionsIn(p, edition, platform, isServer());
                   return (
                     <li key={p.page}>
                       <button
@@ -267,7 +268,7 @@ export function Customize() {
               <h2 className="text-sm font-semibold" data-testid="customize-page-title">
                 {info.label}
               </h2>
-              <p className="text-xs text-muted">{info.description}</p>
+              <p className="text-xs text-muted">{(isServer() && info.serverDescription) || info.description}</p>
             </div>
             <div className="min-h-0 flex-1">
               <HighlightedSection.Provider value={highlighted}>

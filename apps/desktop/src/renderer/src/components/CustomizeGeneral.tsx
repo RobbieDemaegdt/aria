@@ -15,7 +15,7 @@ import {
 import { useEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { useAria } from "../store";
-import { isRemote } from "../pc";
+import { isRemote, isServer } from "../pc";
 import { chooseVoice, listSystemVoices, speakAnnouncement } from "../voice";
 import { DevicesSection } from "./CustomizeDevices";
 import { SettingsSection, SettingsStatus } from "./Settings";
@@ -274,6 +274,9 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
   return (
     <SettingsSection id="voice" testId="voice-section">
       <div className="font-medium">Voice & push-to-talk</div>
+      {isServer() ? (
+        <p className="text-xs text-muted">Each of your devices speaks for itself, while ARIA is on its screen. You choose there what it says: under Devices above, or in More › This device on a phone.</p>
+      ) : (
       <div className="space-y-1.5">
         <label className="block text-xs font-medium text-fg">
           Spoken announcements
@@ -305,6 +308,7 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
           Short spoken announcements ("Dark mode is done, 2 files changed"). Respects Focus mode for milestones and stays quiet while the PC is locked.
         </p>
       </div>
+      )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block text-xs font-medium text-fg">
@@ -350,7 +354,8 @@ function VoiceSection({ onSaved }: { onSaved: (msg: string) => void }) {
         </p>
       )}
       <div className="flex flex-wrap items-end gap-2 text-xs">
-        <label className="min-w-[180px] flex-1 font-medium text-fg">
+        {/* The devices of a server each have voices of their own, so one name wouldn't fit them. */}
+        <label className={`min-w-[180px] flex-1 font-medium text-fg ${isServer() && ttsProvider === "system" ? "hidden" : ""}`}>
           Voice name {ttsProvider === "system" && voices.length > 0 ? `(e.g. ${(chooseVoice(voices, undefined) ?? voices[0]!).name})` : "(optional)"}
           <input
             type="text"
@@ -600,6 +605,16 @@ function UpdatesSection({ onSaved }: { onSaved: (msg: string) => void }) {
       setChecking(false);
     }
   };
+  if (isServer()) {
+    return (
+      <SettingsSection id="updates" testId="updates-section" className="space-y-1.5">
+        <div className="font-medium">Updates</div>
+        <p className="text-xs text-muted" data-testid="update-server">
+          The server has {name} v{appVersion}. It doesn&apos;t look for a newer version by itself yet: run the installer of the newer one on the server. It keeps everything.
+        </p>
+      </SettingsSection>
+    );
+  }
   return (
     <SettingsSection id="updates" testId="updates-section" className="space-y-1.5">
       <div className="font-medium">Updates</div>
@@ -664,7 +679,7 @@ export function CustomizeGeneral() {
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-2xl space-y-5 p-6 phone:p-3 text-sm">
         <SettingsStatus saved={saved} error={actionError} savedTestId="general-saved">
-          <DesktopSection onSaved={setSaved} />
+          {!isServer() && <DesktopSection onSaved={setSaved} />}
           <KeysSection />
           <DevicesSection onSaved={setSaved} />
           <VoiceSection onSaved={setSaved} />

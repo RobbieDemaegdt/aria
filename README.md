@@ -128,8 +128,25 @@ The installer makes a user `aria`, whose files nobody else can read, and a servi
 none starts, and the doctor says why. Have ARIA clone your repositories: they go in `/var/lib/aria/projects`. Programs your projects need
 have to be on the `PATH` in `/etc/aria/aria.env`.
 
+**Signing in to an MCP server** ends on a page your browser can't open, because it's on the server. Copy that page's address and paste it in ARIA,
+which asks for it.
+
 A newer build goes over it with its own `install.sh`, and `sudo aria uninstall` takes ARIA away and leaves your data. It doesn't update itself
-yet, and its pages still speak of *your PC*: [what comes next](docs/linux-plan.md#phase-g-the-page-for-a-server-s).
+yet: [what comes next](docs/linux-plan.md#phase-h-installing-and-updating-the-service-s).
+
+#### A task's folder in VS Code
+
+*Open in VS Code* opens a task's folder with VS Code on your laptop, over SSH. The laptop needs the extension *Remote - SSH*. Only the user `aria`
+can read that folder, and nobody can sign in as `aria` until you allow it. This lets in whoever has a key in your own `authorized_keys`:
+
+```bash
+sudo usermod --shell /bin/bash aria
+sudo install -d -m 0700 -o aria -g aria /var/lib/aria/.ssh
+sudo install -m 0600 -o aria -g aria ~/.ssh/authorized_keys /var/lib/aria/.ssh/
+```
+
+The first time, ARIA asks what SSH calls the server on that laptop, such as `aria@my-server`. Who signs in this way can do all that ARIA can.
+Did you install ARIA with `--user` and your own name? Then you need none of this, and sign in as yourself.
 
 ## Build and run from source
 

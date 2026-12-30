@@ -15,6 +15,8 @@ export interface SettingsSectionInfo {
   edition?: AppEdition;
   /** Only on this system. */
   platform?: Platform;
+  /** About a desktop: not on a server, which has no screen. */
+  desktop?: true;
 }
 
 export interface SettingsPageInfo {
@@ -22,6 +24,8 @@ export interface SettingsPageInfo {
   label: string;
   /** One line under the page's title. */
   description: string;
+  /** The same on a server, where that's something else. */
+  serverDescription?: string;
   sections: readonly SettingsSectionInfo[];
 }
 
@@ -30,9 +34,10 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
     page: "general",
     label: "General",
     description: "How ARIA starts, its shortcuts, other devices, voice and updates.",
+    serverDescription: "Your devices, voice and updates.",
     sections: [
-      { id: "desktop", title: "Desktop & shortcuts" },
-      { id: "keys", title: "Your keys", platform: "linux" },
+      { id: "desktop", title: "Desktop & shortcuts", desktop: true },
+      { id: "keys", title: "Your keys", platform: "linux", desktop: true },
       { id: "devices", title: "Devices" },
       { id: "voice", title: "Voice & push-to-talk" },
       { id: "updates", title: "Updates" },
@@ -72,7 +77,7 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
       { id: "away-summary", title: "“While you were away” summary" },
       { id: "phone-push", title: "Phone push notifications" },
       { id: "telegram", title: "Telegram two-way relay" },
-      { id: "toasts", title: "Toasts" },
+      { id: "toasts", title: "Toasts", desktop: true },
     ],
   },
   {
@@ -142,9 +147,9 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
   },
 ];
 
-/** The sections a page has in this app: ARIA Preview's own ones only there (D96), and Linux' only on Linux. */
-export const sectionsIn = (info: SettingsPageInfo, edition: AppEdition, platform: Platform = "win32"): readonly SettingsSectionInfo[] =>
-  info.sections.filter((s) => (!s.edition || s.edition === edition) && (!s.platform || s.platform === platform));
+/** The sections a page has in this app: ARIA Preview's own ones only there (D96), Linux' only on Linux, and none about a desktop on a server. */
+export const sectionsIn = (info: SettingsPageInfo, edition: AppEdition, platform: Platform = "win32", server = false): readonly SettingsSectionInfo[] =>
+  info.sections.filter((s) => (!s.edition || s.edition === edition) && (!s.platform || s.platform === platform) && !(s.desktop && server));
 
 /** The page Customize opens on the first time. */
 export const FIRST_CUSTOMIZE_PAGE: CustomizePage = "general";
@@ -169,6 +174,10 @@ export interface SettingEntry {
   edition?: AppEdition;
   /** Only on this system, like the section. */
   platform?: Platform;
+  /** About a desktop, though its section isn't: not on a server. */
+  desktop?: true;
+  /** Only on a server. */
+  server?: true;
 }
 
 const at = (page: CustomizePage, section?: string): SettingTarget => ({ view: "customize", page, ...(section ? { section } : {}) });
@@ -182,13 +191,14 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Close the window without a tray", keywords: ["close", "quit", "keep running", "background", "tray"], target: at("general", "desktop"), platform: "linux" },
   { title: "Where your keys are kept", keywords: ["keyring", "key file", "keychain", "gnome keyring", "kwallet", "wallet", "secrets", "tokens", "password", "locked", "unlock"], target: at("general", "keys"), platform: "linux" },
   { title: "Use ARIA from other devices", keywords: ["phone", "mobile", "android", "iphone", "tablet", "laptop", "network", "lan", "wifi", "remote", "browser", "qr code", "pair", "add a device"], target: at("general", "devices") },
-  { title: "Keep this PC awake", keywords: ["sleep", "awake", "power", "device", "phone"], target: at("general", "devices") },
+  { title: "Keep this PC awake", desktop: true, keywords: ["sleep", "awake", "power", "device", "phone"], target: at("general", "devices") },
+  { title: "VS Code on this device, over SSH", server: true, keywords: ["editor", "vscode", "open in vs code", "remote", "worktree", "ssh"], target: at("general", "devices") },
   { title: "PIN for sensitive changes", keywords: ["pin", "device", "phone", "lock", "security"], target: at("general", "devices") },
-  { title: "Spoken announcements", keywords: ["voice", "speak", "read aloud", "say", "tts", "text to speech", "system voice"], target: at("general", "voice") },
+  { title: "Spoken announcements", desktop: true, keywords: ["voice", "speak", "read aloud", "say", "tts", "text to speech", "system voice"], target: at("general", "voice") },
   { title: "Push-to-talk", keywords: ["voice", "microphone", "mic", "dictation", "speech to text", "stt", "whisper", "transcribe"], target: at("general", "voice") },
   { title: "Cloud voice endpoint and API key", keywords: ["voice", "openai", "tts", "stt", "key", "cloud"], target: at("general", "voice") },
-  { title: "Check for ARIA updates automatically", keywords: ["update", "upgrade", "new version", "release", "check now", "install"], target: at("general", "updates") },
-  { title: "ARIA Preview: try new features in a separate app", keywords: ["preview", "beta", "pre-release", "prerelease", "channel", "track", "early access", "insider", "new features", "fall back", "stable"], target: at("general", "updates") },
+  { title: "Check for ARIA updates automatically", desktop: true, keywords: ["update", "upgrade", "new version", "release", "check now", "install"], target: at("general", "updates") },
+  { title: "ARIA Preview: try new features in a separate app", desktop: true, keywords: ["preview", "beta", "pre-release", "prerelease", "channel", "track", "early access", "insider", "new features", "fall back", "stable"], target: at("general", "updates") },
   // Models & budget
   { title: "ARIA's model and reasoning effort", keywords: ["chat", "conductor", "model", "effort", "reasoning", "llm", "gpt", "claude"], target: at("models", "chat-model") },
   { title: "Worker profiles", keywords: ["background tasks", "profile", "model", "mode", "autopilot", "plan", "task budget", "who picks"], target: at("models", "worker-profiles") },
@@ -266,6 +276,9 @@ export function normalizeSearch(text: string): string {
     .trim();
 }
 
+const isDesktops = (target: SettingTarget): boolean =>
+  target.view === "customize" && pageInfo(target.page).sections.some((s) => s.id === target.section && s.desktop);
+
 export function whereText(target: SettingTarget): string {
   if (target.view !== "customize") return target.label;
   const page = pageInfo(target.page);
@@ -278,13 +291,14 @@ export function whereText(target: SettingTarget): string {
  * finds "tray", "phone" doesn't find "microphone"), best first: the title's first word, then another word of the
  * title, then only the other words. Only the settings this app has (`edition`) on this system (`platform`).
  */
-export function searchSettings(query: string, limit = 10, edition: AppEdition = "stable", platform: Platform = "win32"): SettingMatch[] {
+export function searchSettings(query: string, limit = 10, edition: AppEdition = "stable", platform: Platform = "win32", server = false): SettingMatch[] {
   const words = normalizeSearch(query).split(" ").filter(Boolean);
   if (words.length === 0) return [];
   const scored: Array<{ match: SettingMatch; score: number; order: number }> = [];
   SETTINGS.forEach((setting, order) => {
     if (setting.edition && setting.edition !== edition) return;
     if (setting.platform && setting.platform !== platform) return;
+    if (server ? setting.desktop || isDesktops(setting.target) : setting.server) return;
     const entry = platform === "linux" && setting.linuxTitle ? { ...setting, title: setting.linuxTitle } : setting;
     const where = whereText(entry.target);
     const title = normalizeSearch(entry.title);

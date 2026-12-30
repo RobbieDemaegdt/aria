@@ -18,7 +18,7 @@ export interface SystemWords {
   systemVoice: string;
   usingSystemVoice: string;
   /** What to do when the system has no voice at all, where that happens. */
-  noSystemVoice?: string;
+  noSystemVoice?: string | undefined;
   /** whisper.cpp's program, by its names, and examples of where it is. */
   whisperPrograms: readonly string[];
   whisperExample: string;
@@ -33,7 +33,8 @@ export interface SystemWords {
   /** What a sandboxed task never gets to read as a whole. */
   tooBroad: string;
   worktrees: string;
-  hotkeyFrom: string;
+  /** Where the quick prompt's hotkey works. Not on a server: a browser gives a page no such keys. */
+  hotkeyFrom?: string | undefined;
   allowFirewall: string;
   allowFirewallHint: string;
 }
@@ -90,8 +91,38 @@ const LINUX: SystemWords = {
   allowFirewallHint: "Your desktop asks for an administrator's password",
 };
 
+/** A server without a screen (Phase G): what's about a desktop isn't shown there, so its words are never read. */
+const SERVER: SystemWords = {
+  ...LINUX,
+  keychain: "ARIA's own store on the server",
+  theKeychain: "ARIA's own store on the server",
+  // Your devices speak, each with a voice of its own.
+  systemVoice: "Each device's own voice (free)",
+  usingSystemVoice: "Each device speaks with its own voice.",
+  noSystemVoice: undefined,
+  projectRootExample: "/var/lib/aria/projects",
+  reposExample: "/var/lib/aria/projects",
+  readablePathExample: "/srv/data",
+  readablePathInWords: "/srv/data",
+  worktrees: "in a folder of their own",
+  hotkeyFrom: undefined,
+};
+
+/**
+ * ARIA's sentences are about the PC it runs on, where you sign in with GitHub CLI yourself. On a server without a screen (`server`: its own
+ * command, `aria`) they're about the server, and signing in is that command's work: ARIA runs as another user than you there. It's for
+ * ARIA's own sentences. One that says what to click at the PC needs another for a server.
+ */
+export function forHost(server: string | undefined, text: string): string {
+  if (server === undefined) return text;
+  return text
+    .replace(/\b(the|this|your) PC\b/gi, (_, word: string) => (/^[A-Z]/.test(word) ? "The server" : "the server"))
+    .replace(/`(?:gh auth (?:login|status)|copilot)`(?: (?:once|again))*(?: in a terminal)|`gh auth (?:login|status)`/g, `\`sudo ${server} sign-in\` on the server`);
+}
+
 /** ARIA for the Mac isn't made yet (`docs/linux-plan.md` is about Linux), so it has Linux' words, which fit it best. */
-export function systemWords(pc: Pick<PcState, "platform" | "keys"> | undefined): SystemWords {
+export function systemWords(pc: Pick<PcState, "platform" | "keys" | "kind"> | undefined): SystemWords {
+  if (pc?.kind === "service") return SERVER;
   if (!pc || pc.platform === "win32") return WINDOWS;
   return pc.keys?.state === "file" ? { ...LINUX, keychain: "ARIA's key file", theKeychain: "ARIA's key file" } : LINUX;
 }

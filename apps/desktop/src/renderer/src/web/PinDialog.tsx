@@ -1,6 +1,7 @@
 /** The PIN, asked when a sensitive change needs it; then ten minutes not again. */
 import { useState } from "react";
 import { FullScreen } from "../components/PhoneParts";
+import { isServer, onServer, say } from "../pc";
 
 export function PinDialog({ give, close }: { give: (pin: string) => Promise<"right" | "wrong" | "locked" | "none">; close: (unlocked: boolean) => void }) {
   const [pin, setPin] = useState("");
@@ -15,10 +16,10 @@ export function PinDialog({ give, close }: { give: (pin: string) => Promise<"rig
         close(true);
         return;
       }
-      setError(answer === "wrong" ? "That isn't your PIN." : "Too many wrong PINs. Allow this device to try again on the PC, in Customize › General › Devices.");
+      setError(answer === "wrong" ? "That isn't your PIN." : isServer() ? `Too many wrong PINs. Allow this device to try again, on the server: ${onServer("devices unlock")}` : "Too many wrong PINs. Allow this device to try again on the PC, in Customize › General › Devices.");
       setPin("");
     } catch {
-      setError("No connection to your PC. Try again.");
+      setError(say("No connection to your PC. Try again."));
     }
     setBusy(false);
   };

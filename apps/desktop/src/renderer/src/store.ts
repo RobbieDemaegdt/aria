@@ -280,6 +280,10 @@ interface AriaStore {
   memory: MemoryState;
   /** MCP servers and tools, and your rules for them (Customize › Integrations). */
   integrations: IntegrationsState;
+  /** On a server: asks how SSH gets there from this device (OpenInEditor.tsx). */
+  askingSshName?: boolean;
+  /** On a server: the page of the sign-in started here, for you to open. */
+  signInPage?: string | undefined;
   /** GitHub watches, newest first (PLAN.md §4.6). */
   watches: Watch[];
   /** Whether ARIA can read GitHub, as whom, and the inbox switch. */
@@ -540,6 +544,8 @@ interface AriaStore {
   /** Copilot's sign-in to a server, or (`as: "aria"`) ARIA's own, as the app set for it. */
   signIn(server: string, as?: "aria"): Promise<string | null>;
   cancelSignIn(): Promise<string | null>;
+  /** On a server: gives it the address the sign-in ended on in this browser. */
+  finishSignIn(server: string, address: string): Promise<string | null>;
   /** Sets the app ARIA signs in to a server as (its own sign-in), or with null forgets it and its tokens. */
   setAriaSignInApp(server: string, app: { clientId: string; tenant?: string; useCode?: boolean } | null): Promise<string | null>;
   moveIntegrationRules(from: string, to: string): Promise<string | null>;
@@ -563,7 +569,8 @@ interface AriaStore {
   /** From link… (D84): reads and checks a config file's link; nothing is written. */
   checkTrackerLink(url: string): Promise<TrackerLinkCheck>;
   importTrackerLink(input: { token: string; replace?: boolean }): Promise<TrackerImportResult>;
-  openTrackerFolder(): Promise<void>;
+  /** Answers where it is, on a server. */
+  openTrackerFolder(): Promise<string | undefined>;
   addMarketplace(source: string): Promise<{ name?: string; error?: string }>;
   removeMarketplace(name: string, force?: boolean): Promise<{ removed?: boolean; dependentPlugins?: string[]; error?: string }>;
   browseMarketplace(name: string): Promise<{ plugins?: MarketplaceCatalogPlugin[]; error?: string }>;
@@ -689,7 +696,8 @@ interface AriaStore {
   openCliTerminal(target: "copilot" | "gh_login"): Promise<string | null>;
   /** Where your keys are kept, on Linux. Says what went wrong, if anything. */
   setKeyStore(to: "unlock" | "file" | "keyring"): Promise<string | null>;
-  openLogsFolder(): Promise<void>;
+  /** Answers where it is, on a server. */
+  openLogsFolder(): Promise<string | undefined>;
   openOnboardingModal(): void;
   closeOnboardingModal(): void;
   openWhatsNewModal(): void;
@@ -1181,7 +1189,7 @@ export const useAria = create<AriaStore>((set, get) => {
           set({ memory: event.memory });
           break;
         case "integrations":
-          set({ integrations: event.integrations });
+          set({ integrations: event.integrations, ...(event.integrations.signIn?.state === "waiting" ? {} : { signInPage: undefined }) });
           break;
         case "watch": {
           const watches = [...get().watches];
@@ -1981,12 +1989,18 @@ export const useAria = create<AriaStore>((set, get) => {
       return failure(() => window.aria.setIntegrationRule({ server, wireName, scope, effect }));
     },
     async signIn(server, as) {
-      return failure(() => window.aria.signIn({ server, ...(as ? { as } : {}) }));
+      return failure(async () => {
+        const { url } = await window.aria.signIn({ server, ...(as ? { as } : {}) });
+        if (url) set({ signInPage: url });
+      });
     },
     async setAriaSignInApp(server, app) {
       return failure(() =>
         window.aria.setAriaSignInApp(app ? { server, clientId: app.clientId, ...(app.tenant ? { tenant: app.tenant } : {}), ...(app.useCode ? { useCode: true } : {}) } : { server, clientId: null }),
       );
+    },
+    async finishSignIn(server, address) {
+      return failure(() => window.aria.finishSignIn({ server, address }));
     },
     async cancelSignIn() {
       return failure(() => window.aria.cancelSignIn());
@@ -2083,9 +2097,8 @@ export const useAria = create<AriaStore>((set, get) => {
       }
     },
     async openTrackerFolder() {
-      await window.aria.openTrackerFolder().catch(() => {
-        // Best-effort shell open.
-      });
+      // Best-effort shell open.
+      return (await window.aria.openTrackerFolder().catch(() => undefined))?.folder;
     },
     async addMarketplace(source) {
       try {
@@ -2529,9 +2542,8 @@ export const useAria = create<AriaStore>((set, get) => {
     },
 
     async openLogsFolder() {
-      await window.aria.openLogsFolder().catch(() => {
-        // Best-effort shell open.
-      });
+      // Best-effort shell open.
+      return (await window.aria.openLogsFolder().catch(() => undefined))?.folder;
     },
 
     openOnboardingModal() {

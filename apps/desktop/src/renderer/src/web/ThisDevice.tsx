@@ -6,6 +6,7 @@ import { speakAnnouncement } from "../voice";
 import { Certificate } from "./Certificate";
 import { useInstall } from "./install";
 import { setSpeakHere, speakHere, type SpeakHere } from "./speech";
+import { isServer, say } from "../pc";
 
 /** What this device says aloud. Its browser only speaks while ARIA is on its screen. */
 export function SpeakHereSetting() {
@@ -29,7 +30,7 @@ export function SpeakHereSetting() {
         <option value="blocking">When something needs me</option>
         <option value="all">Also when a task is done</option>
       </select>
-      <span className="block text-xs text-muted">Only while ARIA is on this screen. The PC has its own setting, in Customize › General › Voice.</span>
+      <span className="block text-xs text-muted">{isServer() ? "Only while ARIA is on this screen." : "Only while ARIA is on this screen. The PC has its own setting, in Customize › General › Voice."}</span>
     </label>
   );
 }
@@ -40,7 +41,7 @@ export function HomeScreen() {
   if (state === "app") return <p className="text-sm text-muted">This is ARIA from your home screen.</p>;
   return (
     <div className="space-y-2 text-sm" data-testid="home-screen" data-state={state}>
-      <p>ARIA then opens from an icon, without the browser&apos;s bars, and also shows itself while your PC doesn&apos;t answer.</p>
+      <p>{say("ARIA then opens from an icon, without the browser's bars, and also shows itself while your PC doesn't answer.")}</p>
       {state === "offered" ? (
         <button type="button" data-testid="home-screen-install" onClick={() => void install()} className="rounded-lg bg-accent px-4 py-2 font-medium text-white">
           Add ARIA to the home screen
@@ -50,7 +51,7 @@ export function HomeScreen() {
           Install ARIA&apos;s certificate first (below), then use <span className="font-medium">Add to Home screen</span> or <span className="font-medium">Install app</span> in the browser&apos;s menu. Without the certificate you only get a shortcut.
         </p>
       )}
-      {/Android/.test(navigator.userAgent) && <p className="text-muted">Chrome has Google make the app. Google sees its name, its icon and your PC&apos;s address on your network for that, and nothing of what&apos;s in ARIA.</p>}
+      {/Android/.test(navigator.userAgent) && <p className="text-muted">{say("Chrome has Google make the app. Google sees its name, its icon and your PC's address on your network for that, and nothing of what's in ARIA.")}</p>}
     </div>
   );
 }

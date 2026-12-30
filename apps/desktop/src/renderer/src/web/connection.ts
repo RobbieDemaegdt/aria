@@ -5,6 +5,7 @@
  */
 import type { ActionName } from "@aria/protocol/channels";
 import type { EngineEvent, LanAnswer, LanStreamMessage } from "@aria/protocol";
+import { say } from "../pc";
 
 /** `offline`: it keeps trying. `unpaired`: this device was removed, or never added. */
 export type LinkState = "connecting" | "online" | "offline" | "unpaired";
@@ -101,7 +102,7 @@ export class PcConnection {
       try {
         answer = (await (await this.post(`call/${action}`, input === undefined ? {} : { input }, { headers: { "x-aria-call": id } })).json()) as LanAnswer;
       } catch {
-        if (!patient && Date.now() >= until) throw new Error("No connection to your PC. Try again when it's back.");
+        if (!patient && Date.now() >= until) throw new Error(say("No connection to your PC. Try again when it's back."));
         await Promise.race([this.once(), sleep(500)]);
         continue;
       }
