@@ -16,6 +16,10 @@ runtime.signInScripts.set("Work IQ Mail", { url: "https://login.example.invalid/
 const OWN = "127.0.0.2";
 const listen = Server.prototype.listen as (...args: unknown[]) => Server;
 Server.prototype.listen = function (this: Server, ...args: unknown[]) {
+  if (args[1] === "::1") {
+    process.nextTick(() => this.emit("error", Object.assign(new Error("No IPv6 on this other computer."), { code: "EADDRNOTAVAIL" })));
+    return this;
+  }
   return listen.apply(this, args[0] === 0 && (args[1] === "127.0.0.1" || args[1] === "localhost") ? [0, OWN, ...args.slice(2)] : args);
 } as typeof Server.prototype.listen;
 const { get } = http;

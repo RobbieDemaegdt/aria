@@ -1,5 +1,5 @@
 /** The try itself (run.sh), as root in the container: it starts ARIA as the user `sam`, and talks to its window from outside. */
-/* global fetch, WebSocket */
+/* global fetch, setTimeout, WebSocket */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import console from "node:console";
@@ -100,6 +100,8 @@ async function inWindow(code) {
   });
   try {
     return await new Promise((resolve, reject) => {
+      // Said here, or the whole try waits until CI ends it, without a word.
+      setTimeout(() => reject(new Error(`ARIA didn't answer to ${code}.`)), 60_000).unref();
       socket.onmessage = ({ data }) => {
         const { id, result } = JSON.parse(data);
         if (id !== 1) return;
@@ -210,6 +212,10 @@ try {
   step(`ARIA Preview ${old} starts, with its keys and the sandbox`);
   assert.equal(installed(), written(old));
   start();
+  // A new installation asks where ARIA runs, and until you say so there's nothing of it.
+  const app = await until("the first question", () => inWindow("window.ariaApp.state()"));
+  assert.deepEqual([app.first, app.here.on, existsSync(`${HOME}/.config/ARIA Preview/aria.db`)], [true, false, false]);
+  assert.equal(await inWindow('window.ariaApp.do({ do: "choose", what: "here" })'), null);
   await healthy(old);
 
   step("it finds the next version");
@@ -240,6 +246,7 @@ try {
   await until("ARIA to stop", () => !running());
   start();
   await healthy(next);
+  assert.equal((await inWindow("window.ariaApp.state()")).first, false, "it asks only once");
   assert.equal((await state()).updateStatus.phase, "idle");
   assert.equal(statSync(`${HOME}/.config/ARIA Preview`).mode & 0o777, 0o700);
 

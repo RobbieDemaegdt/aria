@@ -8,8 +8,16 @@ import { answerIn, comesBackTo } from "@aria/core";
 
 const WAIT_MS = 5 * 60_000;
 
-/** Starts waiting for where `page` ends. Undefined when it can't: the page doesn't say, or something else here has that port. */
-export async function waitForAnswer(page: string, forMs = WAIT_MS): Promise<{ answer: Promise<string | undefined>; stop: () => void } | undefined> {
+/** `localhost` is either of them. A browser takes the second first, where there is one. */
+const LOCALHOST = ["127.0.0.1", "::1"];
+/** What a machine says about an address it doesn't have: without IPv6 there's no second one. */
+const NOT_HERE = new Set(["EADDRNOTAVAIL", "EAFNOSUPPORT"]);
+
+/**
+ * Starts waiting for where `page` ends. Undefined when it can't: the page doesn't say, or something else here has that port, on either
+ * address of `localhost`. The answer would go to that program then, and it's not for everyone.
+ */
+export async function waitForAnswer(page: string, { forMs = WAIT_MS, localhost = LOCALHOST } = {}): Promise<{ answer: Promise<string | undefined>; stop: () => void } | undefined> {
   if (!URL.canParse(page)) return undefined;
   const url = new URL(page);
   if (url.protocol !== "https:" || url.username || url.password) return undefined;
@@ -33,7 +41,7 @@ export async function waitForAnswer(page: string, forMs = WAIT_MS): Promise<{ an
   const timer = setTimeout(stop, forMs);
   timer.unref();
   const listen = (host: string) =>
-    new Promise<boolean>((resolve) => {
+    new Promise<"waits" | "not here" | "taken">((resolve) => {
       const server = createServer((req, res) => {
         res.setHeader("Content-Type", "text/plain; charset=utf-8");
         res.setHeader("Connection", "close");
@@ -49,16 +57,14 @@ export async function waitForAnswer(page: string, forMs = WAIT_MS): Promise<{ an
           stop();
         });
       });
-      server.once("error", () => resolve(false));
+      server.once("error", (error: NodeJS.ErrnoException) => resolve(NOT_HERE.has(error.code ?? "") ? "not here" : "taken"));
       server.listen(Number(port), host, () => {
         servers.push(server);
-        resolve(true);
+        resolve("waits");
       });
     });
-  // `localhost` is either of them, and a machine can be without the second.
-  const hosts = hostname === "localhost" ? ["127.0.0.1", "::1"] : [hostname.replace(/^\[|\]$/g, "")];
-  const [first] = await Promise.all(hosts.map(listen));
-  if (!first) {
+  const each = await Promise.all((hostname === "localhost" ? localhost : [hostname.replace(/^\[|\]$/g, "")]).map(listen));
+  if (each.includes("taken") || !each.includes("waits")) {
     stop();
     return undefined;
   }

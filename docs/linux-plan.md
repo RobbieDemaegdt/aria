@@ -763,6 +763,8 @@ toasts, and without a fingerprint to compare.
   for the page, and sends nothing before it.
 - **A page can outlive its server.** ARIA's page keeps itself on a phone with a service worker. In the app that showed an ARIA that was off as open. So
   the app lets no page have one, and says itself that an ARIA doesn't answer.
+- **`localhost` is two addresses**, and a browser takes the IPv6 one first. When another program had the port there, it got a sign-in's answer and the
+  app waited for nothing. Now the app waits only when it has both, and otherwise you paste the address. CI found this one: it has IPv6.
 - **Chromium's page about an error counts as loaded** right after the load that failed, so the app has to remember that it did.
 
 **Done when** a Windows laptop and a Linux laptop, both without an engine, do a day's work on an ARIA elsewhere: a question arrives as a toast, a click

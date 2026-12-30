@@ -235,8 +235,26 @@ describe("waiting for a sign-in's answer, for an ARIA elsewhere", () => {
     expect(await waitForAnswer(pageFor("https://aria.example/callback"))).toBeUndefined();
     expect(await waitForAnswer(pageFor(`http://127.0.0.1:${port}/`).replace("https:", "http:"))).toBeUndefined();
     expect(await waitForAnswer("file:///etc/passwd")).toBeUndefined();
-    const waiting = (await waitForAnswer(pageFor(`http://127.0.0.1:${port}/callback`), 20))!;
+    const waiting = (await waitForAnswer(pageFor(`http://127.0.0.1:${port}/callback`), { forMs: 20 }))!;
     expect(await waiting.answer).toBeUndefined();
+  });
+
+  it("not when another program has the port on localhost's other address, where the browser may go first", async () => {
+    const port = await freePort();
+    const page = pageFor(`http://localhost:${port}/callback`);
+    // Another address of this machine stands for ::1, which not every machine has.
+    const [own, other] = ["127.0.0.1", "127.0.0.2"];
+    const taken = http.createServer();
+    await new Promise<void>((resolve) => taken.listen(port, other, resolve));
+    expect(await waitForAnswer(page, { localhost: [own, other] })).toBeUndefined();
+    await new Promise((resolve) => taken.close(resolve));
+    const both = (await waitForAnswer(page, { localhost: [own, other] }))!;
+    expect(await get(`http://${other}:${port}/callback?code=x&state=s1`)).toBe(200);
+    expect(await both.answer).toBe(`http://localhost:${port}/callback?code=x&state=s1`);
+    // The real two: a machine without IPv6 only has the first, and that's enough.
+    const one = (await waitForAnswer(page))!;
+    expect(await get(`http://${own}:${port}/callback?code=x&state=s1`)).toBe(200);
+    expect(await one.answer).toBeDefined();
   });
 });
 
