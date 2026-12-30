@@ -5,7 +5,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -427,6 +427,7 @@ export class AriaEngine {
   private profilesStore: Profiles | undefined;
   private taskManager: TaskManager | undefined;
   private worktreeRootPath: string | undefined;
+  private attachmentsFallback: string | undefined;
   private latestDoctorReport: DoctorReport | undefined;
   private pc: PcState;
   /** What's waiting for the status to change. */
@@ -3154,9 +3155,8 @@ ${digest.text}` : note, note } : digest;
       mkdirSync(dirs.attachments, { recursive: true });
       return dirs.attachments;
     } catch {
-      const fallback = path.join(os.tmpdir(), "aria-attachments");
-      mkdirSync(fallback, { recursive: true });
-      return fallback;
+      // A folder nobody else can have made, or look in: on Linux everyone on the PC shares the one it's in.
+      return (this.attachmentsFallback ??= mkdtempSync(path.join(os.tmpdir(), "aria-attachments-")));
     }
   }
 

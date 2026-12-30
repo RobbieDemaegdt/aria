@@ -359,6 +359,14 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
       return { ok: true, output: `cat: No such file or directory\n${mark}\n` };
     };
     expect(await trySandbox(dirs, async (request) => works(request))).toEqual({ supported: true });
+    // Its write reaches the host's copy of the worktree a moment after the command ends (a bind mount on a busy filesystem): still a yes.
+    expect(
+      await trySandbox(dirs, async (request) => {
+        const { mark, ran } = files(request);
+        setTimeout(() => writeFileSync(ran, `${mark}\n`), 300);
+        return { ok: true, output: `cat: No such file or directory\n${mark}\n` };
+      }),
+    ).toEqual({ supported: true });
     // It only says that it ran.
     expect(await trySandbox(dirs, async (request) => ({ ok: true, output: files(request).mark }))).toMatchObject({ supported: false });
     // It lets something out: a read, or a write.

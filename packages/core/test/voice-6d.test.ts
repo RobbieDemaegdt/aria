@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -203,7 +203,7 @@ describe("Phase 6D: VoiceService, whisper.cpp CLI & Cloud STT/TTS (D70)", () => 
     writeFileSync(
       fakeWhisperScript,
       `
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const fIdx = args.indexOf("-f");
 const wavPath = fIdx >= 0 ? args[fIdx + 1] : "";
@@ -213,7 +213,7 @@ if (!wavPath || !existsSync(wavPath)) {
 }
 const header = readFileSync(wavPath).subarray(0, 4).toString("ascii");
 if (header !== "RIFF") process.exit(3);
-writeFileSync(${JSON.stringify(capturedPathFile)}, wavPath, "utf8");
+writeFileSync(${JSON.stringify(capturedPathFile)}, JSON.stringify([wavPath, statSync(wavPath).mode & 0o777]), "utf8");
 process.stdout.write("[00:00:00.000 --> 00:00:01.800]   Run the Moonrise unit tests  \\n[BLANK_AUDIO]\\n");
 `,
       "utf8",
@@ -236,11 +236,11 @@ process.stdout.write("[00:00:00.000 --> 00:00:01.800]   Run the Moonrise unit te
     expect(result.text).toBe("Run the Moonrise unit tests");
 
     // Verify the temporary WAV file was unlinked in `finally`
-    const usedWavPath = existsSync(capturedPathFile)
-      ? (await import("node:fs")).readFileSync(capturedPathFile, "utf8").trim()
-      : "";
+    const [usedWavPath, mode] = JSON.parse(readFileSync(capturedPathFile, "utf8")) as [string, number];
     expect(usedWavPath).toContain("aria-ptt-");
     expect(existsSync(usedWavPath)).toBe(false);
+    // On Linux everyone on the PC shares the temp folder: nobody else gets to hear it meanwhile.
+    if (process.platform !== "win32") expect(mode).toBe(0o600);
   });
 
   it("validates cloud endpoints, stores API keys via VoiceSecretStore, and calls cloud STT and TTS", async () => {

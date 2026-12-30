@@ -114,6 +114,30 @@ describe("meeting an ARIA elsewhere", () => {
     expect(address).toMatch(/^https:/);
   });
 
+  it("doesn't drink in whatever a server pours back, even behind the right certificate", async () => {
+    const { kept } = await aria();
+    const authority = kept().authority.cert;
+    // A real ARIA's certificate chain, so the connection is trusted, in front of a server that answers with far more than an answer ever is.
+    let poured = 0;
+    const flood = https.createServer({ key: kept().server.key, cert: kept().server.cert + authority }, (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      const chunk = "x".repeat(64 * 1024);
+      const pour = () => {
+        while (poured < 8 * 1024 * 1024 && res.write(chunk)) poured += chunk.length;
+        if (poured < 8 * 1024 * 1024) res.once("drain", pour);
+        else res.end();
+      };
+      res.on("error", () => undefined);
+      pour();
+    });
+    servers.push(flood);
+    await new Promise<void>((resolve) => flood.listen(0, "127.0.0.1", resolve));
+    const address = `https://127.0.0.1:${(flood.address() as AddressInfo).port}`;
+    await expect(post(address, authority, "claim", { request: "x" })).rejects.toThrow();
+    // It was cut off well before all of it arrived.
+    expect(poured).toBeLessThan(2 * 1024 * 1024);
+  });
+
   it("only goes to your own network", () => {
     expect(addressOf("192.168.1.5:47800")).toBe("https://192.168.1.5:47800");
     expect(addressOf(" https://homeserver.local:47800/x?y ")).toBe("https://homeserver.local:47800");

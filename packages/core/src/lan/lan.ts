@@ -9,7 +9,7 @@ import type { ActionTable, LanControl } from "../api/actions.ts";
 import type { Logger } from "../util/logger.ts";
 import { currentCertificates, fingerprint, type LanCertificates } from "./certificates.ts";
 import { LanDevices, type LanSettings } from "./devices.ts";
-import { allowScript, checkScript, localName, offeredNetworks, pcAddresses, readCheck, type PcAddress } from "./network.ts";
+import { allowScript, checkScript, localName, offeredNetworks, pcAddresses, readCheck, routedAddress, type PcAddress } from "./network.ts";
 import type { Ends } from "./own-machine.ts";
 import { Pairing } from "./pairing.ts";
 import { forDevices, LanServer } from "./server.ts";
@@ -89,6 +89,8 @@ export interface LanAccessOptions {
   fromYou?: ((ends: Ends) => boolean) | undefined;
   /** For tests: which addresses to listen on, and to answer this PC itself. */
   addresses?: () => PcAddress[];
+  /** The address this machine answers somebody from (network.ts). */
+  routedFrom?: (remote: string) => Promise<string | undefined>;
   hostname?: string;
   allowOwnAddress?: boolean;
 }
@@ -134,6 +136,7 @@ export class LanAccess implements LanControl {
       names: () => this.names(),
       ...(options.allowOwnAddress ? { allowOwnAddress: true } : {}),
       ...(options.fromYou ? { fromYou: options.fromYou } : {}),
+      ...(options.choosesNetworks ? { byChosenNetwork: (remote: string) => this.byChosenNetwork(remote) } : {}),
       changed: () => this.changed(),
       log: options.log,
       now: this.now,
@@ -321,6 +324,17 @@ export class LanAccess implements LanControl {
     const next = this.busy.then(() => this.fit());
     this.busy = next;
     return next;
+  }
+
+  /** The network an answer to `remote` leaves by is the one it came from, as far as this machine knows, and it has to be one you chose. */
+  private async byChosenNetwork(remote: string): Promise<boolean> {
+    const own = await (this.options.routedFrom ?? routedAddress)(remote.replace(/^::ffff:/i, ""));
+    if (own === undefined) return false;
+    if (this.found.some(({ address }) => address === own)) return true;
+    // Another address on the same network, which ARIA doesn't answer on itself. (A second one can be called `eth0:1`.)
+    const card = (name: string) => name.split(":")[0]!;
+    const chosen = new Set((this.options.settings.read().networks ?? []).map(card));
+    return Object.entries(os.networkInterfaces()).some(([name, infos]) => chosen.has(card(name)) && infos?.some(({ address }) => address === own));
   }
 
   private async fit(): Promise<void> {

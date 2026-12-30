@@ -5,7 +5,8 @@
 > installing and updating it (D119), [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120),
 > [Phase F](#phase-f-the-service-l), the service (D121), [Phase G](#phase-g-the-page-for-a-server-s), its pages (D123),
 > [Phase H](#phase-h-installing-and-updating-the-service-s), its download and updates (D124), and
-> [Phase I](#phase-i-the-app-on-another-aria-m), the app on another ARIA (D125), are built (2026-12-30). The rest is proposed. ARIA
+> [Phase I](#phase-i-the-app-on-another-aria-m), the app on another ARIA (D125), are built (2026-12-30), and
+> [Phase J](#phase-j-try-it-and-look-for-a-way-in-s-each-time)'s reading pass is done (D126). The days of real use are the user's. ARIA
 > Preview v0.7.0-beta.3 is the first release with ARIA on Linux, and v0.7.0-beta.5 the first with a download for a server.
 > Nobody has used it there for real work yet. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of yours.
 > Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
@@ -777,6 +778,15 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
   WireGuard network. The week includes days away from home.
 - **Before *Add an ARIA…*:** the same for I, and a server that lies: another certificate, a page that asks the bridge for what it shouldn't, that wants
   to leave its view, or that calls itself *this PC*.
+
+**The reading pass is done** (2026-12-30, D126): phases A to I read again from an attacker's side. A second user of the same PC saw nothing of
+ARIA's (everything it keeps is `0700`/`0600` and its own), a neighbour and a container were held off the server's networks, and a lying server
+got the app nothing. **Four things tightened.** Push-to-talk wrote your recording to a world-readable temp file, and the fallback folder for
+attachments had a guessable name in the shared `/tmp`: both are yours alone now. On a server you choose which networks ARIA answers on, but Linux
+let in a connection aimed at a chosen address that came in on another card — a neighbour's LAN, or one of the machine's own containers; a door now
+admits only the networks you chose (tried with network namespaces and in the real-systemd container). And the app no longer reads a server's answer
+that is far larger than an answer ever is. **What's yours:** a week of daily use on ARIA Preview, a second real machine, days away from home, and the
+app on Windows.
 
 ## Testing
 

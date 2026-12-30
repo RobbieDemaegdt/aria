@@ -94,7 +94,8 @@ export async function post<Answer>(address: string, authority: string, route: st
         response.setEncoding("utf8");
         response.on("data", (chunk: string) => {
           said += chunk;
-          if (said.length > 100_000) request.destroy();
+          // An answer is small. More than this isn't one, and the app doesn't go on reading it.
+          if (said.length > 100_000) request.destroy(new Error(`${host} gave an answer this app doesn't understand.`));
         });
         response.on("end", () => {
           try {
