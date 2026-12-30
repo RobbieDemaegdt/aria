@@ -101,6 +101,11 @@ export interface LanServerDeps {
   allowOwnAddress?: boolean;
   /** Whether a connection from this PC is yours. Without it none is, since a task could make one. */
   fromYou?: (ends: Ends) => boolean;
+  /**
+   * Whether somebody comes in by a network you chose. An address says which one ARIA listens on, but Linux takes what's for that address on
+   * every other network as well: from a neighbour there, or one of the machine's own containers. Without it, everyone does.
+   */
+  byChosenNetwork?: (remote: string) => Promise<boolean>;
   /** A device came, went, showed ARIA or put it away. */
   changed: () => void;
   log: () => Logger | undefined;
@@ -142,6 +147,25 @@ class Refusal extends Error {
   }
 }
 
+/**
+ * Has each connection wait until it's known by which network it came. Nothing is read or said before that, not even the certificate: the
+ * server's own steps come after it. (`pauseOnConnect` keeps what's sent meanwhile.)
+ */
+function waitAtTheDoor(server: https.Server, byChosenNetwork: (remote: string) => Promise<boolean>): void {
+  const steps = server.listeners("connection") as Array<(this: https.Server, socket: Socket) => void>;
+  server.removeAllListeners("connection");
+  server.on("connection", (socket: Socket) => {
+    // They may leave while they wait.
+    const left = () => socket.destroy();
+    socket.on("error", left);
+    byChosenNetwork(socket.remoteAddress ?? "").then((chosen) => {
+      if (!chosen || socket.destroyed) return left();
+      socket.off("error", left);
+      for (const step of steps) step.call(server, socket);
+    }, left);
+  });
+}
+
 export class LanServer {
   private servers: https.Server[] = [];
   private readonly sockets = new Set<Socket>();
@@ -165,7 +189,7 @@ export class LanServer {
     const failed: Error[] = [];
     for (const address of addresses) {
       const server = https.createServer(
-        { key: certificates.server.key, cert: certificates.server.cert + certificates.authority.cert, minVersion: "TLSv1.2", headersTimeout: 10_000, requestTimeout: 120_000 },
+        { key: certificates.server.key, cert: certificates.server.cert + certificates.authority.cert, minVersion: "TLSv1.2", headersTimeout: 10_000, requestTimeout: 120_000, pauseOnConnect: this.deps.byChosenNetwork !== undefined },
         (req, res) => void this.handle(req, res),
       );
       server.maxConnections = 100;
@@ -181,6 +205,7 @@ export class LanServer {
       });
       // A browser that doesn't take the certificate, or a port scan: nothing to say.
       server.on("tlsClientError", (_error, socket) => socket.destroy());
+      if (this.deps.byChosenNetwork) waitAtTheDoor(server, this.deps.byChosenNetwork);
       try {
         await new Promise<void>((resolve, reject) => {
           server.once("error", reject);

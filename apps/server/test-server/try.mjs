@@ -56,18 +56,23 @@ const answers = (list) => {
   };
 };
 
-/** The network a phone is on: a cable between this machine and a namespace. */
+/** Two networks, each a cable between this machine and a namespace: the one the phone is on, and one ARIA isn't told to answer on. */
 function network() {
-  if (!existsSync("/run/netns/phone")) run("ip", ["netns", "add", "phone"]);
-  run("sh", ["-c", "ip link show lan0 2>/dev/null || ip link add lan0 type veth peer name phone0 netns phone"]);
-  run("ip", ["address", "replace", "10.77.0.1/24", "dev", "lan0"]);
-  run("ip", ["link", "set", "lan0", "up"]);
-  run("ip", ["netns", "exec", "phone", "ip", "address", "replace", "10.77.0.2/24", "dev", "phone0"]);
-  run("ip", ["netns", "exec", "phone", "ip", "link", "set", "phone0", "up"]);
+  for (const [who, card, net] of [["phone", "lan0", "10.77.0"], ["stranger", "lan1", "10.78.0"]]) {
+    if (!existsSync(`/run/netns/${who}`)) run("ip", ["netns", "add", who]);
+    run("sh", ["-c", `ip link show ${card} 2>/dev/null || ip link add ${card} type veth peer name ${who}0 netns ${who}`]);
+    run("ip", ["address", "replace", `${net}.1/24`, "dev", card]);
+    run("ip", ["link", "set", card, "up"]);
+    run("ip", ["netns", "exec", who, "ip", "address", "replace", `${net}.2/24`, "dev", `${who}0`]);
+    run("ip", ["netns", "exec", who, "ip", "link", "set", `${who}0`, "up"]);
+  }
+  // As a container does, or a neighbour who knows a little: what's for ARIA goes to this machine's other card.
+  run("ip", ["netns", "exec", "stranger", "ip", "route", "replace", "10.77.0.1", "via", "10.78.0.1"]);
 }
 const address = `https://10.77.0.1:${port}`;
 const node = process.execPath;
-const phone = (route, body, token) => JSON.parse(run("ip", ["netns", "exec", "phone", node, "/try/phone.mjs", address, route, JSON.stringify(body ?? {}), ...(token ? [token] : [])]));
+const from = (who) => (route, body, token) => JSON.parse(run("ip", ["netns", "exec", who, node, "/try/phone.mjs", address, route, JSON.stringify(body ?? {}), ...(token ? [token] : [])]));
+const [phone, stranger] = [from("phone"), from("stranger")];
 const call = (action, token, input) => phone(`/api/call/${action}`, { input }, token);
 /** Whether a program of a user of this machine gets an answer. */
 const here = (user) => JSON.parse(run("runuser", ["--user", user, "--", node, "/try/phone.mjs", address, "/"], { cwd: "/" }));
@@ -145,6 +150,8 @@ if (part === "install") {
   });
   aria("certificate", "/tmp/aria-ca.crt");
   assert.deepEqual(phone("/"), { status: 200, aria: true });
+  // Linux takes what's for that address on every card. ARIA says nothing to who comes by another.
+  assert.deepEqual(stranger("/"), { failed: "ECONNRESET" });
 
   step("a phone is let in from the terminal, to look only");
   const { said: adding, token } = await letIn("l", [[/timesheet\? \[Y\/n\] $/, ""]]);

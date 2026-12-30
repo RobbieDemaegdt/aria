@@ -1,5 +1,6 @@
 /** What's different when ARIA is a service on a server (docs/linux-plan.md, Phase F): its networks, its own machine, the sandbox and the time. */
 import { mkdtempSync, rmSync } from "node:fs";
+import https from "node:https";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -162,6 +163,40 @@ describe("a server's networks", () => {
     expect(asked).toEqual([expect.any(Number)]);
     yours = false;
     expect(await kept()).toBe(false);
+    await lan.stop();
+  });
+
+  it("let nobody in who came by one you didn't choose, though Linux takes them for the same address", async () => {
+    const asked: string[] = [];
+    let from: string | undefined = "127.0.0.1";
+    const { lan } = await access({
+      fromYou: () => true,
+      routedFrom: async (remote) => {
+        asked.push(remote);
+        // It may take a moment, and what they say meanwhile isn't lost.
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return from;
+      },
+    });
+    const { addresses } = await lan.set({ enabled: true, networks: ["wg0"] });
+    const port = Number(new URL(addresses[0]!).port);
+    /** The certificate is what a server says first. */
+    const knock = () =>
+      new Promise<string>((resolve) => {
+        https
+          .get({ host: "127.0.0.1", port, path: "/aria-ca.crt", rejectUnauthorized: false, agent: false }, (res) => (res.resume(), resolve(String(res.statusCode))))
+          .on("error", () => resolve("nothing"));
+      });
+    expect(await knock()).toBe("200");
+    // docker0's own address: they're in a container.
+    from = "127.0.0.2";
+    expect(await knock()).toBe("nothing");
+    // No way back to them that this machine knows.
+    from = undefined;
+    expect(await knock()).toBe("nothing");
+    from = "127.0.0.1";
+    expect(await Promise.all([knock(), knock(), knock()])).toEqual(["200", "200", "200"]);
+    expect(new Set(asked)).toEqual(new Set(["127.0.0.1"]));
     await lan.stop();
   });
 });
