@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FetchLike, TokenSource } from "@aria/core";
 import { describe, expect, it } from "vitest";
-import { githubOptions, isTestRun, TEST_GITHUB_TOKEN } from "../src/main/github-options";
+import { githubOptions, isTestRun, TEST_GITHUB_TOKEN } from "../src/github-options.ts";
 
 // Nothing here fetches or runs anything: the fetch and gh's token source are stand-ins that fail the test if used.
 const fetch: FetchLike = async () => {
@@ -85,7 +85,7 @@ describe("which GitHub ARIA reads (PLAN.md §0.4: no test run asks gh or reaches
   });
 
   it("every spec that starts the app marks it a test run (the scripted runtime, the hooks, or ARIA_TEST_RUN for the real-runtime ones)", () => {
-    const e2e = fileURLToPath(new URL("../e2e", import.meta.url));
+    const e2e = fileURLToPath(new URL("../../../apps/desktop/e2e", import.meta.url));
     const specs = readdirSync(e2e).filter((f) => f.endsWith(".spec.ts"));
     expect(specs).toEqual(expect.arrayContaining(["phase1.spec.ts", "phase2.spec.ts", "ui-github.spec.ts"]));
     for (const spec of specs) {

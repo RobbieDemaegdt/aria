@@ -1,8 +1,9 @@
 # Plan: ARIA on Linux
 
 > Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
-> sandbox (D117), [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), and [Phase D](#phase-d-installing-and-updating-the-app-m),
-> installing and updating it (D119), are built (2026-12-29). The rest is proposed. The next preview is the first release with ARIA on Linux.
+> sandbox (D117), [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), [Phase D](#phase-d-installing-and-updating-the-app-m),
+> installing and updating it (D119), and [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120), are built
+> (2026-12-30). The rest is proposed. ARIA Preview v0.7.0-beta.3 is the first release with ARIA on Linux.
 > Nobody has used it there for real work yet. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of yours.
 > Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
 > without its window; and [the app as the window of an ARIA elsewhere](#the-app-on-another-aria). Once you agree, the choices under
@@ -166,21 +167,23 @@ against ARIA on Linux.
 
 ### One engine, two hosts
 
-[index.ts](../apps/desktop/src/main/index.ts) does two jobs: it's the window, the tray and the toasts, and it puts ARIA together (which runtime,
-where secrets go, GitHub, updates, the server for devices). The second job moves to a package both hosts use, `packages/host`:
+Built. [index.ts](../apps/desktop/src/main/index.ts) did two jobs: it's the window, the tray and the toasts, and it put ARIA together (which
+runtime, where secrets go, GitHub, the server for devices). The second job is now one call to a package both hosts use,
+[packages/host](../packages/host/src/host.ts). Nothing in it knows Electron, and nothing runs until the host says so. The app calls it once:
 
 | Piece | Shared (`packages/host`) | The app gives, on Windows and Linux | The service gives |
 |---|---|---|---|
-| Secrets | The slots, as in `secret-settings.ts`, and a key of ARIA's own | `safeStorage` | [A key from systemd](#secrets) |
-| Requests to GitHub | The rules of `github-fetch.ts` | Chromium's | Node's `fetch`, with `HTTPS_PROXY` |
+| Secrets | Where each is kept, and what happens to one that can't be read | What encrypts them: `safeStorage`, or on Linux [ARIA's own key](#secrets) | [A key from systemd](#secrets) |
+| Runtimes | Copilot's, ARIA's own, and which session goes to which | | |
+| GitHub | Whose token, and that a test never reaches it (`github-options.ts`) | Requests through Chromium | Node's `fetch`, with `HTTPS_PROXY` |
 | What needs a screen (`Shell`) | | `pc-shell.ts` | A version that answers with what to do instead |
-| Whether you're there | The rules of `presence.ts` | Window, idle, lock, devices | Devices only |
-| Updates | The check and the download | The installer | [The updater](#installing-and-updating) |
+| Whether you're there | The rules of `presence.ts`, and devices | Window, idle, lock | Nothing: devices only |
+| Devices | The server, its certificate, who's let in | The port, the firewall, staying awake | [Where it answers](#phase-f-the-service-l) |
+| Updates | The check and the download, in the engine | The installer | [The updater](#installing-and-updating) |
 | Events | To devices | Window, toasts, tray | The log |
 
-ARIA learns what it runs on once, as `host`: `{ kind: "desktop" | "service", os: "windows" | "linux" | "macos" }`. It's in `getState`, so the
-page can say the right words. Today 14 files ask `process.platform` for themselves. The rules for commands don't need it: they go by
-[the request and the task's folder](#reading-bash).
+What ARIA runs on is in `getState`, as `pc`: `platform`, and `kind`, which is `desktop` or `service`. So the page can say the right words, on
+another device too. The rules for commands don't need it: they go by [the request and the task's folder](#reading-bash).
 
 ### Reading bash
 
@@ -646,8 +649,15 @@ ARIA Preview's package had a file of ARIA's own in it, so the two couldn't be in
 
 ### Phase E: One engine, two hosts (M)
 
-1. `packages/host`, taken out of `index.ts` [as above](#one-engine-two-hosts). No change for the app, but it could now start without an engine.
-2. `host` in `getState` says *service* too.
+**Built** (2026-12-30), except the last word: the UI specs on Windows, which CI doesn't run.
+
+1. `packages/host`, taken out of `index.ts` [as above](#one-engine-two-hosts). Nothing changes in the app.
+2. `pc` in `getState` says whether it's the app or a service.
+3. A test starts an ARIA without a window, in plain Node: a phone is let in and asks over HTTPS, gets what happens, and counts as you being
+   there. Your keys are encrypted with the host's key, the certificate stays the same through a restart, and without its key ARIA runs and says so.
+
+For [an app without an engine](#phase-i-the-app-on-another-aria-m) that one call can stay away. The window and the tray still count on an engine:
+that's part of Phase I.
 
 **Done when** the app's tests and UI specs pass unchanged on both systems, and `index.ts` is the window, the tray and Electron.
 

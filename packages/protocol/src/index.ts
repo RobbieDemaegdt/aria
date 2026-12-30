@@ -1234,9 +1234,14 @@ export interface KeyStoreState {
   keyringFound?: boolean;
 }
 
+/** What ARIA runs in: the app with its window, or a service on a computer that may have no screen (docs/linux-plan.md). */
+export type HostKind = "desktop" | "service";
+
 /** The PC ARIA runs on, for what only the PC can say. Another device shows it too, about the PC. */
 export interface PcState {
   platform: "win32" | "linux" | "darwin";
+  /** Absent: the app. */
+  kind?: HostKind;
   /** Linux only: elsewhere the system always has a place for keys. */
   keys?: KeyStoreState;
   /** False: this desktop shows no icons in a tray, so closing the window can't leave ARIA there. */

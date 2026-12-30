@@ -7,7 +7,7 @@ const here = import.meta.dirname;
 
 // The workspace packages ship TypeScript sources, so they're bundled into main and preload. Everything else in
 // package.json stays external; @github/copilot-sdk must, since it starts its bundled runtime from its package folder.
-const bundleWorkspace = { exclude: ["@aria/core", "@aria/protocol"] };
+const bundleWorkspace = { exclude: ["@aria/core", "@aria/host", "@aria/protocol"] };
 
 export default defineConfig({
   main: {

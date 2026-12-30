@@ -223,6 +223,7 @@ Not `npm run e2e -- ui-pr`: the script is already `playwright test ui-`, Playwri
 | --- | --- |
 | `packages/protocol` | the types and zod schemas the window, the main process and the engine share |
 | `packages/core` | the engine: tasks, the policy engine, watchers, trackers, the timekeeper, memory |
+| `packages/host` | puts an ARIA together without Electron: the engine, where your keys go, the server for your devices. The app uses it, and a service will |
 | `apps/desktop` | the Electron app: main process, React window, the end-to-end specs, the installers' settings, and the tries of the Linux packages |
 | `spike/` | the scripts and notes from probing the Copilot SDK before the app was written |
 | `tools/lint` | typescript-eslint, pinned to the TypeScript 6 it needs (TypeScript 7 has no compiler API yet) |

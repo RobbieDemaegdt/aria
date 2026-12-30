@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { MockGitHub } from "../../../packages/core/test/mock-github.ts";
-import { TEST_GITHUB_TOKEN } from "../src/main/github-options.ts";
+import { TEST_GITHUB_TOKEN } from "@aria/host";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
 import { phoneCardEvents, phoneCards, phoneSuggestions } from "./phone-cards.ts";
 import { phoneProblems } from "./phone-checks.ts";

@@ -1,4 +1,4 @@
-import type { LogLevel, ReleaseNoteEntry } from "@aria/protocol";
+import type { HostKind, LogLevel, ReleaseNoteEntry } from "@aria/protocol";
 import type { Clock } from "./attention/clock.ts";
 import type { PhoneSecretStore } from "./attention/phone.ts";
 import type { GitHubOptions } from "./github/access.ts";
@@ -18,11 +18,13 @@ import type { DevicesView } from "./doctor/doctor.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { VoiceSecretStore, VoiceSynthesizer, VoiceTranscriber } from "./voice/voice.ts";
 
-/** What the desktop app (or a test) gives AriaEngine. */
+/** What gives AriaEngine its place: the desktop app or a service (packages/host), or a test. */
 export interface EngineOptions {
   /** Folder for aria.db. */
   dataDir: string;
   runtime: AgentRuntime;
+  /** What it runs in, so the page can say the right words (default: the desktop app). */
+  host?: HostKind;
   /** The task tracker, as it is (tests). Without it `start()` chooses one: the setting, or the tracker of the data. */
   tracker?: TaskTracker;
   /** A config id (in `<dataDir>/trackers`) that stands in for a missing tracker setting: dev and e2e runs only. */

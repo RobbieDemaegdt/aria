@@ -426,7 +426,7 @@ export class AriaEngine {
   private taskManager: TaskManager | undefined;
   private worktreeRootPath: string | undefined;
   private latestDoctorReport: DoctorReport | undefined;
-  private pc: PcState = { platform: process.platform === "win32" || process.platform === "darwin" ? process.platform : "linux" };
+  private pc: PcState;
   /** What's waiting for the status to change. */
   private readonly statusWaiters = new Set<() => void>();
 
@@ -487,6 +487,7 @@ export class AriaEngine {
 
   constructor(options: EngineOptions) {
     this.options = options;
+    this.pc = { platform: process.platform === "win32" || process.platform === "darwin" ? process.platform : "linux", kind: options.host ?? "desktop" };
     this.updates = new AppUpdates({
       appVersion: this.appVersion(),
       clock: options.attentionClock ?? realClock,

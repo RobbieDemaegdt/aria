@@ -6,7 +6,7 @@ import type { ReleasePackage, UpdateInstaller } from "@aria/core";
 import type { KeyStoreState } from "@aria/protocol";
 import { app, powerMonitor, safeStorage, session as sessions } from "electron";
 import type { AppIdentity } from "../identity.ts";
-import { IDLE_AWAY_SECONDS, type IdleState } from "../presence.ts";
+import { IDLE_AWAY_SECONDS, type IdleState } from "@aria/host";
 import { Bus, sessionAddress, systemAddress } from "./dbus.ts";
 import { desktopKeyring, passwordStore } from "./desktop-keyring.ts";
 import { KeyStore } from "./key-store.ts";
