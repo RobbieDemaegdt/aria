@@ -326,7 +326,10 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     });
 
   return {
-    getState: call("look", () => engine.getState()),
+    getState: call("look", async () => {
+      await engine.whenOpen();
+      return engine.getState();
+    }),
     sendMessage: take(messageLevel, SendMessageInput, (input, asker) =>
       engine.sendMessage(input.text, { ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(asker ? { device: asker.device } : {}) }),
     ),

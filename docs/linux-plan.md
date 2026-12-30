@@ -623,6 +623,10 @@ on a project of yours: a change, a test, a commit.
 
 **Found on the way,** and in the table [above](#the-desktop-app): voices, your shell's `PATH`, and signing out.
 
+**Found later,** by CI for Phase F: the window is there before the engine, since the keyring and your shell's `PATH` come first. When it asked for
+everything too early, it went on showing an ARIA without a chat, tasks or a tracker. Its first question waits for the engine now. v0.7.0-beta.3
+doesn't have that yet.
+
 **Done when** you use the app from its folder on your Linux PC for a day, from the first start to a merged pull request, and find nothing that speaks
 of Windows. **Not tried:** a real GNOME or KDE session with its own lock screen, and a hotkey on Wayland. What ARIA asks them is what they document.
 

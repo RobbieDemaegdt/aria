@@ -134,6 +134,11 @@ jobs:
         working-directory: apps/desktop
         run: scripts/in-linux-desktop.sh npx playwright test ui- --trace off --timeout 180000
 
+      # In words too, for who only has the log: the page as it was when it failed.
+      - name: Say what was on the screen of what failed
+        if: failure()
+        run: find apps/desktop/e2e/.artifacts -name error-context.md -exec cat {} + | head -c 60000
+
       - name: Keep the pictures of what failed
         if: failure()
         uses: actions/upload-artifact@v4

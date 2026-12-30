@@ -1057,6 +1057,7 @@ export class AriaEngine {
     this.updates.start();
     // GitHub's watchers don't need the Copilot runtime: they start now, and resume what was watched (§4.10).
     this.github.startWatchers();
+    this.opened();
     await this.connectRuntime();
   }
 
@@ -2197,6 +2198,17 @@ ${digest.text}` : note, note } : digest;
   setPresence(present: boolean, since?: number, locked = false): void {
     if (this.stopped) return;
     this.attention.setPresence(present, since, locked);
+  }
+
+  private opened!: () => void;
+  private readonly opening = new Promise<void>((resolve) => (this.opened = resolve));
+
+  /**
+   * Once there's something to show: the chat, your tasks, the tracker. On Linux the app's window is there before that, since the keyring and
+   * your shell's PATH come first. What it's told of ARIA too early, it would go on showing.
+   */
+  whenOpen(): Promise<void> {
+    return this.opening;
   }
 
   /** Whether the database is open, so what's read from it is what you've set rather than the defaults. */
