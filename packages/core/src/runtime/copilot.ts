@@ -2330,7 +2330,7 @@ async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sand
       allowDevToolAccess: sandbox.allowDevToolAccess === true,
       sandboxMcpServers: false,
       userPolicy: {
-        filesystem: { readwritePaths, readonlyPaths: sandbox.readonly },
+        filesystem: { readwritePaths, readonlyPaths: sandbox.readonly, ...(sandbox.denied ? { deniedPaths: sandbox.denied } : {}) },
         network,
       },
     },

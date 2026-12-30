@@ -1,5 +1,6 @@
 /** The brief a worker gets (PLAN.md §9.5): the brief template (Customize › Prompts) filled in from its task and profile. */
 import type { EncodingDamage } from "@aria/protocol";
+import type { NameTrouble } from "../policy/sandbox-names.ts";
 import { DEFAULT_BRIEF_TEMPLATE, renderTemplate } from "../prompts/templates.ts";
 import type { TaskRecord } from "../store/store.ts";
 import { hostShell, type HostShell } from "../util/host.ts";
@@ -78,6 +79,8 @@ export interface EnvironmentFacts {
   searchTools?: boolean | undefined;
   /** Workspace sandbox mode (default): loopback, intra-sandbox servers (`dotnet test`) and outbound network are open. */
   workspaceSandbox?: boolean | undefined;
+  /** Why it can't look up names in that sandbox, and what solves it (policy/sandbox-names.ts). */
+  nameTrouble?: NameTrouble | undefined;
   /** The shell its commands run in; unset: this system's. */
   shell?: HostShell | undefined;
 }
@@ -98,8 +101,12 @@ const BASH_RULE = "- Shell commands run in bash, each in a new shell in this fol
 const WORKSPACE_SANDBOX_RULE =
   "- Local builds, test runners (including `dotnet test`), loopback dev servers on 127.0.0.1/localhost and outbound network work directly in this workspace sandbox; commands that need access outside the sandbox wait for the user's approval.";
 
+/** A task that doesn't know tries a download again and again, and each try costs. */
+const namesRule = ({ fix }: NameTrouble): string =>
+  `- Except that this sandbox can't look up host names on this PC: a download fails with "Could not resolve host", EAI_AGAIN or the like, however often it's tried. Work with what's here. If the task can't be done without a download, ask the user to do this first, and say that it's for the sandbox: ${fix}`;
+
 export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {}): string {
-  const { allowedPaths, githubTools, nonGit, fetchRef, requestAccess, searchTools, workspaceSandbox, shell = hostShell() } = facts;
+  const { allowedPaths, githubTools, nonGit, fetchRef, requestAccess, searchTools, workspaceSandbox, nameTrouble, shell = hostShell() } = facts;
   const place = nonGit ? "folder" : "worktree";
   const pathsNote = allowedPaths && allowedPaths.length > 0
     ? `\n- You may also read files from these allowed external paths: ${allowedPaths.map((p) => `\`${p}\``).join(", ")}.`
@@ -123,6 +130,7 @@ export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {
       ? `- You work in a workspace sandbox: only this ${place} can be changed, and you can't push.${pathsNote}`
       : `- You work in a sandbox: only this ${place} can be changed, and the shell's network only reaches package registries, so you can't push.${pathsNote}`,
     ...(workspaceSandbox ? [WORKSPACE_SANDBOX_RULE] : []),
+    ...(workspaceSandbox && nameTrouble ? [namesRule(nameTrouble)] : []),
     ...(github ? [github] : []),
     `- In the shell, \`gh\` isn't signed in and \`git fetch\` can't reach GitHub.${fetchRef ? ` ${fetchLine}` : ""} Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.`,
     requestAccess

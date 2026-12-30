@@ -299,6 +299,8 @@ export interface WorkerPlanDecision {
 export interface WorkerSandbox {
   readwrite: string[];
   readonly: string[];
+  /** What the runtime would give it by itself, and it doesn't get. */
+  denied?: string[];
   allowedHosts: string[];
   blockedHosts: string[];
   /** Workspace sandbox mode: outbound + loopback network open without proxy host-list filtering so intra-sandbox loopback works. */

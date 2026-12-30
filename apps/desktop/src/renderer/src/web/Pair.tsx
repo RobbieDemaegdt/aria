@@ -58,7 +58,7 @@ export function Pair({ code, removed, onPaired }: { code: string | null; removed
     setBusy(true);
     setError(null);
     try {
-      const answer = await post<LanPairAnswer | { ok: false; error: string }>("pair", { code: code ?? typed, name });
+      const answer = await post<LanPairAnswer | { ok: false; error: string }>("pair", { code: code ?? typed, name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
       if (answer.ok) setAsked(answer);
       else setError(answer.error);
     } catch {

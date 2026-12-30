@@ -4,12 +4,13 @@
  * folder and what it needs of Windows.
  */
 import os from "node:os";
-import type { DeviceAccess, EngineEvent, LanCheckItem, LanLink, LanState } from "@aria/protocol";
+import type { DeviceAccess, EngineEvent, LanCheckItem, LanLink, LanNetwork, LanState } from "@aria/protocol";
 import type { ActionTable, LanControl } from "../api/actions.ts";
 import type { Logger } from "../util/logger.ts";
 import { currentCertificates, fingerprint, type LanCertificates } from "./certificates.ts";
 import { LanDevices, type LanSettings } from "./devices.ts";
-import { allowScript, checkScript, localName, pcAddresses, readCheck, type PcAddress } from "./network.ts";
+import { allowScript, checkScript, localName, offeredNetworks, pcAddresses, readCheck, type PcAddress } from "./network.ts";
+import type { Ends } from "./own-machine.ts";
 import { Pairing } from "./pairing.ts";
 import { forDevices, LanServer } from "./server.ts";
 import { EventStream } from "./stream.ts";
@@ -78,11 +79,20 @@ export interface LanAccessOptions {
   log: () => Logger | undefined;
   firewall?: Firewall | undefined;
   now?: () => number;
+  /** A server, which can be on more networks than you'd think: it answers only on those you chose. A PC answers on all that are private. */
+  choosesNetworks?: boolean;
+  /** Whether anything on the network answers for this machine's name (`my-server.local`): Avahi does on Linux. Without it, yes. */
+  answersToName?: () => boolean;
+  /** Whether a connection from this very machine is yours, and not a task's. Without it none is (own-machine.ts). */
+  fromYou?: ((ends: Ends) => boolean) | undefined;
   /** For tests: which addresses to listen on, and to answer this PC itself. */
   addresses?: () => PcAddress[];
   hostname?: string;
   allowOwnAddress?: boolean;
 }
+
+const noNetwork = (chosen: readonly string[]): string =>
+  chosen.length === 0 ? "No network is chosen yet for ARIA to answer on. On the server: sudo aria listen" : `${chosen.join(" and ")} ${chosen.length === 1 ? "isn't" : "aren't"} there now. ARIA looks again every half a minute.`;
 
 export class LanAccess implements LanControl {
   private readonly devices: LanDevices;
@@ -93,6 +103,8 @@ export class LanAccess implements LanControl {
   private listening: { address: string; port: number }[] = [];
   /** This PC's addresses at the last look, the likeliest first. */
   private found: PcAddress[] = [];
+  /** The networks a server can choose from, at the last look. */
+  private offered: PcAddress[] = [];
   /** The addresses it listens on, in no order that means anything, or "off"; nothing before the first look. */
   private listeningFor: string | undefined;
   private authorityCert: string | undefined;
@@ -118,6 +130,7 @@ export class LanAccess implements LanControl {
       authorityCert: () => this.authorityCert ?? "",
       names: () => this.names(),
       ...(options.allowOwnAddress ? { allowOwnAddress: true } : {}),
+      ...(options.fromYou ? { fromYou: options.fromYou } : {}),
       changed: () => this.changed(),
       log: options.log,
       now: this.now,
@@ -169,12 +182,26 @@ export class LanAccess implements LanControl {
       keepAwake,
       devices: this.devices.list((id) => this.server.connected(id), this.listening.length > 0 ? this.names() : undefined),
       ...(pairing ? { pairing } : {}),
+      ...(this.options.choosesNetworks ? { networks: this.networks() } : {}),
       ...(this.authorityCert ? { certificate: { name: `ARIA on ${this.pcName}`, fingerprint: fingerprint(this.authorityCert) } } : {}),
     };
   }
 
-  async set({ enabled, keepAwake }: { enabled?: boolean | undefined; keepAwake?: boolean | undefined }): Promise<LanState> {
-    this.options.settings.write({ ...this.options.settings.read(), ...(enabled === undefined ? {} : { enabled }), ...(keepAwake === undefined ? {} : { keepAwake }) });
+  /** A server's networks: those there are, and those you chose that aren't there now. */
+  private networks(): LanNetwork[] {
+    const chosen = this.options.settings.read().networks ?? [];
+    const here = this.offered.map(({ adapter, address }) => ({ name: adapter, address, chosen: chosen.includes(adapter) }));
+    return [...here, ...chosen.filter((name) => !here.some((network) => network.name === name)).map((name) => ({ name, chosen: true }))];
+  }
+
+  async set({ enabled, keepAwake, networks }: { enabled?: boolean | undefined; keepAwake?: boolean | undefined; networks?: string[] | undefined }): Promise<LanState> {
+    if (networks && !this.options.choosesNetworks) throw new Error("ARIA answers on every private network of this PC.");
+    this.options.settings.write({
+      ...this.options.settings.read(),
+      ...(enabled === undefined ? {} : { enabled }),
+      ...(keepAwake === undefined ? {} : { keepAwake }),
+      ...(networks === undefined ? {} : { networks: [...new Set(networks)] }),
+    });
     if (enabled === false) this.pairing.close();
     await this.follow();
     return this.told();
@@ -265,8 +292,10 @@ export class LanAccess implements LanControl {
   }
 
   certificate(): string {
-    if (!this.authorityCert) throw new Error("Turn on access from other devices first: ARIA makes its certificate then.");
-    return this.authorityCert;
+    // Kept from before, also while its network isn't there.
+    const cert = this.authorityCert ?? this.options.secrets.read()?.authority?.cert;
+    if (!cert) throw new Error("Turn on access from other devices first: ARIA makes its certificate then.");
+    return cert;
   }
 
   // ── the server ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -279,8 +308,9 @@ export class LanAccess implements LanControl {
     return this.hostname.split(".")[0]!;
   }
 
+  /** Its name, where devices can find it by that. */
   private get host(): string | undefined {
-    return localName(this.hostname);
+    return (this.options.answersToName?.() ?? true) ? localName(this.hostname) : undefined;
   }
 
   /** Makes the server fit the switch and this PC's addresses. */
@@ -298,7 +328,11 @@ export class LanAccess implements LanControl {
       this.wasAwake = awake;
       this.options.keepAwake?.(awake);
     }
-    const found = on ? await (this.options.addresses?.() ?? pcAddresses()) : [];
+    const { choosesNetworks } = this.options;
+    // Off, a server still says what there is to choose from.
+    const all = (on || choosesNetworks) && !this.stopped ? await (this.options.addresses?.() ?? pcAddresses()) : [];
+    this.offered = choosesNetworks ? offeredNetworks(all) : [];
+    const found = !on ? [] : choosesNetworks ? this.offered.filter(({ adapter }) => settings.networks?.includes(adapter)) : all;
     const addresses = found.map((f) => f.address);
     const wanted = on ? [...addresses].sort().join(",") : "off";
     const before = JSON.stringify([this.urls(), this.problem]);
@@ -315,7 +349,7 @@ export class LanAccess implements LanControl {
     this.listeningFor = wanted;
     if (on) {
       try {
-        if (addresses.length === 0) throw new Error("This PC isn't on a network.");
+        if (addresses.length === 0) throw new Error(choosesNetworks ? noNetwork(settings.networks ?? []) : "This PC isn't on a network.");
         this.listening = await this.server.listen(addresses, this.options.port, this.certificates(addresses));
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -329,7 +363,7 @@ export class LanAccess implements LanControl {
   }
 
   private certificates(addresses: readonly string[]): LanCertificates {
-    const { certificates, changed, newAuthority } = currentCertificates(this.options.secrets.read(), { name: this.pcName, host: this.host, addresses }, this.now());
+    const { certificates, changed, newAuthority } = currentCertificates(this.options.secrets.read(), { name: this.pcName, host: localName(this.hostname), addresses }, this.now());
     if (changed) this.options.secrets.write(certificates);
     if (newAuthority) {
       this.options.log()?.info("Made this PC's certificate authority for other devices");

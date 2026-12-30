@@ -8,6 +8,7 @@
 import { createReadStream, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import https from "node:https";
+import os from "node:os";
 import path from "node:path";
 import type { AddressInfo, Socket } from "node:net";
 import { promisify } from "node:util";
@@ -17,6 +18,7 @@ import type { ActionTable, Asker } from "../api/actions.ts";
 import type { Logger } from "../util/logger.ts";
 import { isPrivateAddress, type LanCertificates } from "./certificates.ts";
 import type { LanDevices, StoredDevice } from "./devices.ts";
+import type { Ends } from "./own-machine.ts";
 import type { Pairing } from "./pairing.ts";
 import type { EventStream } from "./stream.ts";
 
@@ -39,7 +41,7 @@ const FAILURES = 30;
 
 /** The state without what only the PC's screen may show. */
 export function forDevices(state: LanState): LanState {
-  const { pairing: _pairing, ...rest } = state;
+  const { pairing: _pairing, networks: _networks, ...rest } = state;
   return rest;
 }
 
@@ -86,6 +88,8 @@ export interface LanServerDeps {
   names: () => readonly string[];
   /** Lets this PC reach its own server: tests only. */
   allowOwnAddress?: boolean;
+  /** Whether a connection from this PC is yours. Without it none is, since a task could make one. */
+  fromYou?: (ends: Ends) => boolean;
   /** A device came, went, showed ARIA or put it away. */
   changed: () => void;
   log: () => Logger | undefined;
@@ -151,7 +155,7 @@ export class LanServer {
       );
       server.maxConnections = 100;
       server.on("connection", (socket: Socket) => {
-        if (!this.allowed(socket.remoteAddress)) {
+        if (!this.allowed(socket)) {
           socket.destroy();
           return;
         }
@@ -212,11 +216,14 @@ export class LanServer {
     return [...this.pages.values()].some((page) => page.visible);
   }
 
-  private allowed(remote: string | undefined): boolean {
+  private allowed(socket: Socket): boolean {
+    const remote = socket.remoteAddress;
     if (!remote || !isPrivateAddress(remote)) return false;
     if (this.deps.allowOwnAddress) return true;
     const plain = remote.replace(/^::ffff:/i, "");
-    return !plain.startsWith("127.") && !this.deps.names().includes(plain);
+    // Every address of this PC, also one ARIA doesn't answer on: a program can choose which one it comes from.
+    const own = plain.startsWith("127.") || this.deps.names().includes(plain) || Object.values(os.networkInterfaces()).some((infos) => infos?.some((info) => info.address === plain));
+    return !own || (this.deps.fromYou?.(socket) ?? false);
   }
 
   // ── requests ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -314,9 +321,9 @@ export class LanServer {
   private async pair(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const from = req.socket.remoteAddress ?? "";
     this.checkFailures(from);
-    const { code, name } = await this.body(req, STRANGER_LIMIT);
+    const { code, name, timeZone } = await this.body(req, STRANGER_LIMIT);
     if (typeof code !== "string" || code.length > 200 || typeof name !== "string" || name.length > 200) throw new Refusal(400, REFUSED.refused);
-    const answer = this.deps.pairing.ask(code, name);
+    const answer = this.deps.pairing.ask(code, name, typeof timeZone === "string" ? timeZone : undefined);
     if (!answer.ok) this.failed(from);
     await this.json(req, res, answer);
   }

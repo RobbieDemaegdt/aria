@@ -4,7 +4,8 @@
 
 You tell ARIA what you want in a single conversation. It starts the work in the background, keeps an eye on it, and tells you in
 that chat when something is done, needs you, or went wrong. You never have to pick a session from a list, though a sidebar is
-there when you want to look inside one. ARIA is a desktop app for Windows and Linux (Electron and React) over a UI-agnostic Node engine.
+there when you want to look inside one. ARIA is a desktop app for Windows and Linux (Electron and React) over a UI-agnostic Node engine, which
+also runs without a window, [as a service on a Linux server](#on-a-linux-server).
 
 ## Screenshots
 
@@ -82,6 +83,10 @@ The first two bring what ARIA needs: git, and the programs for the tasks' sandbo
 the line that lets ARIA make sandboxes on Ubuntu 24.04. An AppImage can't bring any of that: the doctor says what to install. **On Ubuntu,
 take the `.deb`.** Ubuntu doesn't let an AppImage have a sandbox, so its window would run without one.
 
+**On Ubuntu, and what's made from it such as Mint, install one package more:** `sudo apt install libnss-resolve`. Without it a task has the
+internet in its sandbox but can't look up an address there, so `npm install` fails. The doctor says so too, and a task then asks you for it.
+Debian and Fedora don't need it, and the `.deb` doesn't bring it: on Debian it would change how the whole system looks up names.
+
 You need Copilot's CLI to sign in (`curl -fsSL https://gh.io/copilot-install | bash`), and a keyring for your keys, which GNOME and KDE
 have. ARIA keeps its data in `~/.config/ARIA`, and removing the package leaves that folder alone.
 
@@ -99,6 +104,32 @@ GitHub (such as `v0.5.0-beta.1`, or Get ARIA Preview under Customize > General >
 ARIA, with its own data, worktrees and updates: it updates only to newer previews, and ARIA stays as it is, so you can
 always fall back to it. More in
 [`docs/in-app-update-plan.md`](docs/in-app-update-plan.md#aria-preview).
+
+### On a Linux server
+
+ARIA can run on a server without a screen, always on, and your laptop and phone use it in their browser. **This is new**, and there's no
+download yet: you build it on a machine of the same kind, with Node 24. It needs systemd, such as on Ubuntu 22.04 or newer, Debian 12 or Fedora.
+
+```bash
+npm ci
+npm run build -w @aria/server      # its last line is the folder it made
+sudo apt install git gh bubblewrap slirp4netns iptables curl libnss-resolve
+sudo <that folder>/install.sh
+```
+
+The installer makes a user `aria`, whose files nobody else can read, and a service that starts with the machine. Then, on the server:
+
+1. `sudo aria sign-in` signs in to GitHub and Copilot, with a code you enter in any browser.
+2. `sudo aria devices on` asks on which of the server's networks ARIA may answer, and for a PIN. A VPN of your own, such as WireGuard, comes first.
+   It never answers on a public address. When a firewall is in the way, it says the line that opens it.
+3. `sudo aria devices add` shows a code to scan and an address to open. Both sides show the same four digits, and you say yes there.
+
+`sudo aria status`, `sudo aria doctor` and `aria help` say the rest. Tasks run on the server **only in the sandbox**: where that doesn't work,
+none starts, and the doctor says why. Have ARIA clone your repositories: they go in `/var/lib/aria/projects`. Programs your projects need
+have to be on the `PATH` in `/etc/aria/aria.env`.
+
+A newer build goes over it with its own `install.sh`, and `sudo aria uninstall` takes ARIA away and leaves your data. It doesn't update itself
+yet, and its pages still speak of *your PC*: [what comes next](docs/linux-plan.md#phase-g-the-page-for-a-server-s).
 
 ## Build and run from source
 
@@ -223,8 +254,9 @@ Not `npm run e2e -- ui-pr`: the script is already `playwright test ui-`, Playwri
 | --- | --- |
 | `packages/protocol` | the types and zod schemas the window, the main process and the engine share |
 | `packages/core` | the engine: tasks, the policy engine, watchers, trackers, the timekeeper, memory |
-| `packages/host` | puts an ARIA together without Electron: the engine, where your keys go, the server for your devices. The app uses it, and a service will |
+| `packages/host` | puts an ARIA together without Electron: the engine, where your keys go, the server for your devices. The app and the service use it |
 | `apps/desktop` | the Electron app: main process, React window, the end-to-end specs, the installers' settings, and the tries of the Linux packages |
+| `apps/server` | the service for a Linux server: the `aria` command, its installer, and the try on real systems |
 | `spike/` | the scripts and notes from probing the Copilot SDK before the app was written |
 | `tools/lint` | typescript-eslint, pinned to the TypeScript 6 it needs (TypeScript 7 has no compiler API yet) |
 | `docs/` | the tracker config format, the SDK upgrade checklist, the notes from the spike, the plan for access from other devices, and proposals for the chat's layout |

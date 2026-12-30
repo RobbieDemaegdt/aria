@@ -477,6 +477,13 @@ export class Scheduler {
     }
   }
 
+  /** The times you gave are in the zone you live in now. */
+  timeZoneChanged(): void {
+    if (this.stopped || !this.started) return;
+    this.recomputeAllNextRuns(this.deps.clock.now());
+    this.tick();
+  }
+
   wake(): void {
     if (this.stopped || !this.started) return;
     this.checkFirstOpenMorningBrief();

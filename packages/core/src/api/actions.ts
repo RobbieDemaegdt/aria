@@ -100,6 +100,7 @@ import {
   SetKeyStoreInput,
   SetLanAccessInput,
   SetLanPinInput,
+  SetTimeZoneInput,
   SetLocalModelsInput,
   SetMcpKeepInSyncInput,
   SetMcpServerTokenInput,
@@ -217,7 +218,7 @@ export interface Shell {
 /** Using ARIA from other devices (lan/lan.ts, D109). Each answers with how things are after it. */
 export interface LanControl {
   state(): LanState;
-  set(change: { enabled?: boolean | undefined; keepAwake?: boolean | undefined }): Promise<LanState>;
+  set(change: { enabled?: boolean | undefined; keepAwake?: boolean | undefined; networks?: string[] | undefined }): Promise<LanState>;
   setPin(pin: string | null): LanState;
   openPairing(replaces?: string): LanState;
   closePairing(): LanState;
@@ -325,7 +326,10 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     });
 
   return {
-    getState: call("look", () => engine.getState()),
+    getState: call("look", async () => {
+      await engine.whenOpen();
+      return engine.getState();
+    }),
     sendMessage: take(messageLevel, SendMessageInput, (input, asker) =>
       engine.sendMessage(input.text, { ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(asker ? { device: asker.device } : {}) }),
     ),
@@ -587,6 +591,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     getLanState: call("look", () => lan.state()),
     setLanAccess: take("pc", SetLanAccessInput, (input) => lan.set(input)),
     setLanPin: take("pc", SetLanPinInput, (input) => lan.setPin(input.pin)),
+    setTimeZone: take("act", SetTimeZoneInput, (input) => engine.setTimeZone(input.timeZone)),
     openPairing: takeOptional("pc", OpenPairingInput, (input) => lan.openPairing(input.deviceId)),
     closePairing: call("pc", () => lan.closePairing()),
     decidePairing: take("pc", DecidePairingInput, (input) => lan.decidePairing(input.requestId, input.allow, input.access)),

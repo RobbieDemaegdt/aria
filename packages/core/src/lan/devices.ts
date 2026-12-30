@@ -28,6 +28,8 @@ export interface LanStored {
   keepAwake?: boolean;
   devices: StoredDevice[];
   pin?: { salt: string; hash: string };
+  /** A server: the networks (`wg0`, `eth0`) ARIA answers on, by name, so another address does no harm. */
+  networks?: string[];
   /** Linux: the networks `ufw` got ARIA's rule for (`192.168.1.0/24 47800`), which only an administrator can read there. */
   firewallNetworks?: string[];
 }

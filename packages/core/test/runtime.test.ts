@@ -243,6 +243,15 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     expect(session.rpc.options.update.mock.invocationCallOrder[0]!).toBeLessThan(session.rpc.mode.set.mock.invocationCallOrder[0]!);
   });
 
+  it("keeps from the sandbox what the runtime would give it by itself, when ARIA says so", async () => {
+    const { client, session } = workerClient();
+    const runtime = new CopilotRuntime(() => client as unknown as CopilotClient);
+    await runtime.start();
+    await runtime.openWorker(workerConfig({ sandbox: { ...sandbox, denied: ["/run/systemd/resolve/io.systemd.Resolve"] } }));
+    const sent = session.rpc.options.update.mock.calls[0]![0] as unknown as { sandboxConfig: { userPolicy: { filesystem: { deniedPaths?: string[] } } } };
+    expect(sent.sandboxConfig.userPolicy.filesystem.deniedPaths).toEqual(["/run/systemd/resolve/io.systemd.Resolve"]);
+  });
+
   it("includes the SDK session workspacePath in the sandbox readwritePaths when reported", async () => {
     const { client, session } = workerClient();
     (session as { workspacePath?: string }).workspacePath = "C:\\Users\\me\\.copilot\\session-state\\aria-task-1";

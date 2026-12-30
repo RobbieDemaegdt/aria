@@ -26,6 +26,9 @@ On Linux the specs want a desktop with a keyring, and get one of their own from 
 If you changed how the Linux packages are made or updated, try them on a clean system. That takes Docker: build two versions with
 `node scripts/dist.mjs deb --quick`, then `test-package/run.sh ubuntu:24.04 deb <old> <new>`. CI does it on Ubuntu, Debian and Fedora.
 
+If you changed the service (`apps/server`), its unit or its installer, try it on a server that boots with systemd. That takes Docker too: in
+`apps/server`, `npm run build -- --version 99.0.0` and `test-server/run.sh ubuntu:24.04 99.0.0`. CI does it on Ubuntu, Debian and Fedora.
+
 **The real-runtime specs spend your AI credits.** `npm run e2e:real` (the `phase1`, `phase2` and `perf-` specs) drives the real
 Copilot runtime, so every run is billed to your Copilot account. CI doesn't run them, and a pull request doesn't need them. Run
 them only when you mean to.

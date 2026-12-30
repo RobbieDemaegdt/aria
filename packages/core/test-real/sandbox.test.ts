@@ -11,6 +11,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { currentCertificates, isPrivateAddress } from "../src/lan/certificates.ts";
 import { LanServer } from "../src/lan/server.ts";
+import { fromAnotherUser, type Ends } from "../src/lan/own-machine.ts";
+import { nameTrouble } from "../src/policy/sandbox-names.ts";
+import { nameServiceDoors } from "../src/policy/sandbox.ts";
 import { trySandbox } from "../src/policy/sandbox-trial.ts";
 import { git, KEY, place, RealRuntime, type Place } from "./setup.ts";
 
@@ -75,6 +78,13 @@ describe.each([{ strict: false }, { strict: true }])("a sandboxed command, stric
       expect(seen, name).not.toContain("MADE-UP KEY");
       expect(seen.split("\n"), name).not.toContain(path.basename(file));
     }
+  });
+
+  it("has nothing of /run but where names are looked up, so not a service's control socket, nor its key", async () => {
+    const seen = async (dir: string) => (await p.run(`ls -A ${dir} 2>/dev/null; echo looked`, mode)).output.trim().split("\n").slice(0, -1);
+    // The runtime gives it the folder /etc/resolv.conf leads to: with systemd-resolved, as on Ubuntu, that's in /run.
+    expect(["", "systemd"]).toContain((await seen("/run/")).join(" "));
+    expect(["", "resolve"]).toContain((await seen("/run/systemd/")).join(" "));
   });
 
   it("can't read or write the project next to it, also through a link", async () => {
@@ -174,10 +184,33 @@ describe("the network", () => {
   });
 });
 
+describe("this machine's name service", () => {
+  const door = nameServiceDoors().find((file) => file.endsWith("/io.systemd.Resolve"));
+  // A name it answers by itself, so nothing leaves this machine.
+  const ask = `perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new("${door}") or die "no door\\n"; print $s "{\\"method\\":\\"io.systemd.Resolve.ResolveHostname\\",\\"parameters\\":{\\"name\\":\\"localhost\\"}}\\0"; $/ = "\\0"; print "answer: ", scalar <$s>, "\\n"' 2>&1; echo asked`;
+
+  it.runIf(door)("looks up nothing for a task without the internet, which could carry something out in a name", async () => {
+    expect((await p.run(ask, { strict: true })).output.trim()).toBe("no door\nasked");
+    expect((await p.run(ask, { strict: true, allowedHosts: ["registry.npmjs.org"] })).output.trim()).toBe("no door\nasked");
+    // It's the closed door: with the internet open the machine answers.
+    expect((await p.run(ask)).output).toContain("answer: {");
+  });
+
+  // On Ubuntu that takes the package ARIA speaks of (policy/sandbox-names.ts), so this is that advice's test too, both ways.
+  it.runIf(door)("finds names for a task with the internet where ARIA says it does, and none without", async () => {
+    // The way out of this network, which the name service knows by itself.
+    const find = "getent ahostsv4 _gateway | head -1; echo looked";
+    const { output } = await p.run(find);
+    if (nameTrouble()) expect(output.trim()).toBe("looked");
+    else expect(output).toMatch(/^\d+(?:\.\d+){3} [\s\S]*looked/);
+    expect((await p.run(find, { strict: true })).output.trim()).toBe("looked");
+  });
+});
+
 describe("ARIA's own server for other devices", () => {
   it.runIf(home)("hangs up on a sandboxed task, which comes from this machine's own address", async () => {
-    const answers = async (allowOwnAddress: boolean) => {
-      const server = new LanServer({ names: () => [home!], allowOwnAddress, pairing: { reached: () => undefined }, stream: { beat: () => undefined }, log: () => undefined } as never);
+    const answers = async (allowOwnAddress: boolean, more: { fromYou?: (ends: Ends) => boolean } = {}) => {
+      const server = new LanServer({ ...more, names: () => [home!], allowOwnAddress, pairing: { reached: () => undefined }, stream: { beat: () => undefined }, log: () => undefined } as never);
       const [at] = await server.listen([home!], 0, currentCertificates(undefined, { name: "Moon", host: undefined, addresses: [home!] }, Date.now()).certificates);
       try {
         return (await p.run(`curl -sk -o /dev/null -m 5 -w 'status %{http_code}' https://${home}:${at!.port}/`)).output;
@@ -188,6 +221,16 @@ describe("ARIA's own server for other devices", () => {
     expect(await answers(false)).toContain("status 000");
     // It's the address that's refused: without that check the task would get an answer.
     expect(await answers(true)).toMatch(/status [1-5]\d\d/);
+    // A service lets in this machine's other users. A task goes out through a program of the sandbox's, which is ARIA's user all the same.
+    const asked: boolean[] = [];
+    const fromYou = (ends: Ends) => {
+      asked.push(fromAnotherUser(ends, { uid: process.getuid!() }));
+      return asked.at(-1)!;
+    };
+    expect(await answers(false, { fromYou })).toContain("status 000");
+    expect(asked).toEqual([false]);
+    // As somebody else would, whom the system says it is.
+    expect(await answers(false, { fromYou: (ends) => fromAnotherUser(ends, { uid: process.getuid!() + 1 }) })).toMatch(/status [1-5]\d\d/);
   });
 });
 

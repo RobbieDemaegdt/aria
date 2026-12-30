@@ -32,6 +32,14 @@ export interface LanLink {
   adapter?: string;
 }
 
+/** A network a server is on, by the name the system gives it (`wg0`). Without an address it isn't there now. */
+export interface LanNetwork {
+  name: string;
+  address?: string;
+  /** ARIA answers on it. */
+  chosen: boolean;
+}
+
 /** Add a device, while its dialog is open on the PC. */
 export interface LanPairing {
   /** For the QR code: the PC's addresses, the likeliest first, then its name, which many phones can't find (D112). */
@@ -44,7 +52,7 @@ export interface LanPairing {
   /** A device connected since the code is there. Its browser may still be at the warning about the certificate. */
   reached?: boolean;
   /** A device that gave the code and waits for your Allow. */
-  request?: { id: string; name: string; digits: string };
+  request?: { id: string; name: string; digits: string; timeZone?: string };
   /** Why the dialog can't go on: the code's time is over, or too many wrong ones came in. */
   ended?: "expired" | "tries";
   /** The device that was added. */
@@ -60,6 +68,8 @@ export interface LanState {
   hasPin: boolean;
   /** The PC doesn't go to sleep by itself while this is on. */
   keepAwake: boolean;
+  /** A server only: what it can answer on, and what you chose. A PC answers on every private network. */
+  networks?: LanNetwork[];
   devices: LanDevice[];
   pairing?: LanPairing;
   /** The certificate a phone can install: its name and SHA-256 fingerprint. */
@@ -80,8 +90,14 @@ export const PIN_PATTERN = /^\d{6,12}$/;
 export const DeviceIdInput = z.object({ deviceId });
 /** With a device: the new one takes its place. */
 export const OpenPairingInput = z.object({ deviceId: deviceId.optional() });
-export const SetLanAccessInput = z.object({ enabled: z.boolean().optional(), keepAwake: z.boolean().optional() });
+export const SetLanAccessInput = z.object({
+  enabled: z.boolean().optional(),
+  keepAwake: z.boolean().optional(),
+  /** A server only. */
+  networks: z.array(z.string().min(1).max(64)).max(16).optional(),
+});
 export const SetLanPinInput = z.object({ pin: z.string().regex(PIN_PATTERN, "A PIN has 6 to 12 digits").nullable() });
+export const SetTimeZoneInput = z.object({ timeZone: z.string().min(1).max(64).nullable() });
 export const SetDeviceAccessInput = z.object({ deviceId, access: z.enum(["full", "look"]) });
 export const DecidePairingInput = z.object({ requestId: z.string().min(1).max(100), allow: z.boolean(), access: z.enum(["full", "look"]).optional() });
 

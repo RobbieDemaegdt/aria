@@ -152,6 +152,27 @@ describe("an ARIA without a window", () => {
     await expect(async () => host.actions.pickProjectRoot.run(undefined)).rejects.toThrow("needs a screen");
   });
 
+  it("lets a window that asks before it's started wait for its answer, instead of showing an ARIA without anything in it", async () => {
+    const { make } = setup();
+    const key = newKey();
+    const first = make(aesCipher(() => key)).host;
+    await first.start();
+    await first.engine.sendMessage("Remember this one");
+    await until(() => first.engine.getState().timeline.length > 0 && first.engine.getState().status.state === "ready");
+    await stop(first);
+
+    // As the app does on Linux: its window is there while the keyring is asked.
+    const second = make(aesCipher(() => key)).host;
+    let answer: AppState | undefined;
+    const asked = Promise.resolve(second.actions.getState.run(undefined)).then((state) => (answer = state as AppState));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(answer).toBeUndefined();
+    const started = second.start();
+    await asked;
+    expect(JSON.stringify(answer!.timeline)).toContain("Remember this one");
+    await started;
+  });
+
   it("keeps your keys encrypted with the host's key, and its certificate through a restart", async () => {
     const { make, dataDir } = setup();
     const key = newKey();

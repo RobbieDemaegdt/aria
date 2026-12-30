@@ -114,6 +114,7 @@ import {
 } from "./relay/telegram.ts";
 import { ConductorPolicy } from "./conductor/policy.ts";
 import { insideDir } from "./util/places.ts";
+import { isTimeZone, liveIn, timeZoneNow } from "./util/time-zone.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
 import { conductorPrompt } from "./conductor/prompt.ts";
 import { conductorSettingsFrom, patchedTimekeeperSettings, patchedUtilitySettings, timekeeperSettingsFrom, utilitySettingsFrom } from "./conductor/model-settings.ts";
@@ -203,6 +204,7 @@ import {
 } from "./attachments.ts";
 import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, reachesSecrets, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
 import { loginEnvironment, runtimeEnv } from "./runtime/environment.ts";
+import { nameTrouble, type NameTrouble } from "./policy/sandbox-names.ts";
 import { trySandbox, whyNoSandbox, type SandboxSupport } from "./policy/sandbox-trial.ts";
 import { PolicyStore, type ProjectSandboxPatch, type RuleInput, type SandboxSettings } from "./policy/settings.ts";
 import { PromptLibrary } from "./prompts/library.ts";
@@ -820,6 +822,8 @@ export class AriaEngine {
     this.store = new Store(path.join(this.options.dataDir, "aria.db"), this.options.storeBackup ? { backup: this.options.storeBackup } : {});
     // ARIA's own runtime keeps its sessions here (docs/standalone-harness-plan.md, Phase 3).
     this.options.runtime.useSessionStore?.(this.store);
+    // Before anything looks at the clock.
+    if (this.options.host === "service") this.useTimeZone();
     const storedLogLevel = this.db.getSetting<string>("log.level");
     const effectiveLogLevel = this.options.logLevel ?? parseLogLevel(storedLogLevel ?? process.env.ARIA_LOG_LEVEL, "info");
     this.fileLogger = new FileLogger({
@@ -890,6 +894,7 @@ export class AriaEngine {
       sandboxFor: (task) => this.sandboxFor(task),
       sandboxProfile: (repoId) => this.policyStore.taskProfile(repoId),
       sandboxSearchTools: () => this.options.runtime.sandboxToolPaths().length > 0,
+      sandboxNames: () => this.sandboxNames(),
       allowedSandboxPaths: (repoId) => [...this.policyStore.sandbox().allowedPaths, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedPaths ?? [])],
       allowedSandboxHosts: (repoId) => [...this.policyStore.sandbox().allowedHosts, ...(this.policyStore.activeProjectSandbox(repoId)?.allowedHosts ?? [])],
       refFetch: (repoId) => this.refFetchOptions(repoId),
@@ -1052,6 +1057,7 @@ export class AriaEngine {
     this.updates.start();
     // GitHub's watchers don't need the Copilot runtime: they start now, and resume what was watched (§4.10).
     this.github.startWatchers();
+    this.opened();
     await this.connectRuntime();
   }
 
@@ -1988,6 +1994,28 @@ ${digest.text}` : note, note } : digest;
     }
   }
 
+  /** A server has nobody next to it, and outside the sandbox a task could open ARIA's control socket: there it's the sandbox or nothing. */
+  private needsSandbox(): boolean {
+    return this.options.host === "service";
+  }
+
+  /** A service: the time zone you live in, for everything ARIA does by the clock, and for your tasks. `null`: the machine's own. */
+  setTimeZone(name: string | null): void {
+    if (this.options.host !== "service") throw new Error("ARIA uses this PC's own time zone.");
+    if (name !== null && !isTimeZone(name)) throw new Error(`"${name}" isn't a time zone. One looks like Europe/Brussels.`);
+    this.db.setSetting("timeZone", name);
+    this.useTimeZone();
+    this.scheduler?.timeZoneChanged();
+    this.emit({ type: "routines", routines: this.scheduler?.listRoutines() ?? [] });
+  }
+
+  private useTimeZone(): void {
+    const chosen = this.db.getSetting<string | null>("timeZone") ?? undefined;
+    liveIn(chosen);
+    if (this.taskEnvironment) this.taskEnvironment = { ...this.taskEnvironment, TZ: timeZoneNow() };
+    this.setPc({ timeZone: { name: timeZoneNow(), chosen: chosen !== undefined } });
+  }
+
   /** What only the PC itself knows (its keyring, its tray), from the desktop app. */
   setPc(patch: Partial<PcState>): void {
     this.pc = { ...this.pc, ...patch };
@@ -2170,6 +2198,17 @@ ${digest.text}` : note, note } : digest;
   setPresence(present: boolean, since?: number, locked = false): void {
     if (this.stopped) return;
     this.attention.setPresence(present, since, locked);
+  }
+
+  private opened!: () => void;
+  private readonly opening = new Promise<void>((resolve) => (this.opened = resolve));
+
+  /**
+   * Once there's something to show: the chat, your tasks, the tracker. On Linux the app's window is there before that, since the keyring and
+   * your shell's PATH come first. What it's told of ARIA too early, it would go on showing.
+   */
+  whenOpen(): Promise<void> {
+    return this.opening;
   }
 
   /** Whether the database is open, so what's read from it is what you've set rather than the defaults. */
@@ -4584,7 +4623,12 @@ ${digest.text}` : note, note } : digest;
   }): Promise<WorkerSandbox | undefined> {
     const settings = this.policyStore.sandbox();
     const profile = task.profile ?? this.policyStore.taskProfile(task.repoId);
-    if (profile === "off" || !this.sandboxSupport.supported) return undefined;
+    if (profile === "off") return undefined;
+    if (!this.sandboxSupport.supported) {
+      if (!this.needsSandbox()) return undefined;
+      const { reason, fix } = this.sandboxSupport;
+      throw new Error(`On a server tasks only run in the sandbox, which doesn't work here${reason ? `: ${reason}` : ""}.${fix ? ` ${fix}` : ""}`);
+    }
     const project = this.policyStore.activeProjectSandbox(task.repoId);
     if (!this.dirs) throw new Error(`ARIA's folder for tasks couldn't be set up${this.dirsError ? ` (${this.dirsError})` : ""}, so the task can't be sandboxed`);
     // The shell script points at the caches; written again in case your NuGet folder moved.
@@ -4610,7 +4654,8 @@ ${digest.text}` : note, note } : digest;
     this.taskEnvironment = undefined;
     // Only for a runtime that runs commands: a scripted one in a test needs no login shell.
     if (process.platform !== "linux" || !this.options.runtime.runSandboxed) return undefined;
-    this.taskEnvironment = runtimeEnv(await loginEnvironment());
+    // A service has what its administrator gave it (/etc/aria/aria.env), and no shell you sign in to.
+    this.taskEnvironment = this.options.host === "service" ? { ...runtimeEnv(), TZ: timeZoneNow() } : runtimeEnv(await loginEnvironment());
     return this.taskEnvironment;
   }
 
@@ -4627,6 +4672,11 @@ ${digest.text}` : note, note } : digest;
       : await whyNoSandbox(support.reason ?? "", runtime.runSandboxed.bind(runtime), this.dirs.base);
     if (!tried.supported) this.fileLogger?.warn("engine", "The sandbox doesn't work here", { reason: tried.reason, ...(detail ? { detail } : {}) });
     return tried;
+  }
+
+  /** Looked at each time: it's solved without starting ARIA again. A scripted runtime has no sandbox to speak of. */
+  private sandboxNames(): NameTrouble | undefined {
+    return process.platform === "linux" && this.options.runtime.runSandboxed ? nameTrouble() : undefined;
   }
 
   /** "Always allow this" on a sandbox card: for every project, or only for `repoId`'s (C2). */
@@ -4662,6 +4712,7 @@ ${digest.text}` : note, note } : digest;
         supported: this.sandboxSupport.supported,
         ...(this.sandboxSupport.reason ? { reason: this.sandboxSupport.reason } : {}),
         ...(this.sandboxSupport.fix ? { fix: this.sandboxSupport.fix } : {}),
+        ...(this.needsSandbox() ? { required: true } : {}),
         enabled: settings.enabled,
         allowedHosts: settings.allowedHosts,
         allowedPaths: settings.allowedPaths,
@@ -5312,6 +5363,7 @@ ${digest.text}` : note, note } : digest;
         this.store
           ? this.policySettings().sandbox
           : { ...this.sandboxSupport, enabled: true, allowedHosts: [], allowedPaths: [] },
+      sandboxNames: () => this.sandboxNames(),
       github: () => this.watchers?.githubState() ?? { status: "off", inbox: false },
       integrations: () => this.integrationsState(),
       trackerRead: () => this.trackerWatcher?.view(),

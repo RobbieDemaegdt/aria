@@ -14,6 +14,7 @@ import type {
   SandboxStatus,
 } from "@aria/protocol";
 import { findGh } from "../github/access.ts";
+import type { NameTrouble } from "../policy/sandbox-names.ts";
 import { howToInstall } from "../util/install.ts";
 import { findCopilotCli } from "../runtime/copilot.ts";
 import { describeRuntimeFallback } from "../runtime/fallback.ts";
@@ -48,6 +49,8 @@ export interface DoctorDeps {
   worktreeRoot: () => { path?: string; error?: string };
   projectsCount: () => number;
   sandbox: () => SandboxStatus;
+  /** Linux: why a sandboxed task can't look up names, when it can't. */
+  sandboxNames?: () => NameTrouble | undefined;
   github: () => GitHubState;
   integrations: () => IntegrationsState;
   /** The watcher's view of the tracker in use: how its last read of your tasks went (D82). */
@@ -424,6 +427,16 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       remediation: "Turn on 'Run tasks in the sandbox' in Customize › Permissions for stronger isolation.",
       action: "open_permissions",
     });
+  } else if (sandbox.required && sandbox.enabled) {
+    checks.push({
+      id: "sandbox",
+      title: "Task sandbox",
+      category: "required",
+      status: "error",
+      summary: `Tasks don't start: on a server they only run in the sandbox, which doesn't work here${sandbox.reason ? ` (${sandbox.reason})` : ""}.`,
+      ...(sandbox.fix ? { remediation: sandbox.fix } : {}),
+      action: "open_permissions",
+    });
   } else {
     checks.push({
       id: "sandbox",
@@ -433,6 +446,19 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       summary: `Host sandbox unavailable${sandbox.reason ? ` (${sandbox.reason})` : ""}; tasks use ARIA's safe-list command policy.`,
       ...(sandbox.fix ? { remediation: sandbox.fix } : {}),
       action: "open_permissions",
+    });
+  }
+
+  // 5b. Names in the sandbox: a task that has the internet and finds nothing there
+  const names = sandbox.supported && sandbox.enabled ? deps.sandboxNames?.() : undefined;
+  if (names) {
+    checks.push({
+      id: "sandbox_names",
+      title: "Names in the sandbox",
+      category: "recommended",
+      status: "warning",
+      summary: `Tasks have the internet in the sandbox but can't look up an address there, so npm install and other downloads fail: ${names.reason}.`,
+      remediation: names.fix,
     });
   }
 
