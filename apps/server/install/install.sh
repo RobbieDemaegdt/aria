@@ -79,6 +79,10 @@ need bwrap bubblewrap
 need slirp4netns slirp4netns
 need iptables iptables
 need curl curl
+# With systemd's own name service, as on Ubuntu, a task in the sandbox finds no name server. This has programs ask that service another way.
+if grep -q '^nameserver 127\.0\.0\.53' /etc/resolv.conf 2>/dev/null && command -v dpkg >/dev/null && ! dpkg -s libnss-resolve >/dev/null 2>&1; then
+  missing+=(libnss-resolve)
+fi
 if ((${#missing[@]})); then
   if command -v apt-get >/dev/null; then how="sudo apt-get install ${missing[*]}"
   elif command -v dnf >/dev/null; then how="sudo dnf install ${missing[*]/#iptables/iptables-nft}"
@@ -184,7 +188,6 @@ PrivateTmp=yes
 ProtectControlGroups=yes
 ProtectKernelModules=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native"
 # Its own user has no business in anybody's home.

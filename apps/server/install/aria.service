@@ -35,7 +35,7 @@ KillMode=mixed
 TimeoutStopSec=90
 
 # What ARIA and its tasks can't do. Each of these leaves the tasks' sandbox working, which was tried. Not here because they break it:
-# ProtectHostname, ProtectKernelTunables, ProtectKernelLogs, ProtectProc, ProtectClock, PrivateDevices, RestrictNamespaces.
+# RestrictSUIDSGID (it takes openat2 away, which newer Bubblewraps use), ProtectHostname, ProtectKernelTunables, ProtectKernelLogs, ProtectProc, ProtectClock, PrivateDevices, RestrictNamespaces.
 @HARDENING@
 
 [Install]

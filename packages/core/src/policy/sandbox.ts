@@ -249,6 +249,25 @@ const LINUX_CREDENTIAL_LOCATIONS = [
 /** Sockets there that do what they're told, for whoever reaches them: Docker's starts a container as root with your files in it. */
 const LINUX_SOCKETS = ["/run/user", "/run/docker.sock", "/var/run/docker.sock", "/run/podman", "/run/containerd", "/run/dbus"];
 
+/**
+ * The doors of this machine's name service. Copilot's runtime gives a sandbox on Linux the folder `/etc/resolv.conf` leads to, and with
+ * `systemd-resolved`, as on Ubuntu, its sockets are in there too. Through those a task without any network could have the machine look up
+ * a name, and a name can carry something out.
+ */
+export function nameServiceDoors(file = "/etc/resolv.conf"): string[] {
+  try {
+    const dir = path.dirname(realpathSync.native(file));
+    return dir === path.dirname(file)
+      ? []
+      : readdirSync(dir, { withFileTypes: true })
+          .filter((entry) => entry.isSocket())
+          .map((entry) => path.join(dir, entry.name));
+  } catch {
+    // No such file: nothing to look names up with.
+    return [];
+  }
+}
+
 const credentialPlaces = (home: string): string[] =>
   [...CREDENTIAL_LOCATIONS, ...(process.platform === "linux" ? LINUX_CREDENTIAL_LOCATIONS : [])].map((place) => path.join(home, place));
 

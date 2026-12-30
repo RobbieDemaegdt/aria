@@ -78,7 +78,7 @@ jobs:
         run: npm ci
 
       - name: Install what the sandbox needs
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables libnss-resolve
 
       # Ubuntu doesn't allow sandboxes at first. ARIA says which line changes that: it's done here as it's said, so the advice is tried too.
       - name: What ARIA says on a fresh Ubuntu
@@ -255,7 +255,7 @@ jobs:
         run: npm run build -w @aria/server -- --version 99.0.0
 
       - name: Install what install.sh asks for
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables libnss-resolve
 
       - name: Try it on this machine
         working-directory: apps/server
@@ -269,7 +269,9 @@ jobs:
         run: |
           # Only Ubuntu has this limit, and a container here would get it from the machine around it.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          failed=
           for image in ${{ matrix.others }}; do
             echo "── $image"
-            test-server/run.sh "$image" 99.0.0
+            test-server/run.sh "$image" 99.0.0 || failed="$failed $image"
           done
+          [ -z "$failed" ] || { echo "It doesn't work on:$failed"; exit 1; }

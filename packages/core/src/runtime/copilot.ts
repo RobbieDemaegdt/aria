@@ -15,6 +15,7 @@ import type {
   MarketplaceItem,
 } from "@aria/protocol";
 import { CopilotClient, RuntimeConnection, defineTool, type CopilotSession, type MCPServerConfig, type PermissionRequest, type PermissionRequestResult, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
+import { nameServiceDoors } from "../policy/sandbox.ts";
 import { usualFolders } from "../util/install.ts";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
@@ -2319,6 +2320,8 @@ async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sand
       // If the parent isn't writable here, the worker's own write fails and says so.
     }
   }
+  // With the internet open a task may look up names, and on Fedora this is how. Without it, or with a list of hosts, nothing gets out this way.
+  const doors = process.platform === "linux" && !sandbox.unfilteredNetwork ? nameServiceDoors() : [];
   const result = await session.rpc.options.update({
     sandboxConfig: {
       enabled: true,
@@ -2330,7 +2333,7 @@ async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sand
       allowDevToolAccess: sandbox.allowDevToolAccess === true,
       sandboxMcpServers: false,
       userPolicy: {
-        filesystem: { readwritePaths, readonlyPaths: sandbox.readonly },
+        filesystem: { readwritePaths, readonlyPaths: sandbox.readonly, ...(doors.length > 0 ? { deniedPaths: doors } : {}) },
         network,
       },
     },

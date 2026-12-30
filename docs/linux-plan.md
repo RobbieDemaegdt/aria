@@ -401,7 +401,7 @@ second says that another program uses it). So where the service runs, the app is
 - **`PATH` needs care.** A service doesn't read `.bashrc`, so a Node from `nvm` isn't there. The installer looks for the usual folders and writes
   them into `aria.env`, or with `--user` your own `PATH`. (Still to come: the doctor lists what a task finds.)
 - **Hardening systemd offers, one by one.** `NoNewPrivileges`, `ProtectSystem=full`, `ProtectHome`, `PrivateTmp` and some smaller ones stay.
-  `ProtectHostname` breaks Bubblewrap, and `PrivateDevices`, `RestrictNamespaces`, `ProtectKernelTunables` and `ProtectProc` aren't used, since they
+  `ProtectHostname` and `RestrictSUIDSGID` break Bubblewrap, and `PrivateDevices`, `RestrictNamespaces`, `ProtectKernelTunables` and `ProtectProc` aren't used, since they
   take away what it needs. Each that stays was tried with a sandboxed command.
 - **Logs** go to ARIA's log files as today, and to the journal: `aria logs`, or `journalctl -u aria`.
 
@@ -673,11 +673,16 @@ that's part of Phase I.
 4. The unit file and a first `install.sh`, from a build of your own.
 5. Letting in people of its own machine, [by their user](#one-engine-on-a-machine), and never a task.
 
-**Found on the way.** systemd's `ProtectHostname` breaks Bubblewrap too, but only together with others. What stays is in
+**Found on the way.** systemd's `ProtectHostname` breaks Bubblewrap too, but only together with others, and `RestrictSUIDSGID` the newer
+Bubblewraps of Debian. What stays is in
 [aria.service](../apps/server/install/aria.service), and each was tried with a sandboxed command. On a server a program can choose from which of
 the machine's addresses it comes, so all of them count as its own, also those ARIA doesn't answer on. ARIA's Node may make sandboxes on
-Ubuntu, so only ARIA's user and `root` can start it. And a sandboxed task has no `/run` at all: neither the control socket nor the key is there
-for it.
+Ubuntu, so only ARIA's user and `root` can start it. Of `/run` a sandboxed task has at most the folder `/etc/resolv.conf` leads to, so neither the
+control socket nor the key. In that folder are the doors of `systemd-resolved`, though: in Strict a task could have the machine look up a name,
+and carry something out in it. ARIA closes them there now, for the app too. In Workspace it's the other way round: on Ubuntu the name server in
+`resolv.conf` is the machine's own address, which isn't in the sandbox, so **a task has the internet and finds no name**. The package
+`libnss-resolve` has programs ask through that door instead, and the service's installer asks for it. **The app needs the same**, and doesn't
+have it yet: v0.7.0-beta.3 is without it on Ubuntu.
 
 **Not here yet:** an update by itself, and word of a new version (Phase H). Its pages say *your PC*, and an MCP server's sign-in in a browser
 doesn't come back to the server (Phase G).

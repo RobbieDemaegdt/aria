@@ -109,7 +109,7 @@ download yet: you build it on a machine of the same kind, with Node 24. It needs
 ```bash
 npm ci
 npm run build -w @aria/server      # its last line is the folder it made
-sudo apt install git gh bubblewrap slirp4netns iptables curl
+sudo apt install git gh bubblewrap slirp4netns iptables curl libnss-resolve
 sudo <that folder>/install.sh
 ```
 

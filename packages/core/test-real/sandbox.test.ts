@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { currentCertificates, isPrivateAddress } from "../src/lan/certificates.ts";
 import { LanServer } from "../src/lan/server.ts";
 import { fromAnotherUser, type Ends } from "../src/lan/own-machine.ts";
+import { nameServiceDoors } from "../src/policy/sandbox.ts";
 import { trySandbox } from "../src/policy/sandbox-trial.ts";
 import { git, KEY, place, RealRuntime, type Place } from "./setup.ts";
 
@@ -78,8 +79,11 @@ describe.each([{ strict: false }, { strict: true }])("a sandboxed command, stric
     }
   });
 
-  it("has nothing of /run, where a service keeps its control socket and systemd its key", async () => {
-    for (const strict of [false, true]) expect((await p.run("ls /run/ 2>&1; ls /run/user /run/systemd /run/credentials 2>&1 | grep -v 'No such file'; echo looked", { strict })).output.trim()).toMatch(/^ls: cannot access '\/run\/': No such file or directory\nlooked$/);
+  it("has nothing of /run but where names are looked up, so not a service's control socket, nor its key", async () => {
+    const seen = async (dir: string) => (await p.run(`ls -A ${dir} 2>/dev/null; echo looked`, mode)).output.trim().split("\n").slice(0, -1);
+    // The runtime gives it the folder /etc/resolv.conf leads to: with systemd-resolved, as on Ubuntu, that's in /run.
+    expect(["", "systemd"]).toContain((await seen("/run/")).join(" "));
+    expect(["", "resolve"]).toContain((await seen("/run/systemd/")).join(" "));
   });
 
   it("can't read or write the project next to it, also through a link", async () => {
@@ -176,6 +180,28 @@ describe("the network", () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe("this machine's name service", () => {
+  const door = nameServiceDoors().find((file) => file.endsWith("/io.systemd.Resolve"));
+  // A name it answers by itself, so nothing leaves this machine.
+  const ask = `perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new("${door}") or die "no door\\n"; print $s "{\\"method\\":\\"io.systemd.Resolve.ResolveHostname\\",\\"parameters\\":{\\"name\\":\\"localhost\\"}}\\0"; $/ = "\\0"; print "answer: ", scalar <$s>, "\\n"' 2>&1; echo asked`;
+
+  it.runIf(door)("looks up nothing for a task without the internet, which could carry something out in a name", async () => {
+    expect((await p.run(ask, { strict: true })).output.trim()).toBe("no door\nasked");
+    expect((await p.run(ask, { strict: true, allowedHosts: ["registry.npmjs.org"] })).output.trim()).toBe("no door\nasked");
+    // It's the closed door: with the internet open the machine answers.
+    expect((await p.run(ask)).output).toContain("answer: {");
+  });
+
+  // Ubuntu needs a package for it (libnss-resolve): the name server in its resolv.conf is this machine's own address, which isn't in the sandbox.
+  const byDoor = door !== undefined && /^hosts:.*\bresolve\b/m.test(readFileSync("/etc/nsswitch.conf", "utf8"));
+  it.runIf(byDoor)("finds names for a task with the internet, and none without", async () => {
+    // The way out of this network, which the name service knows by itself.
+    const find = "getent ahostsv4 _gateway | head -1; echo looked";
+    expect((await p.run(find)).output).toMatch(/^\d+(?:\.\d+){3} [\s\S]*looked/);
+    expect((await p.run(find, { strict: true })).output.trim()).toBe("looked");
   });
 });
 

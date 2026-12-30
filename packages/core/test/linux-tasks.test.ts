@@ -4,13 +4,14 @@
  */
 import childProcess from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { execa } from "execa";
 import { afterAll, describe, expect, it } from "vitest";
 import { workerBuiltins } from "../src/integrations/scope.ts";
 import { allowOnUbuntu, explainSandbox, trySandbox, whyNoSandbox } from "../src/policy/sandbox-trial.ts";
-import { ariaDirs, mountNames, prepareAriaDirs, reachesSecrets, sandboxSpec, toolchainPaths } from "../src/policy/sandbox.ts";
+import { ariaDirs, mountNames, nameServiceDoors, prepareAriaDirs, reachesSecrets, sandboxSpec, toolchainPaths } from "../src/policy/sandbox.ts";
 import { loginEnvironment, runtimeEnv } from "../src/runtime/environment.ts";
 import type { SandboxedCommand } from "../src/runtime/types.ts";
 import { environmentRules } from "../src/tasks/brief.ts";
@@ -194,6 +195,29 @@ describe.runIf(linux)("what the sandbox grants on Linux", () => {
     const git = at("home/sam/repo/.git");
     expect(mountNames([path.join(git, "objects")], [git, path.join(git, "objects")])).toEqual([path.join(git, "objects"), at("var/home/sam/repo/.git/objects")]);
     expect(mountNames([at("not-there")])).toEqual([at("not-there")]);
+  });
+});
+
+describe.runIf(process.platform === "linux")("the machine's name service", () => {
+  it("has its doors next to the file /etc/resolv.conf leads to, and none where that's a file of its own", async () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "aria-names-"));
+    const [etc, run] = [path.join(base, "etc"), path.join(base, "run")];
+    for (const dir of [etc, run]) mkdirSync(dir);
+    writeFileSync(path.join(run, "stub-resolv.conf"), "nameserver 127.0.0.53\n");
+    const door = createServer();
+    await new Promise<void>((resolve) => door.listen(path.join(run, "io.systemd.Resolve"), resolve));
+    try {
+      const file = path.join(etc, "resolv.conf");
+      expect(nameServiceDoors(file)).toEqual([]);
+      symlinkSync("../run/stub-resolv.conf", file);
+      expect(nameServiceDoors(file)).toEqual([path.join(realpathSync(run), "io.systemd.Resolve")]);
+      rmSync(file);
+      writeFileSync(file, "nameserver 192.168.1.1\n");
+      expect(nameServiceDoors(file)).toEqual([]);
+    } finally {
+      door.close();
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });
 
