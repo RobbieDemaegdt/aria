@@ -4,6 +4,7 @@ import { FullScreen } from "../components/PhoneParts";
 import { useAria } from "../store";
 import { speakAnnouncement } from "../voice";
 import { Certificate } from "./Certificate";
+import { inApp } from "./in-app";
 import { useInstall } from "./install";
 import { setSpeakHere, speakHere, type SpeakHere } from "./speech";
 import { isServer, say } from "../pc";
@@ -61,14 +62,18 @@ export function ThisDevice({ onClose }: { onClose: () => void }) {
     <FullScreen testId="this-device" title="This device" onClose={onClose}>
       <div className="space-y-6">
         <SpeakHereSetting />
-        <div className="space-y-2">
-          <h2 className="font-medium">On the home screen</h2>
-          <HomeScreen />
-        </div>
-        <div className="space-y-2">
-          <h2 className="font-medium">ARIA&apos;s certificate</h2>
-          <Certificate />
-        </div>
+        {!inApp() && (
+          <>
+            <div className="space-y-2">
+              <h2 className="font-medium">On the home screen</h2>
+              <HomeScreen />
+            </div>
+            <div className="space-y-2">
+              <h2 className="font-medium">ARIA&apos;s certificate</h2>
+              <Certificate />
+            </div>
+          </>
+        )}
       </div>
     </FullScreen>
   );

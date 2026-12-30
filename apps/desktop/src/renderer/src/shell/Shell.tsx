@@ -3,7 +3,7 @@
  * them. The page of one elsewhere lies over this one, next to the strip (main/elsewhere). What's here says which one you're in, and shows
  * the app's own screens: adding one, one that doesn't answer, the app's settings.
  */
-import { HERE, HERE_NAME, type AppShellState, type ElsewhereAria } from "@aria/protocol";
+import { HERE, HERE_NAME, STRIP_WIDTH, type AppShellState, type ElsewhereAria } from "@aria/protocol";
 import { LoaderCircle, Monitor, Plus, Settings } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { App } from "../App";
@@ -80,7 +80,7 @@ function Strip({ app }: { app: AppShellState }) {
   const here = useAria((s) => s.tasks);
   const own = here.filter((task) => ["waiting_input", "waiting_permission", "waiting_plan", "waiting_budget", "interrupted"].includes(task.state)).length;
   return (
-    <nav aria-label="Your ARIAs" data-testid="strip" className="flex w-14 shrink-0 flex-col items-center gap-2 overflow-y-auto border-r border-line bg-panel py-3">
+    <nav aria-label="Your ARIAs" data-testid="strip" style={{ width: STRIP_WIDTH }} className="flex shrink-0 flex-col items-center gap-2 overflow-y-auto border-r border-line bg-panel py-3">
       {app.here.on && (
         <Place id={HERE} name={HERE_NAME} count={own} selected={!app.panel && app.selected === HERE}>
           <Monitor className="h-4.5 w-4.5" />
@@ -132,7 +132,7 @@ const Tool = ({ label, testId, on, onClick, children }: { label: string; testId:
 /** One that isn't open, and why. */
 function Waiting({ one }: { one: ElsewhereAria }) {
   const again = (
-    <Button testId="elsewhere-again" primary onClick={() => tell({ do: "retry", id: one.id })}>
+    <Button testId="elsewhere-again" primary={one.link === "away"} onClick={() => tell({ do: "retry", id: one.id })}>
       Try again now
     </Button>
   );

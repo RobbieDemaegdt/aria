@@ -8,6 +8,7 @@ import { X509Certificate } from "node:crypto";
 import { session, WebContentsView, type Session } from "electron";
 import { FromPageMessage, type ElsewhereLink, type ToPageMessage } from "@aria/protocol";
 import { IN_APP_CHANNELS } from "../../shared/in-app-channels.ts";
+import { allowsPermission } from "../hardening.ts";
 import type { KnownAria } from "./app-file.ts";
 import { isThatAria, parseCertificate } from "./trust.ts";
 
@@ -21,6 +22,8 @@ export interface ViewDeps {
   key(): string | undefined;
   known(): KnownAria;
   heard(message: FromPageMessage): void;
+  /** Another load begins: the page there was doesn't listen anymore. */
+  leaves(): void;
   link(link: ElsewhereLink): void;
   openPage(url: string): void;
   /** Whether its page may use the microphone. Asks you the first time. */
@@ -77,7 +80,12 @@ export class ElsewherePage {
         if (!this.isOwn(details.url)) details.preventDefault();
       });
     }
+    // A connection between browsers goes around the requests that are looked at below.
+    webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     webContents.on("will-attach-webview", (event) => event.preventDefault());
+    webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) deps.leaves();
+    });
     webContents.on("did-finish-load", () => this.loaded());
     webContents.on("did-fail-load", (_event, code, _text, _url, isMainFrame) => {
       // -3: it was stopped for another load.
@@ -177,8 +185,11 @@ export class ElsewherePage {
     own.setCertificateVerifyProc((request, answer) => {
       const { hostname } = new URL(this.origin);
       const known = request.hostname === hostname && isThatAria(parseCertificate(request.certificate.data), this.authority, hostname, this.deps.now());
-      if (!known) this.strange = true;
       answer(known ? 0 : -2);
+      if (known) return;
+      this.strange = true;
+      // Also when it takes the place of one that's open: its page asks again and again, and what's on it is from before.
+      if (this.link === "open") this.failed();
     });
     own.webRequest.onBeforeRequest((details, answer) => {
       const { protocol, pathname } = new URL(details.url);
@@ -196,9 +207,9 @@ export class ElsewherePage {
       // It doesn't know this app anymore.
       if (details.statusCode === 401 && this.isOwn(details.url) && this.deps.key()) this.to("removed");
     });
-    const microphone = (permission: string, mediaTypes?: readonly string[]) => permission === "media" && mediaTypes !== undefined && mediaTypes.length > 0 && mediaTypes.every((type) => type === "audio");
     own.setPermissionRequestHandler((_contents, permission, answer, details) => {
-      if (!microphone(permission, "mediaTypes" in details ? details.mediaTypes : undefined)) return answer(false);
+      // Nothing else: also not the whole screen, where the strip wouldn't say which ARIA it is.
+      if (!allowsPermission(permission, "mediaTypes" in details ? details.mediaTypes : undefined)) return answer(false);
       this.deps.mayListen().then(answer, () => answer(false));
     });
     own.setPermissionCheckHandler((_contents, permission, _origin, details) => permission === "media" && details.mediaType === "audio" && this.deps.known().microphone === true);

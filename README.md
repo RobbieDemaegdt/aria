@@ -69,6 +69,8 @@ the new version, or **Later**, which hides the bar for a day. While tasks are ru
 it now and restarts once they finish. The tray menu offers the update too. Customize > General > Updates has **Check
 now** and a switch to turn the automatic check off.
 
+The first start asks where your ARIA runs: on this computer, on another one, or both. You can change it later.
+
 ### On Linux
 
 Take the file for your system from the same release. `x86_64` and `amd64` are for most PCs, `arm64` and `aarch64` for ARM ones.
@@ -127,14 +129,15 @@ The installer makes a user `aria`, whose files nobody else can read, and a servi
 1. `sudo aria sign-in` signs in to GitHub and Copilot, with a code you enter in any browser.
 2. `sudo aria devices on` asks on which of the server's networks ARIA may answer, and for a PIN. A VPN of your own, such as WireGuard, comes first.
    It never answers on a public address. When a firewall is in the way, it says the line that opens it.
-3. `sudo aria devices add` shows a code to scan and an address to open. Both sides show the same four digits, and you say yes there.
+3. `sudo aria devices add` shows a code to scan, an address to open, and a link for [ARIA's app](#an-aria-on-another-computer-in-the-app). Both
+   sides show the same four digits, and you say yes there.
 
 `sudo aria status`, `sudo aria doctor` and `aria help` say the rest. Tasks run on the server **only in the sandbox**: where that doesn't work,
 none starts, and the doctor says why. Have ARIA clone your repositories: they go in `/var/lib/aria/projects`. Programs your projects need
 have to be on the `PATH` in `/etc/aria/aria.env`.
 
 **Signing in to an MCP server** ends on a page your browser can't open, because it's on the server. Copy that page's address and paste it in ARIA,
-which asks for it.
+which asks for it. In ARIA's app you don't have to: it does that for you.
 
 **Updates** work as in the app: a bar on your devices' pages offers **Update now**, which asks for your PIN, and `sudo aria update` does the same
 at the terminal. ARIA only asks for a version. A small program that isn't ARIA's checks GitHub's own checksum for it and installs it. **When the
@@ -207,6 +210,26 @@ Env:ARIA_WORKTREE_ROOT, Env:ARIA_FAKE_TRACKER -ErrorAction Ignore`).
 ARIA needs none. To use one, give it a config for that tracker's MCP server: open Customize › Integrations, import the config
 under Task tracker, then use **Use as task tracker** on the server's card. The config format, with two worked examples, is in
 [`docs/trackers.md`](docs/trackers.md).
+
+### An ARIA on another computer, in the app
+
+The app, on Windows and on Linux, can open an ARIA that runs somewhere else: on your server, or on another PC. **This is new.**
+
+1. There, get the link for the app. On a server it's in what `sudo aria devices add` says. On a PC it's under Customize › General › Devices ›
+   **Add a device…**.
+2. In the app, choose **Add an ARIA…** at its first start, or later under Customize › General › ARIA on other computers. Paste the link.
+3. Both sides show the same four digits, and you say yes there.
+
+From the first one on there's a strip at the side of the window, with all your ARIAs. Ctrl+Tab goes to the next. A question there is a toast here
+with that ARIA's name in front, and a click on it opens the card. The tray counts what needs you in all of them. The quick prompt goes to the one
+you're in, and says which. Nothing asks about a certificate: the link says which ARIA it has to be. Without the link you type the address and the
+code, and compare a fingerprint yourself.
+
+**Without an ARIA here.** In the app's settings, at the bottom of the strip, you can turn off *Run ARIA on this computer*. Then no tasks run here and
+nothing is watched from here, so it needs no git and no Copilot. What ARIA has here stays, for when you turn it on again.
+
+For the ARIA there, the app is a device like your phone: *Look only*, the PIN and *Remove* are the same. The key to it is in your keychain or
+keyring, and its page never has it.
 
 ## Use it from your phone
 

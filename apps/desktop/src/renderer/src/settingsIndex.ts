@@ -195,6 +195,8 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Keep this PC awake", desktop: true, keywords: ["sleep", "awake", "power", "device", "phone"], target: at("general", "devices") },
   { title: "VS Code on this device, over SSH", server: true, keywords: ["editor", "vscode", "open in vs code", "remote", "worktree", "ssh"], target: at("general", "devices") },
   { title: "PIN for sensitive changes", keywords: ["pin", "device", "phone", "lock", "security"], target: at("general", "devices") },
+  { title: "Add an ARIA on another computer", keywords: ["server", "remote", "elsewhere", "another pc", "connect", "add an aria", "strip"], target: at("general", "elsewhere") },
+  { title: "Run ARIA on this computer", keywords: ["engine", "turn off", "only elsewhere", "client", "thin", "app settings"], target: at("general", "elsewhere") },
   { title: "Spoken announcements", desktop: true, keywords: ["voice", "speak", "read aloud", "say", "tts", "text to speech", "system voice"], target: at("general", "voice") },
   { title: "Push-to-talk", keywords: ["voice", "microphone", "mic", "dictation", "speech to text", "stt", "whisper", "transcribe"], target: at("general", "voice") },
   { title: "Cloud voice endpoint and API key", keywords: ["voice", "openai", "tts", "stt", "key", "cloud"], target: at("general", "voice") },

@@ -147,3 +147,7 @@ export class PresenceController {
     this.deps.report(present, present ? now : Math.min(now, this.idleSince ?? now), locked);
   }
 }
+
+/** One with the system's own timers. The app has a second, for whether you're at its window at all, whichever ARIA is in it. */
+export const watchPresence = ({ now = Date.now, ...deps }: Omit<PresenceDeps, "now" | "setTimer" | "clearTimer"> & { now?: (() => number) | undefined }): PresenceController =>
+  new PresenceController({ ...deps, now, setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout) });

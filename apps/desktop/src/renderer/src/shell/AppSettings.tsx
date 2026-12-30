@@ -8,7 +8,7 @@ import { ask, tell, useAsk } from "./state";
 
 export function AppSettings({ app }: { app: AppShellState }) {
   return (
-    <Screen title={`${app.productName} on this computer`} testId="app-settings" close={app.here.on || app.elsewhere.length > 0}>
+    <Screen title="The app's settings" testId="app-settings" close={app.here.on || app.elsewhere.length > 0}>
       <RunHere app={app} />
       <Card title="ARIAs on other computers" testId="app-settings-elsewhere">
         {app.elsewhere.length === 0 && <p className="text-xs text-muted">None yet.</p>}
@@ -51,7 +51,7 @@ function RunHere({ app: { here, elsewhere } }: { app: AppShellState }) {
       <p className="text-xs text-muted">
         {here.on
           ? "Its tasks run here, and it watches GitHub and your mail from here. Off, this app only opens ARIAs on other computers. Everything ARIA has here stays."
-          : "It's off: no tasks run here, and nothing is watched from here. It needs Copilot and git on this computer."}
+          : "It's off: no tasks run here, and nothing is watched from here. To run here it needs Copilot and git on this computer."}
       </p>
       {here.ending && (
         <p className="text-xs text-warn" role="status" data-testid="run-here-ending">

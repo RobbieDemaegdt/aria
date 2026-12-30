@@ -3,8 +3,9 @@
 > Status: [Phase A](#phase-a-read-bash-l), the safety rules for bash (D116), [Phase B](#phase-b-tasks-and-the-sandbox-m), tasks and their
 > sandbox (D117), [Phase C](#phase-c-the-desktop-app-m), the desktop app (D118), [Phase D](#phase-d-installing-and-updating-the-app-m),
 > installing and updating it (D119), [Phase E](#phase-e-one-engine-two-hosts-m), an engine that needs no window (D120),
-> [Phase F](#phase-f-the-service-l), the service (D121), [Phase G](#phase-g-the-page-for-a-server-s), its pages (D123), and
-> [Phase H](#phase-h-installing-and-updating-the-service-s), its download and updates (D124), are built (2026-12-30). The rest is proposed. ARIA
+> [Phase F](#phase-f-the-service-l), the service (D121), [Phase G](#phase-g-the-page-for-a-server-s), its pages (D123),
+> [Phase H](#phase-h-installing-and-updating-the-service-s), its download and updates (D124), and
+> [Phase I](#phase-i-the-app-on-another-aria-m), the app on another ARIA (D125), are built (2026-12-30). The rest is proposed. ARIA
 > Preview v0.7.0-beta.3 is the first release with ARIA on Linux, and v0.7.0-beta.5 the first with a download for a server.
 > Nobody has used it there for real work yet. [Tried on Linux](#what-was-tried), without a Copilot sign-in and not on a real machine of yours.
 > Three parts: the desktop app; what [ARIA from any device on your network](lan-access-plan.md#not-in-this-plan) (D109) left out, ARIA
@@ -351,9 +352,11 @@ also when the app is older or newer. The app gives it a view of its own with its
   For this view the app accepts a certificate only when that authority signed it, for this address and today. Someone in between is noticed the
   first time already. Without a link you type the address and the short code, and the app shows the fingerprint to compare. An ARIA with a new
   authority is a stranger: the app says so, and you add it again.
-- **A small bridge**, and nothing else, between the page and the app. The page may say: show this toast, so many things need you, open this web
-  page, open this folder in VS Code over SSH, wait for a sign-in's answer. The app tells it whether you're there, that a toast was clicked, and
-  gives it the key from the keyring. An older server's page doesn't know the bridge and works as in a browser.
+- **A small bridge**, and nothing else, between the page and the app. The page may say: show this toast, so many things need you, the quick prompt is
+  open, open this folder in VS Code over SSH, wait for a sign-in's answer. A link to a web page opens in your browser. The app tells the page whether
+  you're there, what this ARIA is called here, and that a toast was clicked. An older server's page doesn't know the bridge and works as in a browser.
+- **The key stays with the app.** It's in the keyring, and the app puts it on each request to that ARIA. The page gets a word in its place that opens
+  nothing.
 - **Toasts** go to an app that asks for them, over the stream there is. Your phone gets its push as before, since ARIA can't know that you saw a toast.
 
 **What a server may do to your PC: only that list.** It's your server, but it may be broken into, and then it shouldn't have your laptop as
@@ -740,6 +743,11 @@ missing.
 
 For the app on Windows and Linux alike. **Windows changes:** *Add an ARIA…* is there, and nothing else until you use it.
 
+**Built** (2026-12-30), except the last word: a day's work on two laptops of yours. An app without an engine and one with two ARIAs next to its own
+were tried on Linux, against real ARIAs over HTTPS on the same machine ([ui-elsewhere](../apps/desktop/e2e/ui-elsewhere.spec.ts)). On Windows
+nobody tried it yet. Today's app also opened the server of v0.7.0-beta.5, which knows nothing of the app: it works there as in a browser, without
+toasts, and without a fingerprint to compare.
+
 1. The fingerprint in the link, on the Devices page and in `aria devices add`. The app's check of the certificate.
 2. The views, the strip, *Add an ARIA…*, and a list to rename or remove one. The key in the keyring.
 3. The bridge, on both sides: toasts over the stream, what needs you, whether you're there, web pages, the microphone.
@@ -747,6 +755,15 @@ For the app on Windows and Linux alike. **Windows changes:** *Add an ARIA…* is
 5. *Run ARIA on this PC*, and the three choices at the first start.
 6. A sign-in's answer handed on. VS Code over SSH from the app.
 7. The app finds [the service on its own machine](#one-engine-on-a-machine). This one needs Phase F.
+
+**Found on the way**
+
+- **Electron's TLS refuses ARIA's certificate**, and plain Node doesn't. ARIA's authority may only vouch for private addresses, and Electron's library
+  (BoringSSL) can't read a limit of that kind ("unsupported name constraint type"). So the app does that check itself, the same one for its first look and
+  for the page, and sends nothing before it.
+- **A page can outlive its server.** ARIA's page keeps itself on a phone with a service worker. In the app that showed an ARIA that was off as open. So
+  the app lets no page have one, and says itself that an ARIA doesn't answer.
+- **Chromium's page about an error counts as loaded** right after the load that failed, so the app has to remember that it did.
 
 **Done when** a Windows laptop and a Linux laptop, both without an engine, do a day's work on an ARIA elsewhere: a question arrives as a toast, a click
 on it opens the card, and nothing asked for a certificate. And when an app with an engine has two ARIAs open and never mixes them up.
@@ -773,7 +790,7 @@ on it opens the card, and nothing asked for a certificate. And when an app with 
 | Secrets | **There** for the app: the key missing, another key, a key that comes back. Nothing readable in the database, the logs or a task's environment |
 | The control socket and the command | **There** (`apps/server/test`), with the whole service: who may open it, broken requests, a socket left behind, a second ARIA, no key, adding and refusing a device, the PIN, the firewall's line, the sign-in |
 | The page of the service | `ui-lan` against the service in place of the app, phone and laptop size |
-| The app on another ARIA | An app and a server in two networks, as tried: the link, another authority, another address, an ended certificate; a toast and its click; hidden, idle and locked, and what the server then does; a server that's away and comes back; an older and a newer server; no engine here |
+| The app on another ARIA | **There** (`ui-elsewhere`), with the real app and real ARIAs: the link, another authority, the address and the code; two next to its own; a toast and its click; a page that tries to get out, to open things and to pass for another; a folder over SSH; a sign-in; one that's away and comes back, replaced or removed; no engine here, the first start, a locked keyring. **By hand:** the server of v0.7.0-beta.5. Not yet: two networks, and Windows |
 | The bridge | Every message with wrong and oversized input. A page that isn't the server's gets no bridge. The list above is the whole list |
 | Coming in from the same machine | **There:** another user gets the page. ARIA's own user, a container of its own and a connection nobody can tell the user of don't |
 | The updater | **There** for the app: a wrong checksum, an older version, another app's version, nobody to ask for a password, a package manager that fails. **There** for the service too, with a new version that doesn't start and a power cut |

@@ -13,6 +13,7 @@ import path from "node:path";
 import type { AppShell, AriaApi, FromPageMessage, InApp, Task } from "@aria/protocol";
 import { _electron as electron, expect as check, test, type ElectronApplication, type Page } from "@playwright/test";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
+import { testDesktop } from "./linux-desktop.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const shots = path.join(appDir, "e2e", ".artifacts");
@@ -112,8 +113,8 @@ const freePort = async (): Promise<number> => {
   return port;
 };
 
-async function launch(more: Record<string, string> = {}): Promise<void> {
-  app = await electron.launch({ args: ["--use-fake-device-for-media-stream", appDir], env: { ...env, ...more }, timeout: 60_000 });
+async function launch(more: Record<string, string> = {}, ...args: string[]): Promise<void> {
+  app = await electron.launch({ args: ["--use-fake-device-for-media-stream", appDir, ...args], env: { ...env, ...more }, timeout: 60_000 });
   // Views of ARIAs elsewhere are pages as well, and can be there first.
   await expect.poll(() => app.windows().some((page) => page.url().startsWith("file:"))).toBe(true);
   win = app.windows().find((page) => page.url().startsWith("file:"))!;
@@ -164,6 +165,7 @@ const press = (page: Page, keyCode: string, ...modifiers: Array<"control" | "shi
     const to = webContents.getAllWebContents().find((one) => one.getURL() === url)!;
     for (const type of ["keyDown", "keyUp"] as const) to.sendInputEvent({ type, keyCode: key, modifiers: held });
   }, [page.url(), keyCode, modifiers] as const);
+const appState = () => win.evaluate(() => (window as unknown as AppWindow).ariaApp.state());
 const inStrip = (name: string) => win.locator(`[data-testid="strip-aria"][data-name="${name}"]`);
 const say = (page: Page, message: FromPageMessage | Record<string, unknown>) => page.evaluate((said) => (window as unknown as { ariaInApp: InApp }).ariaInApp.say(said as FromPageMessage), message);
 
@@ -223,6 +225,9 @@ test("with one ARIA nothing changes, and another is added with its link", async 
   const name = JSON.parse(kept).known[0].name as string;
   expect(await title()).toBe(`${name} – ${before}`);
   await expect(inStrip(name)).toHaveAttribute("data-selected", "true");
+  // Next to each other, without a gap.
+  const { x, width } = (await win.getByTestId("strip").boundingBox())!;
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.contentView.children.find((view) => view.getVisible())!.getBounds().x)).toBe(x + width);
 });
 
 test("another is added by its address and code, once you compared the fingerprint", async () => {
@@ -242,7 +247,7 @@ test("another is added by its address and code, once you compared the fingerprin
   await expect.poll(shown).toEqual([work.address]);
 
   // Both are this same computer here, so the second one got a number. You name them.
-  const { elsewhere } = await win.evaluate(() => (window as unknown as AppWindow).ariaApp.state());
+  const { elsewhere } = await appState();
   expect(elsewhere[1]!.name).toBe(`${elsewhere[0]!.name} 2`);
   await win.getByTestId("strip-settings").click();
   for (const [i, name] of ["homeserver", "Work PC"].entries()) {
@@ -320,6 +325,12 @@ test("a page that's up to no good gets nothing but what's on the list", async ()
   await page.evaluate(() => Array.from({ length: 20 }, (_, i) => void window.open(`https://example.com/${i}`)));
   await page.waitForTimeout(300);
   expect((await hooks((h) => h.external)).length).toBeLessThan(8);
+  // Not the whole screen, where nothing says which ARIA it is. Nor what you copied.
+  await page.evaluate(() => void document.documentElement.requestFullscreen().catch(() => undefined));
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isFullScreen())).toBe(false);
+  expect(await page.evaluate(() => navigator.clipboard.readText().then(() => "reads", () => "refused"))).toBe("refused");
   // Nothing of it stays behind to stand in for it later.
   expect(await page.evaluate(() => navigator.serviceWorker.register("/sw.js").then(() => "stays", () => "refused"))).toBe("refused");
   expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
@@ -330,7 +341,7 @@ test("a page that's up to no good gets nothing but what's on the list", async ()
   expect(await page.evaluate(() => navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(() => "sees", (e: Error) => e.name))).not.toBe("sees");
   await hooks((h) => void (h.microphone = true));
   expect(await listen()).toBe("listens");
-  const { elsewhere } = await win.evaluate(() => (window as unknown as AppWindow).ariaApp.state());
+  const { elsewhere } = await appState();
   expect(elsewhere.map((one) => one.microphone)).toEqual([false, true]);
 
   // A toast can say what it wants, with its own name in front, and not too often. The title stays the app's.
@@ -417,42 +428,67 @@ test("another ARIA in its place isn't opened, and doesn't get the key", async ()
   await win.screenshot({ path: path.join(shots, "elsewhere-stranger.png") });
   expect(await shown()).toEqual([]);
   // The address of another ARIA isn't taken for this one either.
-  const { elsewhere } = await win.evaluate(() => (window as unknown as AppWindow).ariaApp.state());
+  const { elsewhere } = await appState();
   expect(await win.evaluate(([id, address]) => (window as unknown as AppWindow).ariaApp.do({ do: "move", id: id!, address: address! }), [elsewhere[0]!.id, work.address])).toContain("Another ARIA answers");
+  // You know why, and add it again: in the same place.
+  const addAgain = async () => {
+    await win.getByTestId("elsewhere-add-again").click();
+    await win.getByTestId("add-aria-link").fill((await home.do("openPairing")).pairing!.links[0]!.appLink!);
+    await win.getByTestId("add-aria-go").click();
+    await home.letIn(await win.getByTestId("add-aria-digits").innerText());
+    await expect.poll(shown).toEqual([home.address]);
+    const now = (await appState()).elsewhere;
+    expect(now.map((one) => one.name)).toEqual(["homeserver", "Work PC"]);
+    return now[0]!.id;
+  };
+  const second = await addAgain();
+  expect(second).not.toBe(elsewhere[0]!.id);
+  // Replaced while its page is open, that's seen at once.
+  await expect((await pageOf(home)).getByTestId("status")).toBeVisible();
   await home.stop();
   await home.start();
-  await win.getByTestId("elsewhere-again").click();
-  await expect.poll(shown).toEqual([home.address]);
+  await expect(win.getByTestId("elsewhere-waiting")).toHaveAttribute("data-link", "stranger");
+  expect(await shown()).toEqual([]);
+  expect(await addAgain()).not.toBe(second);
 });
 
 test("removed there, it says so, and adding it again keeps its name and place", async () => {
   const { devices } = await home.do("getLanState");
-  expect(devices).toHaveLength(1);
-  await home.do("removeDevice", { deviceId: devices[0]!.id });
+  for (const { id } of devices) await home.do("removeDevice", { deviceId: id });
   await expect(win.getByTestId("elsewhere-waiting")).toHaveAttribute("data-link", "removed");
   await win.getByTestId("elsewhere-add-again").click();
   await win.getByTestId("add-aria-link").fill((await home.do("openPairing")).pairing!.links[0]!.appLink!);
   await win.getByTestId("add-aria-go").click();
   await home.letIn(await win.getByTestId("add-aria-digits").innerText());
   await expect.poll(shown).toEqual([home.address]);
-  expect((await win.evaluate(() => (window as unknown as AppWindow).ariaApp.state())).elsewhere.map((one) => one.name)).toEqual(["homeserver", "Work PC"]);
+  expect((await appState()).elsewhere.map((one) => one.name)).toEqual(["homeserver", "Work PC"]);
 });
 
 test("ARIA here can be turned off, and the app goes on with the others", async () => {
+  // A task is at work here: it may finish first.
+  const slow = await win.evaluate(async () => {
+    const { aria } = window as unknown as AppWindow;
+    return (await aria.startTask({ repoId: (await aria.getState()).projects[0]!.id, brief: "Slow task: count the stars" })).id;
+  });
   await win.getByTestId("strip-settings").click();
+  await expect.poll(async () => (await appState()).here.tasks).toBe(1);
   await win.getByTestId("run-here").click();
-  await win.getByTestId("run-here-off").click();
+  await win.getByTestId("run-here-when-done").click();
+  await expect(win.getByTestId("run-here-ending")).toContainText("once its task is done");
+  await win.screenshot({ path: path.join(shots, "elsewhere-ending.png") });
+  await expect(inStrip("This PC")).toBeVisible();
+  await win.evaluate((taskId) => (window as unknown as AppWindow).aria.cancelTask(taskId), slow);
   await expect(inStrip("This PC")).toHaveCount(0);
   await expect(win.getByTestId("app-desktop")).toBeVisible();
   await win.screenshot({ path: path.join(shots, "elsewhere-only.png") });
   expect(await hooks((h) => h.trayItems().filter((item) => item.id?.startsWith("open-")).map((item) => item.label))).toEqual(["Open homeserver", "Open Work PC"]);
   await win.getByTestId("app-startAtLogin").check();
-  await expect.poll(async () => (await win.evaluate(() => (window as unknown as AppWindow).ariaApp.state())).desktop?.startAtLogin).toBe(true);
+  await expect.poll(async () => (await appState()).desktop?.startAtLogin).toBe(true);
   // Started again, nothing of ARIA runs here.
   await close();
   await launch();
   await expect.poll(shown).toHaveLength(1);
-  expect((await win.evaluate(() => (window as unknown as AppWindow).ariaApp.state())).here.on).toBe(false);
+  expect((await appState()).here.on).toBe(false);
   expect(await win.evaluate(() => Promise.race([(window as unknown as AppWindow).aria.getState().then(() => "runs"), new Promise((resolve) => setTimeout(() => resolve("off"), 1_000))]))).toBe("off");
   await inStrip("Work PC").click();
   await expect((await pageOf(work)).getByTestId("status")).toHaveAttribute("data-state", "ready");
@@ -489,11 +525,39 @@ test("the first start asks where your ARIA runs, and one elsewhere needs nothing
   await expect((await pageOf(work)).getByTestId("status")).toHaveAttribute("data-state", "ready");
   expect(existsSync(path.join(fresh, "aria.db"))).toBe(false);
   await close();
-  // It doesn't ask twice.
-  await launch({ ARIA_DATA_DIR: fresh, ARIA_ASK_FIRST: "1" });
+  // It doesn't ask twice. And started for the quick prompt, it opens there once the page is ready.
+  await launch({ ARIA_DATA_DIR: fresh, ARIA_ASK_FIRST: "1" }, "--quick-prompt");
   await expect.poll(shown).toEqual([work.address]);
+  await expect((await pageOf(work)).getByTestId("quick-prompt-input")).toBeVisible();
   await close();
   // Nor on a computer that has an ARIA already.
   await launch({ ARIA_ASK_FIRST: "1" });
   await expect(win.getByTestId("first-start")).toHaveCount(0);
+});
+
+test("while your keyring is locked, so is the key to it, and it opens by itself after", async () => {
+  test.skip(process.platform !== "linux", "Windows has no keyring to lock.");
+  await close();
+  const dir = path.join(base, "keyring");
+  mkdirSync(dir);
+  const desktop = await testDesktop(dir, { keyring: true });
+  try {
+    const own = { ...desktop.env, ARIA_DATA_DIR: path.join(dir, "data"), ARIA_ASK_FIRST: "1" };
+    await launch(own);
+    await win.getByTestId("first-elsewhere").click();
+    await win.getByTestId("add-aria-link").fill((await work.do("openPairing")).pairing!.links[0]!.appLink!);
+    await win.getByTestId("add-aria-go").click();
+    await work.letIn(await win.getByTestId("add-aria-digits").innerText());
+    await expect.poll(shown).toEqual([work.address]);
+    await close();
+    await desktop.lock();
+    await launch(own);
+    await expect(win.getByTestId("elsewhere-waiting")).toHaveAttribute("data-link", "locked");
+    await desktop.unlock();
+    await expect.poll(shown).toEqual([work.address]);
+    await expect((await pageOf(work)).getByTestId("status")).toHaveAttribute("data-state", "ready");
+  } finally {
+    await close();
+    desktop.stop();
+  }
 });

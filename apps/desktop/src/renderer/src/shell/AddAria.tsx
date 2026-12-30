@@ -91,6 +91,7 @@ function Underway({ adding }: { adding: Exclude<Adding, { step: "failed" }> }) {
         <p className="text-muted">
           Compare this with the fingerprint shown there, where you got the code. When it isn&apos;t the same, somebody in between answers in its place: stop then.
         </p>
+        <p className="text-xs text-muted">An older ARIA doesn&apos;t show it there. Update that one first, and add it with its link: then the app compares it for you.</p>
         <p className="select-all rounded border border-line bg-canvas p-2.5 font-mono text-xs wrap-anywhere" data-testid="add-aria-fingerprint">
           {adding.fingerprint}
         </p>

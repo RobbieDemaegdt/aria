@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { AppUpdates, encodeMonoWav, ghAccounts, ghToken, ghTokenForUser, isInstallable, linuxFirewall, loginEnvironment, ManualClock, realClock, type EngineOptions, type FetchLike, windowsFirewall } from "@aria/core";
-import { createHost, dropDevSwitches, githubOptions, IDLE_AWAY_SECONDS, isTestRun, ownRepo, PresenceController, type IdleState, type WindowState } from "@aria/host";
+import { createHost, dropDevSwitches, githubOptions, IDLE_AWAY_SECONDS, isTestRun, ownRepo, watchPresence, type IdleState, type PresenceController, type WindowState } from "@aria/host";
 import { ACTION_NAMES, APP_SHELL_CHANNELS, AppAction, CHANNELS, HERE, HERE_NAME, type AppDesktop, type AppShellState, type AvailableUpdateInfo, type EngineEvent, type Task } from "@aria/protocol";
 import { IN_APP_CHANNELS } from "../shared/in-app-channels.ts";
 import { AppStore } from "./elsewhere/app-file.ts";
@@ -381,6 +381,7 @@ const elsewhere: Elsewhere = new Elsewhere({
     return response === 0;
   },
   changed() {
+    lookWhetherYoureHere();
     updateAttention();
     presence.recompute();
     tellShell();
@@ -391,7 +392,7 @@ const elsewhere: Elsewhere = new Elsewhere({
 });
 /** Whether you're at the app at all, whichever ARIA is in front. The engine's own looks only at ARIA here. */
 const away: { locked: boolean; held: Array<{ id: string; event: ToastEvent }> } = { locked: false, held: [] };
-const atTheApp = new PresenceController({
+const atTheApp = watchPresence({
   window: windowNow,
   idle: idleNow,
   report(present, _since, locked) {
@@ -399,10 +400,14 @@ const atTheApp = new PresenceController({
     elsewhere.presence(present);
     if (!locked) for (const { id, event } of away.held.splice(0)) toastElsewhere(id, event);
   },
-  now: () => Date.now(),
-  setTimer: (fn, ms) => setTimeout(fn, ms),
-  clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
 });
+/** From the first ARIA elsewhere on: until then there's nobody to tell. */
+let watching = false;
+function lookWhetherYoureHere(): void {
+  if (watching || elsewhere.list().length === 0) return;
+  watching = true;
+  atTheApp.start();
+}
 /** ARIA as a service on this computer, once it was looked for. */
 let service: AppShellState["service"];
 /** ARIA here is turned off once its tasks are done. */
@@ -480,6 +485,12 @@ function startWithoutAria(): void {
   tellShell();
 }
 
+/** The app's settings say how many are at work, and with "Turn off when they're done" this may have been the last one. */
+function tasksChanged(): void {
+  if (ending && atWork() === 0) void turnOffHere();
+  else if (elsewhere.panel) tellShell();
+}
+
 /** ARIA here stops, in order. The app goes on with those elsewhere. */
 async function turnOffHere(): Promise<void> {
   ending = false;
@@ -494,7 +505,7 @@ async function turnOffHere(): Promise<void> {
   tellShell();
   if (started) await host.stop();
   startWithoutAria();
-  elsewhere.focus();
+  elsewhere.focusPage();
 }
 
 function turnOnHere(): void {
@@ -735,12 +746,13 @@ function createWindow(options: { showOnReady?: boolean } = {}): void {
   });
   presence.attachWindow(win);
   atTheApp.attachWindow(win);
-  win.on("focus", () => elsewhere.focus());
+  win.on("focus", () => elsewhere.focusPage());
   win.webContents.on("before-input-event", (event, input) => {
     if (elsewhere.pressed(input)) event.preventDefault();
   });
   elsewhere.attach(win);
   elsewhere.start();
+  lookWhetherYoureHere();
   // Links from chat open in the browser; the window itself never navigates away or opens popups.
   win.webContents.setWindowOpenHandler(({ url }) => {
     openExternal(url);
@@ -983,16 +995,15 @@ function toastElsewhere(id: string, event: ToastEvent): void {
 
 function onEngineEvent(event: EngineEvent): void {
   send(event);
-  if (event.type === "task") {
+  // Those that stop because ARIA here is turned off need nobody.
+  if (event.type === "task" && runsHere()) {
     tasks.set(event.task.id, event.task);
     updateAttention();
-    if (ending) {
-      tellShell();
-      if (atWork() === 0) void turnOffHere();
-    }
+    tasksChanged();
   } else if (event.type === "task_removed") {
     tasks.delete(event.taskId);
     updateAttention();
+    tasksChanged();
   } else if (event.type === "toast") {
     toast(event);
   } else if (event.type === "speak") {
@@ -1088,10 +1099,10 @@ app.whenReady().then(() => {
   createWindow();
   presence.attachPower(powerMonitor);
   atTheApp.attachPower(powerMonitor);
-  atTheApp.start();
   // Timers drift across a sleep: GitHub's watchers look at what's due as soon as the PC is back.
-  powerMonitor.on("resume", () => engine.systemResumed());
-  powerMonitor.on("unlock-screen", () => engine.systemResumed());
+  const awake = () => (runsHere() ? engine.systemResumed() : ownUpdates?.wake());
+  powerMonitor.on("resume", awake);
+  powerMonitor.on("unlock-screen", awake);
   if (first) void lookForService();
   if (!linux) {
     begin();

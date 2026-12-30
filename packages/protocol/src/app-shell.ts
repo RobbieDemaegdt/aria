@@ -10,6 +10,9 @@ export const HERE = "here";
 /** What it's called next to others. */
 export const HERE_NAME = "This PC";
 
+/** The strip with an icon for each ARIA, in pixels: the window draws it, and the page of an ARIA elsewhere lies next to it. */
+export const STRIP_WIDTH = 56;
+
 /** How it is with an ARIA elsewhere. */
 export type ElsewhereLink =
   | "connecting"

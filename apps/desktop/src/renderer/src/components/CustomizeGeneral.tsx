@@ -583,22 +583,23 @@ function checkResultText(result: UpdateCheckResult, edition: AppEdition): string
   return `Couldn't check. ${result.reason}`;
 }
 
-/** The way in to an ARIA on another computer (docs/linux-plan.md, Phase I). In the app's own window only. */
+/** The way in to an ARIA on another computer (docs/linux-plan.md, Phase I). The app's own window does it, so on another device it only says so. */
 function ElsewhereSection() {
   const app = typeof window === "undefined" ? undefined : window.ariaApp;
-  if (!app) return null;
   return (
     <SettingsSection id="elsewhere" testId="elsewhere-section" className="space-y-2">
       <div className="font-medium">ARIA on other computers</div>
-      <p className="text-xs text-muted">This app can also open an ARIA that runs on your server or on another PC, next to this one or in its place.</p>
-      <div className="flex flex-wrap gap-2">
-        <Button testId="elsewhere-add" onClick={() => void app.do({ do: "panel", panel: { show: "add" } })}>
-          Add an ARIA…
-        </Button>
-        <Button testId="elsewhere-app-settings" onClick={() => void app.do({ do: "panel", panel: { show: "app" } })}>
-          The app&apos;s settings
-        </Button>
-      </div>
+      <p className="text-xs text-muted">ARIA&apos;s app can also open an ARIA that runs on your server or on another PC, next to this one or in its place.{!app && isRemote() && " That's set up in the app itself."}</p>
+      {app && (
+        <div className="flex flex-wrap gap-2">
+          <Button testId="elsewhere-add" onClick={() => void app.do({ do: "panel", panel: { show: "add" } })}>
+            Add an ARIA…
+          </Button>
+          <Button testId="elsewhere-app-settings" onClick={() => void app.do({ do: "panel", panel: { show: "app" } })}>
+            The app&apos;s settings
+          </Button>
+        </div>
+      )}
     </SettingsSection>
   );
 }
@@ -707,7 +708,7 @@ export function CustomizeGeneral() {
           {!isServer() && <DesktopSection onSaved={setSaved} />}
           <KeysSection />
           <DevicesSection onSaved={setSaved} />
-          <ElsewhereSection />
+          {!isServer() && <ElsewhereSection />}
           <VoiceSection onSaved={setSaved} />
           <UpdatesSection onSaved={setSaved} />
         </SettingsStatus>

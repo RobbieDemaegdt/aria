@@ -6,15 +6,12 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import type { BrowserWindow } from "electron";
 import type { SecretCipher } from "@aria/core";
-import { editorLink, HERE, isSshName, readAppLink, type Adding, type AppPanel, type ElsewhereAria, type ElsewhereLink, type FromPageMessage } from "@aria/protocol";
+import { editorLink, HERE, isSshName, readAppLink, STRIP_WIDTH, type Adding, type AppPanel, type ElsewhereAria, type ElsewhereLink, type FromPageMessage, type ToPageMessage } from "@aria/protocol";
 import type { ToastEvent } from "../toasts.ts";
 import { openKey, sealKey, type AppStore, type KnownAria } from "./app-file.ts";
 import { addressOf, giveCode, meet, waitForKey, type Met } from "./meet.ts";
 import { waitForAnswer } from "./sign-in.ts";
 import { ElsewherePage } from "./view.ts";
-
-/** The strip with an icon for each ARIA, in the window's own page (renderer/src/shell). */
-export const STRIP_WIDTH = 56;
 
 export interface ElsewhereDeps {
   store: AppStore;
@@ -40,6 +37,9 @@ export class Elsewhere {
   private readonly pages = new Map<string, ElsewherePage>();
   private readonly links = new Map<string, ElsewhereLink>();
   private readonly counts = new Map<string, number>();
+  /** Pages that said hello, and what waits for the others to: a click or the hotkey can come before a page is there. */
+  private readonly greeted = new Set<string>();
+  private readonly later = new Map<string, ToPageMessage>();
   private quickOpen = false;
   private present = false;
   private attached: BrowserWindow | null = null;
@@ -125,6 +125,7 @@ export class Elsewhere {
         return known && openKey(deps.cipher, known.key);
       },
       heard: (message) => this.heard(id, message),
+      leaves: () => this.greeted.delete(id),
       link: (link) => {
         this.links.set(id, link);
         if (link !== "open") this.counts.delete(id);
@@ -150,6 +151,14 @@ export class Elsewhere {
     this.pages.delete(id);
     this.links.delete(id);
     this.counts.delete(id);
+    this.greeted.delete(id);
+    this.later.delete(id);
+  }
+
+  /** To a page, once it listens. */
+  private tell(id: string, message: ToPageMessage): void {
+    if (this.greeted.has(id)) this.pages.get(id)?.say(message);
+    else this.later.set(id, message);
   }
 
   /** The keyring was unlocked. */
@@ -181,10 +190,17 @@ export class Elsewhere {
     this.deps.changed();
   }
 
-  focus(): void {
+  /** What you type goes to what you see. */
+  private focus(): void {
     const window = this.attached;
-    if (!window || window.isDestroyed() || !window.isFocused()) return;
-    (this.shownPage()?.view.webContents ?? window.webContents).focus();
+    if (window && !window.isDestroyed() && window.isFocused() && !this.focusPage()) window.webContents.focus();
+  }
+
+  /** The window has the focus again: so has the page that lies over it, if there is one. */
+  focusPage(): boolean {
+    const page = this.shownPage();
+    page?.view.webContents.focus();
+    return page !== undefined;
   }
 
   private shownPage(): ElsewherePage | undefined {
@@ -248,7 +264,7 @@ export class Elsewhere {
 
   private sayQuick(id: string, open: boolean): void {
     if (id === HERE) this.deps.quickHere(open);
-    else this.pages.get(id)?.say({ hear: "quick", open });
+    else this.tell(id, { hear: "quick", open });
   }
 
   // ── what a page says ────────────────────────────────────────────────────────────────────────────────────────────
@@ -261,10 +277,15 @@ export class Elsewhere {
     const known = this.deps.store.one(id);
     if (!known) return;
     switch (message.say) {
-      case "hello":
+      case "hello": {
+        this.greeted.add(id);
         this.tellThere();
         this.tellNames();
+        const waiting = this.later.get(id);
+        this.later.delete(id);
+        if (waiting) this.tell(id, waiting);
         break;
+      }
       case "needsYou":
         this.counts.set(id, message.count);
         this.deps.changed();
@@ -289,7 +310,7 @@ export class Elsewhere {
   /** A toast was clicked: that ARIA, at that card. */
   clicked(id: string, { taskId, cardId }: Pick<ToastEvent, "taskId" | "cardId">): void {
     this.select(id);
-    this.pages.get(id)?.say({ hear: "focus", ...(taskId ? { taskId } : {}), ...(cardId ? { cardId } : {}) });
+    this.tell(id, { hear: "focus", ...(taskId ? { taskId } : {}), ...(cardId ? { cardId } : {}) });
   }
 
   private openFolder(id: string, path: string): void {
@@ -362,8 +383,7 @@ export class Elsewhere {
       if (said?.fingerprint && said.fingerprint !== met.fingerprint) {
         throw new Error(`Something else answers at ${new URL(address).host} than the ARIA this link is from. Don't go on: somebody may be in between.`);
       }
-      const already = this.deps.store.get().known.find((one) => sameAuthority(one.authority, met.authority));
-      if (said?.fingerprint) await this.pair(turn, already);
+      if (said?.fingerprint) await this.pair(turn);
       else this.to({ step: "compare", address, name: met.name, fingerprint: met.fingerprint });
     } catch (error) {
       if (turn === this.turn) this.to({ step: "failed", error: words(error) });
@@ -374,15 +394,14 @@ export class Elsewhere {
   async same(): Promise<void> {
     if (this.adding?.step !== "compare" || !this.meeting) return;
     const turn = this.turn;
-    const { met } = this.meeting;
     try {
-      await this.pair(turn, this.deps.store.get().known.find((one) => sameAuthority(one.authority, met.authority)));
+      await this.pair(turn);
     } catch (error) {
       if (turn === this.turn) this.to({ step: "failed", error: words(error) });
     }
   }
 
-  private async pair(turn: number, already: KnownAria | undefined): Promise<void> {
+  private async pair(turn: number): Promise<void> {
     const { address, code, met } = this.meeting!;
     // Before that ARIA lets anything in: a key that can't be kept would be lost.
     sealKey(this.deps.cipher, "x".repeat(40));
@@ -394,10 +413,15 @@ export class Elsewhere {
     const sealed = sealKey(this.deps.cipher, key);
     const { known } = this.deps.store.get();
     // The same ARIA again (it forgot this app, or moved): in its own place, with the name you gave it.
-    const id = already?.id ?? randomUUID();
-    const one: KnownAria = { ...(already ?? { id, name: this.freeName(met.name) }), id, address, authority: met.authority, key: sealed };
-    this.drop(id);
-    this.deps.store.set({ known: already ? known.map((other) => (other.id === id ? one : other)) : [...known, one] });
+    const same = known.find((one) => sameAuthority(one.authority, met.authority));
+    // Another one where one was (its certificate was made again): in that place too, but nothing you allowed or left in the one before is its.
+    const before = same ?? known.find((one) => one.address === address);
+    const id = same?.id ?? randomUUID();
+    const one: KnownAria = { ...(same ?? { name: before?.name ?? this.freeName(met.name), ...(before?.ssh ? { ssh: before.ssh } : {}) }), id, address, authority: met.authority, key: sealed };
+    const old = before && this.pages.get(before.id);
+    if (before) this.drop(before.id);
+    this.deps.store.set({ known: before ? known.map((other) => (other === before ? one : other)) : [...known, one] });
+    if (!same) void this.forget(old);
     this.adding = undefined;
     this.meeting = undefined;
     this.open(id);
@@ -455,6 +479,10 @@ export class Elsewhere {
     this.tellNames();
     this.arrange();
     this.deps.changed();
+    await this.forget(page);
+  }
+
+  private async forget(page: ElsewherePage | undefined): Promise<void> {
     await page?.forget().catch((error: unknown) => this.deps.warn(`What was kept of an ARIA elsewhere couldn't be deleted: ${words(error)}`));
   }
 

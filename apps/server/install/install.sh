@@ -264,4 +264,5 @@ say "
 Next, on this server:
   sudo $name sign-in        GitHub and Copilot
   sudo $name devices on     where your phone and laptop reach it (port $port)
-  sudo $name devices add    adds one"
+  sudo $name devices add    adds one
+ARIA's app opens it too, on a laptop or on this machine: Add an ARIA…, with the link that \"devices add\" gives."
