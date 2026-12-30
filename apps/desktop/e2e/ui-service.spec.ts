@@ -138,6 +138,21 @@ test("no page asks for something a server can't do, on a laptop or a phone", asy
   await expect(laptop.getByTestId("settings-result")).toHaveCount(0);
   await laptop.getByTestId("settings-search").fill("");
 
+  // The other views, each once it's really there.
+  for (const [button, view] of [
+    ["nav-my-work", "my-work"],
+    ["nav-time", "time-view"],
+    ["nav-automations", "automations-view"],
+    ["nav-search", "search-view"],
+    ["nav-new-session", "new-session"],
+    ["nav-aria", "composer"],
+  ] as const) {
+    await laptop.getByTestId(button).click();
+    await expect(laptop.getByTestId(view).first()).toBeVisible();
+    expect(await aboutAPc(laptop), button).toEqual([]);
+  }
+  await laptop.getByTestId("nav-customize").click();
+
   await phone.getByTestId("phone-tab-more").click();
   await phone.getByTestId("phone-more-setup").click();
   const setup = phone.getByTestId("onboarding-modal");
