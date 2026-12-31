@@ -1,6 +1,6 @@
 /**
  * Your settings to another ARIA (docs/settings-transfer-plan.md, D127), in the window: two ARIAs in folders of their own, one after the other,
- * against the scripted runtime. Covers: Export… with the keys locked, a wrong and the right passphrase, Add, "Check these" keeping the button
+ * against the scripted runtime. Covers: Getting Started's way to it, Export… with the keys locked, a wrong and the right passphrase, Add, "Check these" keeping the button
  * grey, Overwrite naming what goes, the result, a variable entered with Edit, Undo, and all of it on a phone, with the PIN.
  * Run after `npm run build`:  npx playwright test ui-settings-transfer   (from apps/desktop)
  */
@@ -128,6 +128,17 @@ test("Import with Add: what it would do, a tick for what decides what runs, and 
     return (await aria.getState()).memory.memories.length;
   });
   expect(own).toBe(1);
+
+  // Someone new to this computer finds it in the chat, on the first start.
+  await page.getByTestId("nav-aria").click();
+  await expect(page.getByTestId("welcome-banner")).toContainText("Coming from another computer?");
+  await page.screenshot({ path: path.join(shots, "ui-transfer-welcome.png") });
+  await page.getByTestId("welcome-import-settings").click();
+  await expect(page.locator('[data-setting-section="move-settings"]')).toHaveAttribute("data-highlighted", "true");
+  await page.getByTestId("sidebar-open-setup").click();
+  await page.getByTestId("setup-import-settings").click();
+  await expect(page.getByTestId("onboarding-modal")).toHaveCount(0);
+  await expect(page.getByTestId("move-settings")).toBeInViewport();
 
   // Not a settings file: it says so, and no dialog opens.
   const junk = path.join(base, "junk.json");

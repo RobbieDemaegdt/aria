@@ -69,6 +69,8 @@ Microsoft 365 and many other services are reached through MCP servers. See [chap
 
 **Model.** The AI that reads your words and writes the answer or the code. Models differ in power, price and reasoning effort.
 
+**Passphrase.** A long password you make up to lock the keys in a settings file. ARIA does not keep it.
+
 **Plan.** A written outline of how a task will be done, approved by you before the task starts. See [chapter 3](03-background-tasks.md).
 
 **Plan first.** The task mode in which the task writes a plan and waits for your approval before it starts.
@@ -94,6 +96,9 @@ sends or changes anything without your click. See [chapter 6](06-proactive.md).
 addresses you allow. See [chapter 11](11-safety-and-permissions.md).
 
 **Session.** The detailed view of one task: its transcript, its plan, and its Diff. You open it with **Open** on the task's card.
+
+**Settings file.** A file with your ARIA settings, made with **Export…** and read with **Import…** on another computer. See
+[chapter 15](15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer).
 
 **Skill.** A folder with a file called `SKILL.md`, which holds instructions and examples that a task loads when it needs them.
 

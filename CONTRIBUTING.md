@@ -46,6 +46,8 @@ them only when you mean to.
   keychain (Electron `safeStorage`; on Linux a key of its own that the keyring seals); a test that needs a token uses an obviously fake one.
 - **Decisions are written down.** [`PLAN.md`](PLAN.md) §0.3 is the decision log. When a change decides something other people
   will rely on, add a row with the next free number (one more than the last row's), and cite it from the code it explains.
+- **A new setting says whether it moves** to another computer with **Export…** (D127). `packages/core/test/settings-coverage.test.ts` fails
+  until it's in `packages/core/src/transfer/coverage.ts`: with the group of the file it goes in, or with why it stays.
 - **A release needs its own note.** Add an entry for it to `RELEASES` in `packages/core/src/releases/releases.ts`, with the
   version and date of its tag: a version with no entry shows no What's New.
 - **A preview is a tag with a pre-release part** (`v0.5.0-beta.1`). It builds ARIA Preview, a separate app next to ARIA

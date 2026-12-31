@@ -18,7 +18,7 @@ Nothing in this chapter goes over the internet by default. Access from outside y
 3. The page shows the computer's **address**. If it says there is a problem, read the message. It often says that Windows' firewall is
    in the way. Click **Check** to test the network, and **Allow through firewall** if the page offers it.
 4. Set a **PIN** (6 to 12 digits) with **Set a PIN**. The PIN protects sensitive changes made from a device, such as rules, the
-   sandbox, keys and plugins. Without a PIN, a device cannot make those changes at all.
+   sandbox, keys, plugins, and exporting or importing your settings. Without a PIN, a device cannot make those changes at all.
 5. Optional: tick **Keep this PC awake while this is on**. The screen can still turn off, and closing a laptop's lid still makes it sleep.
 
 ARIA's access is limited to your network. Nothing goes over the internet, and the computer has to be awake for the device to reach it.

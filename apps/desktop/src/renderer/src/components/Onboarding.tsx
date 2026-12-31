@@ -30,6 +30,7 @@ import {
   Settings,
   Sparkles,
   Terminal,
+  Upload,
   TriangleAlert,
   Wrench,
   X,
@@ -240,6 +241,21 @@ export function CopilotErrorTroubleshooter() {
  * Shows live readiness across Required, Recommended, and Optional configuration, and launches the
  * 1-minute GUI Tour or full Setup & Doctor modal.
  */
+/** The first thing to do on a second computer: it brings most of what the steps under it are about. */
+function MoveHint({ testId, onOpen }: { testId: string; onOpen: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas/60 p-2.5 text-xs">
+      <div className="min-w-0 flex-1 basis-56">
+        <span className="font-medium text-fg">Coming from another computer?</span> <span className="text-muted">Export your settings there, then import them here.</span>
+      </div>
+      <Button testId={testId} onClick={onOpen}>
+        <Upload className="h-3.5 w-3.5" /> Import settings…
+      </Button>
+    </div>
+  );
+}
+const MOVE_SETTINGS = { view: "customize", page: "data", section: "move-settings" } as const;
+
 export function WelcomeSetupBanner() {
   const onboarding = useAria((s) => s.onboarding);
   const trackerName = trackerLabel(useTracker());
@@ -301,7 +317,10 @@ export function WelcomeSetupBanner() {
         </button>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+      <div className="mt-3">
+        <MoveHint testId="welcome-import-settings" onOpen={() => openSetting(MOVE_SETTINGS)} />
+      </div>
+      <div className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
         <button
           type="button"
           data-testid="welcome-item-models"
@@ -560,6 +579,13 @@ export function OnboardingModal() {
 
           {tab === "checklist" ? (
             <>
+              <MoveHint
+                testId="setup-import-settings"
+                onOpen={() => {
+                  close();
+                  openSetting(MOVE_SETTINGS);
+                }}
+              />
               <div className="space-y-2.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-accent">
                   Required — Needed for Core Chat & Coding Tasks

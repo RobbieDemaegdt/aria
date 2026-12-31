@@ -23,6 +23,28 @@ export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REP
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.8.0",
+    date: "2026-12-31",
+    headline: "Take your settings to another computer",
+    features: [
+      {
+        title: "Move your settings",
+        description:
+          "Export your settings to a file, and import them in ARIA on another computer: models, permissions, rules, MCP servers, prompts, notes and routines. You see what an import would change before it does, and choose whether it adds to the settings that are there or overwrites them. Your API keys go along only when you say so, locked with a passphrase. You can undo the last import for 30 days.",
+        action: { kind: "view", view: "customize", customizePage: "data", customizeSection: "move-settings", label: "Open Move your settings" },
+      },
+      {
+        title: "Variables and headers of an MCP server",
+        description:
+          "Edit on a server has a field for each variable or header it needs, so you can add one or change it. A key among them is kept encrypted, and ARIA never shows a value it has.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "servers", label: "Open MCP servers" },
+      },
+    ],
+    fixes: [
+      "Replacing your Telegram bot's token by another bot's works at once. Before, the relay stayed with the old one, and settings such as Focus mode couldn't be changed until ARIA was started again.",
+    ],
+  },
+  {
     version: "0.7.0",
     date: "2026-12-31",
     headline: "ARIA on Linux, ARIA on a server, and ARIA on other computers",

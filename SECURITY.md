@@ -29,6 +29,10 @@ between the two. In scope:
 - the **prompt-injection guards**: text in a file, a web page, a tracker task or a message that makes ARIA remember, forget,
   schedule or send something the person never asked for;
 - **secret handling**: a token or key stored or written anywhere in plain text, or shown in a card, a log or the chat;
+- a **settings file** (Customize › Data › Move your settings): an import that changes anything before you click Import, or anything its preview
+  didn't show; something that decides what runs on the PC, who reaches it or where things go, and that **Check these** leaves out or disguises; a key
+  that ends up with another address or program than it was for; a key in an export when you left them out, or one that can be read without the
+  passphrase; or text, a task, or a device without full control and the PIN that gets ARIA to export, import or undo;
 - the **server for other devices** (Customize › General › Devices, off by default): anything it gives to, or does for, a device you
   didn't add; a **Look only** device that changes something; a Full control device that makes a sensitive change without the PIN, or
   does what belongs to the PC, such as adding a device; a task on the PC, or a website open on a phone, that gets in; a removed
@@ -59,6 +63,15 @@ What the server for other devices doesn't promise, so you can decide what to all
 - **A Look only device reads everything** the window shows, the code in your tasks' diffs included.
 - **Before a device has ARIA's certificate**, its browser can't tell your PC from another machine on the network that poses as it.
   Add devices on a network you trust, and install the certificate there.
+
+What a settings file doesn't promise:
+
+- **It's as powerful as a script.** It can say which commands run without asking, which programs start and what ARIA's prompts say. ARIA lists those
+  under Check these, and can't know whether you wanted them. Import a file you made, or one from someone you'd let run a script on your PC.
+- **Everything in it but the keys can be read**: your prompts, notes and rules, and the names of your projects and servers. Untick what you don't want
+  to share.
+- **The keys are as safe as the passphrase.** Whoever has the file can try as many as they like. ARIA makes each try slow and asks for at least 12
+  characters, which doesn't save one that's easy to guess.
 
 An ARIA you add in the app shows you its own page, and that computer decides what's in it. One that was broken into can show you a lie, as a website can,
 and gets what you type there. The strip and the window's title are the app's own, and always say which ARIA you're in.

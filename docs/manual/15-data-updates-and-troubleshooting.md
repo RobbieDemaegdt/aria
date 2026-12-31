@@ -1,7 +1,7 @@
 # 15. Data, updates and troubleshooting
 
-This chapter tells you where ARIA keeps its data, how updates work and how to go back, what the doctor's checks mean, and how to
-solve the problems people meet most often.
+This chapter tells you where ARIA keeps its data, how to take your settings to another computer, how updates work and how to go back,
+what the doctor's checks mean, and how to solve the problems people meet most often.
 
 ## Where ARIA keeps its data
 
@@ -35,8 +35,76 @@ private, because it contains your transcripts and your notes.
 Secrets are not in the data folder. On a new computer, sign in to GitHub again with `gh auth login`, and enter the tracker tokens,
 API keys and bot tokens again in their settings.
 
+If you only want your settings on another computer, and not your chat and tasks, use an export instead. The next section explains it.
+An export can take your keys along too.
+
 On Linux, if ARIA keeps its key in a file rather than in a keyring, a backup of your home folder contains both the data and the file that
 opens it. Such a backup needs the same care as the keys themselves.
+
+## Moving your settings to another computer
+
+You do not have to set up ARIA again on a second computer. **Customize › Data › Move your settings** saves your settings to a file, and
+ARIA on the other computer reads that file. It works between Windows, Linux and a server, and between ARIA and ARIA Preview.
+
+| Goes along | Stays behind |
+| --- | --- |
+| General settings, notifications and voice | Your chat, tasks, transcripts, timesheets and reminders |
+| Models, worker profiles and the daily budget | Your sign-ins to GitHub, to Copilot and to MCP servers |
+| Command rules, the sandbox and project folders | Your devices, the PIN, and ARIAs on other computers |
+| Email and notification rules, and plans | Plugins and marketplaces. ARIA lists the ones to install again. |
+| MCP servers, tool rules and task tracker configurations | The projects themselves. Clone them on the new computer. |
+| Prompts, memory notes, mapping rules and routines | The window's layout, and a server's time zone |
+| Your API keys and tokens, only if you choose so | |
+
+### Export
+
+1. Open **Customize › Data**. Under **Move your settings**, click **Export…**.
+2. Untick what you want to leave out. If the file is for someone else, untick **Prompts** and **Notes** first, because they can hold
+   personal text.
+3. Choose what happens with your **API keys and tokens**:
+   - **Leave them out** is the default. You enter them again on the other computer.
+   - **Include them, locked with a passphrase** takes them along. Choose a passphrase of at least 12 characters, and keep it somewhere
+     else than the file. ARIA does not keep it, and cannot open the keys without it.
+4. Click **Save as…**, and take the file to the other computer.
+
+Everything in the file except the keys can be read by whoever has it.
+
+### Import
+
+1. Start ARIA on the other computer. The **Getting Started** panel has a button **Import settings…**. You can also open **Customize ›
+   Data** and click **Import…** there.
+2. Choose the file. ARIA shows what it would change. Nothing changes yet.
+3. Choose what happens to the settings that are already there:
+   - **Add to them** removes nothing. Where both have the same entry, the one in the file replaces yours.
+   - **Overwrite them** makes each part you tick the same as in the file. ARIA names everything it would remove. Choose this on a new
+     computer if you want the same settings as on the old one, without the examples that come with a new ARIA.
+4. If the file has keys, type its passphrase and click **Open**. Without the passphrase you can still import the rest.
+5. Answer **Will you keep using the other ARIA too?** With **Yes, both**, ARIA leaves off here what would otherwise happen twice: your own
+   routines, phone notifications, the Telegram relay, and the plans and drafts ARIA makes by itself. You can turn them on later.
+6. Read **Check these**. It lists what decides what runs on this computer, who can reach it and where things go, such as a command that
+   runs on its own or a program that a server starts. Tick **I've checked these** when you agree.
+7. Click **Import**, or **Overwrite**.
+
+Afterwards ARIA says what is left for you, such as keys to enter, programs that a server needs, and plugins to install. An MCP server that
+needs you to sign in says so on its card in **Customize › Integrations**.
+
+A setting about a project or a folder that is not on this computer is left out, with the reason. Clone the project, then import the same
+file again: only what was missing comes along.
+
+> **Import only a file you trust.** A settings file can say which commands run without asking, and which programs start. That is why ARIA
+> asks you to check them.
+
+### Undoing an import
+
+**Undo the last import**, in the same place, puts your settings back as they were before, keys included. It also takes back what you
+changed in those settings after the import. ARIA offers it for 30 days, and for the last import only. An update of ARIA that changes the
+database ends it earlier.
+
+### From a phone, a browser or a server
+
+You can export and import from another device too. The file then comes from that device, or is downloaded to it. ARIA asks for your PIN
+first. This is also how you do it for a [server](13-linux-server.md): open it in your browser. ARIA's own app cannot download a file
+from an ARIA on another computer, so use a browser to export there.
 
 ## Updates
 
@@ -136,6 +204,15 @@ computer answers at that address, or the other ARIA's certificate has changed. A
 
 **My keys are locked.** Unlock your desktop's keyring with its own password prompt, then click **Try again**. ARIA goes on by itself
 once the keyring is open.
+
+**An import says that keys stay out.** The file was changed after it was exported. ARIA then refuses its keys, because they could go to
+another address than you think. Export the file again on the other computer.
+
+**The passphrase of a settings file is lost.** ARIA cannot open the keys without it. Import the rest, and enter the keys again, or make a
+new export on the other computer.
+
+**An imported MCP server does not start.** Look at its card in **Customize › Integrations**. If a key did not come along, the card names
+it. Click **Edit** and enter it. A server whose key was one of its arguments stays off until you enter its arguments.
 
 **My work does not show my latest pull requests.** Click **Refresh**. GitHub limits how often a search can run, so ARIA waits a
 minute between two searches.

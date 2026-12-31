@@ -1,7 +1,8 @@
 # Plan: take your settings to another ARIA
 
-> Status: [phases 1 to 3](#phases) built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). It's in **Customize › Data**. What's
-> left is telling people about it: Getting Started, the manual and the release note.
+> Status: [all four phases](#phases) built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). It's in **Customize › Data**, and
+> [chapter 15 of the manual](manual/15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer) says how to use it. Not tried by hand
+> on Windows yet, or between two real computers.
 
 ## What you asked for
 
@@ -87,8 +88,9 @@ With **Overwrite**, the same lines say what goes, and the button is called Overw
 The passphrase has its own button, **Open**. Once it's right, the dialog names each key that comes, that replaces yours, or that goes. Without it you can
 import the rest. A tick at *I've checked these* counts for the lines it was put under: choose something else, and it's asked again.
 
-Afterwards the same dialog says what was imported, what wasn't and why, and what is left for you: *sign in to "Work IQ"*, *3 notes left
-out: the project acme/shop isn't here*. Each missing key has a button to where you enter it. No restart is needed.
+Afterwards the same dialog says what was imported, what wasn't and why, and what is left for you: *enter docs: API_TOKEN*, *3 notes left
+out: the project acme/shop isn't here*. Each missing key has a button to where you enter it. A server you have to sign in to says so on its own card,
+once ARIA has checked it. No restart is needed.
 
 **An MCP server says what it still needs.** Until now Customize had no field for a server's variables, so there was no way to enter a missing one. Its form
 (**Edit**) has one now, for variables and for headers. The ones to enter come first, and a value that's there is never shown: leave it blank to keep it. A
@@ -329,7 +331,7 @@ because the form in Customize has no field for variables and Copilot's import ta
 | 1, built | The bug above. Then the engine: the file, `places.ts`, export, check and import for every group but the keys, with Add and Overwrite | L | A test moves a fully set-up ARIA into an empty one, and an export of that one says the same. After an Overwrite of a full one too. |
 | 2, built | Keys and tokens with a passphrase, the copy, and Undo | M | A test undoes an Overwrite, and every setting and key is as it was |
 | 3, built | The window: the section, both dialogs, other devices, and a field for a server's variables in Customize, since there was none to enter a missing key in | M | You can move your settings between two computers |
-| 4 | *Coming from another computer?* in Getting Started, the manual (chapters 14 and 15), `SECURITY.md`, the release note | S | Someone new finds it on the first start |
+| 4, built | *Coming from another computer?* in Getting Started, the setup checklist and `/setup`; the manual (chapters 14 and 15, and where others touch it) with its PDF, `SECURITY.md`, the release note | S | Someone new finds it on the first start |
 
 Phases 1 to 3 together are the first version worth trying.
 
