@@ -116,6 +116,7 @@ import { ConductorPolicy } from "./conductor/policy.ts";
 import { insideDir } from "./util/places.ts";
 import { isTimeZone, liveIn, timeZoneNow } from "./util/time-zone.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
+import { elsewhereRefusal, messageProjects } from "./conductor/project-refs.ts";
 import { conductorPrompt } from "./conductor/prompt.ts";
 import { conductorSettingsFrom, patchedTimekeeperSettings, patchedUtilitySettings, timekeeperSettingsFrom, utilitySettingsFrom } from "./conductor/model-settings.ts";
 import { executeSlashCommand, type SlashCommandDeps } from "./conductor/slash.ts";
@@ -1465,6 +1466,7 @@ export class AriaEngine {
     if (this.stopped) return;
     switch (event.type) {
       case "transcript":
+        for (const entry of event.entries) if (entry.kind === "user") this.projectRuleReached(entry.text);
         this.inspector.onTranscript(event.entries, sessionId);
         break;
       case "usage":
@@ -1497,6 +1499,8 @@ export class AriaEngine {
         this.activeTools.clear();
         this.emit({ type: "activity", label: null });
         this.activeRoutineTurn = undefined;
+        // The runtime recorded a waiting message differently from how it was sent, so its turn wasn't recognized: it's next.
+        if (this.waitingProjectRules.length > 0) this.projectRule = this.waitingProjectRules.shift()!.only;
         if (this.status.state === "busy") this.setStatus({ ...this.status, state: "ready" });
         break;
       case "error":
@@ -1738,7 +1742,9 @@ export class AriaEngine {
     this.lastConductorAttachedPaths = new Set(
       grantablePaths(cleanAttachments.map((a) => a.path), [this.options.dataDir]).map((p) => this.normalizeAttachmentKey(p)),
     );
-    const digest = this.nextDigest();
+    // A `/command` isn't read for projects, as the window doesn't show any in it.
+    const about = text.trim().startsWith("/") && cleanAttachments.length === 0 ? { only: [] } : messageProjects(conductorText, this.db.listRepos());
+    const digest = this.nextDigest(about.note);
     const baseText = conductorText.trim() ? conductorText : EMPTY_ATTACHMENT_PROMPT;
     const wireText = cleanAttachments.length > 0
       ? `${baseText}\n\n<attached_files>\n${cleanAttachments.map((a) => `- ${a.name}: ${a.path}`).join("\n")}\n</attached_files>`
@@ -1764,6 +1770,7 @@ export class AriaEngine {
     this.inspector.promptSent(sent);
     // Before it's sent: the session can report its answer before send returns.
     if (this.modelOnTrial) this.modelOnTrial.sent = { ...sent, sessionId: conductor.sessionId };
+    this.projectRuleSent(prompt, about.only);
     this.setStatus({ ...this.status, state: "busy" });
     try {
       await conductor.send(prompt, runtimeAttachments.length ? runtimeAttachments : undefined);
@@ -1771,6 +1778,7 @@ export class AriaEngine {
     } catch (error) {
       // It never reached the session, so no entry will match it (a retry is a message of its own).
       this.inspector.promptNotSent(sent);
+      this.waitingProjectRules = this.waitingProjectRules.filter((r) => r.prompt !== prompt);
       if (this.modelOnTrial?.sent?.prompt === prompt) delete this.modelOnTrial.sent;
       this.notice("error", `ARIA couldn't send that: ${message(error)}`, "send_failed");
       this.turnNotSent();
@@ -1779,13 +1787,16 @@ export class AriaEngine {
     }
   }
 
-  /** The digest for the Conductor's next message: the note of a fresh conversation (`freshNote`) first, while one is due. */
-  private nextDigest(): ReturnType<Digest["build"]> & { note?: string } {
+  /**
+   * The digest for the Conductor's next message: the note of a fresh conversation (`freshNote`) first, while one is due, and
+   * the projects your message names (`projects`) last, next to your words.
+   */
+  private nextDigest(projects?: string): ReturnType<Digest["build"]> & { note?: string } {
     const digest = this.digest.build();
     const note = this.freshNote;
-    return note ? { ...digest, text: digest.text ? `${note}
-
-${digest.text}` : note, note } : digest;
+    const body = [digest.text, projects].filter(Boolean).join("\n");
+    const text = [note, body].filter(Boolean).join("\n\n");
+    return { ...digest, ...(text ? { text } : {}), ...(note ? { note } : {}) };
   }
 
   /** A message carried this digest: its lines are told, and its note too (a send that failed keeps both for the next one). */
@@ -3100,6 +3111,32 @@ ${digest.text}` : note, note } : digest;
     return grantablePaths(extractBriefPaths(text), [this.options.dataDir]);
   }
 
+  /** The projects the message ARIA is answering refers to with `#` (D127): its sessions start in these, and in no other. */
+  private projectRule: Project[] = [];
+  /** The same for messages you sent while ARIA was still answering, by the prompt each will be recorded as. */
+  private waitingProjectRules: Array<{ prompt: string; only: Project[] }> = [];
+
+  /** A message goes to ARIA. While it's still answering, the one before keeps its rule until this one's turn starts. */
+  private projectRuleSent(prompt: string, only: Project[]): void {
+    if (this.status.state === "busy") {
+      this.waitingProjectRules.push({ prompt, only });
+      return;
+    }
+    this.projectRule = only;
+    this.waitingProjectRules = [];
+  }
+
+  private projectRuleReached(prompt: string): void {
+    const at = this.waitingProjectRules.findIndex((r) => r.prompt === prompt);
+    if (at >= 0) this.projectRule = this.waitingProjectRules.splice(0, at + 1).at(-1)!.only;
+  }
+
+  /** A `#project` in your message is a choice: ARIA can't start its session somewhere else. A routine has no message of yours. */
+  private assertInReferredProject(project: Project): void {
+    const refusal = this.inAutomatedTurn ? undefined : elsewhereRefusal(project, this.projectRule);
+    if (refusal) throw new Error(refusal);
+  }
+
   /**
    * What ARIA may hand a task to read: only what your latest message to it named. What ARIA writes can carry words
    * from a file, a mail or a web page, so a path in it grants nothing by itself (an injection guard).
@@ -3964,6 +4001,7 @@ ${digest.text}` : note, note } : digest;
       },
       startTask: async (input) => {
         const project = this.resolveProject(input.repo);
+        this.assertInReferredProject(project);
         // Chats is an empty folder: a brief about a repository's code starts in its project (docs/sandbox-access-plan.md, A3).
         const rollout = this.policyStore.rollout();
         const elsewhere = project.id === 0 && rollout.codeLinks ? chatsRefusal(input.brief, this.db.listRepos(), "aria", { fetches: rollout.fetchForTasks }) : undefined;
@@ -4133,15 +4171,20 @@ ${digest.text}` : note, note } : digest;
     }
   }
 
-  /** A project by name (any letter case), folder, or a unique part of its name. */
+  /** A project by name (any letter case), folder, `owner/repo`, or a unique part of its name. */
   private resolveProject(ref: string): Project {
     const query = ref.trim().toLowerCase();
     if (query === "chats" || query === "chat" || query === "general" || query === "general chat") {
       return this.chatProject();
     }
     const projects = this.db.listRepos().filter((p) => !p.hidden);
-    const exact = projects.find((p) => p.name.toLowerCase() === query || (path.isAbsolute(ref) && samePath(p.path, ref)));
-    if (exact) return exact;
+    const folder = path.isAbsolute(ref) ? projects.find((p) => samePath(p.path, ref)) : undefined;
+    if (folder) return folder;
+    // Only folders are unique: two projects can have one name, or be clones of one repository.
+    const named = projects.filter((p) => p.name.toLowerCase() === query);
+    const exact = named.length > 0 ? named : projects.filter((p) => p.owner && p.repo && `${p.owner}/${p.repo}`.toLowerCase() === query);
+    if (exact.length === 1) return exact[0]!;
+    if (exact.length > 1) throw new Error(`"${ref}" is more than one project: ${exact.map((p) => p.path).join(", ")}. Which one? Give its folder path.`);
     const partial = projects.filter((p) => p.name.toLowerCase().includes(query));
     if (partial.length === 1) return partial[0]!;
     if (partial.length > 1) throw new Error(`"${ref}" matches several projects: ${partial.map((p) => p.name).join(", ")}. Which one?`);

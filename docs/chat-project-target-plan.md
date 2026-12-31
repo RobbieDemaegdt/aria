@@ -1,7 +1,7 @@
 # Plan: show which project a chat message starts a session in
 
-> Status: proposed, nothing built · 2026-12-31 · updated the same day: you want to see the project **before** you send, so B leads,
-> with the project highlighted in your text and `#project` as a reference
+> Status: **B is built** (D127) · 2026-12-31 · A and C are not built. You want to see the project **before** you send, so B leads, with the
+> project highlighted in your text and `#project` as a reference
 
 ## The problem
 
@@ -14,7 +14,7 @@ doesn't make that clear:
 - **After it started**, the project is a grey `· name` behind the task's title. Nothing says that this is a new session, that
   it sits under that project in the sidebar, or which of your words led there.
 
-### How it works today
+### How it worked before B
 
 1. Your message goes to ARIA's model as plain text (`sendMessage` in [engine.ts](../packages/core/src/engine.ts)).
 2. The model decides whether to start a session. It picks the project itself, usually after `list_repos`
@@ -117,8 +117,9 @@ Never on part of a word or one short word. Hidden projects don't count. When wor
 "Which project?" with a button for each.
 
 **The project called "ARIA" is a special case.** "ARIA, what's running?" speaks to the assistant. In plain words, a project with the
-assistant's name only matches with a cue next to it ("in aria", "the aria repo", "aria project"). The same goes for names that
-are everyday words, such as `app`, `docs` or `test`. `#aria` always works: there you say it yourself.
+assistant's name only matches with a cue next to it ("in aria", "the aria repo", "aria project"). Names that are everyday words, such
+as `app`, `docs` or `test`, need "repo" or "project" next to them: "in the docs" is usually not about a project. `#aria` always
+works: there you say it yourself.
 
 #### Can a text field show a highlight?
 
@@ -137,7 +138,8 @@ Three things to hold on to:
 
 - New `packages/protocol/src/project-match.ts`, shared by the window and the engine so both always agree. It returns each match with
   its project, its place in the text, and whether it's a reference or plain words. It also writes the reference for a project.
-- New component `HighlightedInput` in the renderer: the text field with the layer behind it. Used by
+- New [ProjectRefs.tsx](../apps/desktop/src/renderer/src/components/ProjectRefs.tsx) in the renderer: the layer behind the text field
+  (`MarkedField`), the list and the line. Used by
   [Chat.tsx](../apps/desktop/src/renderer/src/components/Chat.tsx) and
   [QuickPromptBar.tsx](../apps/desktop/src/renderer/src/components/QuickPromptBar.tsx). Not active while you reply to a task or type a
   `/command`.
@@ -252,8 +254,7 @@ B, A and C are a pull request each, with a decision row in [PLAN.md](../PLAN.md)
 - **Card (C):** a routine is never asked, and "yes, do that" doesn't ask.
 - **Window:** scripted UI specs on the fake runtime (no AI credits) for the highlight, the `#` list and the line, on a phone too.
 
-## Questions for you
+## Decided
 
-1. **`#` for projects?** Proposed: yes, with `@` staying for tasks.
-2. **Should plain words light up as well, or only `#`?** Proposed: both. Only `#` is simpler and never wrong, but you'd have to
-   remember to type it, and a message without it would look the same as today.
+You chose to build both: `#project` as a reference, with `@` staying for tasks, and the underline for plain words. Only `#` would be
+simpler and never wrong, but a message without it would look the same as before.
