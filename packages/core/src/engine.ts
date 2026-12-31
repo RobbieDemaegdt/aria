@@ -731,9 +731,10 @@ export class AriaEngine {
     this.telegram = new TelegramRelay({
       settings: () => this.attentionSettings(),
       ...(options.telegramSecretStore ? { secretStore: options.telegramSecretStore } : {}),
-      getLastUpdateId: () => (this.store ? this.db.getSetting<number>("telegram.lastUpdateId") : undefined),
+      // Null: another bot's token was saved, and its messages are counted anew.
+      getLastUpdateId: () => (this.store ? (this.db.getSetting<number | null>("telegram.lastUpdateId") ?? undefined) : undefined),
       setLastUpdateId: (id) => {
-        if (this.store) this.db.setSetting("telegram.lastUpdateId", id);
+        if (this.store) this.db.setSetting("telegram.lastUpdateId", id ?? null);
       },
       onInboundMessage: (text) => this.sendMessage(text, { via: "telegram" }),
       findWaitingForCard: (cardId) => this.findTelegramWaitingForCard(cardId),
