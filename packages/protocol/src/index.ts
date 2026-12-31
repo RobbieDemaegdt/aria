@@ -71,6 +71,8 @@ export interface ChatItem {
   model?: string;
   /** Your message went straight to a task (reply-to or @mention), not to ARIA (PLAN.md §4.5). `choice`: it answered by picking one of the choices. */
   routedTo?: { taskId: string; title: string; shortId?: string; action: RouteAction; note?: string; noteTone?: "warning"; choice?: boolean };
+  /** The sessions ARIA started for this message (docs/chat-project-target-plan.md, solution A). A moved one is where it went. */
+  started?: StartedSession[];
   /** The `<updates>`/`<pending>` block ARIA got with this message (shown in the inspector, not in the chat). */
   digest?: string;
   /** Set when a user message arrived through the two-way Telegram relay (Phase 8B). */
@@ -79,6 +81,15 @@ export interface ChatItem {
   device?: string;
   /** Routine ID when this message was triggered by a scheduled or manual prompt routine. */
   routineId?: string;
+}
+
+/** A session ARIA started for a message of yours, as it was then: the line under the message also says so once the session is gone. */
+export interface StartedSession {
+  taskId: string;
+  /** 0: Chats, no project. */
+  repoId: number;
+  repoName: string;
+  title: string;
 }
 
 /** What a message sent straight to a task did. */
@@ -1108,6 +1119,8 @@ export interface ProposalCardPayload {
   decision?: "started" | "dismissed";
   /** The task it became. */
   taskId?: string;
+  /** Your message ARIA proposed it for. */
+  messageId?: string;
 }
 
 export type CardType = CardItem["cardType"];
@@ -1720,6 +1733,8 @@ export interface Task {
   adoptedFrom?: string;
   /** A task adopted its branch: this one can't continue on it anymore, and @mentions go to the other. */
   adoptedBy?: string;
+  /** You moved it to another project (`moveTask`): the session with the same brief there. */
+  movedTo?: { taskId: string; repoName: string };
   /** ID of the root task this task was rerun from ("Rerun with…", Phase 6C, PLAN.md §5.3). */
   rerunOf?: string;
   /** Where the task runs (Phase 8A, PLAN.md §4.4): "local" (default, in a git worktree) or "cloud" (Mission Control). */
@@ -2287,6 +2302,7 @@ export interface TranscriptPage {
 }
 
 export * from "./proactive.ts";
+export { canMoveTask } from "./move.ts";
 export { matchedProjects, matchProjects, projectCandidates, projectReference, referenceAt, type MatchedProject, type ProjectMatch } from "./project-match.ts";
 export { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, pageStart, startsTurn, TRANSCRIPT_PAGE, transcriptPage, widenTo, writesPlan } from "./transcript.ts";
 export { ENCODING_DAMAGE_MAX_PATHS, encodingDamageText, type EncodingDamage } from "./encoding.ts";
@@ -2873,6 +2889,7 @@ export const StartTaskInput = z
     attachments: z.array(AttachmentItemSchema).max(25).optional(),
   })
   .refine((v) => v.brief.length > 0 || (v.attachments?.length ?? 0) > 0, "Task brief or attachment is required");
+export const MoveTaskInput = z.object({ taskId, repoId: z.number().int().positive() });
 export const MessageTaskInput = z
   .object({
     taskId,
@@ -3747,6 +3764,8 @@ export interface AriaApi {
    * them, in its own words from the task's record: not your words, no memory offer, no paths granted.
    */
   repairEncoding(taskId: string): Promise<void>;
+  /** Wrong project: the same brief starts in this one, and the session here stops. */
+  moveTask(input: z.infer<typeof MoveTaskInput>): Promise<Task>;
   /** Removes the worktree, the branch and the session (the UI confirms first). */
   discardTask(taskId: string): Promise<void>;
   /** Continues a failed or interrupted task in its session. */

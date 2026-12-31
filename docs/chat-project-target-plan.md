@@ -1,6 +1,6 @@
 # Plan: show which project a chat message starts a session in
 
-> Status: **B is built** (D128) · 2026-12-31 · A and C are not built. You want to see the project **before** you send, so B leads, with the
+> Status: **B and A are built** (D128, D129) · 2026-12-31 · C is not built. You want to see the project **before** you send, so B leads, with the
 > project highlighted in your text and `#project` as a reference
 
 ## The problem
@@ -168,11 +168,13 @@ Three things to hold on to:
 
 - **Under your message:** a line like the one that already says "Message to …" when you reply to a task. A click opens the
   session. If one message started two sessions, there are two lines.
-- **On the task card:** the project becomes a visible label. A click shows the project in the sidebar. A session in Chats says
-  "New chat session (no project)".
+- **On the task card:** the project becomes a visible label in front of the title. A click opens a small panel: **Show in the list** (in
+  the sidebar, on a phone among the tasks) and **Wrong project?**. A session in Chats says "New chat session, no project" under
+  your message.
 - **While it starts:** "Starting a session in billing…" instead of "Starting a task…".
-- **Wrong project?** In the card's menu: pick another project. ARIA stops this session and starts the same brief there, from that
-  project's default branch. The stopped session stays until you discard it, so no work is lost.
+- **Wrong project?** Pick another project. The same brief starts there, from that project's default branch, and then this session
+  stops: in that order, so a start that's refused costs you nothing. The stopped session stays until you discard it. Only for a
+  session ARIA started, and not for one that fixes a check or a review, took over a branch, or has a pull request.
 
 **Changes**
 

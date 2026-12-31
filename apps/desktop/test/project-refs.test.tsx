@@ -1,4 +1,4 @@
-import type { AriaApi, Project, Task } from "@aria/protocol";
+import type { AriaApi, Project, Task, TimelineItem } from "@aria/protocol";
 import { matchProjects } from "@aria/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ vi.mock("zustand", async (importOriginal) => {
   };
 });
 
+import { Chat } from "../src/renderer/src/components/Chat";
 import { goesToTask, ProjectLine, projectOptions, withReference, WithReferences, type ProjectRefs } from "../src/renderer/src/components/ProjectRefs";
 import { useAria } from "../src/renderer/src/store";
 
@@ -64,5 +65,23 @@ describe("projects in the composer", () => {
     const tasks = [{ slug: "fix-login" }] as Task[];
     expect(goesToTask("@fix-login also in billing", tasks)).toBe(true);
     expect(goesToTask("@someone also in billing", tasks)).toBe(false);
+  });
+});
+
+describe("which project a session started in", () => {
+  const message = (started: unknown) => ({ kind: "chat", id: "m1", role: "user", content: "Fix it", createdAt: Date.now(), started }) as unknown as TimelineItem;
+  const session = { taskId: "t1", repoId: 1, repoName: "billing", title: "Fix the test" };
+
+  beforeEach(() => useAria.setState({ projects, status: { state: "ready" }, replyTo: null, streaming: [], tasks: [] }));
+
+  it("is under your message, also for no project, and for a session that's gone", () => {
+    useAria.setState({ tasks: [{ id: "t1", title: "Fix the invoice test", repoId: 1, repoName: "billing", state: "done", slug: "fix" } as Task], timeline: [message([session, { ...session, taskId: "t2", repoId: 0, repoName: "Chats", title: "Think" }])] });
+    const lines = [...renderToStaticMarkup(<Chat />).matchAll(/data-testid="msg-started".*?<\/div>/g)].map((m) => plain(`<${m[0]}`));
+    expect(lines).toEqual(["New session in billing · Fix the invoice test", "New chat session, no project · Think (discarded)"]);
+  });
+
+  it("isn't there for a message that started nothing", () => {
+    useAria.setState({ timeline: [message(undefined)] });
+    expect(renderToStaticMarkup(<Chat />)).not.toContain("msg-started");
   });
 });

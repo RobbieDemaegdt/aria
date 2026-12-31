@@ -364,6 +364,8 @@ interface AriaStore {
   sessionFull: boolean;
   /** What the phone layout shows in place of `ui.view` (phone.ts); the window ignores it. */
   phoneTab: PhoneTab | null;
+  /** The project `showProject` asked for, until its row has shown itself. */
+  shownProject: number | null;
   /** On a phone, Customize shows its list of pages first; true: a page is open over it. */
   phoneCustomizeOpen: boolean;
   /** Other devices on the network (D109): read when Customize › General › Devices opens, then kept up to date by events. */
@@ -422,6 +424,8 @@ interface AriaStore {
   cloneProject(url: string): Promise<boolean>;
   setPrefill(text: string | null): void;
   /** A tab of the phone layout's bar that isn't one of the window's views. */
+  /** Its row in the sidebar (0: Chats) opens, scrolls into view and lights up for a moment; on a phone, among the tasks. `showProject` in sidebar.tsx opens the sidebar too. */
+  showProject(repoId: number): void;
   setPhoneTab(tab: PhoneTab): void;
   /** Back to the list of Customize's pages, on a phone. */
   closeCustomizePage(): void;
@@ -474,6 +478,7 @@ interface AriaStore {
   cancelTask(taskId: string): Promise<boolean>;
   /** R1: the Done and PR cards' "Ask it to repair" (ARIA's message from the task's record, not your words). */
   repairEncoding(taskId: string): Promise<boolean>;
+  moveTask(taskId: string, repoId: number): Promise<boolean>;
   discardTask(taskId: string): Promise<boolean>;
   retryTask(taskId: string): Promise<boolean>;
   resumeInterrupted(): Promise<boolean>;
@@ -1012,6 +1017,7 @@ export const useAria = create<AriaStore>((set, get) => {
     sessionTab: "transcript",
     sessionFull: false,
     phoneTab: null,
+    shownProject: null,
     phoneCustomizeOpen: false,
     lan: null,
     composeFor: null,
@@ -1418,6 +1424,11 @@ export const useAria = create<AriaStore>((set, get) => {
       set({ phoneCustomizeOpen: false });
     },
 
+    showProject(repoId) {
+      set({ shownProject: repoId });
+      if (isPhone()) get().setPhoneTab("tasks");
+    },
+
     setPhoneTab(tab) {
       set({ ...alone(), phoneTab: tab });
     },
@@ -1755,6 +1766,9 @@ export const useAria = create<AriaStore>((set, get) => {
     },
     async cancelTask(taskId) {
       return ok(() => window.aria.cancelTask(taskId));
+    },
+    async moveTask(taskId, repoId) {
+      return ok(() => window.aria.moveTask({ taskId, repoId }));
     },
     async repairEncoding(taskId) {
       return ok(() => window.aria.repairEncoding(taskId));

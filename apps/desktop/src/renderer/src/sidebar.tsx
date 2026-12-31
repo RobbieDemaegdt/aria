@@ -13,6 +13,12 @@ export function toggleSidebar(): void {
   else panel.collapse();
 }
 
+/** Shows a project (0: Chats) in the sidebar, which opens for it. */
+export function showProject(repoId: number): void {
+  if (sidebarPanel.current?.isCollapsed()) sidebarPanel.current.expand();
+  useAria.getState().showProject(repoId);
+}
+
 /** A visible way to collapse and restore the sidebar for mouse users (Ctrl+B does the same). */
 export function SidebarToggle() {
   const collapsed = useAria((s) => s.ui.sidebarCollapsed);

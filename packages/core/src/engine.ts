@@ -288,7 +288,7 @@ const builtinActivity = (trackerLabel: string): Record<string, string> => ({
   list_repos: "Checking your projects",
   register_repo: "Adding a project",
   set_project_account: "Setting a project's GitHub account",
-  start_task: "Starting a task",
+  start_task: "Starting a session",
   list_tasks: "Checking your tasks",
   get_task: "Checking a task",
   message_task: "Messaging a task",
@@ -543,6 +543,7 @@ export class AriaEngine {
       holdsSecrets: (target) => reachesSecrets(target, [this.options.dataDir]),
       sanitizeAttachments: (items) => this.sanitizeAttachments(items),
       chatProject: () => this.chatProject(),
+      startedFor: (messageId, task, instead) => this.startedFor(messageId, task, instead),
       rollout: () => this.policyStore.rollout(),
     });
     this.integrations = new Integrations({
@@ -1466,7 +1467,7 @@ export class AriaEngine {
     if (this.stopped) return;
     switch (event.type) {
       case "transcript":
-        for (const entry of event.entries) if (entry.kind === "user") this.projectRuleReached(entry.text);
+        for (const entry of event.entries) if (entry.kind === "user") this.messageReached(entry.text);
         this.inspector.onTranscript(event.entries, sessionId);
         break;
       case "usage":
@@ -1500,7 +1501,7 @@ export class AriaEngine {
         this.emit({ type: "activity", label: null });
         this.activeRoutineTurn = undefined;
         // The runtime recorded a waiting message differently from how it was sent, so its turn wasn't recognized: it's next.
-        if (this.waitingProjectRules.length > 0) this.projectRule = this.waitingProjectRules.shift()!.only;
+        if (this.waitingMessages.length > 0) this.answering = this.waitingMessages.shift()!;
         if (this.status.state === "busy") this.setStatus({ ...this.status, state: "ready" });
         break;
       case "error":
@@ -1589,6 +1590,14 @@ export class AriaEngine {
       this.notice("error", `ARIA couldn't send your message again: ${message(error)}`, "send_failed");
       this.turnNotSent();
     }
+  }
+
+  /** Says more about the tool that's running than its name does, once it knows (which project a session starts in). */
+  private nameActivity(label: string): void {
+    const running = [...this.activeTools].findLast(([, shown]) => shown === this.activityLabel("start_task"));
+    if (!running) return;
+    this.activeTools.set(running[0], label);
+    this.emit({ type: "activity", label });
   }
 
   private activityLabel(toolName: string): string {
@@ -1751,9 +1760,10 @@ export class AriaEngine {
       : baseText;
     const prompt = withDigest(wireText, digest.text);
     const runtimeAttachments = toRuntimeAttachments(cleanAttachments);
+    const messageId = randomUUID();
     this.addToTimeline({
       kind: "chat",
-      id: randomUUID(),
+      id: messageId,
       role: "user",
       content: text,
       createdAt: Date.now(),
@@ -1770,7 +1780,7 @@ export class AriaEngine {
     this.inspector.promptSent(sent);
     // Before it's sent: the session can report its answer before send returns.
     if (this.modelOnTrial) this.modelOnTrial.sent = { ...sent, sessionId: conductor.sessionId };
-    this.projectRuleSent(prompt, about.only);
+    this.messageSent({ id: messageId, prompt, only: about.only });
     this.setStatus({ ...this.status, state: "busy" });
     try {
       await conductor.send(prompt, runtimeAttachments.length ? runtimeAttachments : undefined);
@@ -1778,7 +1788,7 @@ export class AriaEngine {
     } catch (error) {
       // It never reached the session, so no entry will match it (a retry is a message of its own).
       this.inspector.promptNotSent(sent);
-      this.waitingProjectRules = this.waitingProjectRules.filter((r) => r.prompt !== prompt);
+      this.waitingMessages = this.waitingMessages.filter((m) => m.id !== messageId);
       if (this.modelOnTrial?.sent?.prompt === prompt) delete this.modelOnTrial.sent;
       this.notice("error", `ARIA couldn't send that: ${message(error)}`, "send_failed");
       this.turnNotSent();
@@ -3111,29 +3121,42 @@ export class AriaEngine {
     return grantablePaths(extractBriefPaths(text), [this.options.dataDir]);
   }
 
-  /** The projects the message ARIA is answering refers to with `#` (D128): its sessions start in these, and in no other. */
-  private projectRule: Project[] = [];
-  /** The same for messages you sent while ARIA was still answering, by the prompt each will be recorded as. */
-  private waitingProjectRules: Array<{ prompt: string; only: Project[] }> = [];
+  /**
+   * The message of yours that ARIA is answering: the sessions it starts are for this one (the line under it says so), and only in
+   * the projects it refers to with `#` (`only`, D128).
+   */
+  private answering: { id?: string; only: Project[] } = { only: [] };
+  /** Messages you sent while ARIA was still answering, with the prompt each will be recorded as. */
+  private waitingMessages: Array<{ id: string; prompt: string; only: Project[] }> = [];
 
-  /** A message goes to ARIA. While it's still answering, the one before keeps its rule until this one's turn starts. */
-  private projectRuleSent(prompt: string, only: Project[]): void {
+  /** A message goes to ARIA. While it's still answering, that's about the one before, until this one's turn starts. */
+  private messageSent(sent: { id: string; prompt: string; only: Project[] }): void {
     if (this.status.state === "busy") {
-      this.waitingProjectRules.push({ prompt, only });
+      this.waitingMessages.push(sent);
       return;
     }
-    this.projectRule = only;
-    this.waitingProjectRules = [];
+    this.answering = sent;
+    this.waitingMessages = [];
   }
 
-  private projectRuleReached(prompt: string): void {
-    const at = this.waitingProjectRules.findIndex((r) => r.prompt === prompt);
-    if (at >= 0) this.projectRule = this.waitingProjectRules.splice(0, at + 1).at(-1)!.only;
+  private messageReached(prompt: string): void {
+    const at = this.waitingMessages.findIndex((m) => m.prompt === prompt);
+    if (at >= 0) this.answering = this.waitingMessages.splice(0, at + 1).at(-1)!;
+  }
+
+  /** The line under your message: a session started for it. */
+  private startedFor(messageId: string, task: Task, instead?: string): void {
+    const item = this.db.getTimelineItem(messageId);
+    if (item?.kind !== "chat" || item.role !== "user") return;
+    const entry = { taskId: task.id, repoId: task.repoId, repoName: task.repoName, title: task.title };
+    const before = item.started ?? [];
+    const started = instead !== undefined && before.some((s) => s.taskId === instead) ? before.map((s) => (s.taskId === instead ? entry : s)) : [...before, entry];
+    this.addToTimeline({ ...item, started });
   }
 
   /** A `#project` in your message is a choice: ARIA can't start its session somewhere else. A routine has no message of yours. */
   private assertInReferredProject(project: Project): void {
-    const refusal = this.inAutomatedTurn ? undefined : elsewhereRefusal(project, this.projectRule);
+    const refusal = this.inAutomatedTurn ? undefined : elsewhereRefusal(project, this.answering.only);
     if (refusal) throw new Error(refusal);
   }
 
@@ -4006,6 +4029,9 @@ export class AriaEngine {
         const rollout = this.policyStore.rollout();
         const elsewhere = project.id === 0 && rollout.codeLinks ? chatsRefusal(input.brief, this.db.listRepos(), "aria", { fetches: rollout.fetchForTasks }) : undefined;
         if (elsewhere) throw new Error(elsewhere);
+        this.nameActivity(`${this.profiles.policy() === "ask" ? "Proposing" : "Starting"} a session in ${project.name}`);
+        // A routine's sessions are for no message of yours.
+        const messageId = this.inAutomatedTurn ? undefined : this.answering.id;
         const { profile, note } = this.profiles.forTask({
           ...(input.profile ? { requested: input.profile } : {}),
           startedBy: "aria",
@@ -4017,7 +4043,7 @@ export class AriaEngine {
         const refused = (input.allowedPaths ?? []).filter((p) => !allowedPaths.some((allowed) => samePath(allowed, p) || samePath(allowed, realPath(p))));
         const notAllowed = refused.length ? { pathsNotAllowed: refused } : {};
         // Profile policy "ask" (§4.12): a proposal card, and nothing runs until you press Start.
-        if (this.profiles.policy() === "ask") return { proposal: this.taskStarts.propose(project, { ...input, allowedPaths }, profile), ...notAllowed };
+        if (this.profiles.policy() === "ask") return { proposal: this.taskStarts.propose(project, { ...input, allowedPaths, messageId }, profile), ...notAllowed };
         const task = await this.tasks.start({
           project,
           brief: input.brief,
@@ -4033,8 +4059,10 @@ export class AriaEngine {
           ...(allowedPaths.length ? { allowedPaths } : {}),
           ...(input.extraContext ? { extraContext: input.extraContext } : {}),
           ...(input.files?.length ? { files: input.files } : {}),
+          ...(messageId ? { messageId } : {}),
           startedBy: "aria",
         });
+        if (messageId) this.startedFor(messageId, task);
         return { task, ...notAllowed };
       },
       listTasks: () => this.tasks.list(),
@@ -4509,6 +4537,11 @@ export class AriaEngine {
     const task = this.tasks.get(taskId);
     await this.tasks.cancel(taskId);
     if (task && !["done", "failed", "cancelled"].includes(task.state)) this.digest.add(`You stopped "${task.title}".`);
+  }
+
+  /** "Wrong project?" on a session's card. */
+  moveTask(taskId: string, repoId: number): Promise<Task> {
+    return this.taskStarts.move(taskId, repoId);
   }
 
   async discardTask(taskId: string): Promise<void> {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { canMoveTask } from "@aria/protocol";
 import type { AttachmentItem, CardItem, Profile, Project, ProposalCardPayload, SandboxRollout, Task, TaskLocation, TaskMode, TimelineItem } from "@aria/protocol";
 import { namesPath } from "../policy/sandbox.ts";
 import type { Store } from "../store/store.ts";
@@ -20,6 +21,8 @@ export interface TaskStartsDeps {
   holdsSecrets?: (target: string) => boolean;
   sanitizeAttachments?: (items: readonly AttachmentItem[] | undefined) => AttachmentItem[];
   chatProject?: () => Project;
+  /** A session started for this message of yours; `instead`: the one it takes the place of. */
+  startedFor?: (messageId: string, task: Task, instead?: string) => void;
   /** docs/sandbox-access-plan.md's rollout switches (Phase D). Unset: all on. */
   rollout?: () => SandboxRollout;
 }
@@ -28,6 +31,8 @@ export interface TaskStartsDeps {
 export class TaskStarts {
   /** Proposals being started, so a second click doesn't start the task twice. */
   private readonly startingProposals = new Set<string>();
+  /** Tasks being moved, the same way. */
+  private readonly moving = new Set<string>();
 
   constructor(private readonly deps: TaskStartsDeps) {}
 
@@ -198,6 +203,7 @@ export class TaskStarts {
       where?: TaskLocation | undefined;
       remote?: boolean | undefined;
       allowedPaths?: string[] | undefined;
+      messageId?: string | undefined;
     },
     profile: Profile,
   ): ProposalCardPayload {
@@ -226,6 +232,7 @@ export class TaskStarts {
       ...(input.where ? { where: input.where } : {}),
       ...(input.remote ? { remote: true } : {}),
       ...(input.allowedPaths?.length ? { allowedPaths: input.allowedPaths } : {}),
+      ...(input.messageId ? { messageId: input.messageId } : {}),
     };
     this.deps.addToTimeline({ kind: "card", id: `proposal-${randomUUID()}`, cardType: "profile_proposal", payload, createdAt: Date.now() });
     return payload;
@@ -271,8 +278,10 @@ export class TaskStarts {
         ...(payload.where ? { where: payload.where } : {}),
         ...(payload.remote ? { remote: payload.remote } : {}),
         ...(payload.allowedPaths?.length ? { allowedPaths: payload.allowedPaths } : {}),
+        ...(payload.messageId ? { messageId: payload.messageId } : {}),
         startedBy: "aria",
       });
+      if (payload.messageId) this.deps.startedFor?.(payload.messageId, task);
       const { reasoningEffort: _effort, agent: _oldAgent, ...rest } = payload;
       this.deps.addToTimeline({
         ...card,
@@ -292,6 +301,55 @@ export class TaskStarts {
       return task;
     } finally {
       this.startingProposals.delete(cardId);
+    }
+  }
+
+  /**
+   * "Wrong project?" on a session ARIA started (D129): the same brief starts in the project you picked, from its default branch, and then
+   * the one here stops. In that order, so a start that's refused leaves the session you have. Its worktree and branch stay
+   * until you discard it. The brief is ARIA's words, so the paths in it grant nothing new.
+   */
+  async move(taskId: string, repoId: number): Promise<Task> {
+    const source = this.deps.db().getTask(taskId);
+    if (!source || source.archived) throw new Error("That task doesn't exist anymore.");
+    if (source.movedTo) throw new Error(`That session was already moved to ${source.movedTo.repoName}.`);
+    if (!canMoveTask(source)) throw new Error("That session belongs to its project, so it can't be moved.");
+    const project = this.deps.db().getRepo(repoId);
+    if (!project || project.hidden) throw new Error("That project doesn't exist anymore.");
+    if (project.id === source.repoId) throw new Error(`That session is already in ${project.name}.`);
+    if (this.moving.has(taskId)) throw new Error("That session is already being moved.");
+    this.moving.add(taskId);
+    try {
+      const own = (source.profileId ? this.deps.profiles().get(source.profileId) : undefined) ?? this.deps.profiles().forTask({ startedBy: "you" }).profile;
+      const { profile } = this.deps.profiles().onModel(own, { model: source.model, reasoningEffort: source.reasoningEffort });
+      const holdsSecrets = this.deps.holdsSecrets ?? (() => false);
+      const allowedPaths = (source.allowedPaths ?? []).filter((p) => !holdsSecrets(p));
+      const task = await this.deps.tasks().start({
+        project,
+        brief: source.brief,
+        title: source.title,
+        profile,
+        profileNote: `You moved it here from ${source.repoName}.`,
+        agent: source.agent ?? null,
+        mode: source.mode,
+        ...(source.trackerTaskId ? { trackerTaskId: source.trackerTaskId } : {}),
+        ...(source.fromText ? { fromText: source.fromText } : {}),
+        ...(source.where ? { where: source.where } : {}),
+        ...(source.remote ? { remote: true } : {}),
+        ...(allowedPaths.length ? { allowedPaths } : {}),
+        ...(source.extraContext ? { extraContext: source.extraContext } : {}),
+        ...(source.files?.length ? { files: source.files } : {}),
+        ...(source.attachments?.length ? { attachments: source.attachments } : {}),
+        ...(source.messageId ? { messageId: source.messageId } : {}),
+        startedBy: "aria",
+      });
+      this.deps.tasks().movedTo(source.id, task);
+      if (source.messageId) this.deps.startedFor?.(source.messageId, task, source.id);
+      this.deps.digest(`You moved "${source.title}" from ${source.repoName} to ${task.repoName}, the project it belongs in: the same brief started there, and the session in ${source.repoName} stopped.`);
+      await this.deps.tasks().cancel(source.id);
+      return task;
+    } finally {
+      this.moving.delete(taskId);
     }
   }
 

@@ -224,6 +224,12 @@ function sandboxAccessScripts(prompt: string): FakeWorkerScript | undefined {
   return undefined;
 }
 
+/** ARIA's scripted reply in e2e/ui-session-project.spec.ts: "In <project>: <brief>" starts that brief there, right or wrong. */
+function sessionProjectReplies(prompt: string): FakeReply | undefined {
+  const asked = /(?:^|\n)In ([^:\n]+): (.+)$/.exec(prompt);
+  return asked ? { toolCalls: [{ name: "start_task", args: { repo: asked[1], title: asked[2]!.split(": ").at(-1)!, brief: asked[2]! } }], text: "Started it." } : undefined;
+}
+
 /** ARIA's scripted replies in e2e/ui-sandbox-access.spec.ts: it starts a task for each link, as the real one would. */
 function sandboxAccessReplies(prompt: string): FakeReply | undefined {
   const started = (_p: string, results: unknown[]) => {
@@ -678,6 +684,7 @@ export function fakeRuntime(scenario: string): AgentRuntime {
     githubReplies(prompt) ??
     memoryReplies(prompt) ??
     schedulerReplies(prompt) ??
+    sessionProjectReplies(prompt) ??
     sandboxAccessReplies(prompt) ??
     streamReplies(prompt);
   runtime.inventoryResult = scenario === "ui-tracker" ? uiTrackerInventory() : scenario === "ui-proactive" ? uiProactiveInventory() : structuredClone(INVENTORY);

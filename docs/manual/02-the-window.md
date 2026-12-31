@@ -87,7 +87,7 @@ cards where they are. You do not have to open anything else, although every card
 
 | Card | When it appears | What you do |
 | --- | --- | --- |
-| **Task card** | A task started, is running, or is done | **Open** to see its session. **Stop** to cancel it. When it's done: **Continue**, **Rerun with…**, **Discard**. |
+| **Task card** | A task started, is running, or is done | **Open** to see its session. **Stop** to cancel it. When it's done: **Continue**, **Rerun with…**, **Discard**. Click the project in front of its title to find it in the sidebar, or to move the task when ARIA picked the wrong project. |
 | **Question card** | A task needs an answer to go on | Choose one of the offered answers, or type your own and send it. |
 | **Approval card** | A task wants to run a command or use a resource that needs your OK | **Approve once**, **Approve for this task**, **Always allow…**, or **Reject…**. See [chapter 11](11-safety-and-permissions.md). |
 | **Plan card** | A task planned its work and waits for your approval | **Approve**, **Approve, step by step**, **Revise…**, or **Stop**. |

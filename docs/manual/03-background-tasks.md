@@ -62,6 +62,20 @@ recognised name into a label. The line there also says in words which project it
   project" or "the docs repo".
 - `#123` stays an issue or task number.
 
+### See where it started, and move it
+
+When ARIA starts a task for your message, a line under the message says so: "New session in billing · Fix the invoice test". Click
+it to open the session. The task's card shows the project as a label in front of its title.
+
+Click that label to see two more things:
+
+- **Show in the list** opens the project in the sidebar (on a phone, under **Tasks**).
+- **Wrong project?** Choose the right one and click **Start in …**. The same brief starts there from the project's default branch,
+  and the session in the wrong project stops. What it did there stays until you discard it, so nothing is lost.
+
+You can move a task that ARIA started. You can't move one you started yourself, one that fixes a check or a review, or one that
+already has a pull request.
+
 ### The New session page
 
 The page asks for a brief and has a few settings. Everything you enter stays on the page if you leave it, so you can come

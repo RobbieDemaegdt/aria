@@ -508,6 +508,28 @@ export function SessionRow({ task, testId = "session" }: { task: Task; testId?: 
   );
 }
 
+/** The row `showProject` asked for shows itself: scrolled into view and lit up, once. */
+function useShown(repoId: number, open?: () => void) {
+  const row = useRef<HTMLDivElement>(null);
+  const wanted = useAria((s) => s.shownProject === repoId);
+  useEffect(() => {
+    if (!wanted) return;
+    useAria.setState({ shownProject: null });
+    open?.();
+    // A sidebar that's opening for it has no width yet: scrolled to then, the row would be out of sight for good.
+    let frames = 30;
+    const show = () => {
+      const el = row.current;
+      if (!el) return;
+      if (el.offsetWidth === 0 && frames-- > 0) return void requestAnimationFrame(show);
+      el.scrollIntoView({ block: "nearest" });
+      el.animate?.([{ outline: "2px solid rgb(47 129 247)", outlineOffset: "-2px" }, { outline: "2px solid transparent", outlineOffset: "-2px" }], { duration: 1600 });
+    };
+    requestAnimationFrame(show);
+  }, [wanted, open]);
+  return row;
+}
+
 function ProjectRow({ project }: { project: Project }) {
   const allTasks = useAria((s) => s.tasks);
   const allWatches = useAria((s) => s.watches);
@@ -521,6 +543,7 @@ function ProjectRow({ project }: { project: Project }) {
   const tasks = allTasks.filter((t) => t.repoId === project.id).sort(byAttention);
   const watches = projectWatches(allWatches, project.id, now);
   const [open, setOpen] = useState<boolean | null>(null);
+  const row = useShown(project.id, useCallback(() => setOpen(true), []));
   const [showOlder, setShowOlder] = useState(false);
   const [menu, setMenu] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -540,7 +563,7 @@ function ProjectRow({ project }: { project: Project }) {
         ? `${project.owner}/${project.repo}`
         : "no GitHub remote";
   return (
-    <div data-testid="project" data-project={project.name}>
+    <div ref={row} data-testid="project" data-project={project.name}>
       <div
         className="group flex items-center rounded-md hover:bg-raised"
         onContextMenu={(e) => {
@@ -632,9 +655,10 @@ export function ChatsSection() {
   );
   const older = chatTasks.length - recentChats.length;
   const shown = showOlder ? chatTasks : recentChats;
+  const row = useShown(0);
 
   return (
-    <div data-testid="chats-section">
+    <div ref={row} data-testid="chats-section">
       <div className="flex items-center justify-between px-3 pb-1 pt-2 text-[11px] font-semibold tracking-wide text-muted">
         <span>CHATS</span>
         <button

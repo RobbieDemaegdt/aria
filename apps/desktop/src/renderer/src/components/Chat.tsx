@@ -1,4 +1,4 @@
-import type { Task, TimelineItem, Watch } from "@aria/protocol";
+import type { StartedSession, Task, TimelineItem, Watch } from "@aria/protocol";
 import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Command, CornerDownRight, Info, Layers, LoaderCircle, Mic, MicOff, MoreVertical, Pencil, Reply, ScanSearch, SendHorizontal, Settings, Star, Terminal, Trash, TriangleAlert, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { readDraft, saveDraft } from "../drafts";
@@ -318,6 +318,28 @@ function StatusPill() {
   );
 }
 
+/** Under your message: a session ARIA started for it, and in which project. A click opens it. */
+function StartedLine({ session }: { session: StartedSession }) {
+  const task = useAria((s) => s.tasks.find((t) => t.id === session.taskId));
+  const openTask = useAria((s) => s.openTask);
+  const where = session.repoId === 0 ? "New chat session, no project" : <>New session in <span className="font-medium text-fg">{session.repoName}</span></>;
+  const title = task?.title ?? session.title;
+  return (
+    <div className="flex max-w-[80%] items-start gap-1 text-[11px] text-muted" data-testid="msg-started" data-task={session.taskId}>
+      <CornerDownRight className="mt-px h-3 w-3 shrink-0" />
+      {task ? (
+        <button type="button" title={`Open session "${title}"`} onClick={() => openTask(task.id)} className="min-w-0 text-left wrap-anywhere hover:underline">
+          {where} · {title}
+        </button>
+      ) : (
+        <span className="min-w-0 wrap-anywhere">
+          {where} · {title} (discarded)
+        </span>
+      )}
+    </div>
+  );
+}
+
 /**
  * One message, notice or card. Memoized: the store keeps an unchanged item as the same object, so a chunk of a reply or
  * an update of some task redraws only what it changed, not every message's Markdown. `day` is today's date: the time
@@ -369,6 +391,7 @@ const Item = memo(function Item({ item }: { item: TimelineItem; day: string }) {
               </span>
             </div>
           )}
+          {item.started?.map((session) => <StartedLine key={session.taskId} session={session} />)}
           {/* Your own words to a task (not a picked choice) can become a note for its briefs. */}
           {routed && !routed.choice && <SaveMemory text={item.content} from={{ chatItemId: item.id }} taskId={routed.taskId} />}
         </div>

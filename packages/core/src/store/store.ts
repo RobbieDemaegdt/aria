@@ -132,6 +132,8 @@ export interface TaskRecord extends Omit<Task, "slug" | "question" | "permission
   sessionId?: string;
   /** Usage in nano AI credits (1e9 = 1 credit). */
   costNano: number;
+  /** Your message ARIA started it for: the line under that message names it. */
+  messageId?: string;
   /** Whether the worker got its brief (a session can exist without it if ARIA closed right after opening it). */
   briefSent?: boolean;
   /** Images, files, or directories attached when the task was created, sent alongside the initial brief. */
