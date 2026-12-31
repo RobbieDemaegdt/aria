@@ -955,11 +955,14 @@ function Composer({ onSent }: { onSent?: () => void }) {
             <SendHorizontal className="h-4 w-4 shrink-0" />
           </button>
         </div>
-        {refs.matches.length > 0 && <ProjectLine refs={refs} className="mt-1.5 min-h-[1.375rem] text-[11px] text-muted" />}
-        <div className={`mt-1.5 min-h-[1.375rem] items-center text-[11px] text-muted phone:hidden ${refs.matches.length > 0 ? "hidden" : "flex"}`}>
-          {replyTo
-            ? "Enter to send it to the task · Shift+Enter for a new line · Esc to stop replying"
-            : "Enter to send · Shift+Enter for a new line · @ task · # project · / command · Ctrl+Space quick prompt · Ctrl+Shift+Space voice"}
+        {/* In one place: the tips keep their room while the projects' line is there instead, so the field doesn't move. A phone has no tips. */}
+        <div className="mt-1.5 grid text-[11px] text-muted phone:has-[>:only-child]:mt-0">
+          {refs.matches.length > 0 && <ProjectLine refs={refs} className="min-h-[1.375rem] self-start [grid-area:1/1]" />}
+          <div className={`flex min-h-[1.375rem] items-center [grid-area:1/1] phone:hidden ${refs.matches.length > 0 ? "invisible" : ""}`}>
+            {replyTo
+              ? "Enter to send it to the task · Shift+Enter for a new line · Esc to stop replying"
+              : "Enter to send · Shift+Enter for a new line · @ task · # project · / command · Ctrl+Space quick prompt · Ctrl+Shift+Space voice"}
+          </div>
         </div>
       </div>
     </div>

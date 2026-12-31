@@ -69,12 +69,9 @@ test("a project's name is underlined, and one click makes it the reference", asy
   await expect(line).toHaveCount(0);
   await expect(page.getByTestId("project-marks")).toHaveCount(0);
 
-  // Neither the field nor what's around it moves when a project is found.
-  const place = await composer.boundingBox();
   await composer.fill("fix the failing invoice test in billing");
   await expect(page.getByTestId("project-words")).toHaveText("billing");
   await expect(line).toContainText("Looks like project billing");
-  expect(await composer.boundingBox()).toEqual(place);
   await expectAligned("composer");
   await page.screenshot({ path: path.join(shots, "project-words.png") });
 
@@ -86,6 +83,22 @@ test("a project's name is underlined, and one click makes it the reference", asy
   await expect(line).toHaveText("If this starts a session, it starts in billing");
   await expectAligned("composer");
   await page.screenshot({ path: path.join(shots, "project-reference.png") });
+});
+
+test("the field stays where it is when a project is found, also where the tips under it take two lines", async () => {
+  const composer = page.getByTestId("composer");
+  const cdp = await page.context().newCDPSession(page);
+  for (const width of [1280, 760]) {
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await composer.fill("fix the test in bill");
+    await expect(page.getByTestId("project-line")).toHaveCount(0);
+    const place = await composer.boundingBox();
+    await composer.fill("fix the test in billing");
+    await expect(page.getByTestId("project-line")).toBeVisible();
+    expect(await composer.boundingBox(), `${width} px wide`).toEqual(place);
+  }
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
+  await cdp.detach();
 });
 
 test("# opens the projects, in the middle of a message too", async () => {
