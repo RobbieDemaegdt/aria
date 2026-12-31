@@ -339,6 +339,36 @@ describe("another computer", () => {
     expect(desktop.engine.attentionSettings()).toMatchObject({ quickPromptHotkey: false, startAtLogin: true, awayMinutes: 42 });
   });
 
+  for (const system of ["win32", "linux"] as const) {
+    it(`keeps what only one system has to that system (${system})`, async () => {
+      const { engine } = await computer();
+      const { transfer } = engine as unknown as { transfer: { deps: { platform?: NodeJS.Platform } } };
+      transfer.deps.platform = system;
+      const [mine, others] = [{ outlookOpenIn: "window", closeWithoutTray: "quit" }, { outlookOpenIn: "browser", closeWithoutTray: "keep" }] as const;
+      engine.setAttention(mine);
+      const file = JSON.parse((await engine.exportSettings()).text);
+      const { general, proactive } = file.groups;
+      expect({ ...general.attention, ...proactive.outlook }).toMatchObject(system === "win32" ? { outlookOpenIn: "window" } : { closeWithoutTray: "quit" });
+      expect({ ...general.attention, ...proactive.outlook }).not.toHaveProperty(system === "win32" ? "closeWithoutTray" : "outlookOpenIn");
+
+      // As if both had them: a file can say anything.
+      general.attention = { ...general.attention, closeWithoutTray: others.closeWithoutTray };
+      proactive.outlook = { ...proactive.outlook, outlookOpenIn: others.outlookOpenIn };
+      for (const mode of ["add", "overwrite"] as const) {
+        // From the other system yours stays, and there it's nothing to give: a file without them doesn't change it either.
+        const from = { ...file.from, platform: system === "win32" ? "linux" : "win32" };
+        await importInto(engine, JSON.stringify({ ...file, from }), { mode });
+        const without = structuredClone({ ...file, from });
+        delete without.groups.general.attention.closeWithoutTray;
+        delete without.groups.proactive.outlook.outlookOpenIn;
+        await importInto(engine, JSON.stringify(without), { mode });
+        expect(engine.attentionSettings()).toMatchObject(mine);
+      }
+      await importInto(engine, JSON.stringify(file));
+      expect(engine.attentionSettings()).toMatchObject(system === "win32" ? { ...mine, outlookOpenIn: "browser" } : { ...mine, closeWithoutTray: "keep" });
+    });
+  }
+
   it("goes between ARIA and ARIA Preview", async () => {
     const preview = await computer({ appVersion: "0.8.0-beta.1" });
     preview.engine.setAttention({ nativeRuntimeKinds: ["utility"], awayMinutes: 7 });

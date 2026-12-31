@@ -90,6 +90,7 @@ export const SETTING_NAMES: Record<`attention.${General}`, string> & Record<stri
   "attention.outlookWatchEnabled": "watching Outlook",
   "attention.outlookPollMinutes": "how often Outlook is checked",
   "attention.outlookTriageMode": "how emails are sorted",
+  "attention.outlookOpenIn": "where emails open",
   "attention.autoUpdateCheck": "checking for updates",
   "transcripts.enabled": "cleaning up transcripts",
   "transcripts.keepDays": "how long transcripts are kept",

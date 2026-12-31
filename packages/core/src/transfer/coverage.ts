@@ -140,6 +140,7 @@ export const ATTENTION = {
   outlookWatchEnabled: "proactive",
   outlookPollMinutes: "proactive",
   outlookTriageMode: "proactive",
+  outlookOpenIn: "proactive",
   nativeRuntimeKinds: "models",
   hasVoiceCloudApiKey: HELD,
   hasNtfyToken: HELD,

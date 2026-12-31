@@ -32,6 +32,9 @@ export const homeOf = (deps: Pick<TransferDeps, "home">): string => deps.home ??
 /** The settings about a desktop: a server has none, so they neither leave one nor arrive there. */
 export const DESKTOP_FIELDS = ["startAtLogin", "startMinimized", "quickPromptHotkey", "closeWithoutTray"] as const;
 
+/** The settings that only one system has: another one neither gives them nor takes them. */
+export const ONE_SYSTEM = { closeWithoutTray: "linux", outlookOpenIn: "win32" } as const;
+
 /** The entries as the file has them. One that a file couldn't hold (it's from before a limit) is left out, never the export. */
 function entries<Schema extends z.ZodType>(schema: Schema, list: readonly unknown[]): z.output<Schema>[] {
   return list.flatMap((entry) => {
@@ -117,7 +120,7 @@ function general(deps: TransferDeps, attention: AttentionSettings | undefined, o
     const mine = attentionOf(attention, "general");
     for (const field of ["whisperExecutablePath", "whisperModelPath"] as const) if (mine[field]) mine[field] = out(mine[field]);
     if (deps.host === "service") for (const field of DESKTOP_FIELDS) delete mine[field];
-    if (platform !== "linux") delete mine.closeWithoutTray;
+    if (platform !== ONE_SYSTEM.closeWithoutTray) delete mine.closeWithoutTray;
     own = singles(schema.attention.unwrap(), mine);
   }
   const retention = deps.db().getSetting<object>("transcripts.retention");
@@ -202,9 +205,11 @@ function proactivePart(deps: TransferDeps, settings: ProactiveSettings, attentio
   const { mail, github, plans, limits } = settings;
   const planProfile = plans.profileId ? deps.profiles().get(plans.profileId)?.name : undefined;
   const githubRules = github.rules.map(ruleOut);
+  const outlook = attention ? attentionOf(attention, "proactive") : {};
+  if ((deps.platform ?? process.platform) !== ONE_SYSTEM.outlookOpenIn) delete outlook.outlookOpenIn;
   return {
     main: { enabled: settings.enabled, ...(inbox === "on" || inbox === "off" ? { inbox: inbox === "on" } : {}) },
-    outlook: singles(schema.outlook, attention ? attentionOf(attention, "proactive") : {}),
+    outlook: singles(schema.outlook, outlook),
     mail: singles(schema.mail, mail),
     addresses: entries(schema.addresses.element, mail.addresses),
     mailRules: entries(schema.mailRules.element, mail.rules.map(ruleOut)),

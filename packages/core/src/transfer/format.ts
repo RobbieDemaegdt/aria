@@ -39,7 +39,7 @@ export const texts = (key: number, value: number) =>
 
 const General = z.object({
   /** Left out: never changed. */
-  attention: SetAttentionInput.omit({ ntfyTopic: true, outlookWatchEnabled: true, outlookPollMinutes: true, outlookTriageMode: true, nativeRuntimeKinds: true }).optional(),
+  attention: SetAttentionInput.omit({ ntfyTopic: true, outlookWatchEnabled: true, outlookPollMinutes: true, outlookTriageMode: true, outlookOpenIn: true, nativeRuntimeKinds: true }).optional(),
   transcripts: SetTranscriptRetentionInput.optional(),
 });
 
@@ -98,7 +98,7 @@ const AiRule = z.object({ enabled: z.boolean(), text: words(2_000) });
 const hhmm = z.string().max(5);
 const Proactive = z.object({
   main: z.object({ enabled: z.boolean().optional(), inbox: z.boolean().optional() }),
-  outlook: SetAttentionInput.pick({ outlookWatchEnabled: true, outlookPollMinutes: true, outlookTriageMode: true }),
+  outlook: SetAttentionInput.pick({ outlookWatchEnabled: true, outlookPollMinutes: true, outlookTriageMode: true, outlookOpenIn: true }),
   mail: z.object({ autoDraft: z.boolean().optional(), writingNotes: z.string().max(10_000).optional() }),
   addresses: z.array(words(200)).max(MANY),
   /** In order: the first one that matches decides. */

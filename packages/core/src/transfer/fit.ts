@@ -30,7 +30,7 @@ import { DEFAULT_TIMEKEEPER_SETTINGS } from "../timekeeper/session.ts";
 import { parseTrackerConfig } from "../trackers/config/load.ts";
 import { samePath } from "../util/paths.ts";
 import { normalizeVoiceCloudEndpoint } from "../voice/voice.ts";
-import { DESKTOP_FIELDS, homeOf, type Here } from "./collect.ts";
+import { DESKTOP_FIELDS, homeOf, ONE_SYSTEM, type Here } from "./collect.ts";
 import type { TransferDeps } from "./deps.ts";
 import type { Groups } from "./format.ts";
 import { BUILTIN_NAMES, folder, lists } from "./keys.ts";
@@ -132,14 +132,18 @@ export function fit(file: Partial<Groups>, origin: SettingsOrigin, here: Here, p
     todo,
   };
 
+  /** Both computers have this system. */
+  function bothOn(system: string): boolean {
+    return origin.platform === system && (deps.platform ?? process.platform) === system;
+  }
+
   function fitGeneral(given: Groups["general"]): Groups["general"] {
     const own = (mine.general.attention ?? {}) as Record<string, unknown>;
     const next = { ...given.attention } as NonNullable<Groups["general"]["attention"]> & Record<string, unknown>;
     // A desktop's settings mean nothing on a server, and a server has none to give: then this computer's stay.
     const server = deps.host === "service" || origin.host === "service";
-    const linux = origin.platform === "linux" && (deps.platform ?? process.platform) === "linux";
     for (const field of DESKTOP_FIELDS) {
-      if (!server && (field !== "closeWithoutTray" || linux)) continue;
+      if (!server && (field !== "closeWithoutTray" || bothOn(ONE_SYSTEM[field]))) continue;
       delete next[field];
       if (own[field] !== undefined) next[field] = own[field] as never;
     }
@@ -262,8 +266,14 @@ export function fit(file: Partial<Groups>, origin: SettingsOrigin, here: Here, p
         delete limits.hours;
       }
     }
+    const outlook = { ...given.outlook };
+    if (!bothOn(ONE_SYSTEM.outlookOpenIn)) {
+      delete outlook.outlookOpenIn;
+      if (own.outlook.outlookOpenIn !== undefined) outlook.outlookOpenIn = own.outlook.outlookOpenIn;
+    }
     return {
       ...given,
+      outlook,
       mailRules: sift("proactive", "mailRule", given.mailRules, own.mailRules, lists.mailRule, mail),
       mailAiRules: sift("proactive", "mailAiRule", given.mailAiRules, own.mailAiRules, lists.aiRule, ai),
       githubRules: given.githubRules && sift("proactive", "githubRule", given.githubRules, own.githubRules ?? [], lists.githubRule, github),

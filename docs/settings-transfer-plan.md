@@ -1,6 +1,6 @@
 # Plan: take your settings to another ARIA
 
-> Status: [all four phases](#phases) built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). It's in **Customize › Data**, and
+> Status: [all four phases](#phases) built · 2026-12-31, D128 in [the decisions log](../PLAN.md#03-decisions-log). It's in **Customize › Data**, and
 > [chapter 15 of the manual](manual/15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer) says how to use it. Not tried by hand
 > on Windows yet, or between two real computers.
 
@@ -116,7 +116,7 @@ server whose argument was a key stays off until you enter its arguments.
 | **General & notifications** | Shortcuts, start at sign-in, voice, Focus mode, the away card, toasts, phone push and Telegram settings, how long transcripts are kept | `attention.settings`, `transcripts.retention` |
 | **Models & budget** | The chat's, Timekeeper's and Utility model, worker profiles, the default and *Fix it* profile, the daily budget | `conductor.`, `timekeeper.`, `utility.` and `budget.settings`, `profiles.*`, table `profiles` |
 | **Permissions** | Command rules, the sandbox, its hosts and folders, the setting per project, project folders, a project's GitHub account | `policy.rules`, `sandbox.*`, `projects.roots`, table `repos` |
-| **Proactive** | Your addresses, hard rules, AI rules, plans, limits, the inbox switch, how often Outlook is checked | `proactive.settings`, `github.inbox`, three fields of `attention.settings` |
+| **Proactive** | Your addresses, hard rules, AI rules, plans, limits, the inbox switch, how often Outlook is checked, and on Windows where emails open | `proactive.settings`, `github.inbox`, four fields of `attention.settings` |
 | **Integrations** | MCP servers, tool rules, extra folders, skills you turned off, tracker configs and the one in use, the app for ARIA's own sign-in | `integrations.*`, the files in `trackers/` |
 | **Prompts** | The text in use of each prompt you changed, without its older versions | table `prompt_versions` |
 | **Notes** | Global notes and project notes | table `memories` |

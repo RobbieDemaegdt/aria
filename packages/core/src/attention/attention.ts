@@ -115,6 +115,7 @@ export const DEFAULT_ATTENTION: AttentionSettings = {
   outlookWatchEnabled: true,
   outlookPollMinutes: 5,
   outlookTriageMode: "rules_and_utility",
+  outlookOpenIn: "browser",
   autoUpdateCheck: true,
 };
 

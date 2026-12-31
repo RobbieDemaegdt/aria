@@ -1,5 +1,5 @@
 /**
- * Taking your settings to another ARIA (docs/settings-transfer-plan.md, D127): export, check, import. As From link… does for a tracker config
+ * Taking your settings to another ARIA (docs/settings-transfer-plan.md, D128): export, check, import. As From link… does for a tracker config
  * (D84), a check changes nothing and gives a token, and the import does what that check said, or says why not.
  */
 import { randomBytes } from "node:crypto";
