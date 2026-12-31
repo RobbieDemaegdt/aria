@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import type { IntegrationServer, McpServerTransport, SaveMcpServerInput } from "@aria/protocol";
 import { z } from "zod";
+import { redactText } from "../util/redact.ts";
 import { checkJsonRawTokens, DISGUISE_CHARS } from "./actions.ts";
 import { githubAddress, isGithubName, MAX_SERVERS, untrusted, urlKey } from "./rules.ts";
 import { serverWirePrefix } from "./scope.ts";
@@ -872,6 +873,14 @@ export function redactedServerMetadata(
 
 // ── McpConfigStore ────────────────────────────────────────────────────────────────────────────────────────────
 
+/** A server as a settings file has it, on this computer's folders. */
+export type ImportedMcpServer = Omit<StoredMcpServerConfig, "source" | "sourcePlugin" | "secretEnvKeys" | "secretHeaderKeys" | "urlKey" | "github" | "importedAt" | "updatedAt"> & {
+  /** What stands in `args` for one that looked like a key. */
+  withheld: string;
+};
+
+const sorted = (values: Record<string, string> | undefined) => Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+
 export interface McpConfigStoreDeps {
   loadState?: () => unknown;
   saveState?: (state: McpConfigState) => void;
@@ -1102,6 +1111,79 @@ export class McpConfigStore {
     this.state = { ...this.state, servers: nextServers };
     this.persist();
     return { ...split.config };
+  }
+
+  /**
+   * The servers a settings file brings (docs/settings-transfer-plan.md), saved as ARIA's own. One Copilot CLI has here stays Copilot's, and
+   * only its switch changes. A key that's here stays only with the address or the program it was for, arguments and variables included:
+   * `npx` with another package is another program. Returns the ones that couldn't be saved, and why.
+   */
+  importServers(servers: readonly ImportedMcpServer[], now = Date.now()): Array<{ name: string; problem: string }> {
+    const problems: Array<{ name: string; problem: string }> = [];
+    let next = [...this.state.servers];
+    for (const server of servers) {
+      const existing = next.find((s) => s.name === server.name);
+      if (existing?.source === "cli") {
+        next = next.map((s) => (s === existing ? { ...existing, enabled: server.enabled, updatedAt: now } : s));
+        continue;
+      }
+      if (!existing && next.length >= MAX_SERVERS) {
+        problems.push({ name: server.name, problem: `ARIA keeps at most ${MAX_SERVERS}` });
+        continue;
+      }
+      try {
+        // What looks like a key isn't in the file, though it isn't kept with the keys here: it's filled in again when it's all the same.
+        const args = server.args?.map((arg, i) => (arg === server.withheld ? (existing?.args?.[i] ?? arg) : arg));
+        const refill = (values: Record<string, string> | undefined, mine: Record<string, string> | undefined) => ({
+          ...Object.fromEntries(Object.entries(mine ?? {}).filter(([, value]) => redactText(value) !== value)),
+          ...values,
+        });
+        const { withheld: _withheld, ...given } = server;
+        const split = splitServerSecrets({ ...given, ...(args ? { args } : {}), env: refill(server.env, existing?.env), headers: refill(server.headers, existing?.headers), source: "aria", updatedAt: now });
+        const same =
+          existing !== undefined &&
+          existing.transport === split.config.transport &&
+          (split.config.transport === "stdio"
+            ? JSON.stringify([existing.command, existing.args ?? [], existing.cwd, sorted(existing.env)]) === JSON.stringify([split.config.command, split.config.args ?? [], split.config.cwd, sorted(split.config.env)])
+            : existing.urlKey === split.config.urlKey);
+        // Another program or address: neither the keys, nor what looks like one, goes along.
+        const config = same ? split.config : splitServerSecrets({ ...given, source: "aria", updatedAt: now }).config;
+        const kept = same ? this.secretStore.getServerSecrets(server.name) : undefined;
+        const secrets: McpServerSecrets = {
+          ...kept,
+          ...(split.secrets?.env || kept?.env ? { env: { ...kept?.env, ...split.secrets?.env } } : {}),
+          ...(split.secrets?.headers || kept?.headers ? { headers: { ...kept?.headers, ...split.secrets?.headers } } : {}),
+          ...(split.secrets?.fullUrl ? { fullUrl: split.secrets.fullUrl } : {}),
+        };
+        const some = (values: Record<string, string> | undefined) => values !== undefined && Object.keys(values).length > 0;
+        this.secretStore.setServerSecrets(server.name, secrets.bearerToken || secrets.fullUrl || some(secrets.env) || some(secrets.headers) ? secrets : null);
+        const { secretEnvKeys: _env, secretHeaderKeys: _headers, ...rest } = config;
+        const saved: StoredMcpServerConfig = {
+          ...rest,
+          // With a stand-in for a key it could only fail, or do something else: off until you give it.
+          ...(config.args?.includes(server.withheld) ? { enabled: false } : {}),
+          ...(some(secrets.env) ? { secretEnvKeys: Object.keys(secrets.env!) } : {}),
+          ...(some(secrets.headers) ? { secretHeaderKeys: Object.keys(secrets.headers!) } : {}),
+        };
+        next = existing ? next.map((s) => (s === existing ? saved : s)) : [...next, saved];
+      } catch (error) {
+        problems.push({ name: server.name, problem: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    this.state = { ...this.state, servers: next };
+    this.persist();
+    return problems;
+  }
+
+  /** The extra folders, all at once. */
+  setDirectories(folders: { plugins: readonly string[]; skills: readonly string[]; agents: readonly string[] }): McpConfigState {
+    const clean = (list: readonly string[]) => [...new Set(list.map((dir) => this.validateDirectoryPath(dir)))].slice(0, MAX_PLUGIN_DIRS);
+    const { skillDirectories: _skills, agentDirectories: _agents, ...rest } = this.state;
+    const skills = clean(folders.skills);
+    const agents = clean(folders.agents);
+    this.state = { ...rest, pluginDirectories: clean(folders.plugins), ...(skills.length > 0 ? { skillDirectories: skills } : {}), ...(agents.length > 0 ? { agentDirectories: agents } : {}) };
+    this.persist();
+    return this.getState();
   }
 
   removeServer(serverName: string): boolean {

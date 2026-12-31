@@ -1377,6 +1377,12 @@ export class Store {
     return rows.flatMap(toTimeRule);
   }
 
+  /** Every rule, the dormant ones of another tracker too (settings that go to another ARIA). */
+  listAllTimeRules(): TimeRule[] {
+    const rows = this.db.prepare("SELECT * FROM time_rules ORDER BY created_at DESC, rowid DESC").all() as unknown as TimeRuleDbRow[];
+    return rows.flatMap(toTimeRule);
+  }
+
   getTimeRule(id: string): TimeRule | undefined {
     const row = this.db.prepare("SELECT * FROM time_rules WHERE id = ?").get(id) as unknown as TimeRuleDbRow | undefined;
     return row ? toTimeRule(row)[0] : undefined;

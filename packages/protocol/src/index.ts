@@ -4073,3 +4073,4 @@ export * from "./lan.ts";
 export { forHost, systemWords, type SystemWords } from "./words.ts";
 export * from "./in-app.ts";
 export * from "./app-shell.ts";
+export * from "./settings-transfer.ts";

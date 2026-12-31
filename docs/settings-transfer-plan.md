@@ -1,7 +1,7 @@
 # Plan: take your settings to another ARIA
 
-> Status: agreed, nothing built yet · 2026-12-31. The change that builds it adds its row to
-> [the decisions log](../PLAN.md#03-decisions-log) (the next free number is D127).
+> Status: [phase 1](#phases) built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). There's nothing to see of it yet: the
+> buttons come with phase 3.
 
 ## What you asked for
 
@@ -105,7 +105,7 @@ out: the project acme/shop isn't here*. No restart is needed.
 | **General & notifications** | Shortcuts, start at sign-in, voice, Focus mode, the away card, toasts, phone push and Telegram settings, how long transcripts are kept | `attention.settings`, `transcripts.retention` |
 | **Models & budget** | The chat's, Timekeeper's and Utility model, worker profiles, the default and *Fix it* profile, the daily budget | `conductor.`, `timekeeper.`, `utility.` and `budget.settings`, `profiles.*`, table `profiles` |
 | **Permissions** | Command rules, the sandbox, its hosts and folders, the setting per project, project folders, a project's GitHub account | `policy.rules`, `sandbox.*`, `projects.roots`, table `repos` |
-| **Proactive** | Your addresses, hard rules, AI rules, plans, limits, the inbox switch | `proactive.settings`, `github.inbox` |
+| **Proactive** | Your addresses, hard rules, AI rules, plans, limits, the inbox switch, how often Outlook is checked | `proactive.settings`, `github.inbox`, three fields of `attention.settings` |
 | **Integrations** | MCP servers, tool rules, extra folders, skills you turned off, tracker configs and the one in use, the app for ARIA's own sign-in | `integrations.*`, the files in `trackers/` |
 | **Prompts** | The text in use of each prompt you changed, without its older versions | table `prompt_versions` |
 | **Notes** | Global notes and project notes | table `memories` |
@@ -123,6 +123,9 @@ out: the project acme/shop isn't here*. No restart is needed.
 
 Where ARIA can tell that you never changed something, as with the command rules and the prompts, the file says *not changed* instead of giving
 today's text. So a later ARIA's better default still reaches you. *Add* then leaves yours alone, and *Overwrite* goes back to ARIA's own.
+
+ARIA's own entries, such as the profiles of the first start, its command rules and its starter rules for GitHub, count as entries that are here. *Add*
+keeps them, also when you had removed one on the other computer. For exactly the same settings in a new ARIA, choose *Overwrite*.
 
 ### What Overwrite removes
 
@@ -150,9 +153,13 @@ One JSON file, `aria-settings-2026-12-31.json`, at most 4 MB:
   "exportedAt": "2026-12-31T10:00:00.000Z",
   "from": { "appVersion": "0.7.0", "edition": "stable", "platform": "win32" },
   "groups": { "models": {}, "permissions": {}, "notes": {} },
+  "missing": { "keys": [], "copilotServers": [], "plugins": [], "marketplaces": [] },
   "keys": { "salt": "…", "sealed": "…" }
 }
 ```
+
+`missing` names what the other ARIA has and the file doesn't bring: which keys (never their values), and what belongs to Copilot. `keys` comes with
+phase 2.
 
 It has its own version, apart from the database's. A file with a newer version is refused with *Update ARIA first*. An older one is brought up
 to date step by step, as the database is. ARIA and ARIA Preview read each other's files; what only Preview has is left out in ARIA.
@@ -170,9 +177,10 @@ This is most of the work. Several settings point at a row's number or at a folde
 | Default and *Fix it* profile, the plans' profile, a profile's instructions | A profile's id | The profile's name |
 | Project folders, sandbox folders, plugin, skill and agent folders, `whisper.cpp`, a server's folder | A folder | `~/GitHub` when it's in your home folder, else as it is |
 
-On import, a project that isn't there, or a folder that doesn't exist, is left out and named in the result. A folder from Windows is left out
-on Linux, and the other way round. A sandbox or project folder goes through the check that keeps ARIA out of folders with passwords and keys
-(`reachesSecrets` in [sandbox.ts](../packages/core/src/policy/sandbox.ts)).
+On import, a project that isn't there, or a folder that doesn't exist, is left out and named in the result. Projects in the file's own project
+folders count as there. A folder from Windows is left out on Linux, and the other way round. A sandbox or project folder goes through the check that
+keeps ARIA out of folders with passwords and keys (`reachesSecrets` in [sandbox.ts](../packages/core/src/policy/sandbox.ts)). A folder on another
+computer (`\\server\share`) is left out before ARIA looks at it: on Windows, looking is enough to sign in there.
 
 ### Reading, checking, applying
 
@@ -182,6 +190,9 @@ It follows **From link…** for tracker configs (D84), which already checks firs
    Overwrite. Nothing is written.
 2. **Import** takes the token, Add or Overwrite, the ticked groups, your answer about both computers, and the passphrase. It applies exactly
    what was checked. If your settings changed in the meantime, it shows the preview again: Overwrite never removes something you didn't see.
+
+Both sides take the same form first: the file, and this ARIA's settings as an export of it would have them. What a group becomes is then worked out from
+those two, without touching anything, and the import makes ARIA that. So the preview can't say something else than what happens.
 
 Import goes through the functions Customize already uses (`savePolicyRules`, `setAttention`, `saveMemory`, …), one entry at a time. That keeps
 every existing check, updates the window by itself, and means one bad entry doesn't cost you the others. The order matters: project folders,
@@ -194,8 +205,8 @@ Five of those functions don't fit as they are:
 
 | Function | The problem | What the import does |
 | --- | --- | --- |
-| `PolicyStore.saveRules` | One rule that fails its check refuses the whole list | Checks each with `checkRule`, leaves out the ones that fail, saves the rest |
-| `Profiles.save` | Refuses a model this account doesn't have, and every model before Copilot is signed in | Keeps the profile as it is. ARIA already names profiles whose model isn't available (D91). |
+| `PolicyStore.saveRules` | One rule that fails its check, or is there twice, refuses the whole list | Checks each with `checkRule`, leaves out the ones that fail, saves the rest |
+| `Profiles.save` | Refuses a model this account doesn't have, and every model before Copilot is signed in | `Profiles.keep` keeps the profile as it is. ARIA already names profiles whose model isn't available (D91). |
 | `setRule` for tools | Refuses a tool ARIA hasn't seen, so every tool of a server you still have to sign in to | Stores the rule. What a tool's class doesn't allow never takes effect (`viewTools`). |
 | `McpConfigStore.saveServer` | Forgets the sign-in details of a server that came from Copilot CLI, and [loses secret variables](#a-bug-to-fix-first) | A new `importServers` next to `importCliMcpConfig`, which handles both |
 | `setActiveTracker` | Refuses while a timesheet is being made | Says so in the result; import again |
@@ -239,7 +250,7 @@ folders, and whoever has it would have your accounts.
 
 Without keys in the file, the result lists which ones to enter again. Two things that aren't keys by name are treated as one: the ntfy
 topic (whoever knows it can read your alerts), and a server's arguments, address or variables when they look like they hold a token
-([redact.ts](../packages/core/src/util/redact.ts) knows the shapes).
+([redact.ts](../packages/core/src/util/redact.ts) knows the shapes). An argument like that has a stand-in in the file, and its server comes in turned off.
 
 ### A settings file is as powerful as a script
 
@@ -251,6 +262,8 @@ else can take over a computer. Therefore:
   routines. With Overwrite also the *Never* and *Ask* rules it removes, since that loosens things too. The button stays grey until you tick it,
   as with workflow changes on a pull request (D43).
 - **From another device** export, import and undo are `sensitive` (D107): they need the PIN, and a *Look only* device can't do them.
+- **Nothing hides.** A character you can't see, such as one that turns the text after it around, shows as a mark, and a command rule with one is left out.
+  Of an entry that's in the file twice, the first one counts.
 - **ARIA itself can't do it.** There is no chat tool for it, so text in a repository or an email can't start an import.
 - **Rules that mark notifications as read** start in preview again, as every new one does (D100).
 - **On a server** a file can't turn the sandbox off, since tasks run only inside it there.
@@ -263,12 +276,16 @@ New files are in `packages/core/src/transfer/`.
 | File | Change |
 | --- | --- |
 | `format.ts` | The file's shape (zod), its version, its size limit |
-| `places.ts` | Projects, profiles and folders to names that travel, and back |
-| `collect.ts`, `check.ts`, `apply.ts` | Export, preview, import (Add and Overwrite); one entry per group in each |
-| `copy.ts` | The copy before an import, and Undo |
-| `seal.ts` | The passphrase |
-| `coverage.ts` | Every setting ARIA stores: *moves*, or *stays* with the reason |
-| [config.ts](../packages/core/src/integrations/config.ts) | `importServers`, and the fix below |
+| `places.ts` | Projects and folders to names that travel, and back |
+| `collect.ts` | This ARIA's settings in the file's form |
+| `fit.ts` | What of a file can be on this computer, and why the rest can't |
+| `merge.ts`, `merge-lists.ts`, `keys.ts` | What each group becomes, with Add and with Overwrite. Pure. |
+| `risks.ts` | *Check these* |
+| `apply.ts` | Makes this ARIA what `merge.ts` says, and *Yes, both* |
+| `transfer.ts` | Export, check with a token, import |
+| `coverage.ts` | Every setting ARIA stores: the group it's in, or why it stays |
+| `copy.ts`, `seal.ts` | Phase 2: the copy before an import with Undo, and the passphrase |
+| [config.ts](../packages/core/src/integrations/config.ts), [integrations.ts](../packages/core/src/integrations/integrations.ts) | `importServers` and `importSetup`, and the fix below |
 | [engine.ts](../packages/core/src/engine.ts) | `exportSettings`, `checkSettings`, `importSettings`, `undoSettingsImport`; thin, since it's long already |
 | [actions.ts](../packages/core/src/api/actions.ts), [channels.ts](../packages/protocol/src/channels.ts), [index.ts](../packages/protocol/src/index.ts), [client.ts](../packages/protocol/src/client.ts) | Those four as `sensitive`, and `saveSettingsFile` and `openSettingsFile` as `pc`, for the dialogs |
 | [server.ts](../packages/core/src/lan/server.ts) | `checkSettings` in `LARGE_BODIES`: another device may send at most 1 MB otherwise |
@@ -283,29 +300,30 @@ There, Export says to open that ARIA in a browser.
 
 ### A bug to fix first
 
-`McpConfigStore.saveServer` loses the secret environment variables of a server that starts a program. Saving one with `API_TOKEN` keeps the
-name in `secretEnvKeys` but not the value, so the server starts without it. The cause is `split.secrets?.env` where `{ env: split.secrets.env }`
-is meant ([config.ts](../packages/core/src/integrations/config.ts), in `nextSecrets`). Running it confirmed this. Nobody meets it today,
-because the form in Customize has no field for variables and Copilot's import takes another path. It's a one-line fix with a test.
+`McpConfigStore.saveServer` lost the secret environment variables of a server that starts a program. Saving one with `API_TOKEN` kept the
+name in `secretEnvKeys` but not the value, so the server started without it ([config.ts](../packages/core/src/integrations/config.ts)). Nobody met it,
+because the form in Customize has no field for variables and Copilot's import takes another path. Fixed in phase 1, with a test.
 
 ## Phases
 
 | Phase | What | Size | Done when |
 | --- | --- | --- | --- |
-| 1 | The bug above. Then the engine: the file, `places.ts`, export, check and import for every group but the keys, with Add and Overwrite | L | A test moves a fully set-up ARIA into an empty one, and an export of that one says the same. After an Overwrite of a full one too. |
+| 1, built | The bug above. Then the engine: the file, `places.ts`, export, check and import for every group but the keys, with Add and Overwrite | L | A test moves a fully set-up ARIA into an empty one, and an export of that one says the same. After an Overwrite of a full one too. |
 | 2 | Keys and tokens with a passphrase, the copy, and Undo | M | A test undoes an Overwrite, and every setting and key is as it was |
-| 3 | The window: the section, both dialogs, other devices | M | You can move your settings between two computers |
+| 3 | The window: the section, both dialogs, other devices, and a field for a server's variables in Customize, since there's none to enter a missing key in | M | You can move your settings between two computers |
 | 4 | *Coming from another computer?* in Getting Started, the manual (chapters 14 and 15), `SECURITY.md`, the release note | S | Someone new finds it on the first start |
 
-Phases 1 to 3 together are the first version worth trying. Overwrite doesn't go in a preview without Undo.
+Phases 1 to 3 together are the first version worth trying. Overwrite doesn't go in a preview without Undo, so until then nothing can ask for an
+import: the engine has the functions, and the table of actions doesn't.
 
 ## Tests
 
-- **Nothing forgotten.** `coverage.ts` lists every stored setting, table and `AttentionSettings` field. TypeScript refuses a new field that isn't
-  in it, and a test compares it with a real database's tables and keys. So whoever adds a setting has to decide whether it moves.
-- **Core**, two engines in temporary folders: there and back; a second import changes nothing, with Add and with Overwrite; other
-  project numbers and profile ids; a project, a folder and a program that aren't there; Windows to Linux and back; ARIA to Preview and back; both
-  answers to *Will you keep using the other ARIA too?*; full lists (100 notes, 50 routines, 200 rules).
+- **Nothing forgotten** ([settings-coverage.test.ts](../packages/core/test/settings-coverage.test.ts)). `coverage.ts` lists every stored setting, sealed key,
+  table and `AttentionSettings` field. TypeScript refuses a new field that isn't in it, and the test compares it with the keys the code uses and a real
+  database's tables. So whoever adds a setting has to decide whether it moves.
+- **Core** ([settings-transfer.test.ts](../packages/core/test/settings-transfer.test.ts)), two engines in temporary folders: there and back; a second
+  import changes nothing, with Add and with Overwrite; other project numbers and profile ids; a project, a folder and a model that aren't there;
+  another system's folders; a server and a desktop; ARIA to Preview and back; both answers to *Will you keep using the other ARIA too?*; full lists.
 - **Add** removes nothing, for every group. **Overwrite** removes exactly what the preview named: not Copilot CLI's servers, a built-in or running
   routine, the last profile, a project, or a group that isn't ticked or isn't in the file. A note added after the check brings the preview back.
 - **Undo** after Add and after Overwrite: every setting, key and sign-in as before, a key the import brought gone, a live *Mark as read* rule still

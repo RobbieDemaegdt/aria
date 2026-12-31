@@ -29,6 +29,7 @@ import type {
   DoctorReport,
   EngineEvent,
   GitHubState,
+  ImportSettingsRequest,
   InstalledPluginItem,
   IntegrationScope,
   IntegrationsState,
@@ -68,6 +69,9 @@ import type {
   SaveMcpServerInput,
   SearchResults,
   SearchScope,
+  SettingsCheck,
+  SettingsGroup,
+  SettingsImportResult,
   SetPhonePushSecretsInput,
   Task,
   TaskDiff,
@@ -226,6 +230,7 @@ import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
 import { createReadingCopy, currentBranch, removeWorktree, resolveWorktreeRoot, slugify } from "./tasks/worktrees.ts";
 import { taskInAnswer } from "./proactive/planner.ts";
+import { SettingsTransfer } from "./transfer/transfer.ts";
 import { FileLogger, parseLogLevel, type Logger } from "./util/logger.ts";
 import { redactText } from "./util/redact.ts";
 import { runDoctor } from "./doctor/doctor.ts";
@@ -469,6 +474,8 @@ export class AriaEngine {
   private scheduler: Scheduler | undefined;
   /** D1: trims finished tasks' transcripts once a day (Customize › Data). */
   private retention: TranscriptRetentionRunner | undefined;
+  /** Customize › Data's Export and Import (docs/settings-transfer-plan.md). */
+  private readonly transfer: SettingsTransfer;
   private readonly voice: VoiceService;
   private readonly phone: PhoneNotifier;
   private readonly telegram: TelegramRelay;
@@ -668,6 +675,43 @@ export class AriaEngine {
       profiles: () => this.profiles,
       resolveProject: (ref) => this.resolveProject(ref),
       saveRepo: (info, addedVia) => this.saveRepo(info, addedVia),
+    });
+    this.transfer = new SettingsTransfer({
+      engine: this,
+      db: () => this.db,
+      integrations: this.integrations,
+      profiles: () => this.profiles,
+      policy: this.policyStore,
+      prompts: this.prompts,
+      dataDir: options.dataDir,
+      host: options.host ?? "desktop",
+      ...(options.homeDir ? { home: options.homeDir } : {}),
+      excludePaths: options.excludePaths ?? [],
+      tracker: () => this.chosenTracker(),
+      modelsFor: (kind) => this.modelsFor(kind),
+      modelHere: (kind, model) => {
+        const runtime = this.options.runtime.nameFor?.(kind);
+        return runtime ? sameModelOn(model, runtime, this.models) : undefined;
+      },
+      githubLogins: () => this.github.githubPool?.availableLogins() ?? [],
+      previewKeys: () => ({ anthropic: options.anthropicKeyStore?.hasKey() === true, openai: options.openaiKeyStore?.hasKey() === true }),
+      setProjectRoots: (roots) => this.replaceProjectRoots(roots),
+      profilesChanged: async () => {
+        this.emitProfiles();
+        await this.refreshConductorTools();
+      },
+      timeRulesChanged: () => this.emit({ type: "time_rules", timeRules: this.db.listTimeRules(this.tracker.id) }),
+      setInbox: async (on) => {
+        // Without GitHub in this run there's nothing to watch yet: the choice counts from when there is.
+        if (this.options.github) await this.github.setInboxWatch(on);
+        else this.db.setSetting("github.inbox", on ? "on" : "off");
+      },
+      keepChatModel: (chat) => {
+        this.db.setSetting("conductor.settings", chat);
+        this.emit({ type: "settings", conductor: this.conductorSettings() });
+      },
+      newId: () => randomUUID(),
+      log: () => this.logger("settings"),
     });
     this.voice = new VoiceService({
       settings: () => this.attentionSettings(),
@@ -2924,6 +2968,13 @@ ${digest.text}` : note, note } : digest;
     return next;
   }
 
+  /** The project folders all at once, from a settings file; null: the ones ARIA looks in by itself again. */
+  private async replaceProjectRoots(roots: string[] | null): Promise<void> {
+    this.db.setSetting("projects.roots", roots);
+    this.emit({ type: "project_roots", projectRoots: this.projectRoots });
+    await this.rescanProjects();
+  }
+
   private folderPlaces(): FolderPlaces {
     return { roots: this.projectRoots, protectedDirs: [this.options.dataDir] };
   }
@@ -3042,6 +3093,22 @@ ${digest.text}` : note, note } : digest;
     const project = this.saveRepo(info, options.localOnly ? "local" : "url");
     this.emitProjects();
     return project;
+  }
+
+  // ── settings to another ARIA (docs/settings-transfer-plan.md; the work is in transfer/) ──────────────────────
+
+  /** Your settings as a file's name and text; without `groups`, all of them. Never a key. */
+  exportSettings(input: { groups?: readonly SettingsGroup[] } = {}): { name: string; text: string } {
+    return this.transfer.export(input.groups);
+  }
+
+  /** What a settings file would do here, with a token for `importSettings`. Nothing changes. */
+  checkSettings(input: { text: string }): Promise<SettingsCheck> {
+    return this.transfer.check(input.text);
+  }
+
+  importSettings(input: ImportSettingsRequest): Promise<SettingsImportResult> {
+    return this.transfer.import(input);
   }
 
   // ── UI state ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -3504,6 +3571,13 @@ ${digest.text}` : note, note } : digest;
     if (isNoTracker(this.tracker)) return;
     const choice = readTrackerChoice(this.db);
     if (choice.dataId !== this.tracker.id) writeTrackerChoice(this.db, { ...choice, dataId: this.tracker.id });
+  }
+
+  /** The tracker in use as a choice, for a settings file: also one whose config doesn't load now. Undefined for one a test gave. */
+  private chosenTracker(): { config: string | null; servers?: string[] } | undefined {
+    const { config, servers } = readTrackerChoice(this.db);
+    const id = config !== undefined ? config : this.activeTracker.source === "config" ? this.tracker.id : this.activeTracker.source === "none" ? null : undefined;
+    return id === undefined ? undefined : { config: id, ...(id !== null && servers?.length ? { servers } : {}) };
   }
 
   /**
