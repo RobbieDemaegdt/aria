@@ -23,6 +23,49 @@ export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REP
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.7.0",
+    date: "2026-12-31",
+    headline: "ARIA on Linux, ARIA on a server, and ARIA on other computers",
+    features: [
+      {
+        title: "ARIA on Linux",
+        description:
+          "ARIA's desktop app runs on Linux: Ubuntu 24.04, Debian 12 and Fedora, on x64 and arm64. Install it from a .deb, an .rpm or an AppImage. Your keys go in your desktop's keyring when it has one, and background tasks run in their sandbox where the system allows it.",
+      },
+      {
+        title: "ARIA on a Linux server",
+        description:
+          "ARIA can run as a service on a server without a screen, so tasks keep going when your laptop is closed. Use it from the app, from a browser or from your phone. Its `aria` command signs in, adds devices and shows what needs attention. It updates itself too: when a new version doesn't start, the server goes back to the one before, with your data as it was.",
+        action: { kind: "view", view: "customize", customizePage: "general", customizeSection: "devices", label: "Open Devices" },
+      },
+      {
+        title: "ARIA on other computers",
+        description:
+          "The app can open an ARIA that runs on your server or on another PC, next to your own. A strip at the side lists all of them, and a question from any of them shows up with its name.",
+        action: { kind: "view", view: "customize", customizePage: "general", customizeSection: "elsewhere", label: "Open ARIA on other computers" },
+      },
+      {
+        title: "Pick a branch from a list",
+        description:
+          "On the New session page, the Base branch box lists a project's branches. You can also paste a GitHub link to a branch or a pull request, or `pr:` and its number.",
+      },
+    ],
+    fixes: [
+      "On a phone, going back one screen works right after a tap, and the update bar's words sit on their own line.",
+      "The window's first question waits until ARIA's engine is ready.",
+      "On Debian, a server's sandbox works, and names inside and outside it resolve correctly.",
+      "On Linux, the command rules read bash as bash.",
+    ],
+    newSettings: [
+      {
+        title: "Close the window without a tray (Linux)",
+        description: "On a Linux desktop without a tray, choose whether closing the window keeps ARIA running, quits it, or asks you.",
+        customizePage: "general",
+        customizeSection: "desktop",
+      },
+    ],
+  },
+  {
     version: "0.6.0",
     date: "2026-12-28",
     headline: "ARIA from your phone, work prepared for your click, and two GitHub accounts at once",
