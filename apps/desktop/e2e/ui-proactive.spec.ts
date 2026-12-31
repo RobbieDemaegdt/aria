@@ -12,6 +12,7 @@
  *    what's in the box, and an email that arrives getting its draft by itself on its card.
  * 5. Learning: the third "Not for me" about one sender proposes a rule, one asked for in the chat comes on a card, and the
  *    morning brief says what is prepared.
+ * 6. Open in Outlook: the browser until you choose a window of its own, which only Windows has, and only for emails.
  * Run after `npm run build`:  npx playwright test ui-proactive   (from apps/desktop)
  */
 import { execFileSync } from "node:child_process";
@@ -417,4 +418,34 @@ test("Learning: a rule from repeated feedback, a rule from the chat, and the mor
   await expect(line).toContainText("1 draft reply");
   await line.click();
   await expect(page.getByTestId("my-work-prepared")).toBeVisible();
+});
+
+test("Open in Outlook: the browser, or a window of its own on Windows", async () => {
+  const page = await launch("open-mail");
+  type Opened = { external: string[]; mailWindows: string[]; mailPlatform?: string };
+  const opened = () =>
+    app!.evaluate(() => {
+      const { external, mailWindows } = (globalThis as unknown as { __ariaE2E: Opened }).__ariaE2E;
+      return { external, mailWindows };
+    });
+  const on = (platform: string) =>
+    app!.evaluate((_electron, to) => {
+      (globalThis as unknown as { __ariaE2E: Opened }).__ariaE2E.mailPlatform = to;
+    }, platform);
+  const link = "https://outlook.office.com/mail/inbox/id/mail-review";
+  const open = mail(page, "mail-review").getByTestId("my-work-outlook-open");
+  await page.getByTestId("nav-my-work").click();
+  await on("win32");
+  await open.click();
+  await expect.poll(opened).toEqual({ external: [link], mailWindows: [] });
+
+  await page.evaluate(() => (window as unknown as { aria: AriaApi }).aria.setAttention({ outlookOpenIn: "window" }));
+  await open.click();
+  await expect.poll(opened).toEqual({ external: [link], mailWindows: [link] });
+  await page.evaluate(() => (window as unknown as { aria: AriaApi }).aria.openExternal("https://example.com/a"));
+  await expect.poll(opened).toEqual({ external: [link, "https://example.com/a"], mailWindows: [link] });
+
+  await on("linux");
+  await open.click();
+  await expect.poll(opened).toEqual({ external: [link, "https://example.com/a", link], mailWindows: [link] });
 });

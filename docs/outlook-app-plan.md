@@ -1,6 +1,7 @@
 # Plan: open an email in a window of its own
 
-> Status: proposed · 2026-12-31. Tried by hand on the user's PC, not built.
+> Status: built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). The command was tried by hand on the user's PC; ARIA's own
+> button isn't tried on Windows yet.
 
 **In short:** *Open in Outlook* opens a tab in the browser. The wish was to open the email in the Outlook installed on the PC. The **new
 Outlook** offers no way to do that, so this is the next best: the email's page in an Edge window of its own, without tabs or an address bar.
@@ -56,7 +57,7 @@ Edge as one argument, not through a command line, so nothing in it can become an
 | [protocol/index.ts](../packages/protocol/src/index.ts) | `outlookOpenIn?: "browser" \| "window"` in the attention settings, next to the other Outlook ones |
 | [app-shell.ts](../packages/protocol/src/app-shell.ts), [app-file.ts](../apps/desktop/src/main/elsewhere/app-file.ts) | The same for an app without an ARIA of its own, as *start at login* has it |
 | [CustomizeProactive.tsx](../apps/desktop/src/renderer/src/components/CustomizeProactive.tsx), [AppSettings.tsx](../apps/desktop/src/renderer/src/shell/AppSettings.tsx) | The choice, on Windows only |
-| [The manual](manual/06-proactive.md), [its settings list](manual/14-settings-reference.md), the release note, the decisions log | A few lines each |
+| [The manual](manual/06-proactive.md), [its settings list](manual/14-settings-reference.md), the decisions log | A few lines each. The release note comes with the version that has it. |
 
 It's a small change, for one pull request.
 
