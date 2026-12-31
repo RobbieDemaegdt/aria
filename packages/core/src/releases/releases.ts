@@ -34,6 +34,11 @@ export const RELEASES: readonly ReleaseNoteEntry[] = [
         action: { kind: "view", view: "customize", customizePage: "data", customizeSection: "move-settings", label: "Open Move your settings" },
       },
       {
+        title: "Say which project you mean",
+        description:
+          "While you type a message to ARIA, the projects in it are marked. A dotted underline is a project ARIA recognises in your words. Type # and pick one, such as #billing, and a task for that message starts in that project and in no other.",
+      },
+      {
         title: "Variables and headers of an MCP server",
         description:
           "Edit on a server has a field for each variable or header it needs, so you can add one or change it. A key among them is kept encrypted, and ARIA never shows a value it has.",
@@ -48,6 +53,7 @@ export const RELEASES: readonly ReleaseNoteEntry[] = [
     ],
     fixes: [
       "Replacing your Telegram bot's token by another bot's works at once. Before, the relay stayed with the old one, and settings such as Focus mode couldn't be changed until ARIA was started again.",
+      "When two projects have the same name, ARIA no longer takes the first one without a word: it needs to know which one you mean.",
     ],
   },
   {
