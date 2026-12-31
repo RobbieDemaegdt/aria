@@ -38,8 +38,29 @@ You can start a task in several ways:
 - Click the **+** next to a project in the sidebar. The page opens with that project already chosen.
 - Ask ARIA in the chat, for example "start a task that fixes the failing test in the billing project". If you have chosen
   **Ask me** for who picks a task's profile (in **Customize › Models & budget**), ARIA proposes the task on a card, and it
-  starts only when you press **Start** there.
+  starts only when you press **Start** there. See below for how to say which project you mean.
 - Click **Rerun with…** on a finished or failed task, to run the same brief again with another profile or prompt.
+
+### Say which project you mean
+
+While you type a message to ARIA, the projects in it are marked:
+
+| You see | It means |
+| --- | --- |
+| A **dotted underline** under a project's name | ARIA recognises this project. It is a hint: ARIA still decides. |
+| A **filled label**, for example `#billing` | You chose this project. A task for this message starts there, and in no other project. |
+| Nothing | ARIA found no project in your words. It may still work it out, or ask you. |
+
+Type **#** anywhere in the message to pick a project from a list, or click **Use #billing** below the text field to turn a
+recognised name into a label. The line there also says in words which project it will be. A few things to know:
+
+- Use more than one label for the same change in several projects: "update the footer in `#shop` and `#blog`".
+- A label counts for that one message.
+- A space in a project's name becomes a dash: `#Garden-Castle-Defense`. If two projects have the same name, the list shows the
+  owner or the folder as well, for example `#acme/billing`.
+- A project named after an everyday word, such as *docs* or *test*, is only recognised without **#** when you write "the docs
+  project" or "the docs repo".
+- `#123` stays an issue or task number.
 
 ### The New session page
 

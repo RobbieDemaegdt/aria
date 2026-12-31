@@ -187,7 +187,8 @@ test("working from the phone: the window follows, and keeps its own screen", asy
   // A file from the phone goes to the PC, and into the message.
   await phone.getByTestId("composer").fill("What projects do I have?");
   const chooser = phone.waitForEvent("filechooser");
-  await phone.getByTestId("composer").locator("..").getByTestId("attach-button").tap();
+  // The row the field is in, with its buttons (the field itself is in a layer of its own, for the projects' marks).
+  await phone.getByTestId("composer").locator("../..").getByTestId("attach-button").tap();
   await (await chooser).setFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("from the phone") });
   await expect(phone.getByText("note.txt")).toBeVisible();
   await phone.getByTestId("send").tap();

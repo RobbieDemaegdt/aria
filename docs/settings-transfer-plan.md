@@ -1,6 +1,6 @@
 # Plan: take your settings to another ARIA
 
-> Status: [all four phases](#phases) built · 2026-12-31, D128 in [the decisions log](../PLAN.md#03-decisions-log). It's in **Customize › Data**, and
+> Status: [all four phases](#phases) built · 2026-12-31, D129 in [the decisions log](../PLAN.md#03-decisions-log). It's in **Customize › Data**, and
 > [chapter 15 of the manual](manual/15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer) says how to use it. Not tried by hand
 > on Windows yet, or between two real computers.
 

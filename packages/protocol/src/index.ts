@@ -2307,6 +2307,7 @@ export interface TranscriptPage {
 }
 
 export * from "./proactive.ts";
+export { matchedProjects, matchProjects, projectCandidates, projectReference, referenceAt, type MatchedProject, type ProjectMatch } from "./project-match.ts";
 export { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, pageStart, startsTurn, TRANSCRIPT_PAGE, transcriptPage, widenTo, writesPlan } from "./transcript.ts";
 export { ENCODING_DAMAGE_MAX_PATHS, encodingDamageText, type EncodingDamage } from "./encoding.ts";
 export {
