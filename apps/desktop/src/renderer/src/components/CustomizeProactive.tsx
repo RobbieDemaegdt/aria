@@ -1,9 +1,10 @@
 /**
  * Customize › Proactive (docs/proactive-plan.md): what is for you, in rules you can read and change, and what ARIA prepares by itself.
  */
-import { MAX_WRITING_NOTES, type OutlookMailTriageMode, type SetProactiveInput } from "@aria/protocol";
+import { MAX_WRITING_NOTES, type OutlookMailTriageMode, type OutlookOpenIn, type SetProactiveInput } from "@aria/protocol";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { isRemote } from "../pc";
 import { listOf } from "../proactive";
 import { useAria, useHasTracker, useTracker } from "../store";
 import { trackerLabel } from "../tracker";
@@ -216,7 +217,32 @@ function OutlookSection({ onSaved }: { onSaved: OnSaved }) {
           Save
         </button>
       </div>
+      <OpenEmailsIn save={save} />
     </SettingsSection>
+  );
+}
+
+/** Windows only, and not on another device: a page there opens its own way. */
+function OpenEmailsIn({ save }: { save: (patch: { outlookOpenIn: OutlookOpenIn }, done: string) => Promise<void> }) {
+  const platform = useAria((s) => s.pc?.platform);
+  const openIn = useAria((s) => s.attention.outlookOpenIn) ?? "browser";
+  if (platform !== "win32" || isRemote()) return null;
+  return (
+    <div className="space-y-1 text-xs text-muted">
+      <label className="block">
+        Open emails in
+        <select
+          data-testid="outlook-open-in"
+          value={openIn}
+          onChange={(e) => void save({ outlookOpenIn: e.target.value as OutlookOpenIn }, e.target.value === "window" ? "Emails open in a window of their own." : "Emails open in the browser.")}
+          className="mt-1 block rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent"
+        >
+          <option value="browser">The browser</option>
+          <option value="window">A window of its own (Microsoft Edge)</option>
+        </select>
+      </label>
+      {openIn === "window" && <p>Edge has to be signed in to your Microsoft 365 account. Without Edge, the browser opens.</p>}
+    </div>
   );
 }
 

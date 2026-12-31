@@ -163,6 +163,7 @@ See [chapter 9](09-notifications-and-voice.md).
 | Watch my unread Outlook emails | Reads your mail through Work IQ, to tell you which emails are for you | On |
 | Who decides | **Hard rules first, then the AI**, or **Hard rules only (no AI credits)** | Hard rules first, then the AI |
 | Check every (minutes) | How often ARIA reads your mail, from 1 to 60 minutes | 5 |
+| Open emails in (Windows) | Where **Open in Outlook** opens an email: **The browser**, or **A window of its own (Microsoft Edge)** | The browser |
 | My addresses | Your email addresses, so ARIA knows which mail is for you | Found from Microsoft 365 |
 | Email: hard rules | Your rules for email, in order | None |
 | Email: AI rules | Your rules for email, in your own words | None |

@@ -3,7 +3,7 @@
  * elsewhere. Its window asks its main process for this, next to the actions of ARIA here (`AriaApi`), and no page of another ARIA can.
  */
 import { z } from "zod";
-import type { AppEdition, KeyStoreState, UpdateStatus } from "./index.ts";
+import type { AppEdition, KeyStoreState, OutlookOpenIn, UpdateStatus } from "./index.ts";
 
 /** This computer's own ARIA, where another one has its id. */
 export const HERE = "here";
@@ -56,6 +56,8 @@ export interface AppDesktop {
   /** Closing the window on a desktop without a tray (Linux). Null: it asks. */
   closeWithoutTray: "keep" | "quit" | null;
   autoUpdateCheck: boolean;
+  /** Where an email opens, on Windows (D127). */
+  outlookOpenIn: OutlookOpenIn;
 }
 
 /** What the window shows next to an ARIA. */
@@ -99,7 +101,7 @@ export const AppAction = z.discriminatedUnion("do", [
   z.object({ do: z.literal("choose"), what: z.enum(["here", "elsewhere", "both"]) }),
   z.object({
     do: z.literal("desktop"),
-    patch: z.object({ startAtLogin: z.boolean(), startMinimized: z.boolean(), quickPromptHotkey: z.boolean(), closeWithoutTray: z.enum(["keep", "quit"]).nullable(), autoUpdateCheck: z.boolean() }).partial(),
+    patch: z.object({ startAtLogin: z.boolean(), startMinimized: z.boolean(), quickPromptHotkey: z.boolean(), closeWithoutTray: z.enum(["keep", "quit"]).nullable(), autoUpdateCheck: z.boolean(), outlookOpenIn: z.enum(["browser", "window"]) }).partial(),
   }),
   z.object({ do: z.literal("keys"), to: z.enum(["unlock", "file", "keyring"]) }),
   z.object({ do: z.literal("checkForUpdates") }),

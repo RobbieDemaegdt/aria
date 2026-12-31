@@ -232,6 +232,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Let ARIA prepare things by itself", keywords: ["proactive", "automatic", "suggestions", "limit", "credits", "working hours", "quiet hours"], target: at("proactive", "proactive-overview") },
   { title: "Task plans", keywords: ["plan", "tracker", "tickets", "automatic", "statuses", "prepare"], target: at("proactive", "task-plans") },
   { title: "Outlook email alerts", keywords: ["email", "mail", "outlook", "inbox", "work iq", "triage"], target: at("proactive", "outlook") },
+  { title: "Open emails in a window of their own", keywords: ["outlook", "email", "mail", "edge", "browser", "tab", "open in outlook"], target: at("proactive", "outlook"), platform: "win32", desktop: true },
   { title: "My email addresses", keywords: ["address", "alias", "email", "me"], target: at("proactive", "mail-addresses") },
   { title: "Email rules", keywords: ["filter", "hide", "vip", "ignore", "sender", "distribution list", "cc", "hard rules"], target: at("proactive", "mail-rules") },
   { title: "Email AI rules", keywords: ["filter", "ai", "own words", "utility model", "triage"], target: at("proactive", "mail-ai-rules") },

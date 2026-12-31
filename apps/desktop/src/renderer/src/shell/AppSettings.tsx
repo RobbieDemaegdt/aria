@@ -181,6 +181,15 @@ function Desktop({ desktop, linux }: { desktop: AppDesktop; linux: boolean }) {
       {box("startAtLogin", "Start the app when I sign in")}
       {box("startMinimized", "Start it without its window then")}
       {box("quickPromptHotkey", "Ctrl+Alt+Space opens the quick prompt from any program")}
+      {!linux && (
+        <label className="flex flex-wrap items-center gap-2 text-xs">
+          Open emails in
+          <select data-testid="app-outlookOpenIn" value={desktop.outlookOpenIn} onChange={(e) => set({ outlookOpenIn: e.target.value as AppDesktop["outlookOpenIn"] })} className="rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent">
+            <option value="browser">The browser</option>
+            <option value="window">A window of its own (Microsoft Edge)</option>
+          </select>
+        </label>
+      )}
       {linux && (
         <label className="flex flex-wrap items-center gap-2 text-xs">
           When I close the window and there&apos;s no tray
