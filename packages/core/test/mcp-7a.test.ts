@@ -260,6 +260,22 @@ describe("Phase 7A: CLI MCP config parsing, secret separation, and buildScopedSd
       tools: ["get_items"],
     });
   });
+
+  it("keeps the secret variables of a server you save, and starts the server with them", () => {
+    const secretStore = createMemoryMcpSecretStore();
+    const store = new McpConfigStore({ secretStore });
+    const saved = store.saveServer({ name: "docs", transport: "stdio", command: "node", args: ["docs.js"], env: { API_TOKEN: "not-a-real-token", LOG: "1" } });
+    expect(saved).toMatchObject({ env: { LOG: "1" }, secretEnvKeys: ["API_TOKEN"] });
+    expect(JSON.stringify(saved)).not.toContain("not-a-real-token");
+    expect(secretStore.getServerSecrets("docs")).toEqual({ env: { API_TOKEN: "not-a-real-token" } });
+    expect(store.buildScopedServers().docs).toMatchObject({ env: { LOG: "1", API_TOKEN: "not-a-real-token" } });
+    // Turning it off and on again gives no variables: the ones it has stay.
+    store.saveServer({ name: "docs", transport: "stdio", enabled: false });
+    expect(secretStore.getServerSecrets("docs")).toEqual({ env: { API_TOKEN: "not-a-real-token" } });
+    // Saved with none, it has none.
+    store.saveServer({ name: "docs", transport: "stdio", env: {} });
+    expect(secretStore.getServerSecrets("docs")).toBeUndefined();
+  });
 });
 
 describe("Phase 7A: NativeMcpClient over InMemory, Stdio, Streamable HTTP, and SSE transports", () => {

@@ -1061,6 +1061,8 @@ export class McpConfigStore {
       ? {
           ...(input.env !== undefined
             ? split.secrets?.env
+              ? { env: split.secrets.env }
+              : {}
             : prevSecrets?.env
               ? { env: prevSecrets.env }
               : {}),
