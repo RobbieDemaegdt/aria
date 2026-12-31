@@ -8,6 +8,8 @@ It covers the whole program: the desktop app on Windows and Linux, ARIA on a Lin
 page of **Customize**. It describes the **preview** line of ARIA (the 0.7 pre-releases). Features that exist only in **ARIA Preview**
 are marked **Preview only**.
 
+A PDF copy with the same content is [ARIA-manual.pdf](ARIA-manual.pdf). It has a contents page with page numbers, bookmarks, and a header and a page number on every page.
+
 ![The chat: a finished task's card with its change, and a second task waiting on a question](../images/chat.png)
 
 *The chat, which is where most of your work with ARIA happens. The screenshots in this manual come from ARIA's demo, so all the

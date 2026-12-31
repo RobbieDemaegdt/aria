@@ -115,6 +115,19 @@ cd apps/desktop
 npx playwright test ui-pr
 ```
 
+## Rebuild the PDF
+
+The PDF copy of this manual, [`ARIA-manual.pdf`](ARIA-manual.pdf), is made from the Markdown files of `docs/manual/` by
+`docs/manual/build-pdf.mjs`. The script needs two packages that the project does not depend on, and a Chromium:
+
+```bash
+npm install --no-save markdown-it pdf-lib
+node docs/manual/build-pdf.mjs
+```
+
+Chromium comes from Playwright (`npx playwright install chromium`), or from the file named in the `ARIA_CHROMIUM` variable. Rebuild
+the PDF whenever a chapter changes, and commit it with the chapter.
+
 ## Where to read more
 
 - [`PLAN.md`](../../PLAN.md): the design, the rules and the decision log.
