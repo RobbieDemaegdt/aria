@@ -876,7 +876,8 @@ describe("the server", () => {
     expect((await call(token, "savePastedAttachment", { dataBase64: large })).ok).toBe(true);
     // A settings file too, up to the size it can have, with a quote for each byte.
     expect((await call(token, "checkSettings", { text: '"'.repeat(4 * 1024 * 1024) })).ok).toBe(true);
-    expect((await ask({ path: "/api/call/checkSettings", body: { input: { text: "x".repeat(10 * 1024 * 1024) } }, token, headers: { "x-aria-call": randomUUID() } })).status).toBe(413);
+    // Only just over it: ARIA doesn't read the rest of one that's too large, and closing on that much more can reset the connection before the answer is read.
+    expect((await ask({ path: "/api/call/checkSettings", body: { input: { text: "x".repeat(9 * 1024 * 1024) } }, token, headers: { "x-aria-call": randomUUID() } })).status).toBe(413);
     // A stranger gets less room than that.
     expect((await ask({ path: "/api/pair", body: { code: "x".repeat(5_000), name: "x" } })).status).toBe(413);
   });
