@@ -8,7 +8,7 @@ import { newRuleId, readProactiveSettings, starterInboxRules } from "../proactiv
 import { DEFAULT_ATTENTION } from "../attention/attention.ts";
 import { DEFAULT_RETENTION } from "../store/retention.ts";
 import { DEFAULT_TIMEKEEPER_SETTINGS } from "../timekeeper/session.ts";
-import { ENTER_AGAIN, homeOf, type Here } from "./collect.ts";
+import { homeOf, type Here } from "./collect.ts";
 import type { TransferDeps } from "./deps.ts";
 import { serverIn } from "./fit.ts";
 import type { Groups } from "./format.ts";
@@ -69,13 +69,14 @@ export function keepQuiet(here: Groups, next: Partial<Groups>): { next: Partial<
   return { next: quiet, keptOff };
 }
 
-/** The keys that come along, and what they do here (secrets.ts); only those of the groups in `next`. */
+/** The keys that come along, and what they do here (secrets.ts); only those of the groups in `next`. `named`: every key the file knows of. */
 export interface KeysToApply {
   theirs: Keys | undefined;
+  named: readonly SettingsKeyRef[];
   changes: SettingsKeyChanges;
 }
 
-export async function apply(here: Here, next: Partial<Groups>, deps: TransferDeps, { theirs, changes }: KeysToApply): Promise<SettingsRemark[]> {
+export async function apply(here: Here, next: Partial<Groups>, deps: TransferDeps, { theirs, named, changes }: KeysToApply): Promise<SettingsRemark[]> {
   const { engine } = deps;
   const failed: SettingsRemark[] = [];
   const home = homeOf(deps);
@@ -94,6 +95,7 @@ export async function apply(here: Here, next: Partial<Groups>, deps: TransferDep
   const profileId = (name: string) => deps.profiles().byName(name)?.id;
 
   const dropped = (of: SettingsKeyRef["of"]) => changes.dropped.some((ref) => ref.of === of);
+  const lacks = (server: string) => named.flatMap((ref) => (ref.of === "server" && ref.server === server ? [ref.name] : []));
   const comes = (of: SettingsKeyRef["of"], server?: string) => [...changes.added, ...changes.replaced].some((ref) => ref.of === of && (ref.of !== "server" || ref.server === server));
 
   if (next.permissions && !alike(mine.permissions.projectFolders, next.permissions.projectFolders)) {
@@ -277,7 +279,7 @@ export async function apply(here: Here, next: Partial<Groups>, deps: TransferDep
     if (!alike(setup(now), setup(will)) || servers.length > 0) {
       await attempt("integrations", "server", "", () => {
         const problems = deps.integrations.importSetup({
-          servers: servers.map((server) => ({ ...serverIn(server, home), withheld: ENTER_AGAIN, keys: theirs?.servers.find((s) => s.name === server.name) })),
+          servers: servers.map((server) => ({ ...serverIn(server, home), keys: theirs?.servers.find((s) => s.name === server.name), lacks: lacks(server.name) })),
           folders: { plugins: places(will.pluginFolders), skills: places(will.skillFolders), agents: places(will.agentFolders) },
           skillsOff: will.skillsOff,
           toolRules: will.toolRules,

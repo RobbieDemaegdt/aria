@@ -7,7 +7,7 @@ import path from "node:path";
 import { SETTINGS_GROUPS, type SettingsChange, type SettingsGroup } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AriaEngine } from "../src/index.ts";
-import { ACME_TEXT, cleanUp, computer, everything, FAKE_KEYS, groupsIn, folders as makeFolders, importInto, ready, settle, setUp, type Computer } from "./helpers/transfer.ts";
+import { ACME_TEXT, cleanUp, computer, everything, FAKE_KEYS, groupsIn, folders as makeFolders, importInto, ready, reopened, settle, setUp, type Computer } from "./helpers/transfer.ts";
 import { makeRepo } from "./helpers.ts";
 
 afterEach(cleanUp);
@@ -414,6 +414,38 @@ describe("keys", () => {
       { of: "server", server: "wiki", name: "token" },
     ]);
     expect(result.todo).toContainEqual({ group: "integrations", what: "server", name: "docs", why: "one of its arguments is a key: it's off until you enter it again" });
+    // Customize says so where you enter them, by name, and turning the server on waits for its argument.
+    const docs = () => here.engine.getState().integrations.servers.find((s) => s.name === "docs");
+    expect(docs()).toMatchObject({ enabled: false, needs: ["API_TOKEN", "arguments"] });
+    expect(() => here.engine.saveMcpServer({ name: "docs", transport: "stdio", enabled: true })).toThrow("Enter its arguments first");
+    // The same file once more changes nothing, and it still says so.
+    await importInto(here.engine, text);
+    expect(docs()?.needs).toEqual(["API_TOKEN", "arguments"]);
+    here.engine.saveMcpServer({ name: "docs", transport: "stdio", enabled: false, args: ["serve"], envChanges: { API_TOKEN: "not-a-real-token" } });
+    here.engine.saveMcpServer({ name: "docs", transport: "stdio", enabled: true });
+    expect(docs()).toMatchObject({ enabled: true });
+    expect(docs()?.needs).toBeUndefined();
+  });
+
+  it("are counted for the window before an export, with what else there is, and by name alone", async () => {
+    const there = await computer({ projects: PROJECTS });
+    await setUp(there);
+    const summary = there.engine.settingsSummary();
+    for (const key of Object.values(FAKE_KEYS)) expect(JSON.stringify(summary)).not.toContain(key);
+    expect(summary.keyTrouble).toBeUndefined();
+    const { text } = await there.engine.exportSettings();
+    const file = JSON.parse(text);
+    expect(summary.keys).toEqual(file.missing.keys);
+    const count = (what: string) => summary.counts.find((c) => c.what === what)?.count;
+    expect(count("profile")).toBe(file.groups.models.profiles.length);
+    expect(count("commandRule")).toBe(file.groups.permissions.rules.length);
+    expect(count("server")).toBe(file.groups.integrations.servers.length);
+    expect(count("note")).toBe(file.groups.notes.notes.length);
+    expect(count("timeRule")).toBe(file.groups.time.rules.length);
+    // A new ARIA: what it brought itself, and no rules of yours.
+    const fresh = (await computer()).engine.settingsSummary();
+    expect(fresh.keys).toEqual([]);
+    expect(fresh.counts.map((c) => c.what)).toEqual(["profile"]);
   });
 
   it("stay with the server they're for, and with no other address or program", async () => {
@@ -575,6 +607,27 @@ describe("a file that means harm, or is broken", () => {
     expect(now.integrations.servers).toEqual([server]);
     expect(now.integrations.toolRules).toEqual([{ ...tool, effect: "never" }]);
     expect(engine.getState().profiles.find((p) => p.name === "Twice")).toMatchObject({ mode: "plan" });
+  });
+
+  it("can't cost you your servers by naming more keys than there can be", async () => {
+    const here = await computer();
+    const { engine } = here;
+    engine.saveMcpServer({ name: "mine", transport: "stdio", command: "node" });
+    const file = JSON.parse(written(integrations({ servers: [{ name: "docs", transport: "stdio", command: "node", enabled: true }] })));
+    const names = [...Array.from({ length: 900 }, (_, i) => `KEY_${i}`), "a b", "API\u202eTOKEN", "X".repeat(180), "__proto__"];
+    file.missing.keys = names.map((name) => ({ of: "server", server: "docs", name }));
+    await importInto(engine, JSON.stringify(file));
+    const needs = engine.getState().integrations.servers.find((s) => s.name === "docs")!.needs!;
+    expect(needs.length).toBeLessThanOrEqual(100);
+    // Only names you could enter.
+    expect(needs.every((name) => /^KEY_\d+$/.test(name))).toBe(true);
+    // Nor with a server ARIA couldn't read back: that one stays out.
+    const large = JSON.parse(written(integrations({ servers: [{ name: "large", transport: "stdio", command: "node", enabled: true, env: Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`A${i}_TOKEN`, "x"])) }] })));
+    const result = await importInto(engine, JSON.stringify(large));
+    expect(result.leftOut).toEqual([{ group: "integrations", what: "server", name: "large", why: "it has more than ARIA can keep of a server" }]);
+    await engine.stop();
+    const again = await reopened(here);
+    expect(again.getState().integrations.servers.filter((s) => s.configuredInAria).map((s) => s.name).sort()).toEqual(["docs", "mine"]);
   });
 
   it("can't hide what it says behind characters you don't see", async () => {

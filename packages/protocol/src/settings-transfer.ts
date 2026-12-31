@@ -1,5 +1,11 @@
 /** Taking your settings to another ARIA (docs/settings-transfer-plan.md): what an import would do, and what it did. */
+import { z } from "zod";
 import type { AppEdition, HostKind } from "./index.ts";
+
+/** A settings file is never larger. */
+export const MAX_SETTINGS_BYTES = 4 * 1024 * 1024;
+/** The fewest characters of the passphrase that locks the keys in one. */
+export const MIN_PASSPHRASE = 12;
 
 /** What you tick, on export and on import. Keys and tokens aren't one of them: they come with a passphrase of their own. */
 export const SETTINGS_GROUPS = ["general", "models", "permissions", "proactive", "integrations", "prompts", "notes", "time"] as const;
@@ -108,6 +114,16 @@ export type SettingsKeyRef =
   | { of: "voice" | "ntfyToken" | "ntfyTopic" | "pushover" | "telegram" | "anthropic" | "openai" }
   | { of: "server"; server: string; name: string };
 
+/** The group a key goes along with: without the integrations, a server's key is no use. */
+export const groupOfKey = ({ of }: SettingsKeyRef): SettingsGroup => (of === "server" ? "integrations" : of === "anthropic" || of === "openai" ? "models" : "general");
+
+/** What there is to export, for the window to show before you choose. `keyTrouble`: why ARIA can't read your keys now. */
+export interface SettingsSummary {
+  counts: Array<{ group: SettingsGroup; what: SettingsKind; count: number }>;
+  keys: SettingsKeyRef[];
+  keyTrouble?: string;
+}
+
 /** What the other ARIA has that its file doesn't bring, or has locked: you enter it, sign in to it or install it here. */
 export interface SettingsMissing {
   keys: SettingsKeyRef[];
@@ -145,12 +161,27 @@ export interface ExportedSettings {
   unreadable: SettingsKeyRef[];
 }
 
-export interface ImportSettingsRequest {
-  token: string;
-  mode: TransferMode;
-  groups: SettingsGroup[];
+const groups = z.array(z.enum(SETTINGS_GROUPS)).max(SETTINGS_GROUPS.length);
+// Longer than a passphrase may be, and a file than it may be: ARIA then says so itself.
+const passphrase = z.string().max(10_000).optional();
+const fileText = z.string().max(2 * MAX_SETTINGS_BYTES);
+
+export const ExportSettingsInput = z.object({ groups: groups.min(1).optional(), passphrase });
+export const CheckSettingsInput = z.object({ text: fileText, passphrase });
+export const ImportSettingsInput = z.object({
+  token: z.string().min(1).max(100),
+  mode: z.enum(["add", "overwrite"]),
+  groups,
   /** You keep using the other ARIA too: what would happen twice stays off here. */
-  keepOther: boolean;
+  keepOther: z.boolean(),
+});
+export type ImportSettingsRequest = z.infer<typeof ImportSettingsInput>;
+
+/** A settings file you pick or save: at the PC in its own dialog, elsewhere as the device does it. */
+export const SaveSettingsFileInput = z.object({ name: z.string().regex(/^[\w-]{1,100}\.json$/), text: fileText.min(1) });
+export interface SettingsText {
+  name: string;
+  text: string;
 }
 
 /** What "Yes, both" kept off here, though it's on in the file. */

@@ -1,7 +1,7 @@
 # Plan: take your settings to another ARIA
 
-> Status: [phases 1 and 2](#phases) built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). There's nothing to see of it yet:
-> the buttons come with phase 3.
+> Status: [phases 1 to 3](#phases) built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). It's in **Customize › Data**. What's
+> left is telling people about it: Getting Started, the manual and the release note.
 
 ## What you asked for
 
@@ -22,7 +22,8 @@ takes your chat and tasks along too, leaves your keys behind, and refers to fold
 
 ## What changes for you
 
-**Customize › Data** gets a section, **Move your settings**, with two buttons.
+**Customize › Data** has a section, **Move your settings**, with two buttons. The drawings are the plan's; what the dialogs say has changed a little
+since.
 
 ```text
 ┌ Move your settings ────────────────────────────────────────────────────┐
@@ -83,8 +84,15 @@ With **Overwrite**, the same lines say what goes, and the button is called Overw
 ☑ Notes              12 · removes 4 that are only here
 ```
 
+The passphrase has its own button, **Open**. Once it's right, the dialog names each key that comes, that replaces yours, or that goes. Without it you can
+import the rest. A tick at *I've checked these* counts for the lines it was put under: choose something else, and it's asked again.
+
 Afterwards the same dialog says what was imported, what wasn't and why, and what is left for you: *sign in to "Work IQ"*, *3 notes left
-out: the project acme/shop isn't here*. No restart is needed.
+out: the project acme/shop isn't here*. Each missing key has a button to where you enter it. No restart is needed.
+
+**An MCP server says what it still needs.** Until now Customize had no field for a server's variables, so there was no way to enter a missing one. Its form
+(**Edit**) has one now, for variables and for headers. The ones to enter come first, and a value that's there is never shown: leave it blank to keep it. A
+server whose argument was a key stays off until you enter its arguments.
 
 - **Add** removes none of your entries. A single setting takes the file's value. A list keeps your entries and gets the file's. Where both have the same
   one (a profile's name, a server's name, a rule's words), the file's wins, and the dialog says so.
@@ -295,12 +303,13 @@ New files are in `packages/core/src/transfer/`.
 | `seal.ts` | The passphrase |
 | `copy.ts` | The copy before an import, and Undo |
 | [config.ts](../packages/core/src/integrations/config.ts), [integrations.ts](../packages/core/src/integrations/integrations.ts) | `importServers` and `importSetup`, and the fix below |
-| [engine.ts](../packages/core/src/engine.ts) | `exportSettings`, `checkSettings`, `importSettings`, `undoSettingsImport`; thin, since it's long already |
-| [actions.ts](../packages/core/src/api/actions.ts), [channels.ts](../packages/protocol/src/channels.ts), [index.ts](../packages/protocol/src/index.ts), [client.ts](../packages/protocol/src/client.ts) | Those four as `sensitive`, and `saveSettingsFile` and `openSettingsFile` as `pc`, for the dialogs |
+| [engine.ts](../packages/core/src/engine.ts) | `settingsSummary`, `exportSettings`, `checkSettings`, `importSettings`, `undoSettingsImport`; thin, since it's long already |
+| [actions.ts](../packages/core/src/api/actions.ts), [channels.ts](../packages/protocol/src/channels.ts), [index.ts](../packages/protocol/src/index.ts), [client.ts](../packages/protocol/src/client.ts) | Those as actions: the summary, with numbers and names only, is `look`, and the other four are `sensitive`. `saveSettingsFile` and `openSettingsFile` are `pc`, for the dialogs. |
 | [server.ts](../packages/core/src/lan/server.ts) | `checkSettings` in `LARGE_BODIES`: another device may send at most 1 MB otherwise |
 | [pc-shell.ts](../apps/desktop/src/main/pc-shell.ts), [shell.ts](../apps/server/src/shell.ts) | The save and open dialogs; a server says it has no screen |
 | [api.ts](../apps/desktop/src/renderer/src/web/api.ts) | A phone or browser downloads the file, or picks one of its own |
-| [CustomizeData.tsx](../apps/desktop/src/renderer/src/components/CustomizeData.tsx), [settingsIndex.ts](../apps/desktop/src/renderer/src/settingsIndex.ts), a new `SettingsTransfer.tsx` | The section, its search words (*backup*, *move*, *new computer*), the two dialogs |
+| [CustomizeData.tsx](../apps/desktop/src/renderer/src/components/CustomizeData.tsx), [settingsIndex.ts](../apps/desktop/src/renderer/src/settingsIndex.ts), [SettingsTransfer.tsx](../apps/desktop/src/renderer/src/components/SettingsTransfer.tsx) | The section and the two dialogs, its search words (*backup*, *move*, *new computer*). What they say is in [settings-transfer.ts](../apps/desktop/src/renderer/src/settings-transfer.ts), without the layout. |
+| [ServerValues.tsx](../apps/desktop/src/renderer/src/components/ServerValues.tsx), [config.ts](../packages/core/src/integrations/config.ts) | The variables and headers of a server, one at a time (`envChanges`, `headerChanges`), and the names of what it still needs (`toEnter`) |
 
 There is no new dependency and no change to the database.
 
@@ -319,11 +328,10 @@ because the form in Customize has no field for variables and Copilot's import ta
 | --- | --- | --- | --- |
 | 1, built | The bug above. Then the engine: the file, `places.ts`, export, check and import for every group but the keys, with Add and Overwrite | L | A test moves a fully set-up ARIA into an empty one, and an export of that one says the same. After an Overwrite of a full one too. |
 | 2, built | Keys and tokens with a passphrase, the copy, and Undo | M | A test undoes an Overwrite, and every setting and key is as it was |
-| 3 | The window: the section, both dialogs, other devices, and a field for a server's variables in Customize, since there's none to enter a missing key in | M | You can move your settings between two computers |
+| 3, built | The window: the section, both dialogs, other devices, and a field for a server's variables in Customize, since there was none to enter a missing key in | M | You can move your settings between two computers |
 | 4 | *Coming from another computer?* in Getting Started, the manual (chapters 14 and 15), `SECURITY.md`, the release note | S | Someone new finds it on the first start |
 
-Phases 1 to 3 together are the first version worth trying. Until phase 3 nothing can ask for an import: the engine has the functions, and the table
-of actions doesn't.
+Phases 1 to 3 together are the first version worth trying.
 
 Phase 2 also fixed a bug that was there before it. Replacing your Telegram bot's token by another one failed on the old bot's place in its messages, and
 after that every change of a setting such as Focus mode failed too, until ARIA was started again.
@@ -344,10 +352,13 @@ after that every change of a setting such as Focus mode failed too, until ARIA w
   app does it: there and back, a wrong passphrase, a changed file, things hidden among the keys, a locked keyring and none, and Undo.
 - **Hostile files**: not JSON, too large, a newer version, unknown fields, `__proto__`, invisible characters in a name, a broad Auto rule, a
   folder with passwords, a wrong passphrase, a changed server address next to sealed keys, and one without keys for a server whose token is here.
+  And one with more in a server than ARIA keeps: the list of servers is read as a whole, so it would have cost you all of them at the next start.
 - **No secrets**: an export without a passphrase, of an ARIA with a fake one of every key, contains none of them. Neither does the log.
-- **The action table** (`api-actions.test.ts`, `ui-lan.spec.ts`): the six new actions with their levels.
-- **Scripted UI**, a new `ui-settings-transfer.spec.ts`: export with and without keys, Add, Overwrite, Undo, *Check these* keeps the
-  button grey, the result; on a phone with the PIN.
+- **The action table** (`api-actions.test.ts`, `ui-lan.spec.ts`): the seven new actions with their levels.
+- **The window** ([settings-transfer.test.tsx](../apps/desktop/test/settings-transfer.test.tsx)): every setting that can move has a name, *Check these*
+  and what Overwrite removes are shown whole, and a tick counts only for what was shown.
+- **Scripted UI** ([ui-settings-transfer.spec.ts](../apps/desktop/e2e/ui-settings-transfer.spec.ts)): export with and without keys, Add, Overwrite, a wrong
+  passphrase, Undo, *Check these* keeps the button grey, a missing variable entered with Edit; on a phone with the PIN.
 - **By hand**: from your Windows PC to a Linux one or a server, with a real tracker and a real MCP server.
 
 ## Left for later

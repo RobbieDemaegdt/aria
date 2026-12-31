@@ -140,8 +140,9 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
   {
     page: "data",
     label: "Data",
-    description: "ARIA's database, and how long finished tasks keep everything they did.",
+    description: "Your settings to another computer, ARIA's database, and how long finished tasks keep everything they did.",
     sections: [
+      { id: "move-settings", title: "Move your settings" },
       { id: "database", title: "Database" },
       { id: "transcripts", title: "Task transcripts" },
     ],
@@ -256,6 +257,11 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Prompts", keywords: ["brief template", "system prompt", "instructions", "template", "versions"], target: at("prompts") },
   { title: "Memory notes", keywords: ["memory", "remember", "forget", "notes", "context"], target: at("memory", "notes") },
   { title: "Add a memory note", keywords: ["memory", "remember", "note"], target: at("memory", "add-note") },
+  {
+    title: "Export or import your settings",
+    keywords: ["backup", "back up", "move", "transfer", "copy", "restore", "undo", "new computer", "another computer", "other pc", "keys", "passphrase", "file", "save"],
+    target: at("data", "move-settings"),
+  },
   { title: "Database size", keywords: ["database", "storage", "disk", "sqlite", "space", "size"], target: at("data", "database") },
   { title: "Keep task transcripts", keywords: ["transcripts", "retention", "clean up", "delete old", "history", "days"], target: at("data", "transcripts") },
   // Settings that live in other views

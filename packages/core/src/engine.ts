@@ -73,6 +73,7 @@ import type {
   SettingsCheck,
   SettingsGroup,
   SettingsImportResult,
+  SettingsSummary,
   SettingsUndoResult,
   SetPhonePushSecretsInput,
   Task,
@@ -3116,13 +3117,17 @@ ${digest.text}` : note, note } : digest;
 
   // ── settings to another ARIA (docs/settings-transfer-plan.md; the work is in transfer/) ──────────────────────
 
+  settingsSummary(): SettingsSummary {
+    return this.transfer.summary();
+  }
+
   /** Your settings as a file's name and text; without `groups`, all of them. Your keys only with a passphrase, sealed with it. */
-  exportSettings(input: { groups?: readonly SettingsGroup[]; passphrase?: string } = {}): Promise<ExportedSettings> {
+  exportSettings(input: { groups?: readonly SettingsGroup[] | undefined; passphrase?: string | undefined } = {}): Promise<ExportedSettings> {
     return this.transfer.export(input);
   }
 
   /** What a settings file would do here, with a token for `importSettings`. Nothing changes. The passphrase opens its keys. */
-  checkSettings(input: { text: string; passphrase?: string }): Promise<SettingsCheck> {
+  checkSettings(input: { text: string; passphrase?: string | undefined }): Promise<SettingsCheck> {
     return this.transfer.check(input.text, input.passphrase);
   }
 

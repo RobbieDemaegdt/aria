@@ -2,14 +2,14 @@
  * Your keys and tokens on their way to another ARIA (docs/settings-transfer-plan.md, "Keys and tokens"): what's in the sealed part of a
  * file, whether it fits the rest of it, and what it changes here.
  */
-import type { SettingsGroup, SettingsKeyChanges, SettingsKeyRef } from "@aria/protocol";
+import { groupOfKey, type SettingsGroup, type SettingsKeyChanges, type SettingsKeyRef } from "@aria/protocol";
 import { z } from "zod";
 import { DEFAULT_NTFY_SERVER_URL } from "../attention/phone.ts";
-import { splitServerSecrets } from "../integrations/config.ts";
+import { ENTER_AGAIN, splitServerSecrets } from "../integrations/config.ts";
 import { urlKey } from "../integrations/rules.ts";
 import { redactText } from "../util/redact.ts";
 import { DEFAULT_VOICE_CLOUD_ENDPOINT } from "../voice/voice.ts";
-import { ENTER_AGAIN, serverOut, type Here } from "./collect.ts";
+import { serverOut, type Here } from "./collect.ts";
 import { texts, type Groups } from "./format.ts";
 import { alike, canonical } from "./merge-lists.ts";
 import { placeIn, placeOut } from "./places.ts";
@@ -48,9 +48,6 @@ export function soundKeys({ servers, ...own }: Keys): Keys {
   const sound = Object.entries(own).filter(([of, value]) => shape[of as keyof typeof shape]?.safeParse(value).success);
   return { ...Object.fromEntries(sound), servers: servers.filter((keys) => ServerKeysSchema.safeParse(keys).success) };
 }
-
-/** The group a key goes along with: without the integrations, a server's key is no use. */
-export const groupOfKey = ({ of }: SettingsKeyRef): SettingsGroup => (of === "server" ? "integrations" : of === "anthropic" || of === "openai" ? "models" : "general");
 
 const OWN = ["voice", "ntfyTopic", "ntfyToken", "pushover", "telegram", "anthropic", "openai"] as const;
 export const KEY_NAMES: Record<(typeof OWN)[number], string> = {

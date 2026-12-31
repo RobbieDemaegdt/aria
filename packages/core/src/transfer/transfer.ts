@@ -4,6 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import {
+  groupOfKey,
   SETTINGS_GROUPS,
   type ExportedSettings,
   type ImportSettingsRequest,
@@ -14,9 +15,11 @@ import {
   type SettingsKeyChanges,
   type SettingsKeyRef,
   type SettingsKeysState,
+  type SettingsKind,
   type SettingsMissing,
   type SettingsPreview,
   type SettingsRemark,
+  type SettingsSummary,
   type SettingsUndoResult,
   type UndoableImport,
 } from "@aria/protocol";
@@ -33,7 +36,7 @@ import { alike, canonical } from "./merge-lists.ts";
 import { placeIn, Projects, type PlacedProject } from "./places.ts";
 import { risksOf } from "./risks.ts";
 import { fingerprintOf, passphraseProblem, seal, unseal } from "./seal.ts";
-import { eachKey, fitsFile, groupOfKey, keysOf, KeysSchema, planKeys, type Keys } from "./secrets.ts";
+import { eachKey, fitsFile, keysOf, KeysSchema, planKeys, type Keys } from "./secrets.ts";
 
 /** How long Import may use a check, and how many are kept. */
 const CHECK_MS = 30 * 60_000;
@@ -67,11 +70,36 @@ export class SettingsTransfer {
 
   constructor(private readonly deps: TransferDeps) {}
 
+  /** What an export would have, in numbers. */
+  summary(): SettingsSummary {
+    const { groups, missing } = collect(this.deps);
+    const counts: SettingsSummary["counts"] = [];
+    const count = (group: SettingsGroup, what: SettingsKind, list: readonly unknown[] | null) => {
+      if (list?.length) counts.push({ group, what, count: list.length });
+    };
+    const { models, permissions, proactive, integrations, prompts, notes, time } = groups;
+    count("models", "profile", models.profiles);
+    count("permissions", "commandRule", permissions.rules);
+    count("permissions", "projectFolder", permissions.projectFolders);
+    count("proactive", "mailRule", proactive.mailRules);
+    count("proactive", "mailAiRule", proactive.mailAiRules);
+    count("proactive", "githubRule", proactive.githubRules);
+    count("proactive", "githubAiRule", proactive.githubAiRules);
+    count("integrations", "server", integrations.servers);
+    count("integrations", "trackerConfig", integrations.trackerConfigs);
+    count("prompts", "prompt", prompts.texts);
+    count("notes", "note", notes.notes);
+    count("time", "timeRule", time.rules);
+    count("time", "routine", time.routines);
+    const keyTrouble = this.deps.keyTrouble();
+    return { counts, keys: missingFrom(missing, SETTINGS_GROUPS, this.deps.engine.appEdition() === "preview").keys, ...(keyTrouble ? { keyTrouble } : {}) };
+  }
+
   /**
    * Your settings as a file: every group, or the ones you ticked. Your keys only with a passphrase, and sealed with it; without one the
    * file says which there are.
    */
-  async export({ groups = SETTINGS_GROUPS, passphrase }: { groups?: readonly SettingsGroup[]; passphrase?: string } = {}, now = new Date()): Promise<ExportedSettings> {
+  async export({ groups = SETTINGS_GROUPS, passphrase }: { groups?: readonly SettingsGroup[] | undefined; passphrase?: string | undefined } = {}, now = new Date()): Promise<ExportedSettings> {
     const { engine, host } = this.deps;
     const chosen = SETTINGS_GROUPS.filter((group) => groups.includes(group));
     if (passphrase !== undefined) {
@@ -161,7 +189,7 @@ export class SettingsTransfer {
           return { status: "failed", error: `ARIA couldn't keep a copy of your settings first, so it changed nothing: ${error instanceof Error ? error.message : String(error)}` };
         }
       }
-      const failed = changesSomething ? await apply(look.here, next, this.deps, { theirs: look.keys, changes: keys }) : [];
+      const failed = changesSomething ? await apply(look.here, next, this.deps, { theirs: look.keys, named: checked.file.missing.keys, changes: keys }) : [];
       const ticked = <T extends { group: SettingsGroup }>(list: readonly T[]) => list.filter(({ group }) => chosen.includes(group));
       const leftOut = [...ticked(look.answer[request.mode].leftOut), ...visible(failed)];
       const changes = ticked(look.answer[request.mode].changes);

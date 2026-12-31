@@ -3,11 +3,11 @@
  * the test hooks nothing opens: what would have is recorded.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { findCopilotCli, findGh, howToInstall, MAX_CONFIG_BYTES, type AriaEngine, type Shell } from "@aria/core";
-import type { ResolvedAttachment, TrackerImportResult } from "@aria/protocol";
+import { MAX_SETTINGS_BYTES, type ResolvedAttachment, type SettingsText, type TrackerImportResult } from "@aria/protocol";
 import { app, clipboard, dialog, shell, type BrowserWindow } from "electron";
 import type { KeyStore } from "./linux/key-store.ts";
 import { openTerminal } from "./linux/programs.ts";
@@ -22,7 +22,7 @@ export interface PcShellDeps {
   /** Where your keys are kept, on Linux. */
   keys?: Pick<KeyStore, "unlock" | "useFile" | "useKeyring"> | undefined;
   /** The part of the test hooks (index.ts, `E2EHooks`) that's about this. */
-  hooks?: { opened: string[]; trackerImportFile?: string; trackerReplace?: boolean } | undefined;
+  hooks?: { opened: string[]; trackerImportFile?: string; trackerReplace?: boolean; settingsFile?: string } | undefined;
 }
 
 export function pcShell(deps: PcShellDeps): Shell {
@@ -31,6 +31,8 @@ export function pcShell(deps: PcShellDeps): Shell {
     openExternal: deps.openExternal,
     openSignInPage: deps.openSignInPage,
     importTrackerConfig: () => importTrackerConfig(deps),
+    saveSettings: (file) => saveSettings(deps, file),
+    openSettings: () => openSettings(deps),
     readClipboardFiles: () => readClipboardFiles(engine),
     async pickFolder(title) {
       const result = await dialog.showOpenDialog(window(), { title, properties: ["openDirectory"] });
@@ -150,6 +152,32 @@ async function readClipboardFiles(engine: AriaEngine): Promise<ResolvedAttachmen
     }
   }
   return results;
+}
+
+const SETTINGS_FILES = [{ name: "ARIA settings (JSON)", extensions: ["json"] }];
+
+/** Export… (Customize › Data): where you say. Only you may read it: it can hold your notes, and your keys, locked. */
+async function saveSettings({ window, hooks }: PcShellDeps, { name, text }: SettingsText): Promise<{ file: string } | null> {
+  let file = hooks?.settingsFile;
+  if (!hooks) {
+    const picked = await dialog.showSaveDialog(window(), { title: "Export your settings", defaultPath: path.join(app.getPath("downloads"), name), filters: SETTINGS_FILES });
+    file = picked.canceled ? undefined : picked.filePath;
+  }
+  if (!file) return null;
+  writeFileSync(file, text, { mode: 0o600 });
+  return { file };
+}
+
+/** Import… (Customize › Data): the file you pick, as text. What's in it is the engine's to check. */
+async function openSettings({ window, hooks }: PcShellDeps): Promise<SettingsText | null> {
+  let file = hooks?.settingsFile;
+  if (!hooks) {
+    const picked = await dialog.showOpenDialog(window(), { title: "Import settings", properties: ["openFile"], filters: SETTINGS_FILES });
+    file = picked.canceled ? undefined : picked.filePaths[0];
+  }
+  if (!file) return null;
+  if (statSync(file).size > MAX_SETTINGS_BYTES) throw new Error(`${path.basename(file)} is larger than ${MAX_SETTINGS_BYTES / 1024 / 1024} MB, so it isn't a settings file.`);
+  return { name: path.basename(file), text: readFileSync(file, "utf8") };
 }
 
 /**

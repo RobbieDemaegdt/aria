@@ -3,6 +3,7 @@
  * apart from the database's, and nothing in it is a row's number or an id of this computer: places.ts turns those into names that travel.
  */
 import {
+  MAX_SETTINGS_BYTES,
   PolicyRuleInput,
   SaveProfileInput,
   SETTINGS_GROUPS,
@@ -23,7 +24,6 @@ import { MAX_CONFIG_BYTES } from "../trackers/config/load.ts";
 export const SETTINGS_FORMAT = "aria-settings";
 /** Raised when a file of before can't be read as it is; `upgrade` then says how it becomes one of today. */
 export const SETTINGS_VERSION = 1;
-export const MAX_SETTINGS_BYTES = 4 * 1024 * 1024;
 /** More of them than ARIA keeps of anything: past this a file isn't one ARIA made. */
 const MANY = 2_000;
 const MAX_ERRORS = 5;
@@ -141,8 +141,6 @@ const Server = z.object({
   oauthClientId: words(200).optional(),
   oauthScopes: z.array(words(200)).max(50).optional(),
   oauthPublicClient: z.boolean().optional(),
-  /** What it also needs and isn't here: the names of its secret variables and headers, `token`, `address`, `arguments`. */
-  needs: z.array(words(200)).max(200).optional(),
 });
 const trackerId = z.string().regex(/^[a-z][a-z0-9-]{1,31}$/);
 const Integrations = z.object({

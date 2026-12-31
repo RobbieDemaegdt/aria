@@ -25,6 +25,12 @@ export function serviceShell(command: string): Shell {
     importTrackerConfig: async () => {
       throw elsewhere("pick a file on");
     },
+    saveSettings: async () => {
+      throw elsewhere("save a file on");
+    },
+    openSettings: async () => {
+      throw elsewhere("pick a file on");
+    },
     saveCertificate: async () => {
       throw new Error(`Run this on the server: sudo ${command} certificate <file>`);
     },

@@ -5,7 +5,19 @@
 import { z } from "zod";
 import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, OpenPairingInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput, SetTimeZoneInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
-import type { UndoableImport } from "./settings-transfer.ts";
+import type {
+  CheckSettingsInput,
+  ExportedSettings,
+  ExportSettingsInput,
+  ImportSettingsRequest,
+  SaveSettingsFileInput,
+  SettingsCheck,
+  SettingsImportResult,
+  SettingsSummary,
+  SettingsText,
+  SettingsUndoResult,
+  UndoableImport,
+} from "./settings-transfer.ts";
 import type {
   FilterDecider,
   FilterLogEntry,
@@ -1894,6 +1906,11 @@ export interface IntegrationServer {
   headerKeys?: string[];
   /** True when an encrypted bearer token or secret header is saved for this server. */
   hasAuthToken?: boolean;
+  /**
+   * What you still have to enter, since the settings file it came with had no value for it: the names of its variables or headers, `token`,
+   * and `arguments`.
+   */
+  needs?: string[];
   /** Timeout in ms configured for this server. */
   timeout?: number;
   /** Latest result of clicking the "Test" button in Customize › Integrations. */
@@ -3161,6 +3178,9 @@ export const SaveMcpServerInput = z.object({
   headers: z.record(envOrHeaderKey, z.string().max(2_000)).optional(),
   timeout: z.number().int().min(1_000).max(300_000).optional(),
   bearerToken: z.string().max(4_000).nullable().optional(),
+  /** Of a server that's here, whose values ARIA never shows: these change (null: gone), and the others stay. */
+  envChanges: z.record(envOrHeaderKey, z.string().max(2_000).nullable()).optional(),
+  headerChanges: z.record(envOrHeaderKey, z.string().max(2_000).nullable()).optional(),
 });
 
 export const RemoveMcpServerInput = z.object({
@@ -4006,6 +4026,18 @@ export interface AriaApi {
   setTranscriptRetention(input: z.infer<typeof SetTranscriptRetentionInput>): Promise<DataState>;
   /** Trims finished tasks' transcripts now, with the days set (also when it's off). */
   cleanUpTranscripts(): Promise<DataState>;
+  // Move your settings (docs/settings-transfer-plan.md): `dataState.undoImport` says whether there's an import to undo.
+  getSettingsSummary(): Promise<SettingsSummary>;
+  /** Your settings as a file's text. Nothing is saved: `saveSettingsFile` does that. */
+  exportSettings(input?: z.infer<typeof ExportSettingsInput>): Promise<ExportedSettings>;
+  /** Asks where to save it. `file`: where it is, at the PC; another device downloads it. Null: canceled. */
+  saveSettingsFile(input: z.infer<typeof SaveSettingsFileInput>): Promise<{ file?: string } | null>;
+  /** Asks for a file and reads it. Null: canceled. */
+  openSettingsFile(): Promise<SettingsText | null>;
+  /** What a file would do here. Nothing changes. */
+  checkSettings(input: z.infer<typeof CheckSettingsInput>): Promise<SettingsCheck>;
+  importSettings(input: ImportSettingsRequest): Promise<SettingsImportResult>;
+  undoSettingsImport(): Promise<SettingsUndoResult>;
 
   // Onboarding, Copilot CLI Doctor & Release Notes
   runDoctor(): Promise<DoctorReport>;
@@ -4073,7 +4105,7 @@ export const SetKeyStoreInput = z.object({ to: z.enum(["unlock", "file", "keyrin
 // ── other devices on the network (D109) ─────────────────────────────────────────────────────────────────────────
 
 export * from "./lan.ts";
-export { forHost, systemWords, type SystemWords } from "./words.ts";
+export { forHost, systemName, systemWords, type SystemWords } from "./words.ts";
 export * from "./in-app.ts";
 export * from "./app-shell.ts";
 export * from "./settings-transfer.ts";

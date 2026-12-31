@@ -3,12 +3,12 @@
  * them with ARIA's own cipher (util/cipher.ts). ARIA doesn't keep the passphrase, and can't open the file without it.
  */
 import { createHash, randomBytes, scrypt } from "node:crypto";
+import { MIN_PASSPHRASE } from "@aria/protocol";
 import { aesCipher } from "../util/cipher.ts";
 import { canonical } from "./merge-lists.ts";
 
 /** In characters as you see them. */
-export const MIN_PASSPHRASE = 12;
-export const MAX_PASSPHRASE = 1_000;
+const MAX_PASSPHRASE = 1_000;
 /** The work each try costs whoever guesses: about a third of a second and 128 MB. It's the file's version that says it, never the file. */
 const WORK = { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 } as const;
 

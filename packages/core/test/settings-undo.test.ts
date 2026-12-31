@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { SETTINGS_GROUPS } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { AriaEngine, AriaSignIns } from "../src/index.ts";
-import { ACME_TEXT, cleanUp, computer, importInto, settle, setUp, stored, type Computer } from "./helpers/transfer.ts";
+import { ACME_TEXT, cleanUp, computer, importInto, settle, setUp, stored, type Computer, reopened } from "./helpers/transfer.ts";
 
 afterEach(cleanUp);
 
@@ -266,10 +266,4 @@ describe("the copy", () => {
 function memory() {
   let all: Record<string, any> = {};
   return { read: () => structuredClone(all), update: (change: (current: any) => any) => void (all = structuredClone(change(structuredClone(all)))) };
-}
-
-/** The same computer's ARIA, started again. */
-async function reopened({ home, dataDir, runtime, secrets }: Computer): Promise<AriaEngine> {
-  const { engine } = await computer({ dataDir, homeDir: home, runtime, mcpSecretStore: secrets, worktreeRoot: path.join(home, "wt"), cliMcpConfigPath: path.join(home, "no-mcp.json") });
-  return engine;
 }

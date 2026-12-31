@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AttentionSettings, ProactiveSettings, SettingsGroup, SettingsKeyRef, SettingsMissing } from "@aria/protocol";
 import { z } from "zod";
-import type { McpServerSecrets, StoredMcpServerConfig } from "../integrations/config.ts";
+import { ENTER_AGAIN, type McpServerSecrets, type StoredMcpServerConfig } from "../integrations/config.ts";
 import { isSeen } from "../integrations/rules.ts";
 import { DEFAULT_ALLOWED_HOSTS } from "../policy/defaults.ts";
 import { readProactiveSettings, starterInboxRules } from "../proactive/settings.ts";
@@ -27,8 +27,6 @@ export interface Here {
   keys: Keys;
 }
 
-/** Stands in the file for an argument that looks like a key. */
-export const ENTER_AGAIN = "<enter again>";
 export const homeOf = (deps: Pick<TransferDeps, "home">): string => deps.home ?? os.homedir();
 
 /** The settings about a desktop: a server has none, so they neither leave one nor arrive there. */

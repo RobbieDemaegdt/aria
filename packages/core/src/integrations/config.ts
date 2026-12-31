@@ -78,6 +78,9 @@ export interface StoredMcpServerConfig {
   oauthScopes?: string[];
   oauthPublicClient?: boolean;
 
+  /** The variables or headers it needs, and `token`, that a settings file named and had no value for: you enter them (Edit). */
+  toEnter?: string[];
+
   importedAt?: number;
   updatedAt: number;
 }
@@ -104,6 +107,9 @@ export const EMPTY_MCP_CONFIG: McpConfigState = {
   servers: [],
   pluginDirectories: [],
 };
+
+/** Stands for an argument that looks like a key, in a server that came with a settings file (docs/settings-transfer-plan.md). */
+export const ENTER_AGAIN = "<enter again>";
 
 export interface McpServerSecrets {
   bearerToken?: string;
@@ -203,6 +209,7 @@ const StoredServerSchema = z.object({
   oauthClientId: z.string().max(NAME_MAX).optional(),
   oauthScopes: z.array(z.string().max(NAME_MAX)).max(50).optional(),
   oauthPublicClient: z.boolean().optional(),
+  toEnter: z.array(z.string().max(ENV_KEY_MAX)).max(200).optional(),
   importedAt: z.number().optional(),
   updatedAt: z.number(),
 });
@@ -846,6 +853,7 @@ export function redactedServerMetadata(
   | "envKeys"
   | "headerKeys"
   | "hasAuthToken"
+  | "needs"
   | "timeout"
 > {
   const envKeys = [...new Set([...Object.keys(server.env ?? {}), ...(server.secretEnvKeys ?? []), ...Object.keys(secrets?.env ?? {})])].sort();
@@ -856,6 +864,7 @@ export function redactedServerMetadata(
       (server.secretHeaderKeys && server.secretHeaderKeys.some(isSecretHeaderName)) ||
       (secrets?.fullUrl && safeHasQueryParams(secrets.fullUrl)),
   );
+  const needs = [...(server.toEnter ?? []), ...(server.args?.includes(ENTER_AGAIN) ? ["arguments"] : [])];
   const sanitizedCmd = server.transport === "stdio" && server.command ? untrusted(path.basename(server.command.trim()) || server.command.trim(), 120) : undefined;
   return {
     configuredInAria: true,
@@ -867,6 +876,7 @@ export function redactedServerMetadata(
     ...(envKeys.length > 0 ? { envKeys } : {}),
     ...(headerKeys.length > 0 ? { headerKeys } : {}),
     ...(hasAuthToken ? { hasAuthToken: true } : {}),
+    ...(needs.length > 0 ? { needs } : {}),
     ...(server.timeout !== undefined ? { timeout: server.timeout } : {}),
   };
 }
@@ -874,12 +884,35 @@ export function redactedServerMetadata(
 // ── McpConfigStore ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A server as a settings file has it, on this computer's folders. */
-export type ImportedMcpServer = Omit<StoredMcpServerConfig, "source" | "sourcePlugin" | "secretEnvKeys" | "secretHeaderKeys" | "urlKey" | "github" | "importedAt" | "updatedAt"> & {
-  /** What stands in `args` for one that looked like a key. */
-  withheld: string;
+export type ImportedMcpServer = Omit<StoredMcpServerConfig, "source" | "sourcePlugin" | "secretEnvKeys" | "secretHeaderKeys" | "urlKey" | "github" | "toEnter" | "importedAt" | "updatedAt"> & {
+  /** The names of the keys it had on the other computer, whether the file brought them or not. */
+  lacks: readonly string[];
   /** Its keys, when the file brought them and its passphrase was given: `url` is the whole address, `args` by their place. */
   keys?: { token?: string | undefined; url?: string | undefined; args?: Record<string, string> | undefined; env?: Record<string, string> | undefined; headers?: Record<string, string> | undefined } | undefined;
 };
+
+/** The names among these that have no value yet. A missing address is no name (such a server doesn't come along), and an argument has its stand-in. */
+function missingFrom(names: readonly string[], server: StoredMcpServerConfig, secrets: McpServerSecrets | undefined): string[] {
+  const has = (values: Record<string, string> | undefined, name: string) => values !== undefined && Object.hasOwn(values, name);
+  const there = (name: string) =>
+    server.transport === "stdio" ? has(server.env, name) || has(secrets?.env, name) : has(server.headers, name) || has(secrets?.headers, name) || (name === "token" && secrets?.bearerToken !== undefined);
+  // They come from a file: only what Edit takes for a name, and not more than are kept.
+  return [...new Set(names)].filter((name) => ENTERED_NAME.test(name) && name !== "address" && name !== "arguments" && !there(name)).slice(0, MAX_TO_ENTER);
+}
+/** As `envOrHeaderKey` in the protocol. */
+const ENTERED_NAME = /^[A-Za-z0-9_.-]{1,120}$/;
+const MAX_TO_ENTER = 100;
+
+/** The values with these changes; undefined when nothing changes. */
+function changed(values: Record<string, string>, changes: Record<string, string | null> | undefined): Record<string, string> | undefined {
+  if (!changes || Object.keys(changes).length === 0) return undefined;
+  const next = { ...values };
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === null) delete next[name];
+    else next[name] = value;
+  }
+  return next;
+}
 
 const sorted = (values: Record<string, string> | undefined) => Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
 
@@ -1044,21 +1077,27 @@ export class McpConfigStore {
 
     const source = existing ? existing.source : "aria";
     const transportChanged = existing !== undefined && existing.transport !== input.transport;
+    const env = changed({ ...existing?.env, ...prevSecrets?.env, ...input.env }, input.envChanges) ?? input.env;
+    const headers = changed({ ...existing?.headers, ...(transportChanged ? {} : prevSecrets?.headers), ...input.headers }, input.headerChanges) ?? input.headers;
+    const args = input.args ?? existing?.args;
+    const enabled = input.enabled ?? existing?.enabled ?? true;
+    // Started with a stand-in for its key, it could only fail, or do something else.
+    if (input.transport === "stdio" && enabled && args?.includes(ENTER_AGAIN)) throw new Error("Enter its arguments first, with Edit: one of them is a key, which didn't come along with your settings.");
 
     const split = splitServerSecrets({
       name,
       ...(input.displayName !== undefined ? (input.displayName ? { displayName: input.displayName } : {}) : existing?.displayName ? { displayName: existing.displayName } : {}),
       transport: input.transport,
-      enabled: input.enabled ?? existing?.enabled ?? true,
+      enabled,
       source,
       ...(input.tools !== undefined ? { tools: input.tools } : existing?.tools !== undefined ? { tools: existing.tools } : {}),
       ...(input.timeout !== undefined ? { timeout: input.timeout } : existing?.timeout !== undefined ? { timeout: existing.timeout } : {}),
       ...(effectiveCommand ? { command: effectiveCommand } : {}),
-      ...(input.args !== undefined ? { args: input.args } : existing?.args ? { args: existing.args } : {}),
+      ...(args ? { args } : {}),
       ...(input.cwd !== undefined ? (input.cwd ? { cwd: input.cwd } : {}) : existing?.cwd ? { cwd: existing.cwd } : {}),
-      ...(input.env !== undefined ? { env: input.env } : existing?.env ? { env: existing.env } : {}),
+      ...(env !== undefined ? { env } : existing?.env ? { env: existing.env } : {}),
       ...(effectiveUrl ? { url: effectiveUrl } : {}),
-      ...(input.headers !== undefined ? { headers: input.headers } : existing?.headers ? { headers: existing.headers } : {}),
+      ...(headers !== undefined ? { headers } : existing?.headers ? { headers: existing.headers } : {}),
       ...(input.bearerToken !== undefined
         ? { bearerToken: input.bearerToken }
         : !transportChanged && prevSecrets?.bearerToken
@@ -1070,7 +1109,7 @@ export class McpConfigStore {
 
     const nextSecrets: McpServerSecrets = input.transport === "stdio"
       ? {
-          ...(input.env !== undefined
+          ...(env !== undefined
             ? split.secrets?.env
               ? { env: split.secrets.env }
               : {}
@@ -1080,7 +1119,7 @@ export class McpConfigStore {
         }
       : {
           ...(split.secrets?.bearerToken ? { bearerToken: split.secrets.bearerToken } : {}),
-          ...(input.headers !== undefined
+          ...(headers !== undefined
             ? split.secrets?.headers
               ? { headers: split.secrets.headers }
               : {}
@@ -1099,6 +1138,10 @@ export class McpConfigStore {
     if (nextSecrets.env && Object.keys(nextSecrets.env).length > 0) {
       split.config.secretEnvKeys = Object.keys(nextSecrets.env);
     }
+    // What you took out isn't needed any more.
+    const wanted = (transportChanged ? [] : (existing?.toEnter ?? [])).filter((name) => (input.transport === "stdio" ? input.envChanges : input.headerChanges)?.[name] !== null);
+    const toEnter = missingFrom(wanted, split.config, nextSecrets);
+    if (toEnter.length > 0) split.config.toEnter = toEnter;
 
     const nextServers = [...this.state.servers];
     const idx = nextServers.findIndex((s) => s.name === name);
@@ -1135,8 +1178,8 @@ export class McpConfigStore {
       }
       try {
         // What looks like a key isn't in the file, though it isn't kept with the keys here: it's filled in again when it's all the same.
-        const { withheld: _withheld, keys, ...given } = server;
-        const filled = (mine?: StoredMcpServerConfig) => server.args?.map((arg, i) => (arg === server.withheld ? (keys?.args?.[String(i)] ?? mine?.args?.[i] ?? arg) : arg));
+        const { lacks, keys, ...given } = server;
+        const filled = (mine?: StoredMcpServerConfig) => server.args?.map((arg, i) => (arg === ENTER_AGAIN ? (keys?.args?.[String(i)] ?? mine?.args?.[i] ?? arg) : arg));
         const args = filled(existing);
         const brought = { ...(keys?.url ? { url: keys.url } : {}), ...(keys?.token ? { bearerToken: keys.token } : {}), source: "aria" as const, updatedAt: now };
         const refill = (values: Record<string, string> | undefined, mine: Record<string, string> | undefined) => ({
@@ -1168,15 +1211,19 @@ export class McpConfigStore {
           ...(fresh?.fullUrl ? { fullUrl: fresh.fullUrl } : {}),
         };
         const some = (values: Record<string, string> | undefined) => values !== undefined && Object.keys(values).length > 0;
-        this.secretStore.setServerSecrets(server.name, secrets.bearerToken || secrets.fullUrl || some(secrets.env) || some(secrets.headers) ? secrets : null);
         const { secretEnvKeys: _env, secretHeaderKeys: _headers, ...rest } = config;
+        const toEnter = missingFrom(lacks, config, secrets);
         const saved: StoredMcpServerConfig = {
           ...rest,
           // With a stand-in for a key it could only fail, or do something else: off until you give it.
-          ...(config.args?.includes(server.withheld) ? { enabled: false } : {}),
+          ...(config.args?.includes(ENTER_AGAIN) ? { enabled: false } : {}),
           ...(some(secrets.env) ? { secretEnvKeys: Object.keys(secrets.env!) } : {}),
           ...(some(secrets.headers) ? { secretHeaderKeys: Object.keys(secrets.headers!) } : {}),
+          ...(toEnter.length > 0 ? { toEnter } : {}),
         };
+        // The list is read as a whole at the next start: one that's too much would take the others with it.
+        if (!StoredServerSchema.safeParse(saved).success) throw new Error("it has more than ARIA can keep of a server");
+        this.secretStore.setServerSecrets(server.name, secrets.bearerToken || secrets.fullUrl || some(secrets.env) || some(secrets.headers) ? secrets : null);
         next = existing ? next.map((s) => (s === existing ? saved : s)) : [...next, saved];
       } catch (error) {
         problems.push({ name: server.name, problem: error instanceof Error ? error.message : String(error) });
@@ -1234,7 +1281,9 @@ export class McpConfigStore {
     this.secretStore.setServerSecrets(name, hasAny ? nextSecrets : null);
 
     if (existing) {
-      const updated: StoredMcpServerConfig = { ...existing, updatedAt: now };
+      const { toEnter: wanted, ...rest } = existing;
+      const toEnter = missingFrom(wanted ?? [], existing, nextSecrets);
+      const updated: StoredMcpServerConfig = { ...rest, ...(toEnter.length > 0 ? { toEnter } : {}), updatedAt: now };
       this.state = {
         ...this.state,
         servers: this.state.servers.map((s) => (s.name === name ? updated : s)),

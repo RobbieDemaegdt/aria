@@ -52,6 +52,12 @@ export async function computer(options: Partial<EngineOptions> & { projects?: Re
   return { engine, home, dataDir, secrets, runtime };
 }
 
+/** The same computer's ARIA, started again. */
+export async function reopened({ home, dataDir, runtime, secrets }: Computer): Promise<AriaEngine> {
+  const { engine } = await computer({ dataDir, homeDir: home, runtime, mcpSecretStore: secrets, worktreeRoot: path.join(home, "wt"), cliMcpConfigPath: path.join(home, "no-mcp.json") });
+  return engine;
+}
+
 export const ACME_TEXT = readFileSync(ACME_CONFIG_FILE, "utf8");
 
 /** Everything a person can set, set to something else than ARIA's own. */

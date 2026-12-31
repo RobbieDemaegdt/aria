@@ -120,6 +120,9 @@ export function forHost(server: string | undefined, text: string): string {
     .replace(/`(?:gh auth (?:login|status)|copilot)`(?: (?:once|again))*(?: in a terminal)|`gh auth (?:login|status)`/g, `\`sudo ${server} sign-in\` on the server`);
 }
 
+/** What a system is called, by Node's name for it. */
+export const systemName = (platform: string): string => ({ win32: "Windows", darwin: "macOS", linux: "Linux" })[platform] ?? platform;
+
 /** ARIA for the Mac isn't made yet (`docs/linux-plan.md` is about Linux), so it has Linux' words, which fit it best. */
 export function systemWords(pc: Pick<PcState, "platform" | "keys" | "kind"> | undefined): SystemWords {
   if (pc?.kind === "service") return SERVER;
