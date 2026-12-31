@@ -39,6 +39,12 @@ export const RELEASES: readonly ReleaseNoteEntry[] = [
           "Edit on a server has a field for each variable or header it needs, so you can add one or change it. A key among them is kept encrypted, and ARIA never shows a value it has.",
         action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "servers", label: "Open MCP servers" },
       },
+      {
+        title: "Emails in a window of their own (Windows)",
+        description:
+          "Open in Outlook can open an email in a Microsoft Edge window of its own, without tabs or an address bar, instead of in your browser. Choose it under Open emails in. Edge has to be signed in to your Microsoft 365 account, and if it can't start, your browser opens as before.",
+        action: { kind: "view", view: "customize", customizePage: "proactive", customizeSection: "outlook", label: "Open Outlook emails" },
+      },
     ],
     fixes: [
       "Replacing your Telegram bot's token by another bot's works at once. Before, the relay stayed with the old one, and settings such as Focus mode couldn't be changed until ARIA was started again.",
