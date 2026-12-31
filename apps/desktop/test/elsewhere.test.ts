@@ -167,7 +167,8 @@ describe("what the app keeps", () => {
     again.set({ desktop: { ...DESKTOP_DEFAULTS, outlookOpenIn: "window" } });
     expect(new AppStore(file).get().desktop.outlookOpenIn).toBe("window");
     again.change("a1", { ssh: undefined });
-    expect(readFileSync(file, "utf8")).not.toContain("ssh");
+    // The entry, not the text: the certificate's letters are random, and "ssh" can be among them.
+    expect(JSON.parse(readFileSync(file, "utf8")).known).toEqual([{ ...known, name: "server" }]);
     writeFileSync(file, "{ not whole");
     expect(new AppStore(file).get().here).toBe(true);
   });

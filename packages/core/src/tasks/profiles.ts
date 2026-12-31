@@ -600,6 +600,17 @@ export class Profiles {
     return this.get(profile.id)!;
   }
 
+  /**
+   * Saves a profile as it came, from a settings file: also with a model that isn't available here, or not yet, before Copilot is signed in.
+   * It isn't changed for you (D91): ARIA says which profiles can't start, and a task on one is refused with its name.
+   */
+  keep(profile: Omit<StoredProfile, "id"> & { id?: string }): StoredProfile {
+    const db = this.deps.db();
+    const saved: StoredProfile = { ...profile, id: profile.id ?? randomUUID() };
+    db.saveProfile(saved, db.listProfiles().length);
+    return saved;
+  }
+
   delete(id: string): void {
     const db = this.deps.db();
     const all = db.listProfiles();

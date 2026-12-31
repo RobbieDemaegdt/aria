@@ -77,6 +77,8 @@ interface E2EHooks {
   trackerImportFile?: string;
   /** What the question "replace the config that is there?" is answered, instead of a message box (default: yes). */
   trackerReplace?: boolean;
+  /** The settings file Export… saves and Import… picks, instead of a file dialog (none set: canceled). */
+  settingsFile?: string;
   /** From link…'s answers by URL, instead of the network (a URL not here answers 404). */
   trackerLinks: Record<string, { status?: number; body?: string; contentType?: string; location?: string }>;
   /** The fetch ARIA's GitHub code goes through (Chromium's), for the spec's canary. */

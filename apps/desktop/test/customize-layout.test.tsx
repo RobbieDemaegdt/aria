@@ -33,7 +33,7 @@ import { useAria } from "../src/renderer/src/store";
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
 
 const data: DataState = { retention: { enabled: true, keepDays: 30 }, fileBytes: 1024, freeBytes: 0, cleaning: false, compactPending: false };
-const DataPage = () => <DataPanel state={data} saving={false} cleaning={false} onRetention={() => Promise.resolve(true)} onCleanUp={() => undefined} />;
+const DataPage = () => <DataPanel state={data} saving={false} cleaning={false} onRetention={() => Promise.resolve(true)} onCleanUp={() => undefined} onImported={() => undefined} />;
 
 /** Every page with sections, as it renders (Prompts has none: it's one editor). */
 const PAGES: Partial<Record<CustomizePage, ComponentType>> = {

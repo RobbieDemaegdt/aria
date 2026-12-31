@@ -27,8 +27,8 @@ const MB = 1024 * 1024;
 const BODY_LIMIT = MB;
 /** From a device that isn't added yet: a code and a name. */
 const STRANGER_LIMIT = 4_096;
-/** The actions whose input holds a file: base64, so a third larger than ARIA's own limits for them. */
-const LARGE_BODIES: Partial<Record<ActionName, number>> = { savePastedAttachment: 36 * MB, transcribeAudio: 15 * MB };
+/** The actions whose input holds a file. Base64 makes it a third larger than ARIA's own limits, and the quotes in a settings file count twice. */
+const LARGE_BODIES: Partial<Record<ActionName, number>> = { savePastedAttachment: 36 * MB, transcribeAudio: 15 * MB, checkSettings: 9 * MB };
 /** A page that has this much waiting to be sent isn't reading. */
 const BEHIND_LIMIT = 4 * MB;
 const BEAT_MS = 20_000;

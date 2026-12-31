@@ -154,6 +154,10 @@ ARIA keeps secrets, such as tokens, API keys and passwords for your tracker, Tel
 computer's **keychain**: the operating system's own secure store. A secret is not written into a plain text file, and once saved
 it cannot be read back in ARIA. You can replace it or remove it. A task inside the sandbox does not receive your sign-ins.
 
+To take your keys to another computer, [export your settings](15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer)
+and choose to include them. The file then holds them locked with a passphrase that you make up. Anyone who has both the file and the
+passphrase can use your accounts, so keep the two apart.
+
 On Linux, if your desktop has no keyring, ARIA can keep its key in a file instead. That is weaker: any program you run can read
 the file. Install a keyring (GNOME Keyring or KeePassXC, or KDE's wallet) if you can. Chapter 14 shows where this choice is made.
 
