@@ -341,7 +341,7 @@ export {
   type TimeRegisteredCard,
   type TimesheetCard,
 } from "./timekeeper/session.ts";
-export { cleanUntrustedText } from "./util/clean-text.ts";
+export { cleanUntrustedText, normalizeUntrustedText, truncateText } from "./util/clean-text.ts";
 export { extractJsonPayloads, resolveJsonRefs } from "./util/mcp-payloads.ts";
 export {
   cacheEntryToMyWorkTask,
@@ -362,6 +362,7 @@ export type { TrackerTask } from "./trackers/types.ts";
 export {
   DEFAULT_OUTLOOK_POLL_MINUTES,
   evaluateOutlookMessageRules,
+  EXTERNAL_EMAIL_BANNER_RULES,
   formatOutlookDigestLine,
   formatOutlookToastTitle,
   isWorkIqMailServer,
@@ -376,7 +377,9 @@ export {
   parseUtilityTriageResponse,
   readStoredOutlookWatcherState,
   SETTING_OUTLOOK_WATCHER,
+  stripExternalEmailBanners,
   validateOutlookWebLink,
+  type EmailBannerRule,
   type OutlookRuleEvaluation,
   type OutlookWatcherDeps,
   type ParsedOutlookMessage,

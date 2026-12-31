@@ -7,7 +7,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import type { CardItem, EngineEvent } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  cleanUntrustedText,
   evaluateOutlookMessageRules,
+  EXTERNAL_EMAIL_BANNER_RULES,
   FakeRuntime,
   formatOutlookDigestLine,
   formatOutlookToastTitle,
@@ -17,6 +19,7 @@ import {
   ManualClock,
   parseOutlookMessagesPayload,
   parseUtilityTriageResponse,
+  stripExternalEmailBanners,
   validateOutlookWebLink,
 } from "../src/index.ts";
 import { acmeTracker } from "./helpers/acme.ts";
@@ -97,6 +100,112 @@ describe("Outlook email watcher: payload parsing, webLink validation, and Stage 
       trackerTaskId: "ACME-789",
       webLink: "https://outlook.office.com/mail/inbox/id/msg-1",
     });
+  });
+
+  it("strips leading external-sender warning banners before truncating previews while preserving normal text", () => {
+    expect(
+      stripExternalEmailBanners(
+        "This message was sent from outside the company. Please do not click links or open attachments unless you recognise the source of this email and know the content is safe. Hi Sam, can we ship today?",
+      ),
+    ).toBe("Hi Sam, can we ship today?");
+
+    expect(
+      stripExternalEmailBanners(
+        "CAUTION: This email originated from outside of the organization. Do not click links or open attachments unless you recognize the sender and know the content is safe. Learn why this is important [https://aka.ms/LearnAboutSenderIdentification] Attached is the invoice.",
+      ),
+    ).toBe("Attached is the invoice.");
+
+    expect(
+      stripExternalEmailBanners(
+        "You don’t often get email from vendor@external.example. Learn why this is important Please review the contract.",
+      ),
+    ).toBe("Please review the contract.");
+
+    expect(
+      stripExternalEmailBanners(
+        "[EXTERNAL] - Some people who received this message don't often get email from partner@external.com. Learn why this is important This message was sent from outside the company. Please do not click links or open attachments unless you recognise the source of this email and know the content is safe. Can you confirm tomorrow's call?",
+      ),
+    ).toBe("Can you confirm tomorrow's call?");
+
+    expect(
+      stripExternalEmailBanners(
+        "This message was sent from outside the company. Please do not click links or open attachments unless you recognise the source of this",
+      ),
+    ).toBe("");
+
+    // Safe guardrails: normal emails and mid-body quoted disclaimers are untouched
+    expect(stripExternalEmailBanners("External API docs are ready for review.")).toBe(
+      "External API docs are ready for review.",
+    );
+    expect(stripExternalEmailBanners("Caution: please restart the staging server before deploying.")).toBe(
+      "Caution: please restart the staging server before deploying.",
+    );
+    expect(stripExternalEmailBanners("Why is this important? Because the release ships Friday.")).toBe(
+      "Why is this important? Because the release ships Friday.",
+    );
+    expect(stripExternalEmailBanners("- First bullet item")).toBe("- First bullet item");
+    expect(
+      stripExternalEmailBanners("Hi Sam, I forwarded this note: This message was sent from outside the company."),
+    ).toBe("Hi Sam, I forwarded this note: This message was sent from outside the company.");
+
+    // Extensible custom rule support
+    expect(
+      stripExternalEmailBanners("GATEWAY NOTICE: Unverified sender. Real message body.", [
+        ...EXTERNAL_EMAIL_BANNER_RULES,
+        { id: "custom-gateway", pattern: /^gateway\s+notice:\s*unverified\s+sender\.\s*/i },
+      ]),
+    ).toBe("Real message body.");
+
+    // cleanUntrustedText behavior remains unchanged
+    expect(cleanUntrustedText("<b>Hello!</b>", 5)).toBe("Hell…");
+
+    // HTML banners, banner-only previews, and post-strip 600-char truncation in parseOutlookMessagesPayload
+    const realBody500 = "A".repeat(490) + " ACME-456?";
+    const parsed = parseOutlookMessagesPayload(
+      acmeTracker,
+      {
+        value: [
+          {
+            id: "msg-html-banner",
+            subject: "Deployment check",
+            from: { emailAddress: { name: "Vendor", address: "vendor@outside.example" } },
+            toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+            receivedDateTime: "2026-11-03T09:00:00Z",
+            isRead: false,
+            isDraft: false,
+            importance: "normal",
+            bodyPreview:
+              "<table><tr><td><strong>WARNING:</strong>&nbsp;This email originated from outside your organisation. Do not click links or open attachments unless you recognise the sender and know the content is safe.</td></tr></table><p>" +
+              realBody500 +
+              "</p>",
+          },
+          {
+            id: "msg-banner-only",
+            subject: "FYI",
+            from: { emailAddress: { name: "Partner", address: "partner@outside.example" } },
+            toRecipients: [{ emailAddress: { name: "Team", address: "team@example.com" } }],
+            ccRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+            receivedDateTime: "2026-11-03T08:00:00Z",
+            isRead: false,
+            isDraft: false,
+            importance: "normal",
+            bodyPreview:
+              "This message was sent from outside the company. Please do not click links or open attachments unless you recognise the source of this email and know the content is safe.",
+          },
+        ],
+      },
+      1_700_000_000_000,
+    );
+
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]!.messageId).toBe("msg-html-banner");
+    expect(parsed[0]!.preview).toBe(realBody500);
+    expect(parsed[0]!.trackerTaskId).toBe("ACME-456");
+
+    expect(parsed[1]!.messageId).toBe("msg-banner-only");
+    expect(parsed[1]!.preview).toBeUndefined();
+    // Stripping the "Please do not click..." banner prevents a false-positive action cue on CC-only FYI mail
+    expect(evaluateOutlookMessageRules(acmeTracker, parsed[1]!, { userEmail: "sam@example.com" }).candidate).toBe(false);
   });
 
   it("filters out automated/GitHub/read/CC-only noise and scores VIP, High-importance, and action-needed emails", () => {
