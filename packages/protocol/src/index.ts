@@ -395,6 +395,8 @@ export interface WhatsNewCardPayload {
 export type TrackerUpdateEvent = "assigned" | "status_changed" | "priority_changed" | "comment_added";
 export type OutlookMailUrgency = "urgent" | "action_needed";
 export type OutlookMailTriageMode = "rules_and_utility" | "rules_only";
+/** Where an email opens on Windows: in the browser, or in an Edge window of its own (D127). */
+export type OutlookOpenIn = "browser" | "window";
 
 /**
  * An important unread Outlook email that requires your attention or reply.
@@ -942,6 +944,8 @@ export interface AttentionSettings {
   outlookPollMinutes?: number;
   /** How candidate emails are triaged: "rules_and_utility" (default, uses Utility model when enabled) or "rules_only" (deterministic plain-code signals only). */
   outlookTriageMode?: OutlookMailTriageMode;
+  /** Where Open in Outlook opens an email, on Windows (D127, default "browser"). */
+  outlookOpenIn?: OutlookOpenIn;
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
@@ -2970,6 +2974,7 @@ export const SetAttentionInput = z.object({
   outlookWatchEnabled: z.boolean().optional(),
   outlookPollMinutes: z.number().int().min(1).max(60).optional(),
   outlookTriageMode: z.enum(["rules_and_utility", "rules_only"]).optional(),
+  outlookOpenIn: z.enum(["browser", "window"]).optional(),
   autoUpdateCheck: z.boolean().optional(),
   nativeRuntimeKinds: z.array(z.enum(NATIVE_RUNTIME_KINDS)).max(NATIVE_RUNTIME_KINDS.length).optional(),
 });

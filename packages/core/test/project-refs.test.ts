@@ -7,7 +7,7 @@ import { AriaEngine } from "../src/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { commitFile, git, makeRepo, waitMs } from "./helpers.ts";
 
-/** A `#project` in your message (docs/chat-project-target-plan.md, D127): what ARIA is told, and where its sessions may start. */
+/** A `#project` in your message (docs/chat-project-target-plan.md, D128): what ARIA is told, and where its sessions may start. */
 const temps: string[] = [];
 const engines: AriaEngine[] = [];
 afterEach(async () => {

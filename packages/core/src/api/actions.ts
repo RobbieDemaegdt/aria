@@ -287,6 +287,7 @@ const EVERYDAY_ATTENTION: ReadonlySet<string> = new Set<keyof z.output<typeof Se
   "outlookWatchEnabled",
   "outlookPollMinutes",
   "outlookTriageMode",
+  "outlookOpenIn",
   "autoUpdateCheck",
 ]);
 

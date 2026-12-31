@@ -30,7 +30,7 @@ export interface AppFile {
   desktop: AppDesktop;
 }
 
-export const DESKTOP_DEFAULTS: AppDesktop = { startAtLogin: false, startMinimized: true, quickPromptHotkey: true, closeWithoutTray: null, autoUpdateCheck: true };
+export const DESKTOP_DEFAULTS: AppDesktop = { startAtLogin: false, startMinimized: true, quickPromptHotkey: true, closeWithoutTray: null, autoUpdateCheck: true, outlookOpenIn: "browser" };
 
 const text = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
 
@@ -72,6 +72,7 @@ export function readAppFile(raw: string | undefined): AppFile {
       quickPromptHotkey: yes("quickPromptHotkey"),
       autoUpdateCheck: yes("autoUpdateCheck"),
       closeWithoutTray: desktop.closeWithoutTray === "keep" || desktop.closeWithoutTray === "quit" ? desktop.closeWithoutTray : null,
+      outlookOpenIn: desktop.outlookOpenIn === "window" ? "window" : "browser",
     },
   };
 }

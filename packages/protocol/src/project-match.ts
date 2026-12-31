@@ -1,5 +1,5 @@
 /**
- * Which projects a message to ARIA is about, read from its text (docs/chat-project-target-plan.md, D127). Two levels: `#billing` is a
+ * Which projects a message to ARIA is about, read from its text (docs/chat-project-target-plan.md, D128). Two levels: `#billing` is a
  * reference, which says "this project and no other", and a project's name in plain words is only a hint. The window draws
  * both while you type, and the engine holds ARIA to the references, so both read the text with this one function. No model.
  */

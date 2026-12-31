@@ -164,6 +164,8 @@ describe("what the app keeps", () => {
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     const again = new AppStore(file);
     expect([again.existed, again.get()]).toEqual([true, { here: false, selected: "a1", known: [{ ...known, name: "server", ssh: "aria@homeserver" }], desktop: DESKTOP_DEFAULTS }]);
+    again.set({ desktop: { ...DESKTOP_DEFAULTS, outlookOpenIn: "window" } });
+    expect(new AppStore(file).get().desktop.outlookOpenIn).toBe("window");
     again.change("a1", { ssh: undefined });
     expect(readFileSync(file, "utf8")).not.toContain("ssh");
     writeFileSync(file, "{ not whole");

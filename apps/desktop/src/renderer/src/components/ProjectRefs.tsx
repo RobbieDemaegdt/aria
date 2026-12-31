@@ -1,5 +1,5 @@
 /**
- * The projects in a message to ARIA, shown while you type it (docs/chat-project-target-plan.md, D127): a dotted underline under a
+ * The projects in a message to ARIA, shown while you type it (docs/chat-project-target-plan.md, D128): a dotted underline under a
  * project's name in plain words, a filled label for a `#project` reference, the list that `#` opens, and a line that says it
  * in words. Used by the chat's composer and the quick prompt bar.
  */

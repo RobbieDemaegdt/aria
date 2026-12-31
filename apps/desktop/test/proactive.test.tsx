@@ -239,6 +239,26 @@ describe("the page", () => {
     expect(html()).toContain("found");
   });
 
+  it("offers a window of its own for emails on Windows only, and not on another device", () => {
+    const { pc, attention } = useAria.getState();
+    const here = window as { ariaRemote?: boolean };
+    try {
+      useAria.setState({ pc: { platform: "win32" } });
+      expect(html()).toContain('data-testid="outlook-open-in"');
+      expect(html()).not.toContain("Edge has to be signed in");
+      useAria.setState({ attention: { ...attention, outlookOpenIn: "window" } });
+      expect(html()).toContain("Edge has to be signed in");
+      here.ariaRemote = true;
+      expect(html()).not.toContain('data-testid="outlook-open-in"');
+      here.ariaRemote = false;
+      useAria.setState({ pc: { platform: "linux" } });
+      expect(html()).not.toContain('data-testid="outlook-open-in"');
+    } finally {
+      delete here.ariaRemote;
+      useAria.setState({ pc, attention });
+    }
+  });
+
   it("lists the rules in order", () => {
     useAria.setState({ proactive: state({}, { rules: [rule("from", "cto", "urgent"), rule("subject", "digest")] }) });
     const text = html().replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");

@@ -1,7 +1,7 @@
 import { matchedProjects, matchProjects, projectReference, type Project } from "@aria/protocol";
 
 /**
- * The projects your message to ARIA is about (docs/chat-project-target-plan.md, D127): what ARIA is told of them with the message, and
+ * The projects your message to ARIA is about (docs/chat-project-target-plan.md, D128): what ARIA is told of them with the message, and
  * the rule a `#project` in it sets: a session for that message starts in that project, and in no other.
  */
 export interface MessageProjects {

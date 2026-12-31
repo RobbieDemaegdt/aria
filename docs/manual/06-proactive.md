@@ -49,6 +49,9 @@ server for Microsoft 365, or through the `workiq` server (see [chapter 7](07-int
 - **Who decides.** **Hard rules first, then the AI** (the default) applies your rules first, and asks the AI only for what they
   do not decide. **Hard rules only (no AI credits)** uses your rules and nothing else.
 - **Check every (minutes).** How often ARIA looks at your mail. The default is 5 minutes. You can choose 1 to 60.
+- **Open emails in** (Windows only). Where **Open in Outlook** opens an email: **The browser** (the default), or **A window of
+  its own (Microsoft Edge)**, without tabs or an address bar. Edge has to be signed in to your Microsoft 365 account. If ARIA
+  cannot start Edge, the browser opens. The new Outlook app cannot open one email for another program, so ARIA cannot use it.
 
 ARIA never marks an email as read, never moves it and never deletes it. It shows its decisions on cards in the chat, and you
 keep the final word.

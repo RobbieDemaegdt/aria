@@ -1,6 +1,6 @@
 # Plan: show which project a chat message starts a session in
 
-> Status: **B is built** (D127) · 2026-12-31 · A and C are not built. You want to see the project **before** you send, so B leads, with the
+> Status: **B is built** (D128) · 2026-12-31 · A and C are not built. You want to see the project **before** you send, so B leads, with the
 > project highlighted in your text and `#project` as a reference
 
 ## The problem

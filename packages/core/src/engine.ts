@@ -3111,7 +3111,7 @@ export class AriaEngine {
     return grantablePaths(extractBriefPaths(text), [this.options.dataDir]);
   }
 
-  /** The projects the message ARIA is answering refers to with `#` (D127): its sessions start in these, and in no other. */
+  /** The projects the message ARIA is answering refers to with `#` (D128): its sessions start in these, and in no other. */
   private projectRule: Project[] = [];
   /** The same for messages you sent while ARIA was still answering, by the prompt each will be recorded as. */
   private waitingProjectRules: Array<{ prompt: string; only: Project[] }> = [];
