@@ -39,6 +39,7 @@ export function ariaClient({ call, ...rest }: AriaConnection): AriaApi {
     answerQuestion: (input) => call("answerQuestion", input),
     cancelTask: (taskId) => call("cancelTask", { taskId }),
     repairEncoding: (taskId) => call("repairEncoding", { taskId }),
+    moveTask: (input) => call("moveTask", input),
     discardTask: (taskId) => call("discardTask", { taskId }),
     retryTask: (taskId) => call("retryTask", { taskId }),
     resumeInterrupted: () => call("resumeInterrupted"),

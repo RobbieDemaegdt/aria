@@ -39,6 +39,11 @@ export const RELEASES: readonly ReleaseNoteEntry[] = [
           "While you type a message to ARIA, the projects in it are marked. A dotted underline is a project ARIA recognises in your words. Type # and pick one, such as #billing, and a task for that message starts in that project and in no other.",
       },
       {
+        title: "See where a task started, and move it",
+        description:
+          "A line under your message says which project ARIA started a task in, and the task's card shows the project in front of its title. Click it to find the project in the list. If ARIA picked the wrong one, choose the right one there: the same brief starts in it, and the first task stops.",
+      },
+      {
         title: "Variables and headers of an MCP server",
         description:
           "Edit on a server has a field for each variable or header it needs, so you can add one or change it. A key among them is kept encrypted, and ARIA never shows a value it has.",

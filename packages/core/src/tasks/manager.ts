@@ -313,6 +313,8 @@ export interface StartTaskOptions {
   /** Optional tracker task ID or task URL linked to this task (Phase 5B, PLAN.md §4.14). */
   trackerTaskId?: string;
   startedBy: "aria" | "you";
+  /** Your message ARIA starts it for. */
+  messageId?: string;
   /** Item 4: start from this commit of `baseBranch` (the commit a red CI run ran on), not its tip. */
   baseCommit?: string;
   /**
@@ -495,6 +497,11 @@ export class TaskManager {
     return record && !record.archived ? this.toTask(record) : undefined;
   }
 
+  /** Its brief started over as `to`, in another project. */
+  movedTo(id: string, to: Task): void {
+    this.update(id, { movedTo: { taskId: to.id, repoName: to.repoName } });
+  }
+
   /** A task by id or (part of) its title; the newest match wins. */
   find(ref: string): Task {
     const records = this.deps.db().listTasks();
@@ -619,6 +626,7 @@ export class TaskManager {
       baseCommit: _base,
       worktreeRoot: _root,
       sessionId: _session,
+      messageId: _message,
       briefSent: _brief,
       attachments: _attachments,
       outbox: _outbox,
@@ -918,6 +926,7 @@ export class TaskManager {
       state: "queued",
       ...(profile.budgetCredits ? { budgetCredits: profile.budgetCredits } : {}),
       startedBy: options.startedBy,
+      ...(options.messageId ? { messageId: options.messageId } : {}),
       createdAt: now,
       updatedAt: now,
       costNano: 0,

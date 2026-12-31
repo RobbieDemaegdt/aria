@@ -26,6 +26,7 @@ export const CHANNELS = {
   answerQuestion: "aria:answer-question",
   cancelTask: "aria:cancel-task",
   repairEncoding: "aria:repair-encoding",
+  moveTask: "aria:move-task",
   discardTask: "aria:discard-task",
   retryTask: "aria:retry-task",
   resumeInterrupted: "aria:resume-interrupted",
