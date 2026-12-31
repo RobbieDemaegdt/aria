@@ -24,21 +24,24 @@ The two leads:
 
 ### The check
 
-Click *Open in Outlook* on an email in ARIA, copy the address from the browser, and run this in Windows PowerShell. It changes nothing: it
-prints three lines and tries both leads.
+Click *Open in Outlook* on an email in ARIA, so it's open in the browser. Then paste this in Windows PowerShell. It asks you to copy the
+email's address, prints three lines and tries both leads. It changes nothing.
 
 ```powershell
-$link = (Get-Clipboard -Raw).Trim()
-if ($link -notmatch '^https://outlook\.\S*(?:ItemID=|/id/)([^&?/#\s]+)') { throw 'Copy the address of an opened email first.' }
-$id = [uri]::EscapeDataString([uri]::UnescapeDataString($Matches[1]).Replace('/', '-').Replace('+', '_'))
-$app = Get-AppxPackage Microsoft.OutlookForWindows
-"New Outlook: $($app.Version)"
-"Opens links that start with: $(($app | Get-AppxPackageManifest).SelectNodes("//*[local-name()='Protocol']").Name -join ', ')"
-"Classic Outlook is installed too: $(Test-Path 'Registry::HKEY_CLASSES_ROOT\Outlook.Application\CurVer')"
-Read-Host 'Enter for try 1, the new Outlook'
-try { Start-Process "ms-outlook://emails/message/open?restID=$id" } catch { "Try 1: $($_.Exception.Message)" }
-Read-Host 'Enter for try 2, a window of its own'
-Start-Process msedge "--app=$link"
+& {
+  [void](Read-Host "Copy the email's address from the browser, then press Enter")
+  $link = (Get-Clipboard -Raw).Trim()
+  if ($link -notmatch '^https://outlook\.\S*(?:ItemID=|/id/)([^&?/#\s]+)') { throw 'Copy the address of an opened email first.' }
+  $id = [uri]::EscapeDataString([uri]::UnescapeDataString($Matches[1]).Replace('/', '-').Replace('+', '_'))
+  $app = Get-AppxPackage Microsoft.OutlookForWindows
+  "New Outlook: $($app.Version)"
+  "Opens links that start with: $(($app | Get-AppxPackageManifest).SelectNodes("//*[local-name()='Protocol']").Name -join ', ')"
+  "Classic Outlook is installed too: $(Test-Path 'Registry::HKEY_CLASSES_ROOT\Outlook.Application\CurVer')"
+  [void](Read-Host 'Enter for try 1, the new Outlook')
+  try { Start-Process "ms-outlook://emails/message/open?restID=$id" } catch { "Try 1: $($_.Exception.Message)" }
+  [void](Read-Host 'Enter for try 2, a window of its own')
+  Start-Process msedge "--app=$link"
+}
 ```
 
 | Try 1 shows | Then |
@@ -110,22 +113,25 @@ This one needs a PC with classic Outlook in use.
 
 I could check the decoding here, against a sample ID and a stand-in for Outlook. Whether Outlook accepts the result, only such a PC can say.
 
-1. In ARIA, click *Open in Outlook* on an email and copy the address from the browser.
-2. Run this in Windows PowerShell:
+1. In ARIA, click *Open in Outlook* on an email, so it's open in the browser.
+2. Paste this in Windows PowerShell. It asks you to copy the email's address:
 
 ```powershell
-$link = Get-Clipboard -Raw
-if ($link -notmatch '(?:ItemID=|/id/)([^&?/#\s]+)') { throw 'No email ID in the copied link.' }
-$id = [uri]::UnescapeDataString($Matches[1])
-$new = (Get-ItemProperty 'HKCU:\Software\Microsoft\Office\16.0\Outlook\Preferences' -ErrorAction SilentlyContinue).UseNewOutlook
-"New Outlook switched on: $($new -eq 1)"
-$ns = (New-Object -ComObject Outlook.Application).GetNamespace('MAPI')
-foreach ($map in '/+', '+/') {
-  $b = [Convert]::FromBase64String($id.Replace('-', $map.Substring(0, 1)).Replace('_', $map.Substring(1, 1)))
-  $at = 4 + [BitConverter]::ToUInt16($b, 2) + 3
-  $entry = [BitConverter]::ToString($b, $at, [BitConverter]::ToUInt16($b, $at - 2)).Replace('-', '')
-  try { $ns.GetItemFromID($entry).Display(); "Opened, with - and _ read as $map"; break }
-  catch { "Not with $map : $($_.Exception.Message)" }
+& {
+  [void](Read-Host "Copy the email's address from the browser, then press Enter")
+  $link = Get-Clipboard -Raw
+  if ($link -notmatch '(?:ItemID=|/id/)([^&?/#\s]+)') { throw 'No email ID in the copied link.' }
+  $id = [uri]::UnescapeDataString($Matches[1])
+  $new = (Get-ItemProperty 'HKCU:\Software\Microsoft\Office\16.0\Outlook\Preferences' -ErrorAction SilentlyContinue).UseNewOutlook
+  "New Outlook switched on: $($new -eq 1)"
+  $ns = (New-Object -ComObject Outlook.Application).GetNamespace('MAPI')
+  foreach ($map in '/+', '+/') {
+    $b = [Convert]::FromBase64String($id.Replace('-', $map.Substring(0, 1)).Replace('_', $map.Substring(1, 1)))
+    $at = 4 + [BitConverter]::ToUInt16($b, 2) + 3
+    $entry = [BitConverter]::ToString($b, $at, [BitConverter]::ToUInt16($b, $at - 2)).Replace('-', '')
+    try { $ns.GetItemFromID($entry).Display(); "Opened, with - and _ read as $map"; break }
+    catch { "Not with $map : $($_.Exception.Message)" }
+  }
 }
 ```
 
