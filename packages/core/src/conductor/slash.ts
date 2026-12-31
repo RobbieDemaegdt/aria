@@ -652,6 +652,7 @@ export async function executeSlashCommand(
         reply: forHost(
           deps.command,
           "**Getting Started & Setup Checklist**\n" +
+          "Coming from another computer? Export your settings there, and import them here first: **Customize › Data › Move your settings**.\n" +
           "1. **Copilot CLI & Models** (*Required*): Run `copilot` once in a terminal to sign in, then pick your Conductor model and Worker profiles in **Customize › Models**.\n" +
           `2. **Projects** (*Required*): Auto-scanned from ${deps.command ? "ARIA's own projects folder" : process.platform === "win32" ? "`~/Documents/GitHub`" : "`~/Documents/GitHub`, `~/projects`, `~/src`, `~/code` and `~/repos`"}, or click **+** next to **PROJECTS** in the sidebar.\n` +
           "3. **GitHub CLI (`gh`)** (*Recommended*): Run `gh auth login` to unlock **My work**, PR creation, and CI/PR watches.\n" +

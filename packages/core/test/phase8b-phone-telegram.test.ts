@@ -679,6 +679,28 @@ describe("Phase 8B: TelegramRelay long polling, authorization, and two-way engin
     await relay.stop();
   });
 
+  it("starts over with another bot's messages when you replace the token, and goes on saving your settings", async () => {
+    const asked: string[] = [];
+    // An old message is in each bot's history: it's read past, never answered.
+    const { url } = await startLoopbackServer((req, _body, res) => {
+      asked.push(req.url ?? "");
+      const first = /bot(\w+)\/getUpdates\?offset=-1/.exec(req.url ?? "");
+      res.end(JSON.stringify({ ok: true, result: first ? [{ update_id: first[1] === "one" ? 900 : 5 }] : [] }));
+    });
+    const dir = mkdtempSync(path.join(os.tmpdir(), "aria-telegram-token-"));
+    temps.push(dir);
+    const engine = new AriaEngine({ dataDir: path.join(dir, "data"), runtime: new FakeRuntime(), projectRoots: [], worktreeRoot: path.join(dir, "wt"), telegramApiBaseUrl: url, telegramLongPollTimeoutSeconds: 0, telegramSecretStore: createMemoryTelegramSecretStore("one") });
+    engines.push(engine);
+    await engine.start();
+    engine.setAttention({ telegramEnabled: true, telegramChatId: "1" });
+    await until(() => asked.some((where) => where.includes("botone/getUpdates?offset=901")));
+    engine.setTelegramBotToken("two");
+    engine.setAttention({ awayMinutes: 7 });
+    expect(engine.attentionSettings().awayMinutes).toBe(7);
+    await until(() => asked.some((where) => where.includes("bottwo/getUpdates?offset=6")));
+    expect(asked.some((where) => where.includes("bottwo/getUpdates?offset=901"))).toBe(false);
+  });
+
   it("relays inbound Telegram turns, avoids desktop echoes when present, and does not double-send slash command replies", async () => {
     const base = mkdtempSync(path.join(os.tmpdir(), "aria-phase8b-engine-"));
     temps.push(base);

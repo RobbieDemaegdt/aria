@@ -2,6 +2,7 @@ import type { DataState, TranscriptRetention } from "@aria/protocol";
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { SettingsSection } from "./Settings";
+import { MoveSettings } from "./SettingsTransfer";
 
 const field = "w-20 rounded-md border border-line bg-canvas px-2 py-1 text-sm outline-none focus:border-accent";
 const button = "rounded-md border border-line px-2.5 py-1 text-xs text-muted hover:border-accent hover:text-fg disabled:opacity-40";
@@ -32,10 +33,12 @@ export interface DataPanelProps {
   /** Whether it was saved. */
   onRetention: (patch: Partial<TranscriptRetention>) => Promise<boolean>;
   onCleanUp: () => void;
+  /** Settings were imported, or an import undone: what's here may be other than it was. */
+  onImported: () => void;
 }
 
-/** Customize › Data's content, from its state: the database's size, how long transcripts are kept, and "Clean up now". */
-export function DataPanel({ state, saving, cleaning, onRetention, onCleanUp }: DataPanelProps) {
+/** Customize › Data's content, from its state: moving your settings, the database's size, how long transcripts are kept, and "Clean up now". */
+export function DataPanel({ state, saving, cleaning, onRetention, onCleanUp, onImported }: DataPanelProps) {
   const { retention, lastCleanup, lastCompact } = state;
   const [days, setDays] = useState(String(retention.keepDays));
   useEffect(() => setDays(String(retention.keepDays)), [retention.keepDays]);
@@ -50,6 +53,8 @@ export function DataPanel({ state, saving, cleaning, onRetention, onCleanUp }: D
   };
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-6 phone:p-3">
+      <MoveSettings undoImport={state.undoImport} onChanged={onImported} />
+
       <SettingsSection id="database" testId="data-size" className="space-y-2">
         <div className="font-medium">Database</div>
         <div className="text-sm">
@@ -163,6 +168,10 @@ export function CustomizeData() {
       clearTimeout(timer);
     };
   }, [state, polls]);
+  const read = async () => {
+    const next = await loadDataState();
+    if (next) setState(next);
+  };
   const save = async (patch: Partial<TranscriptRetention>) => {
     setSaving(true);
     const next = await setTranscriptRetention(patch);
@@ -179,7 +188,7 @@ export function CustomizeData() {
   return (
     <div className="h-full overflow-y-auto" data-testid="customize-data-page">
       {state ? (
-        <DataPanel state={state} saving={saving} cleaning={cleaning} onRetention={save} onCleanUp={() => void cleanUp()} />
+        <DataPanel state={state} saving={saving} cleaning={cleaning} onRetention={save} onCleanUp={() => void cleanUp()} onImported={() => void read()} />
       ) : (
         <div className="p-6 text-xs text-muted">Reading the database…</div>
       )}

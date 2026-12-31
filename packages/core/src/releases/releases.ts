@@ -23,6 +23,45 @@ export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REP
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.8.0",
+    date: "2026-12-31",
+    headline: "Take your settings to another computer",
+    features: [
+      {
+        title: "Move your settings",
+        description:
+          "Export your settings to a file, and import them in ARIA on another computer: models, permissions, rules, MCP servers, prompts, notes and routines. You see what an import would change before it does, and choose whether it adds to the settings that are there or overwrites them. Your API keys go along only when you say so, locked with a passphrase. You can undo the last import for 30 days.",
+        action: { kind: "view", view: "customize", customizePage: "data", customizeSection: "move-settings", label: "Open Move your settings" },
+      },
+      {
+        title: "Say which project you mean",
+        description:
+          "While you type a message to ARIA, the projects in it are marked. A dotted underline is a project ARIA recognises in your words. Type # and pick one, such as #billing, and a task for that message starts in that project and in no other.",
+      },
+      {
+        title: "See where a task started, and move it",
+        description:
+          "A line under your message says which project ARIA started a task in, and the task's card shows the project in front of its title. Click it to find the project in the list. If ARIA picked the wrong one, choose the right one there: the same brief starts in it, and the first task stops.",
+      },
+      {
+        title: "Variables and headers of an MCP server",
+        description:
+          "Edit on a server has a field for each variable or header it needs, so you can add one or change it. A key among them is kept encrypted, and ARIA never shows a value it has.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "servers", label: "Open MCP servers" },
+      },
+      {
+        title: "Emails in a window of their own (Windows)",
+        description:
+          "Open in Outlook can open an email in a Microsoft Edge window of its own, without tabs or an address bar, instead of in your browser. Choose it under Open emails in. Edge has to be signed in to your Microsoft 365 account, and if it can't start, your browser opens as before.",
+        action: { kind: "view", view: "customize", customizePage: "proactive", customizeSection: "outlook", label: "Open Outlook emails" },
+      },
+    ],
+    fixes: [
+      "Replacing your Telegram bot's token by another bot's works at once. Before, the relay stayed with the old one, and settings such as Focus mode couldn't be changed until ARIA was started again.",
+      "When two projects have the same name, ARIA no longer takes the first one without a word: it needs to know which one you mean.",
+    ],
+  },
+  {
     version: "0.7.0",
     date: "2026-12-31",
     headline: "ARIA on Linux, ARIA on a server, and ARIA on other computers",

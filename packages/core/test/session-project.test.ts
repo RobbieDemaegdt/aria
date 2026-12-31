@@ -8,7 +8,7 @@ import { FakeRuntime } from "../src/runtime/fake.ts";
 import type { FakeWorkerScript } from "../src/runtime/fake-worker.ts";
 import { commitFile, git, makeRepo, waitMs } from "./helpers.ts";
 
-/** Which project a session went to (docs/chat-project-target-plan.md, solution A, D129): the line under your message, and moving it. */
+/** Which project a session went to (docs/chat-project-target-plan.md, solution A, D130): the line under your message, and moving it. */
 const temps: string[] = [];
 const engines: AriaEngine[] = [];
 afterEach(async () => {

@@ -189,7 +189,7 @@ function ProjectLabel({ repoId, name, open, onClick }: { repoId: number; name: s
   );
 }
 
-/** What the project's label opens: where the session is, and "Wrong project?" for one ARIA started (D129). */
+/** What the project's label opens: where the session is, and "Wrong project?" for one ARIA started (D130). */
 function ProjectPanel({ task, close }: { task: Task; close: () => void }) {
   const projects = useAria((s) => s.projects);
   const moveTask = useAria((s) => s.moveTask);

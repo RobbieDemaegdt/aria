@@ -45,7 +45,11 @@ Click **Add server** and fill in the form:
 | **Transport** | **HTTP (Streamable)** or **SSE** for a web address, or **Stdio (local process)** for a program on your computer |
 | **Server URL** | For HTTP or SSE: an `https://` address. A local address on your computer, `http://127.0.0.1`, is allowed too. |
 | **Command** and **Arguments** | For Stdio: the program to start, such as `npx`, and its arguments, separated by spaces |
-| **Bearer token** | Optional. For a server that wants a token. It is stored encrypted in your keychain, never in a file. |
+| **Bearer token** | Optional. For a server that wants a token. It is stored encrypted in your keychain. |
+| **Environment variables** | Optional. For Stdio: what the program needs in its environment, such as `API_TOKEN`. Click **Add a variable** for each one. |
+| **Other headers** | Optional. For HTTP or SSE: extra headers, such as `X-Api-Key`. Click **Add a header** for each one. |
+
+A variable or a header whose name says it is a key is stored encrypted, like the token.
 
 Click **Save server**. ARIA then connects and lists the server's tools.
 
@@ -65,9 +69,13 @@ If a server gives you a code to type, the card shows it while you wait. Click **
 ### Other buttons on a server's card
 
 - **Enable** and **Disable** switch the server on or off without removing it.
-- **Edit** changes the name, the address or the command. To change the token, type a new one. Leave it empty to keep the one saved.
+- **Edit** changes the address or the command, and the values the server needs. ARIA never shows a saved token, variable or header. Leave
+  its field empty to keep it, type a new value to change it, or click the cross next to a variable or header to remove it.
 - **Remove** deletes the server from ARIA.
 - **Use as task tracker** makes this server the one ARIA reads your tracker tasks from. See [chapter 5](05-tracker-and-time.md).
+
+A server that came with [settings from another computer](15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer)
+can miss a key. Its card then says which one to enter with **Edit**.
 
 If you renamed a server in the Copilot CLI, ARIA keeps your tool rules for its old name, and shows **Renamed in the CLI?**. Use
 **Move its rules to…** to move them to the new name, or **Forget…** to drop them.

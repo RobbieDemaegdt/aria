@@ -28,7 +28,9 @@ import type {
   DataState,
   DoctorReport,
   EngineEvent,
+  ExportedSettings,
   GitHubState,
+  ImportSettingsRequest,
   InstalledPluginItem,
   IntegrationScope,
   IntegrationsState,
@@ -68,6 +70,11 @@ import type {
   SaveMcpServerInput,
   SearchResults,
   SearchScope,
+  SettingsCheck,
+  SettingsGroup,
+  SettingsImportResult,
+  SettingsSummary,
+  SettingsUndoResult,
   SetPhonePushSecretsInput,
   Task,
   TaskDiff,
@@ -227,6 +234,7 @@ import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
 import { createReadingCopy, currentBranch, removeWorktree, resolveWorktreeRoot, slugify } from "./tasks/worktrees.ts";
 import { taskInAnswer } from "./proactive/planner.ts";
+import { SettingsTransfer } from "./transfer/transfer.ts";
 import { FileLogger, parseLogLevel, type Logger } from "./util/logger.ts";
 import { redactText } from "./util/redact.ts";
 import { runDoctor } from "./doctor/doctor.ts";
@@ -470,6 +478,8 @@ export class AriaEngine {
   private scheduler: Scheduler | undefined;
   /** D1: trims finished tasks' transcripts once a day (Customize › Data). */
   private retention: TranscriptRetentionRunner | undefined;
+  /** Customize › Data's Export and Import (docs/settings-transfer-plan.md). */
+  private readonly transfer: SettingsTransfer;
   private readonly voice: VoiceService;
   private readonly phone: PhoneNotifier;
   private readonly telegram: TelegramRelay;
@@ -671,6 +681,57 @@ export class AriaEngine {
       resolveProject: (ref) => this.resolveProject(ref),
       saveRepo: (info, addedVia) => this.saveRepo(info, addedVia),
     });
+    this.transfer = new SettingsTransfer({
+      engine: this,
+      db: () => this.db,
+      integrations: this.integrations,
+      profiles: () => this.profiles,
+      policy: this.policyStore,
+      prompts: this.prompts,
+      dataDir: options.dataDir,
+      host: options.host ?? "desktop",
+      ...(options.homeDir ? { home: options.homeDir } : {}),
+      excludePaths: options.excludePaths ?? [],
+      tracker: () => this.chosenTracker(),
+      modelsFor: (kind) => this.modelsFor(kind),
+      modelHere: (kind, model) => {
+        const runtime = this.options.runtime.nameFor?.(kind);
+        return runtime ? sameModelOn(model, runtime, this.models) : undefined;
+      },
+      githubLogins: () => this.github.githubPool?.availableLogins() ?? [],
+      keyStores: {
+        ...(options.voiceSecretStore ? { voice: options.voiceSecretStore } : {}),
+        ...(options.phoneSecretStore ? { phone: options.phoneSecretStore } : {}),
+        ...(options.telegramSecretStore ? { telegram: options.telegramSecretStore } : {}),
+        ...(options.anthropicKeyStore ? { anthropic: options.anthropicKeyStore } : {}),
+        ...(options.openaiKeyStore ? { openai: options.openaiKeyStore } : {}),
+      },
+      keyTrouble: () => {
+        const state = this.pc.keys?.state;
+        if (state === undefined || state === "keyring" || state === "file") return undefined;
+        return state === "none"
+          ? "This computer has no keyring, so ARIA has nowhere to keep your keys. Customize › General › Your keys says what you can do."
+          : "Your keyring is locked, so ARIA can't get to your keys. Unlock it in Customize › General › Your keys first.";
+      },
+      settingsPutBack: (groups) => this.settingsPutBack(groups),
+      setProjectRoots: (roots) => this.replaceProjectRoots(roots),
+      profilesChanged: async () => {
+        this.emitProfiles();
+        await this.refreshConductorTools();
+      },
+      timeRulesChanged: () => this.emit({ type: "time_rules", timeRules: this.db.listTimeRules(this.tracker.id) }),
+      setInbox: async (on) => {
+        // Without GitHub in this run there's nothing to watch yet: the choice counts from when there is.
+        if (this.options.github) await this.github.setInboxWatch(on);
+        else this.db.setSetting("github.inbox", on ? "on" : "off");
+      },
+      keepChatModel: (chat) => {
+        this.db.setSetting("conductor.settings", chat);
+        this.emit({ type: "settings", conductor: this.conductorSettings() });
+      },
+      newId: () => randomUUID(),
+      log: () => this.logger("settings"),
+    });
     this.voice = new VoiceService({
       settings: () => this.attentionSettings(),
       ...(options.voiceSecretStore ? { secretStore: options.voiceSecretStore } : {}),
@@ -689,9 +750,10 @@ export class AriaEngine {
     this.telegram = new TelegramRelay({
       settings: () => this.attentionSettings(),
       ...(options.telegramSecretStore ? { secretStore: options.telegramSecretStore } : {}),
-      getLastUpdateId: () => (this.store ? this.db.getSetting<number>("telegram.lastUpdateId") : undefined),
+      // Null: another bot's token was saved, and its messages are counted anew.
+      getLastUpdateId: () => (this.store ? (this.db.getSetting<number | null>("telegram.lastUpdateId") ?? undefined) : undefined),
       setLastUpdateId: (id) => {
-        if (this.store) this.db.setSetting("telegram.lastUpdateId", id);
+        if (this.store) this.db.setSetting("telegram.lastUpdateId", id ?? null);
       },
       onInboundMessage: (text) => this.sendMessage(text, { via: "telegram" }),
       findWaitingForCard: (cardId) => this.findTelegramWaitingForCard(cardId),
@@ -845,6 +907,7 @@ export class AriaEngine {
     const compact = this.db.compactedAtOpen;
     if (compact?.error) this.fileLogger.warn("store", "Couldn't compact the database", { error: compact.error });
     else if (compact) this.fileLogger.info("store", "Compacted the database", { beforeBytes: compact.beforeBytes, afterBytes: compact.afterBytes, ms: compact.ms });
+    this.transfer.open();
     // The task tracker is chosen as soon as the store is open, before anything reads it.
     this.chooseTrackerAtStart();
     this.retention = new TranscriptRetentionRunner({
@@ -2480,7 +2543,8 @@ export class AriaEngine {
   }
 
   dataState(): DataState {
-    return this.retentionRunner.state();
+    const undoImport = this.transfer.undoable();
+    return { ...this.retentionRunner.state(), ...(undoImport ? { undoImport } : {}) };
   }
 
   setTranscriptRetention(patch: { enabled?: boolean | undefined; keepDays?: number | undefined }): DataState {
@@ -2945,6 +3009,13 @@ export class AriaEngine {
     return next;
   }
 
+  /** The project folders all at once, from a settings file; null: the ones ARIA looks in by itself again. */
+  private async replaceProjectRoots(roots: string[] | null): Promise<void> {
+    this.db.setSetting("projects.roots", roots);
+    this.emit({ type: "project_roots", projectRoots: this.projectRoots });
+    await this.rescanProjects();
+  }
+
   private folderPlaces(): FolderPlaces {
     return { roots: this.projectRoots, protectedDirs: [this.options.dataDir] };
   }
@@ -3063,6 +3134,59 @@ export class AriaEngine {
     const project = this.saveRepo(info, options.localOnly ? "local" : "url");
     this.emitProjects();
     return project;
+  }
+
+  // ── settings to another ARIA (docs/settings-transfer-plan.md; the work is in transfer/) ──────────────────────
+
+  settingsSummary(): SettingsSummary {
+    return this.transfer.summary();
+  }
+
+  /** Your settings as a file's name and text; without `groups`, all of them. Your keys only with a passphrase, sealed with it. */
+  exportSettings(input: { groups?: readonly SettingsGroup[] | undefined; passphrase?: string | undefined } = {}): Promise<ExportedSettings> {
+    return this.transfer.export(input);
+  }
+
+  /** What a settings file would do here, with a token for `importSettings`. Nothing changes. The passphrase opens its keys. */
+  checkSettings(input: { text: string; passphrase?: string | undefined }): Promise<SettingsCheck> {
+    return this.transfer.check(input.text, input.passphrase);
+  }
+
+  importSettings(input: ImportSettingsRequest): Promise<SettingsImportResult> {
+    return this.transfer.import(input);
+  }
+
+  /** Undo the last import: `dataState().undoImport` says which, while there is one. */
+  undoSettingsImport(): Promise<SettingsUndoResult> {
+    return this.transfer.undo();
+  }
+
+  /** Undoing an import put the rows of these groups back: what's kept in memory is read again, and the window hears of it. */
+  private async settingsPutBack(groups: readonly SettingsGroup[]): Promise<void> {
+    const has = (group: SettingsGroup) => groups.includes(group);
+    if (has("models")) {
+      this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
+      this.emit({ type: "utility", utility: this.utilitySettings() });
+      this.emit({ type: "budget", budget: this.dailyBudgetState() });
+      this.emit({ type: "settings", conductor: this.conductorSettings() });
+      this.emitNativeRuntime();
+    }
+    if (has("models") || has("prompts")) this.emitProfiles();
+    if (has("permissions")) this.emitPolicy();
+    if (has("proactive") || has("models")) this.proactive.reload();
+    if (has("notes") || has("prompts")) this.emitMemories();
+    if (has("time")) {
+      this.emit({ type: "time_rules", timeRules: this.db.listTimeRules(this.tracker.id) });
+      this.scheduler?.reload();
+    }
+    // The keys were put back too: what needs one starts, and the window hears which there are.
+    this.emit({ type: "attention", settings: this.attentionSettings() });
+    this.keysReadable();
+    await this.refreshConductorTools();
+    const { model, reasoningEffort } = this.conductorSettings();
+    if (has("models") && this.conductor && model && (this.status.model !== model || this.status.reasoningEffort !== reasoningEffort)) {
+      await this.setConductorModel({ model, ...(reasoningEffort ? { reasoningEffort } : {}) }).catch(this.logFailure("Going back to the chat's model"));
+    }
   }
 
   // ── UI state ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -3564,6 +3688,13 @@ export class AriaEngine {
     if (isNoTracker(this.tracker)) return;
     const choice = readTrackerChoice(this.db);
     if (choice.dataId !== this.tracker.id) writeTrackerChoice(this.db, { ...choice, dataId: this.tracker.id });
+  }
+
+  /** The tracker in use as a choice, for a settings file: also one whose config doesn't load now. Undefined for one a test gave. */
+  private chosenTracker(): { config: string | null; servers?: string[] } | undefined {
+    const { config, servers } = readTrackerChoice(this.db);
+    const id = config !== undefined ? config : this.activeTracker.source === "config" ? this.tracker.id : this.activeTracker.source === "none" ? null : undefined;
+    return id === undefined ? undefined : { config: id, ...(id !== null && servers?.length ? { servers } : {}) };
   }
 
   /**

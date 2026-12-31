@@ -305,7 +305,7 @@ export class TaskStarts {
   }
 
   /**
-   * "Wrong project?" on a session ARIA started (D129): the same brief starts in the project you picked, from its default branch, and then
+   * "Wrong project?" on a session ARIA started (D130): the same brief starts in the project you picked, from its default branch, and then
    * the one here stops. In that order, so a start that's refused leaves the session you have. Its worktree and branch stay
    * until you discard it. The brief is ARIA's words, so the paths in it grant nothing new.
    */

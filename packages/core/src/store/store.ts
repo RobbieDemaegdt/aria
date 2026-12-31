@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, statfsSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import type {
   Activity,
   ActivityKind,
@@ -499,6 +499,15 @@ const toTimesheetEntry = (r: TimesheetEntryDbRow): TimesheetEntry => {
 
 export type NewProject = Omit<Project, "id" | "pinned" | "hidden">;
 
+/** The tables an import of settings changes, by the names a copy gives them. */
+const COPIED_TABLES = { profiles: "profiles", memories: "memories", time_rules: "time_rules", routines: "routines" } as const;
+export type CopiedTable = keyof typeof COPIED_TABLES;
+export interface CopiedRows {
+  /** The stored text of each setting, null for one that isn't there. */
+  settings: Record<string, string | null>;
+  tables: Partial<Record<CopiedTable, Array<Record<string, SQLInputValue>>>>;
+}
+
 /** How long live transcript entries wait to be written together (P5). */
 export const TRANSCRIPT_QUEUE_MS = 250;
 /** After a write of them failed, how long until it's tried again. */
@@ -954,6 +963,45 @@ export class Store {
     }
   }
 
+  /** The version of its schema: rows of another one can't be put back. */
+  schemaVersion(): number {
+    return (this.stmt("PRAGMA user_version").get() as { user_version: number }).user_version;
+  }
+
+  /** These settings and tables as they are stored, to put back with `putRows` (transfer/copy.ts). */
+  copyRows(keys: readonly string[], tables: readonly CopiedTable[]): CopiedRows {
+    const row = this.db.prepare("SELECT value_json FROM settings WHERE key = ?");
+    return {
+      settings: Object.fromEntries(keys.map((key) => [key, (row.get(key) as { value_json: string } | undefined)?.value_json ?? null])),
+      tables: Object.fromEntries(tables.map((table) => [table, this.db.prepare(`SELECT * FROM ${COPIED_TABLES[table]} ORDER BY rowid`).all() as Array<Record<string, SQLInputValue>>])),
+    };
+  }
+
+  /**
+   * Puts them back exactly, all or nothing: what isn't in the copy goes. A routine that's still here keeps when it last ran, so none runs
+   * again because of this.
+   */
+  putRows({ settings, tables }: CopiedRows): void {
+    this.inTransaction(() => {
+      const save = this.db.prepare("INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json");
+      const forget = this.db.prepare("DELETE FROM settings WHERE key = ?");
+      for (const [key, value] of Object.entries(settings)) {
+        if (value === null) forget.run(key);
+        else save.run(key, value);
+      }
+      for (const [name, rows] of Object.entries(tables) as Array<[CopiedTable, Array<Record<string, SQLInputValue>>]>) {
+        const table = COPIED_TABLES[name];
+        const ran = name === "routines" ? new Map(this.listRoutines().map((routine) => [routine.id, this.db.prepare("SELECT last_run_at, last_run_date, last_status, last_result, last_error FROM routines WHERE id = ?").get(routine.id) as Record<string, SQLInputValue>])) : undefined;
+        this.db.exec(`DELETE FROM ${table}`);
+        for (const copied of rows) {
+          const row = { ...copied, ...ran?.get(String(copied.id)) };
+          const columns = Object.keys(row);
+          this.db.prepare(`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((column) => row[column]!));
+        }
+      }
+    });
+  }
+
   getSetting<T>(key: string): T | undefined {
     const row = this.stmt("SELECT value_json FROM settings WHERE key = ?").get(key) as { value_json: string } | undefined;
     return row ? (JSON.parse(row.value_json) as T) : undefined;
@@ -1376,6 +1424,12 @@ export class Store {
     const rows = this.db
       .prepare("SELECT * FROM time_rules WHERE tracker_task_id = '' OR tracker_id = ? ORDER BY created_at DESC, rowid DESC")
       .all(trackerId) as unknown as TimeRuleDbRow[];
+    return rows.flatMap(toTimeRule);
+  }
+
+  /** Every rule, the dormant ones of another tracker too (settings that go to another ARIA). */
+  listAllTimeRules(): TimeRule[] {
+    const rows = this.db.prepare("SELECT * FROM time_rules ORDER BY created_at DESC, rowid DESC").all() as unknown as TimeRuleDbRow[];
     return rows.flatMap(toTimeRule);
   }
 

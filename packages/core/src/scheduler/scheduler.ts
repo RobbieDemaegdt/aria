@@ -484,6 +484,14 @@ export class Scheduler {
     this.tick();
   }
 
+  /** The routines changed under it (undoing an import of settings): their next runs are worked out again. */
+  reload(): void {
+    if (this.stopped || !this.started) return;
+    this.recomputeAllNextRuns(this.deps.clock.now());
+    this.tick();
+    this.deps.emitRoutines(this.listRoutines());
+  }
+
   wake(): void {
     if (this.stopped || !this.started) return;
     this.checkFirstOpenMorningBrief();

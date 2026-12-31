@@ -15,6 +15,7 @@ import { isRemote, isServer, onThePc, say } from "../pc";
 import { SignInElsewhere } from "./SignInElsewhere";
 import { stopChoice } from "../trackerSetup";
 import { TrackerSection, UseAsTrackerDialog } from "./CustomizeTracker";
+import { ServerValues, serverValues, valueChanges, type ServerValue } from "./ServerValues";
 import { SettingsSection } from "./Settings";
 import { useWords } from "../words";
 
@@ -501,6 +502,9 @@ function ToolRow({ tool, server, onChanged }: { tool: IntegrationTool; server: I
  * @modelcontextprotocol/sdk), Sign in for servers that need it, and a rule per tool for ARIA and for tasks. Plugins,
  * agents and skills are on their own page (CustomizePlugins.tsx).
  */
+/** Edit is further down than the form it opens. */
+const intoView = (form: HTMLElement | null) => form?.scrollIntoView({ block: "nearest" });
+
 export function CustomizeIntegrations() {
   const words = useWords();
   const integrations = useAria((s) => s.integrations);
@@ -552,10 +556,12 @@ export function CustomizeIntegrations() {
   const [formToken, setFormToken] = useState("");
   const [formCommand, setFormCommand] = useState("");
   const [formArgs, setFormArgs] = useState("");
+  const [formValues, setFormValues] = useState<readonly ServerValue[]>([]);
   const [formSaving, setFormSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const servers = orderedServers(integrations.servers);
+  const editing = servers.find((s) => s.name === editingName);
   const seen = servers.filter((s) => s.seen);
   const shown = filterTools(integrations.tools, query, onlyChanged);
   const running = runningTasks(tasks);
@@ -607,6 +613,7 @@ export function CustomizeIntegrations() {
     setFormToken("");
     setFormCommand("");
     setFormArgs("");
+    setFormValues([]);
     setFormError(null);
     setShowForm(true);
   };
@@ -619,6 +626,7 @@ export function CustomizeIntegrations() {
     setFormToken("");
     setFormCommand(server.command ?? "");
     setFormArgs("");
+    setFormValues(serverValues(server));
     setFormError(null);
     setShowForm(true);
   };
@@ -640,10 +648,12 @@ export function CustomizeIntegrations() {
         ? {
             ...(formCommand.trim() ? { command: formCommand.trim() } : {}),
             ...(formArgs.trim() ? { args: argsList } : {}),
+            envChanges: valueChanges(formValues),
           }
         : {
             ...(formUrl.trim() ? { url: formUrl.trim() } : {}),
             ...(formToken.trim() ? { bearerToken: formToken.trim() } : {}),
+            headerChanges: valueChanges(formValues),
           }),
     });
     setFormSaving(false);
@@ -739,7 +749,7 @@ export function CustomizeIntegrations() {
           {(refreshError ?? integrations.refreshError) && <div className="text-xs text-bad">{refreshError ?? integrations.refreshError}</div>}
 
           {showForm && (
-            <div className="space-y-2 rounded-md border border-line bg-canvas p-3 text-xs" data-testid="mcp-server-form">
+            <div key={editingName ?? ""} ref={intoView} className="space-y-2 rounded-md border border-line bg-canvas p-3 text-xs" data-testid="mcp-server-form">
               <div className="font-medium text-fg">{editingName ? `Edit MCP server: ${editingName}` : "Add MCP server"}</div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <label className="space-y-1">
@@ -759,7 +769,11 @@ export function CustomizeIntegrations() {
                     data-testid="mcp-form-transport"
                     className={`${field} w-full`}
                     value={formTransport}
-                    onChange={(e) => setFormTransport(e.target.value as McpServerTransport)}
+                    onChange={(e) => {
+                      setFormTransport(e.target.value as McpServerTransport);
+                      // A variable isn't a header.
+                      if ((e.target.value === "stdio") !== (formTransport === "stdio")) setFormValues([]);
+                    }}
                   >
                     <option value="http">HTTP (Streamable)</option>
                     <option value="sse">SSE</option>
@@ -792,7 +806,7 @@ export function CustomizeIntegrations() {
               </div>
               {formTransport === "stdio" ? (
                 <label className="block space-y-1">
-                  <span className="text-muted">Arguments (space-separated)</span>
+                  <span className="text-muted">{editing?.argCount ? `New arguments (space-separated; leave blank to keep the ${editing.argCount} it has)` : "Arguments (space-separated)"}</span>
                   <input
                     data-testid="mcp-form-args"
                     className={`${field} w-full`}
@@ -814,6 +828,7 @@ export function CustomizeIntegrations() {
                   />
                 </label>
               )}
+              <ServerValues transport={formTransport} values={formValues} onChange={setFormValues} />
               {formError && <div className="text-bad" data-testid="mcp-form-error">{formError}</div>}
               <div className="flex items-center gap-2">
                 <button
@@ -884,6 +899,11 @@ export function CustomizeIntegrations() {
                   )}
                   {server.duplicateOf && <span className="text-xs text-muted">Same server as {server.duplicateOf}: ARIA uses that one's tools.</span>}
                 </div>
+                {server.needs && (
+                  <div className="text-xs text-warn" data-testid="server-needs">
+                    It came with your settings without its keys. Enter with Edit: {server.needs.join(", ")}.
+                  </div>
+                )}
                 {server.seen ? (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <SignIn server={server} />

@@ -1,5 +1,5 @@
 /**
- * Which project ARIA started a session in (docs/chat-project-target-plan.md, solution A, D129), against a scripted runtime
+ * Which project ARIA started a session in (docs/chat-project-target-plan.md, solution A, D130), against a scripted runtime
  * (ARIA_FAKE_RUNTIME=ui-cards): no model calls, no credits. The line under your message, the project on the card, showing it in the
  * sidebar, and "Wrong project?".
  * Run after `npm run build`:  npx playwright test ui-session-project   (from apps/desktop)

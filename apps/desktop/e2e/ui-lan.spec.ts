@@ -257,7 +257,8 @@ test("every action, asked from the phone: it works, wants the PIN, or says why n
   // What a PC's dialog does there has something in its place on the phone, or says why it can't.
   expect(Object.keys(says).filter((name) => says[name] === "pc").sort()).toEqual([
     "addProjectFolder", "allowDevicePin", "allowLanFirewall", "checkLanAccess", "closePairing", "decidePairing", "importTrackerConfig", "openCliTerminal",
-    "openExternal", "openPairing", "pickFiles", "pickProjectRoot", "readClipboardFiles", "saveLanCertificate", "setDeviceAccess", "setKeyStore", "setLanAccess", "setLanPin",
+    "openExternal", "openPairing", "openSettingsFile", "pickFiles", "pickProjectRoot", "readClipboardFiles", "saveLanCertificate", "saveSettingsFile", "setDeviceAccess", "setKeyStore",
+    "setLanAccess", "setLanPin",
   ]);
   await expect(phone.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
 });
