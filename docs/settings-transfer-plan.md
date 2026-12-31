@@ -1,7 +1,7 @@
 # Plan: take your settings to another ARIA
 
-> Status: proposal, nothing built · 2026-12-31. The questions under [Your call](#your-call) have a proposed answer each. Once you agree, it
-> gets a row in [the decisions log](../PLAN.md#03-decisions-log) (the next free number is D127).
+> Status: agreed, nothing built yet · 2026-12-31. The change that builds it adds its row to
+> [the decisions log](../PLAN.md#03-decisions-log) (the next free number is D127).
 
 ## What you asked for
 
@@ -10,6 +10,15 @@ and import them in another.
 
 What works today is copying the whole data folder ([manual, chapter 15](manual/15-data-updates-and-troubleshooting.md#backing-up)). That
 takes your chat and tasks along too, leaves your keys behind, and refers to folders the other computer may not have.
+
+## What you decided (2026-12-31)
+
+| Question | Your choice |
+| --- | --- |
+| Can API keys and tokens go in the file? | Whoever exports chooses, each time. Left out until you say so. |
+| What happens to the settings that are already there? | Whoever imports chooses: **add** to them, or **overwrite** them |
+| Two ARIAs in use at the same time | The import asks. *Yes, both* is the first choice, so nothing runs twice by surprise. |
+| Notes and prompts | They go along, unless you untick them |
 
 ## What changes for you
 
@@ -23,29 +32,38 @@ takes your chat and tasks along too, leaves your keys behind, and refers to fold
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Export** asks what goes in the file. Everything is ticked but your keys.
+**Export** asks what goes in the file, and whether your keys do.
 
 ```text
 ┌ Export your settings ──────────────────────────────────────────────────┐
-│ ☑ General & notifications      ☑ Integrations      3 servers, 1 tracker│
-│ ☑ Models & budget  5 profiles  ☑ Prompts                     2 changed │
-│ ☑ Permissions       14 rules   ☑ Notes                              12 │
-│ ☑ Proactive          9 rules   ☑ Time rules & routines          6 and 3│
+│ ☑ General & notifications      ☑ Integrations     3 servers, 1 tracker │
+│ ☑ Models & budget  5 profiles  ☑ Prompts                    2 changed  │
+│ ☑ Permissions       14 rules   ☑ Notes                             12  │
+│ ☑ Proactive          9 rules   ☑ Time rules & routines         6 and 3 │
+│ For someone else? Untick your notes and prompts first.                 │
 │                                                                        │
-│ ☐ Keys and tokens (4)   locked with a passphrase: [______________]     │
-│                                              [ Cancel ]  [ Save as… ]  │
+│ Your API keys and tokens (4)                                           │
+│   (•) Leave them out: you enter them again on the other computer       │
+│   ( ) Include them, locked with a passphrase: [___________________]    │
+│                                               [ Cancel ]  [ Save as… ] │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Import** first shows what the file would do. Nothing changes until you click Import.
+**Import** first shows what the file would do. Nothing changes until you click the button.
 
 ```text
 ┌ Import settings ───────────────────────────────────────────────────────┐
 │ From ARIA 0.7.0 on Windows, saved 31 Dec 2026                          │
+│ What happens to the settings that are here?                            │
+│   (•) Add to them       nothing is removed                             │
+│   ( ) Overwrite them    what isn't in the file is removed              │
+│                                                                        │
 │ ☑ Models & budget    5 profiles: 1 new, 4 replace yours                │
 │ ☑ Permissions        14 rules: 11 new, 3 the same                      │
-│ ☑ Integrations       3 servers · "docs" needs a program that isn't here│
+│ ☑ Integrations       3 servers · "docs" needs a program not found here │
 │ …                                                                      │
+│ ☑ Keys and tokens    4, locked. Passphrase: [___________________]      │
+│                                                                        │
 │ Will you keep using the other ARIA too?   (•) Yes, both   ( ) No       │
 │                                                                        │
 │ ⚠ Check these: they decide what runs on this computer                  │
@@ -53,35 +71,46 @@ takes your chat and tasks along too, leaves your keys behind, and refers to fold
 │   • starts a program: npx -y @acme/docs-mcp                            │
 │   • sends alerts to:  https://ntfy.example.com                         │
 │ ☐ I've checked these                                                   │
-│                                               [ Cancel ]  [ Import ]   │
+│                                                 [ Cancel ]  [ Import ] │
 └────────────────────────────────────────────────────────────────────────┘
+```
+
+With **Overwrite**, the same lines say what goes, and the button is called Overwrite:
+
+```text
+☑ Models & budget    5 profiles: 1 new, 4 replace yours · removes "Night"
+☑ Integrations       3 servers · removes "old-wiki" and its token
+☑ Notes              12 · removes 4 that are only here
 ```
 
 Afterwards the same dialog says what was imported, what wasn't and why, and what is left for you: *sign in to "Work IQ"*, *3 notes left
 out: the project acme/shop isn't here*. No restart is needed.
 
-- **Importing adds to what's there.** A single setting takes the file's value. A list keeps your entries and gets the file's. Where both have
-  the same one (a profile's name, a server's name, a rule's words), the file's wins, and the dialog says so before you click.
-- **You can import the same file again.** The second time changes nothing, or adds only what couldn't be placed the first time: clone the
+- **Add** removes none of your entries. A single setting takes the file's value. A list keeps your entries and gets the file's. Where both have the same
+  one (a profile's name, a server's name, a rule's words), the file's wins, and the dialog says so.
+- **Overwrite** makes each ticked group the same as in the file, and removes what is only here. Groups you don't tick, and groups the file
+  doesn't have, stay as they are.
+- **You can import the same file again.** The second time changes nothing, or brings only what couldn't be placed the first time: clone the
   missing project, then import again.
 - **"Yes, both"** turns off, on the new computer, what would otherwise happen twice: your own routines, phone pushes, the Telegram relay, and
   the plans and drafts ARIA makes by itself. Telegram gives a bot's messages to one reader at a time, so two ARIAs with the same bot get
   in each other's way.
-- **A copy first.** Before it changes anything, ARIA saves this computer's own settings, without keys, as a settings file in its data folder.
+- **Undo.** Before it changes anything, ARIA keeps a copy of this computer's own settings, keys included. **Undo the last import** in the same
+  section puts everything back, also what Overwrite removed. It also takes back what you changed in the settings after the import, and says so.
 
 ## What moves, and what stays
 
 | Moves | What that is | Where it's kept now |
 | --- | --- | --- |
 | **General & notifications** | Shortcuts, start at sign-in, voice, Focus mode, the away card, toasts, phone push and Telegram settings, how long transcripts are kept | `attention.settings`, `transcripts.retention` |
-| **Models & budget** | The chat's, Timekeeper's and Utility model, worker profiles, the default and *Fix it* profile, the daily budget | `conductor.`, `timekeeper.`, `utility.`, `budget.settings`, `profiles.*`, table `profiles` |
+| **Models & budget** | The chat's, Timekeeper's and Utility model, worker profiles, the default and *Fix it* profile, the daily budget | `conductor.`, `timekeeper.`, `utility.` and `budget.settings`, `profiles.*`, table `profiles` |
 | **Permissions** | Command rules, the sandbox, its hosts and folders, the setting per project, project folders, a project's GitHub account | `policy.rules`, `sandbox.*`, `projects.roots`, table `repos` |
 | **Proactive** | Your addresses, hard rules, AI rules, plans, limits, the inbox switch | `proactive.settings`, `github.inbox` |
 | **Integrations** | MCP servers, tool rules, extra folders, skills you turned off, tracker configs and the one in use, the app for ARIA's own sign-in | `integrations.*`, the files in `trackers/` |
 | **Prompts** | The text in use of each prompt you changed, without its older versions | table `prompt_versions` |
 | **Notes** | Global notes and project notes | table `memories` |
 | **Time rules & routines** | Mapping rules, routines and their times | tables `time_rules`, `routines` |
-| **Keys and tokens**, only with a passphrase | Voice, MCP servers, ntfy and Pushover, Telegram; in ARIA Preview also Anthropic and OpenAI | `encrypted.*` |
+| **Keys and tokens**, if you include them | Voice, MCP servers, ntfy and Pushover, Telegram; in ARIA Preview also Anthropic and OpenAI | `encrypted.*` |
 
 | Stays | Why |
 | --- | --- |
@@ -92,8 +121,21 @@ out: the project acme/shop isn't here*. No restart is needed.
 | Plugins and marketplaces | Copilot CLI installs and keeps them. The dialog lists the ones you had, so you can install them again. |
 | A server's time zone, window layout, Getting Started | They're about that one computer |
 
-A setting you never changed isn't in the file where ARIA can tell, as with the command rules and the prompts. So a later ARIA's better default
-still reaches you.
+Where ARIA can tell that you never changed something, as with the command rules and the prompts, the file says *not changed* instead of giving
+today's text. So a later ARIA's better default still reaches you. *Add* then leaves yours alone, and *Overwrite* goes back to ARIA's own.
+
+### What Overwrite removes
+
+| Group | Removed when it's only here | Always stays |
+| --- | --- | --- |
+| General & notifications | Nothing: these are single settings, and get the file's value | |
+| Models & budget | Worker profiles | At least one profile, since tasks need one |
+| Permissions | Command rules, hosts and folders of the sandbox, a project's own sandbox setting, project folders | Your projects themselves, and everything in them |
+| Proactive | Addresses, hard rules, AI rules | |
+| Integrations | MCP servers you added in ARIA, with their keys and sign-ins; tool rules; extra folders | Copilot CLI's servers, which are Copilot's; tracker config files; time data of another tracker |
+| Prompts | Your version: the built-in text comes back | The older versions, in the prompt's history |
+| Notes, time rules, routines | Yours | The built-in routines; a routine that is running, which the result names |
+| Keys and tokens | Nothing, but for the servers above | A key the file doesn't have |
 
 ## How it works
 
@@ -136,12 +178,17 @@ on Linux, and the other way round. A sandbox or project folder goes through the 
 
 It follows **From link…** for tracker configs (D84), which already checks first and writes after:
 
-1. **Check** reads the text, checks its shape, compares it with what's here, and answers with the preview and a token. Nothing is written.
-2. **Import** takes the token, the ticked groups, your answer about both computers, and the passphrase. It applies exactly what was checked.
+1. **Check** reads the text, checks its shape, compares it with what's here, and answers with a token and two previews, for Add and for
+   Overwrite. Nothing is written.
+2. **Import** takes the token, Add or Overwrite, the ticked groups, your answer about both computers, and the passphrase. It applies exactly
+   what was checked. If your settings changed in the meantime, it shows the preview again: Overwrite never removes something you didn't see.
 
 Import goes through the functions Customize already uses (`savePolicyRules`, `setAttention`, `saveMemory`, …), one entry at a time. That keeps
 every existing check, updates the window by itself, and means one bad entry doesn't cost you the others. The order matters: project folders,
 servers, tracker, tool rules, profiles, models, prompts, permissions, proactive, notes, time rules, routines, and the rest.
+
+Overwrite is the same import, followed by removing what the preview named, with Customize's own delete functions. The new entries come first,
+so there's always a profile to run tasks with. Where a list would get too long that way (50 routines, 100 notes), the removing comes first.
 
 Five of those functions don't fit as they are:
 
@@ -156,20 +203,41 @@ Five of those functions don't fit as they are:
 A server that came from Copilot CLI is only a copy in ARIA: sessions get it from Copilot's own configuration, which the new computer doesn't
 have. So the import saves it as ARIA's own server, unless Copilot CLI has one with that name there too.
 
+### The copy, and Undo
+
+The copy is a settings file in ARIA's data folder, which tasks can't read, with two things a normal export doesn't have: this computer's own ids,
+and its keys and sign-ins as the database has them, still sealed. So only this computer can open it, and nobody has to think of a passphrase.
+ARIA keeps one copy, from before the last import, and writes it before the first change: if ARIA stops halfway, Undo is there at the next start.
+
+Undo is an Overwrite from that copy of every group, through the same code, with these differences:
+
+- **Keys become exactly what they were**, so one that the import brought goes away again. A normal Overwrite never removes a key only because the
+  file doesn't have it.
+- **Your own rules come back as they were.** The checks for a stranger's file don't apply: a rule you turned on stays on, and an old command rule
+  that today's checks would refuse is put back.
+- **Profiles keep their id**, so earlier tasks still know theirs.
+
+One thing stays: a tracker config file that the import added is still in the folder, and nothing uses it.
+
 ### Keys and tokens
 
-They're sealed on this computer by its keychain, so nobody can read them elsewhere, your other ARIA included. To move them, ARIA opens them and
-seals them again with your passphrase:
+They're sealed on this computer by its keychain, so nobody can read them elsewhere, your other ARIA included. If you choose **Include them**, ARIA
+opens them and seals them again with a passphrase of yours. There is no way to export them unlocked: the file ends up in mail, chats and cloud
+folders, and whoever has it would have your accounts.
 
 - `scrypt` makes a key from the passphrase, and ARIA's existing AES-256-GCM ([cipher.ts](../packages/core/src/util/cipher.ts)) seals the keys
   with it. How much work `scrypt` does is fixed by the file's version and never read from the file, so a file can't make ARIA hang.
 - The passphrase has at least 12 characters. ARIA doesn't keep it, and can't open the file without it.
 - The sealed part also holds a fingerprint of the rest of the file. If someone changed a server's address in the file, the fingerprint is
   wrong and ARIA imports no keys: otherwise your token would go to that address.
-- A key that's already on the new computer stays, unless you tick *Replace the 2 keys that are here*.
+- A key in the file replaces the same key here, with Add too. Undo brings the old one back.
+- A key only stays with the address or program it was for. If the file gives your server "docs" another address and no key, your token for "docs"
+  is dropped rather than sent there, as the import from Copilot CLI already does. The preview says so, with Add too.
+- You can import without the passphrase: everything but the keys then comes along.
+- While the keyring is locked, ARIA can't read your keys. The export says so, and doesn't leave them out without a word.
 - Without a keyring on Linux, ARIA has nowhere to keep them. The dialog says so, as Customize does.
 
-Without the passphrase box ticked, the result lists which keys to enter again. Two things that aren't keys by name are treated as one: the ntfy
+Without keys in the file, the result lists which ones to enter again. Two things that aren't keys by name are treated as one: the ntfy
 topic (whoever knows it can read your alerts), and a server's arguments, address or variables when they look like they hold a token
 ([redact.ts](../packages/core/src/util/redact.ts) knows the shapes).
 
@@ -180,8 +248,9 @@ else can take over a computer. Therefore:
 
 - **Check these** lists, in full and never cut: rules that run a command on their own, a sandbox that's off or looser, extra hosts and folders,
   programs a server starts, addresses ARIA sends to, the Telegram chat that may give ARIA orders, tools set to Auto, and changed prompts and
-  routines. Import stays grey until you tick it, as with workflow changes on a pull request (D43).
-- **From another device** both export and import are `sensitive` (D107): they need the PIN, and a *Look only* device can't do them.
+  routines. With Overwrite also the *Never* and *Ask* rules it removes, since that loosens things too. The button stays grey until you tick it,
+  as with workflow changes on a pull request (D43).
+- **From another device** export, import and undo are `sensitive` (D107): they need the PIN, and a *Look only* device can't do them.
 - **ARIA itself can't do it.** There is no chat tool for it, so text in a repository or an email can't start an import.
 - **Rules that mark notifications as read** start in preview again, as every new one does (D100).
 - **On a server** a file can't turn the sandbox off, since tasks run only inside it there.
@@ -195,12 +264,13 @@ New files are in `packages/core/src/transfer/`.
 | --- | --- |
 | `format.ts` | The file's shape (zod), its version, its size limit |
 | `places.ts` | Projects, profiles and folders to names that travel, and back |
-| `collect.ts`, `check.ts`, `apply.ts` | Export, preview, import; one entry per group in each |
+| `collect.ts`, `check.ts`, `apply.ts` | Export, preview, import (Add and Overwrite); one entry per group in each |
+| `copy.ts` | The copy before an import, and Undo |
 | `seal.ts` | The passphrase |
 | `coverage.ts` | Every setting ARIA stores: *moves*, or *stays* with the reason |
 | [config.ts](../packages/core/src/integrations/config.ts) | `importServers`, and the fix below |
-| [engine.ts](../packages/core/src/engine.ts) | `exportSettings`, `checkSettings`, `importSettings`; thin, since it's long already |
-| [actions.ts](../packages/core/src/api/actions.ts), [channels.ts](../packages/protocol/src/channels.ts), [index.ts](../packages/protocol/src/index.ts), [client.ts](../packages/protocol/src/client.ts) | Those three as `sensitive`, and `saveSettingsFile` and `openSettingsFile` as `pc`, for the dialogs |
+| [engine.ts](../packages/core/src/engine.ts) | `exportSettings`, `checkSettings`, `importSettings`, `undoSettingsImport`; thin, since it's long already |
+| [actions.ts](../packages/core/src/api/actions.ts), [channels.ts](../packages/protocol/src/channels.ts), [index.ts](../packages/protocol/src/index.ts), [client.ts](../packages/protocol/src/client.ts) | Those four as `sensitive`, and `saveSettingsFile` and `openSettingsFile` as `pc`, for the dialogs |
 | [server.ts](../packages/core/src/lan/server.ts) | `checkSettings` in `LARGE_BODIES`: another device may send at most 1 MB otherwise |
 | [pc-shell.ts](../apps/desktop/src/main/pc-shell.ts), [shell.ts](../apps/server/src/shell.ts) | The save and open dialogs; a server says it has no screen |
 | [api.ts](../apps/desktop/src/renderer/src/web/api.ts) | A phone or browser downloads the file, or picks one of its own |
@@ -222,36 +292,31 @@ because the form in Customize has no field for variables and Copilot's import ta
 
 | Phase | What | Size | Done when |
 | --- | --- | --- | --- |
-| 1 | The bug above. Then the engine: the file, `places.ts`, export, check and import for every group but the keys | M | A test moves a fully set-up ARIA into an empty one, and an export of that one says the same |
-| 2 | The window: the section and both dialogs, other devices, the copy beforehand | M | You can move your settings between two computers |
-| 3 | Keys and tokens with a passphrase | S–M | The new ARIA reaches your servers without you typing a token |
+| 1 | The bug above. Then the engine: the file, `places.ts`, export, check and import for every group but the keys, with Add and Overwrite | L | A test moves a fully set-up ARIA into an empty one, and an export of that one says the same. After an Overwrite of a full one too. |
+| 2 | Keys and tokens with a passphrase, the copy, and Undo | M | A test undoes an Overwrite, and every setting and key is as it was |
+| 3 | The window: the section, both dialogs, other devices | M | You can move your settings between two computers |
 | 4 | *Coming from another computer?* in Getting Started, the manual (chapters 14 and 15), `SECURITY.md`, the release note | S | Someone new finds it on the first start |
 
-Phases 1 and 2 are the first version worth trying. Phase 3 belongs in the same preview: typing your tokens again is a large part of the work
-this should save you.
+Phases 1 to 3 together are the first version worth trying. Overwrite doesn't go in a preview without Undo.
 
 ## Tests
 
 - **Nothing forgotten.** `coverage.ts` lists every stored setting, table and `AttentionSettings` field. TypeScript refuses a new field that isn't
   in it, and a test compares it with a real database's tables and keys. So whoever adds a setting has to decide whether it moves.
-- **Core**, two engines in temporary folders: there and back; a second import changes nothing; other project numbers and profile ids; a project,
-  a folder and a program that aren't there; Windows to Linux and back; ARIA to Preview and back; both answers to *Will you keep using the other
-  ARIA too?*; full lists (100 notes, 50 routines, 200 rules).
+- **Core**, two engines in temporary folders: there and back; a second import changes nothing, with Add and with Overwrite; other
+  project numbers and profile ids; a project, a folder and a program that aren't there; Windows to Linux and back; ARIA to Preview and back; both
+  answers to *Will you keep using the other ARIA too?*; full lists (100 notes, 50 routines, 200 rules).
+- **Add** removes nothing, for every group. **Overwrite** removes exactly what the preview named: not Copilot CLI's servers, a built-in or running
+  routine, the last profile, a project, or a group that isn't ticked or isn't in the file. A note added after the check brings the preview back.
+- **Undo** after Add and after Overwrite: every setting, key and sign-in as before, a key the import brought gone, a live *Mark as read* rule still
+  live; after ARIA stopped halfway; a second import replaces the copy.
 - **Hostile files**: not JSON, too large, a newer version, unknown fields, `__proto__`, invisible characters in a name, a broad Auto rule, a
-  folder with passwords, a changed server address next to sealed keys, a wrong passphrase.
+  folder with passwords, a wrong passphrase, a changed server address next to sealed keys, and one without keys for a server whose token is here.
 - **No secrets**: an export without a passphrase, of an ARIA with a fake one of every key, contains none of them. Neither does the log.
-- **The action table** (`api-actions.test.ts`, `ui-lan.spec.ts`): the five new actions with their levels.
-- **Scripted UI**, a new `ui-settings-transfer.spec.ts`: export, import, *Check these* keeps Import grey, the result; on a phone with the PIN.
+- **The action table** (`api-actions.test.ts`, `ui-lan.spec.ts`): the six new actions with their levels.
+- **Scripted UI**, a new `ui-settings-transfer.spec.ts`: export with and without keys, Add, Overwrite, Undo, *Check these* keeps the
+  button grey, the result; on a phone with the PIN.
 - **By hand**: from your Windows PC to a Linux one or a server, with a real tracker and a real MCP server.
-
-## Your call
-
-| # | Question | Proposed | Instead |
-| --- | --- | --- | --- |
-| 1 | Can keys and tokens go in the file? | Yes, only with a passphrase, and off until you tick it | Never: the result lists what to enter again. Simpler, and phase 3 falls away. |
-| 2 | What happens to what's already on the new computer? | It stays, and the file adds to it | Replace everything, so both are the same. Clearer, but it can delete things. |
-| 3 | What is *Will you keep using the other ARIA too?* set to at first? | *Yes, both*: nothing runs twice by surprise | *No*: everything on, as it was |
-| 4 | Do your notes and prompts go along? | Yes, ticked at first | Not ticked: they can say private things, if you mean to share the file with a colleague |
 
 ## Left for later
 
@@ -259,5 +324,5 @@ this should save you.
 - **Straight from one ARIA to another**, without a file, for ARIAs the app already knows (D125).
 - **Installing your plugins** from the result with a click. It's in the list first.
 - **Settings that wait** for a project and apply by themselves once you clone it. Until then you import the file again.
-- **Undo.** The copy made beforehand brings your old values back, but doesn't remove what was added.
+- **Add for one group and Overwrite for another** in one go. Until then: import twice, with other groups ticked.
 - **`aria settings export`** in a server's terminal. The server's page does it in a browser.
