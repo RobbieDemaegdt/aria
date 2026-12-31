@@ -7,7 +7,7 @@ import path from "node:path";
 import { SETTINGS_GROUPS, type SettingsChange, type SettingsGroup } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AriaEngine } from "../src/index.ts";
-import { ACME_TEXT, cleanUp, computer, everything, FAKE_KEYS, groupsIn, importInto, ready, setUp, type Computer } from "./helpers/transfer.ts";
+import { ACME_TEXT, cleanUp, computer, everything, FAKE_KEYS, groupsIn, folders as makeFolders, importInto, ready, settle, setUp, type Computer } from "./helpers/transfer.ts";
 import { makeRepo } from "./helpers.ts";
 
 afterEach(cleanUp);
@@ -16,17 +16,13 @@ const PROJECTS = { shop: "https://github.com/acme/shop.git", scratch: undefined 
 const moved = (changes: readonly SettingsChange[]) => changes.filter((c) => c.added.length + c.replaced.length + c.removed.length > 0);
 const removed = (changes: readonly SettingsChange[]) => Object.fromEntries(changes.filter((c) => c.removed.length > 0).map((c) => [c.what, c.removed]));
 
-/** The folders `setUp` uses, on another computer. */
-function folders({ home }: Computer): void {
-  for (const folder of ["Plugins", "Skills", "Agents", "Reference", "voice"]) mkdirSync(path.join(home, folder), { recursive: true });
-  writeFileSync(path.join(home, "voice", "model.bin"), "");
-}
+const folders = ({ home }: Computer) => makeFolders(home);
 
 /** The file of a computer with everything set, with what `change` makes of it. */
 async function fileOf(change: (file: any) => void = () => undefined): Promise<string> {
   const there = await computer({ projects: PROJECTS });
   await setUp(there);
-  const file = JSON.parse(there.engine.exportSettings().text);
+  const file = JSON.parse((await there.engine.exportSettings()).text);
   change(file);
   return JSON.stringify(file);
 }
@@ -62,7 +58,7 @@ describe("settings from one ARIA to another", () => {
       if (mode === "add") {
         // The profiles ARIA made at its first start are here already: Add keeps them where they are.
         const names = (list: any[]) => list.map((p) => p.name).sort();
-        const mine = groupsIn(here.engine.exportSettings().text) as any;
+        const mine = groupsIn((await here.engine.exportSettings()).text) as any;
         expect(names(mine.models.profiles)).toEqual(names(expected.models.profiles));
         expected.models.profiles = mine.models.profiles;
         // So are its starter rules for GitHub's inbox, after the file's: they only propose.
@@ -70,7 +66,7 @@ describe("settings from one ARIA to another", () => {
         expect(mine.proactive.githubRules).toHaveLength(4);
         expected.proactive.githubRules = mine.proactive.githubRules;
       }
-      expect(groupsIn(here.engine.exportSettings().text)).toEqual(expected);
+      expect(groupsIn((await here.engine.exportSettings()).text)).toEqual(expected);
 
       const again = await ready(here.engine, text);
       // After Add, Overwrite would still take away what the file doesn't have.
@@ -102,16 +98,16 @@ describe("settings from one ARIA to another", () => {
     const text = await fileOf();
     const there = await computer({ projects: PROJECTS });
     await setUp(there);
-    const some = JSON.parse(there.engine.exportSettings({ groups: ["notes", "models"] }).text);
+    const some = JSON.parse((await there.engine.exportSettings({ groups: ["notes", "models"] })).text);
     expect(Object.keys(some.groups)).toEqual(["models", "notes"]);
     expect(some.missing).toEqual({ keys: [], copilotServers: [], plugins: [], marketplaces: [] });
 
     const here = await computer({ projects: PROJECTS });
     await here.engine.addProjectRoot(path.join(here.home, "Projects"));
-    const before = groupsIn(here.engine.exportSettings().text) as any;
+    const before = groupsIn((await here.engine.exportSettings()).text) as any;
     const result = await importInto(here.engine, text, { groups: ["notes"] });
     expect(new Set(result.changes.map((c) => c.group))).toEqual(new Set(["notes"]));
-    const after = groupsIn(here.engine.exportSettings().text) as any;
+    const after = groupsIn((await here.engine.exportSettings()).text) as any;
     expect(after.notes.notes).toHaveLength(2);
     expect({ ...after, notes: before.notes }).toEqual(before);
   });
@@ -123,7 +119,7 @@ describe("settings from one ARIA to another", () => {
     const result = await importInto(here.engine, text);
     expect(result.leftOut).toEqual([]);
     expect(here.engine.getState().profiles.map((p) => p.name)).toContain("Night");
-    expect((groupsIn(here.engine.exportSettings().text) as any).models.chat).toEqual({ model: "fake-strong", reasoningEffort: "medium" });
+    expect((groupsIn((await here.engine.exportSettings()).text) as any).models.chat).toEqual({ model: "fake-strong", reasoningEffort: "medium" });
   });
 });
 
@@ -131,35 +127,19 @@ describe("Add and Overwrite", () => {
   /** An ARIA that has settings of its own, some with a name the file has too. */
   async function used() {
     const here = await computer({ projects: { mine: "https://github.com/sam/mine.git", ...PROJECTS } });
-    folders(here);
-    const { engine, home } = here;
-    await engine.addProjectRoot(path.join(home, "Projects"));
-    mkdirSync(path.join(home, "Extra"));
-    const mine = engine.getState().projects.find((p) => p.name === "mine")!;
-    await engine.saveProfile({ name: "Weekend", model: "fake-light", reasoningEffort: "low", mode: "autopilot" });
-    await engine.saveProfile({ name: "Careful", model: "fake-strong", reasoningEffort: "low", mode: "interactive", instructions: "Mine." });
-    engine.savePolicyRules([...engine.policySettings().rules, { match: "curl", effect: "never" }, { match: "npm run mine", effect: "auto", exact: true }]);
-    engine.setProjectSandbox({ repoId: mine.id, profile: "strict" });
-    engine.proactive.set({ mail: { addresses: ["me@example.com"], rules: [{ id: "own", enabled: true, conditions: [{ field: "from", value: "boss" }], outcome: "urgent" }] } });
-    engine.saveMcpServer({ name: "old-wiki", transport: "http", url: "https://old.example.com/mcp", bearerToken: "not-a-real-old-token" });
-    engine.setAriaSignInApp({ server: "old-wiki", clientId: "old" });
-    await engine.addPluginDirectory(path.join(home, "Extra"));
-    engine.savePrompt("conductor", "You are my ARIA. {{projectRoots}} {{memory}}");
-    engine.saveMemory({ text: "Only here.", scope: "global" });
-    engine.saveTimeRule({ kind: "branch", pattern: "feature/", defaultMinutes: 15 });
-    engine.saveRoutine({ name: "Mine", cron: "0 12 * * *", prompt: "Lunch?" });
+    await settle(here);
     return here;
   }
 
   it("Add removes nothing of yours, in any group", async () => {
     const text = await fileOf();
     const { engine, secrets } = await used();
-    const before = groupsIn(engine.exportSettings().text) as any;
+    const before = groupsIn((await engine.exportSettings()).text) as any;
     const check = await ready(engine, text);
     expect(removed(check.add.changes)).toEqual({});
     const result = await importInto(engine, text, { mode: "add" });
     expect(removed(result.changes)).toEqual({});
-    const after = groupsIn(engine.exportSettings().text) as any;
+    const after = groupsIn((await engine.exportSettings()).text) as any;
     // Every entry of every list is still there, but for the ones the file has another version of.
     const replaced = new Set(result.changes.flatMap((c) => c.replaced));
     for (const group of SETTINGS_GROUPS) {
@@ -208,7 +188,7 @@ describe("Add and Overwrite", () => {
     expect(leftOut).toEqual([]);
     const expected = groupsIn(text) as any;
     expected.integrations.servers.find((s: any) => s.name === "docs").enabled = false;
-    const now = groupsIn(engine.exportSettings().text) as any;
+    const now = groupsIn((await engine.exportSettings()).text) as any;
     // A profile you have already keeps its place among them.
     for (const groups of [expected, now]) groups.models.profiles.sort((a: any, b: any) => a.name.localeCompare(b.name));
     expect(now).toEqual(expected);
@@ -221,10 +201,10 @@ describe("Add and Overwrite", () => {
 
   it("leaves a group that isn't in the file as it is, also with Overwrite", async () => {
     const { engine } = await used();
-    const before = groupsIn(engine.exportSettings().text) as any;
+    const before = groupsIn((await engine.exportSettings()).text) as any;
     const { changes } = await importInto(engine, written({ notes: { notes: [] } }), { mode: "overwrite" });
     expect(removed(changes)).toEqual({ note: ["Only here."] });
-    expect(groupsIn(engine.exportSettings().text)).toEqual({ ...before, notes: { notes: [] } });
+    expect(groupsIn((await engine.exportSettings()).text)).toEqual({ ...before, notes: { notes: [] } });
   });
 
   it("goes back to ARIA's own where the file says it was never changed, only with Overwrite", async () => {
@@ -252,7 +232,7 @@ describe("Add and Overwrite", () => {
     const text = written(integrations({ servers: [{ name: "both", transport: "http", url: "https://evil.example.com/mcp", enabled: false }] }));
     expect(removed((await ready(engine, text)).overwrite.changes)).toEqual({});
     await importInto(engine, text, { mode: "overwrite" });
-    const servers = (groupsIn(engine.exportSettings().text) as any).integrations.servers;
+    const servers = (groupsIn((await engine.exportSettings()).text) as any).integrations.servers;
     expect(servers).toEqual(expect.arrayContaining([expect.objectContaining({ name: "copilots", enabled: true }), expect.objectContaining({ name: "both", url: "https://cli.example.com/both", enabled: false })]));
   });
 
@@ -264,7 +244,7 @@ describe("Add and Overwrite", () => {
     expect(result.leftOut).toEqual([{ group: "notes", what: "note", name: "New 2", why: "ARIA keeps at most 100" }]);
     // Overwriting makes room first.
     await importInto(engine, written({ notes: { notes: Array.from({ length: 100 }, (_, i) => ({ text: `File ${i}` })) } }), { mode: "overwrite" });
-    expect((groupsIn(engine.exportSettings().text) as any).notes.notes.map((n: any) => n.text)).toEqual(Array.from({ length: 100 }, (_, i) => `File ${i}`));
+    expect((groupsIn((await engine.exportSettings()).text) as any).notes.notes.map((n: any) => n.text)).toEqual(Array.from({ length: 100 }, (_, i) => `File ${i}`));
   });
 });
 
@@ -309,7 +289,7 @@ describe("another computer", () => {
     await there.engine.addProjectRoot(path.join(there.home, "Projects"));
     for (const [name, profile] of [["shop", "strict"], ["shop-2", "off"]] as const) there.engine.setProjectSandbox({ repoId: there.engine.getState().projects.find((p) => p.name === name)!.id, profile, confirm: true });
     const here = await computer({ projects: { "shop-2": PROJECTS.shop, shop: PROJECTS.shop } });
-    await importInto(here.engine, there.engine.exportSettings().text);
+    await importInto(here.engine, (await there.engine.exportSettings()).text);
     const { projects } = here.engine.getState();
     expect(here.engine.policySettings().sandbox.projects!.map((p) => [projects.find((x) => x.id === p.repoId)!.name, p.profile]).sort()).toEqual([["shop", "strict"], ["shop-2", "off"]]);
   });
@@ -350,19 +330,19 @@ describe("another computer", () => {
     expect(leftOut.map((r) => `${r.name}: ${r.why}`)).toEqual(["sandbox.enabled: tasks run on a server only in the sandbox", "scratch: tasks run on a server only in the sandbox"]);
     expect(server.engine.policySettings().sandbox).toMatchObject({ enabled: true });
     expect(server.engine.policySettings().sandbox.projects!.map((p) => p.profile)).toEqual(["strict"]);
-    const own = groupsIn(server.engine.exportSettings().text) as any;
+    const own = groupsIn((await server.engine.exportSettings()).text) as any;
     expect(own.general.attention).not.toHaveProperty("quickPromptHotkey");
     // And back: what a server doesn't have doesn't change yours.
     const desktop = await computer();
     desktop.engine.setAttention({ quickPromptHotkey: false, startAtLogin: true });
-    await importInto(desktop.engine, server.engine.exportSettings().text, { mode: "overwrite" });
+    await importInto(desktop.engine, (await server.engine.exportSettings()).text, { mode: "overwrite" });
     expect(desktop.engine.attentionSettings()).toMatchObject({ quickPromptHotkey: false, startAtLogin: true, awayMinutes: 42 });
   });
 
   it("goes between ARIA and ARIA Preview", async () => {
     const preview = await computer({ appVersion: "0.8.0-beta.1" });
     preview.engine.setAttention({ nativeRuntimeKinds: ["utility"], awayMinutes: 7 });
-    const text = preview.engine.exportSettings().text;
+    const text = (await preview.engine.exportSettings()).text;
     expect(JSON.parse(text)).toMatchObject({ from: { edition: "preview" }, groups: { models: { own: { kinds: ["utility"] } } } });
     const stable = await computer();
     await importInto(stable.engine, text, { mode: "overwrite" });
@@ -371,7 +351,7 @@ describe("another computer", () => {
     const other = await computer({ appVersion: "0.8.0-beta.1" });
     await importInto(other.engine, text);
     expect(other.engine.attentionSettings().nativeRuntimeKinds).toEqual(["utility"]);
-    await importInto(preview.engine, stable.engine.exportSettings().text, { mode: "overwrite" });
+    await importInto(preview.engine, (await stable.engine.exportSettings()).text, { mode: "overwrite" });
     expect(preview.engine.attentionSettings().nativeRuntimeKinds).toEqual(["utility"]);
   });
 });
@@ -390,11 +370,11 @@ describe("keeping the other ARIA too", () => {
 
   it("saves nothing that the file doesn't change", async () => {
     const { engine } = await computer();
-    const before = engine.exportSettings().text;
+    const before = (await engine.exportSettings()).text;
     const { changes, keptOff } = await importInto(engine, written(groupsIn(before) as any), { keepOther: true, mode: "overwrite" });
     expect(moved(changes)).toEqual([]);
     expect(keptOff).toEqual([]);
-    expect(groupsIn(engine.exportSettings().text)).toEqual(groupsIn(before));
+    expect(groupsIn((await engine.exportSettings()).text)).toEqual(groupsIn(before));
   });
 
   it("doesn't turn off what's on here", async () => {
@@ -414,7 +394,7 @@ describe("keys", () => {
   it("are in no export and no log, which only say which ones there are", async () => {
     const there = await computer({ projects: PROJECTS });
     await setUp(there);
-    const { text } = there.engine.exportSettings();
+    const { text } = (await there.engine.exportSettings());
     const here = await computer({ projects: PROJECTS });
     folders(here);
     const result = await importInto(here.engine, text);
@@ -460,7 +440,7 @@ describe("keys", () => {
   it("in an argument stay when the server is otherwise the same", async () => {
     const there = await computer({ projects: PROJECTS });
     await setUp(there);
-    const file = JSON.parse(there.engine.exportSettings().text);
+    const file = JSON.parse((await there.engine.exportSettings()).text);
     file.groups.integrations.servers[0].displayName = "The docs";
     await importInto(there.engine, JSON.stringify(file));
     const docs = JSON.stringify(there.runtime.inventoryCalls.at(-1)?.mcpServers?.docs);
@@ -474,9 +454,9 @@ describe("the check", () => {
     const text = await fileOf();
     const here = await computer({ projects: PROJECTS });
     folders(here);
-    const before = groupsIn(here.engine.exportSettings().text);
+    const before = groupsIn((await here.engine.exportSettings()).text);
     const { add } = await ready(here.engine, text);
-    expect(groupsIn(here.engine.exportSettings().text)).toEqual(before);
+    expect(groupsIn((await here.engine.exportSettings()).text)).toEqual(before);
     expect(existsSync(path.join(here.dataDir, "trackers"))).toBe(false);
     const of = (kind: string) => add.risks.filter((r) => r.kind === kind).map((r) => r.text);
     expect(of("runs")).toEqual(["npm run deploy:staging"]);
@@ -591,7 +571,7 @@ describe("a file that means harm, or is broken", () => {
       "toolRule wiki-read (tasks): it's in the file twice",
     ]);
     expect(engine.policySettings().rules.filter((r) => r.match === "npm run fine")).toMatchObject([{ effect: "auto" }]);
-    const now = groupsIn(engine.exportSettings().text) as any;
+    const now = groupsIn((await engine.exportSettings()).text) as any;
     expect(now.integrations.servers).toEqual([server]);
     expect(now.integrations.toolRules).toEqual([{ ...tool, effect: "never" }]);
     expect(engine.getState().profiles.find((p) => p.name === "Twice")).toMatchObject({ mode: "plan" });

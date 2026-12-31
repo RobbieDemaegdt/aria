@@ -2,7 +2,7 @@
  * Makes this ARIA what the merge says (merge.ts), with the functions Customize uses: their checks run again, the window hears of each
  * change by itself, and an entry that fails costs only itself. The order matters: what's named by something else comes before it.
  */
-import type { KeptOff, SettingsGroup, SettingsKind, SettingsRemark } from "@aria/protocol";
+import type { KeptOff, SettingsGroup, SettingsKeyChanges, SettingsKeyRef, SettingsKind, SettingsRemark } from "@aria/protocol";
 import { DEFAULT_ALLOWED_HOSTS } from "../policy/defaults.ts";
 import { newRuleId, readProactiveSettings, starterInboxRules } from "../proactive/settings.ts";
 import { DEFAULT_ATTENTION } from "../attention/attention.ts";
@@ -15,6 +15,7 @@ import type { Groups } from "./format.ts";
 import { BUILTIN_NAMES, lists } from "./keys.ts";
 import { alike, ID, type Known } from "./merge-lists.ts";
 import { placeIn, Projects } from "./places.ts";
+import { KEY_NAMES, type Keys } from "./secrets.ts";
 
 const idOf = (entry: unknown): string | number | undefined => (typeof entry === "object" && entry !== null ? (entry as Known<object>)[ID] : undefined);
 const text = (id: string | number | undefined): string | undefined => (id === undefined ? undefined : String(id));
@@ -68,7 +69,13 @@ export function keepQuiet(here: Groups, next: Partial<Groups>): { next: Partial<
   return { next: quiet, keptOff };
 }
 
-export async function apply(here: Here, next: Partial<Groups>, deps: TransferDeps): Promise<SettingsRemark[]> {
+/** The keys that come along, and what they do here (secrets.ts); only those of the groups in `next`. */
+export interface KeysToApply {
+  theirs: Keys | undefined;
+  changes: SettingsKeyChanges;
+}
+
+export async function apply(here: Here, next: Partial<Groups>, deps: TransferDeps, { theirs, changes }: KeysToApply): Promise<SettingsRemark[]> {
   const { engine } = deps;
   const failed: SettingsRemark[] = [];
   const home = homeOf(deps);
@@ -86,6 +93,9 @@ export async function apply(here: Here, next: Partial<Groups>, deps: TransferDep
   const projectId = (ref: string, hidden = false) => new Projects(deps.db().listRepos()).find(ref, { hidden })?.id;
   const profileId = (name: string) => deps.profiles().byName(name)?.id;
 
+  const dropped = (of: SettingsKeyRef["of"]) => changes.dropped.some((ref) => ref.of === of);
+  const comes = (of: SettingsKeyRef["of"], server?: string) => [...changes.added, ...changes.replaced].some((ref) => ref.of === of && (ref.of !== "server" || ref.server === server));
+
   if (next.permissions && !alike(mine.permissions.projectFolders, next.permissions.projectFolders)) {
     const folders = next.permissions.projectFolders;
     await attempt("permissions", "projectFolder", "", () => deps.setProjectRoots(folders && places(folders)));
@@ -101,6 +111,11 @@ export async function apply(here: Here, next: Partial<Groups>, deps: TransferDep
   return failed;
 
   async function general(will: Groups["general"]) {
+    const key = (of: keyof typeof KEY_NAMES, run: () => unknown) => attempt("general", "key", KEY_NAMES[of], run);
+    // Before its address changes: a key only goes where it was for.
+    if (dropped("voice")) await key("voice", () => engine.setVoiceCloudApiKey(null));
+    if (dropped("ntfyToken")) await key("ntfyToken", () => engine.setPhonePushSecrets({ ntfyToken: null }));
+    if (dropped("ntfyTopic")) await key("ntfyTopic", () => engine.setAttention({ ntfyTopic: "" }));
     const now = { ...mine.general.attention } as Record<string, unknown>;
     const then = { ...will.attention } as Record<string, unknown>;
     // Undefined takes one away that ARIA has no value of its own for.
@@ -109,6 +124,12 @@ export async function apply(here: Here, next: Partial<Groups>, deps: TransferDep
     if (changed.length > 0) await attempt("general", "setting", "attention", () => engine.setAttention(patch));
     const transcripts = { ...DEFAULT_RETENTION, ...will.transcripts };
     if (!alike({ ...DEFAULT_RETENTION, ...mine.general.transcripts }, transcripts)) await attempt("general", "setting", "transcripts", () => engine.setTranscriptRetention(transcripts));
+
+    if (comes("voice")) await key("voice", () => engine.setVoiceCloudApiKey(theirs!.voice!));
+    if (comes("ntfyTopic")) await key("ntfyTopic", () => engine.setAttention({ ntfyTopic: theirs!.ntfyTopic! }));
+    if (comes("ntfyToken")) await key("ntfyToken", () => engine.setPhonePushSecrets({ ntfyToken: theirs!.ntfyToken! }));
+    if (comes("pushover")) await key("pushover", () => engine.setPhonePushSecrets({ pushoverAppToken: theirs!.pushover!.app, pushoverUserKey: theirs!.pushover!.user }));
+    if (comes("telegram")) await key("telegram", () => engine.setTelegramBotToken(theirs!.telegram!));
   }
 
   async function models(will: Groups["models"]) {
@@ -174,6 +195,8 @@ export async function apply(here: Here, next: Partial<Groups>, deps: TransferDep
       if ((own.creditsPerUsd ?? null) !== (mine.models.own?.creditsPerUsd ?? null)) await attempt("models", "setting", "own.creditsPerUsd", () => engine.setNativeCreditRate(own.creditsPerUsd ?? null));
       if ((own.ollama ?? false) !== (mine.models.own?.ollama ?? false)) await attempt("models", "setting", "own.ollama", () => engine.setLocalModels(own.ollama ?? false));
     }
+    if (comes("anthropic")) await attempt("models", "key", KEY_NAMES.anthropic, () => engine.setAnthropicApiKey(theirs!.anthropic!));
+    if (comes("openai")) await attempt("models", "key", KEY_NAMES.openai, () => engine.setOpenAIApiKey(theirs!.openai!));
   }
 
   async function permissions(will: Groups["permissions"]) {
@@ -249,10 +272,12 @@ export async function apply(here: Here, next: Partial<Groups>, deps: TransferDep
     // First: what goes takes its keys, its sign-in and its tools' rules with it.
     for (const server of difference(now.servers, will.servers).remove) await attempt("integrations", "server", String(server), () => engine.removeMcpServer(String(server)));
     const setup = ({ main, servers, toolRules, pluginFolders, skillFolders, agentFolders, skillsOff }: Groups["integrations"]) => [main.keepInSync ?? false, servers, toolRules, pluginFolders, skillFolders, agentFolders, skillsOff];
-    if (!alike(setup(now), setup(will))) {
+    const changed = new Set(difference(now.servers, will.servers).save);
+    const servers = will.servers.filter((server) => changed.has(server) || comes("server", server.name));
+    if (!alike(setup(now), setup(will)) || servers.length > 0) {
       await attempt("integrations", "server", "", () => {
         const problems = deps.integrations.importSetup({
-          servers: difference(now.servers, will.servers).save.map((server) => ({ ...serverIn(server, home), withheld: ENTER_AGAIN })),
+          servers: servers.map((server) => ({ ...serverIn(server, home), withheld: ENTER_AGAIN, keys: theirs?.servers.find((s) => s.name === server.name) })),
           folders: { plugins: places(will.pluginFolders), skills: places(will.skillFolders), agents: places(will.agentFolders) },
           skillsOff: will.skillsOff,
           toolRules: will.toolRules,

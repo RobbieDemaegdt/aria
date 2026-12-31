@@ -372,6 +372,20 @@ export class Integrations {
     this.emitIntegrations();
   }
 
+  /** What's stored changed under it (undoing an import of settings): read again, and your setup is checked. `gone`: servers that aren't in it any more. */
+  reload(gone: readonly string[]): void {
+    this.loadIntegrations();
+    if (gone.length > 0) {
+      const { servers, tools } = this.catalog;
+      this.catalog = { ...this.catalog, servers: servers.filter((s) => !gone.includes(s.name)), tools: tools.filter((t) => !gone.includes(t.server)) };
+      this.deps.db().setSetting("integrations.catalog", this.catalog);
+      this.applyScopes();
+    }
+    this.deps.wakeTracker();
+    this.emitIntegrations();
+    if (this.deps.runtimeStarted()) void this.checkIntegrations().catch(this.deps.logFailure("Checking integrations"));
+  }
+
   private loadIntegrations(): void {
     this.catalog = loadCatalog(this.deps.db().getSetting<unknown>("integrations.catalog"));
     this.toolRules = loadRules(this.deps.db().getSetting<unknown>("integrations.rules"));

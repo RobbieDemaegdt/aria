@@ -10,10 +10,13 @@ import { DEFAULT_VOICE_CLOUD_ENDPOINT } from "../voice/voice.ts";
 import type { Groups } from "./format.ts";
 import { folder, lists } from "./keys.ts";
 import { alike, byKey } from "./merge-lists.ts";
+import { shownAddress, startLine, type Keys } from "./secrets.ts";
 
 const LOOSENESS: Record<RuleEffect, number> = { never: 0, ask: 1, auto: 2 };
 
-export function risksOf(here: Groups, next: Partial<Groups>, home: string): SettingsRisk[] {
+/** `keys` and `theirs`: the keys here and the file's, once they're open: a server starts with them, so they're looked at too. */
+export function risksOf(here: Groups, next: Partial<Groups>, home: string, keys?: Keys, theirs?: Keys): SettingsRisk[] {
+  const keysIn = (from: Keys | undefined, name: string) => from?.servers.find((s) => s.name === name);
   const risks: SettingsRisk[] = [];
   const add = (group: SettingsGroup, kind: SettingsRisk["kind"], text: string) => void risks.push({ group, kind, text });
   /** The entries that aren't here as they will be, each with the one it replaces. */
@@ -71,12 +74,20 @@ export function risksOf(here: Groups, next: Partial<Groups>, home: string): Sett
   if (next.integrations) {
     const mine = here.integrations;
     const will = next.integrations;
-    for (const { now, before } of news(mine.servers, will.servers, lists.server.key)) {
+    for (const now of will.servers) {
+      const before = mine.servers.find((s) => s.name === now.name);
+      const its = keysIn(theirs, now.name);
+      const own = keysIn(keys, now.name);
+      if (before && alike(before, now) && !its) continue;
+      const turnedOn = now.enabled && !before?.enabled;
       if (now.transport === "stdio") {
-        const line = (server: typeof now) => [...Object.entries(server.env ?? {}).map(([name, value]) => `${name}=${value}`), server.command, ...(server.args ?? [])].join(" ");
-        const inside = now.cwd ? ` (in ${now.cwd})` : "";
-        if (before?.transport !== "stdio" || line(before) !== line(now) || before.cwd !== now.cwd || (now.enabled && !before.enabled)) add("integrations", "starts", `${now.name}: ${line(now)}${inside}`);
-      } else if (before?.url !== now.url || !alike(before?.headers, now.headers) || (now.enabled && !before?.enabled)) add("integrations", "sends", `${now.name}: ${now.url}`);
+        const line = startLine(now, its);
+        const was = before?.transport === "stdio" ? startLine(before, its ? own : undefined) : undefined;
+        if (was !== line || before?.cwd !== now.cwd || turnedOn) add("integrations", "starts", `${now.name}: ${line}${now.cwd ? ` (in ${now.cwd})` : ""}`);
+      } else {
+        const address = shownAddress(now, its);
+        if (before === undefined || shownAddress(before, own) !== address || !alike(before.headers, now.headers) || turnedOn) add("integrations", "sends", `${now.name}: ${address}`);
+      }
     }
     for (const { now, before } of news(mine.toolRules, will.toolRules, lists.toolRule.key)) {
       const who = now.scope === "aria" ? "ARIA" : "tasks";

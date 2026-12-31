@@ -36,6 +36,7 @@ import type { Groups } from "./format.ts";
 import { BUILTIN_NAMES, folder, lists } from "./keys.ts";
 import { alike, byKey } from "./merge-lists.ts";
 import { hasProgram, isNetwork, placeIn, type Projects } from "./places.ts";
+import { serverWith, type Keys } from "./secrets.ts";
 
 export interface Fitted {
   groups: Partial<Groups>;
@@ -70,8 +71,8 @@ export function placeProblem(place: string, given: boolean, deps: Pick<TransferD
   return existsSync(target) ? undefined : "it isn't on this computer";
 }
 
-/** `projects`: the ones here, and the ones that will be once the file's project folders are added. */
-export function fit(file: Partial<Groups>, origin: SettingsOrigin, here: Here, projects: Projects, deps: TransferDeps): Fitted {
+/** `projects`: the ones here, and the ones that will be once the file's project folders are added. `keys`: the file's, once they're open. */
+export function fit(file: Partial<Groups>, origin: SettingsOrigin, here: Here, projects: Projects, deps: TransferDeps, keys?: Keys): Fitted {
   const leftOut: SettingsRemark[] = [];
   const todo: SettingsRemark[] = [];
   const mine = here.groups;
@@ -275,9 +276,10 @@ export function fit(file: Partial<Groups>, origin: SettingsOrigin, here: Here, p
   function fitIntegrations(given: Groups["integrations"]): Groups["integrations"] {
     const own = mine.integrations;
     const folders = (list: readonly string[], here: readonly string[], what: SettingsKind) => sift("integrations", what, list, here, places, (place) => folderProblem(place, false));
+    const keysFor = (server: { name: string }) => keys?.servers.find((s) => s.name === server.name);
     const servers = sift("integrations", "server", given.servers, own.servers, lists.server, (server) => {
-      if (server.transport !== "stdio" && !server.url) return "its address holds a key: add it here yourself";
-      return refusal(() => splitServerSecrets({ ...serverIn(server, home), source: "aria" }));
+      if (server.transport !== "stdio" && !server.url && !keysFor(server)?.url) return "its address holds a key: add it here yourself";
+      return refusal(() => splitServerSecrets(serverWith(server, keysFor(server), home)));
     }, true).map((server) => {
       if (own.servers.some((s) => alike(s, server))) return server;
       const note = (reason: string) => todo.push({ group: "integrations", what: "server", name: server.name, why: reason });
@@ -287,7 +289,7 @@ export function fit(file: Partial<Groups>, origin: SettingsOrigin, here: Here, p
       // With the same arguments here, the key is here too, unless it's still the stand-in of an earlier import.
       const before = own.servers.find((s) => s.name === server.name);
       const entered = !deps.integrations.mcpConfigStore?.getServer(server.name)?.args?.includes(ENTER_AGAIN);
-      if (!server.args?.includes(ENTER_AGAIN) || (entered && alike(before?.args, server.args))) return server;
+      if (!server.args?.includes(ENTER_AGAIN) || keysFor(server)?.args || (entered && alike(before?.args, server.args))) return server;
       // Started with a stand-in for its key, it could only fail, or do something else.
       note("one of its arguments is a key: it's off until you enter it again");
       return { ...server, enabled: false };

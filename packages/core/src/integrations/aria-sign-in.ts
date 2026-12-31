@@ -292,6 +292,29 @@ export class AriaSignIns {
     });
   }
 
+  /**
+   * Runs `run`, which puts back what was stored before (undoing an import of settings). A sign-in that's still the same one keeps the
+   * tokens it has now: a provider can take back a whole sign-in when an old token is used again.
+   */
+  putBack(run: () => void): void {
+    const now = this.all();
+    run();
+    try {
+      this.options.store.update((old) =>
+        Object.fromEntries(
+          Object.entries(old).map(([server, was]) => {
+            const is = now[server];
+            const same = is !== undefined && is.urlKey === was.urlKey && is.app.clientId === was.app.clientId && is.app.tenant === was.app.tenant;
+            return [server, same ? { ...was, ...(is.tokens ? { tokens: is.tokens } : {}) } : was];
+          }),
+        ),
+      );
+    } catch (error) {
+      // No keychain now: what was put back is still sealed, and as good as it was.
+      this.options.log?.(`Couldn't look at ARIA's sign-ins after putting them back: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   /** Forgets the server's app and tokens (the server is gone from ARIA's setup). */
   forget(server: string): void {
     if (this.all()[server]) this.options.store.update((all) => Object.fromEntries(Object.entries(all).filter(([name]) => name !== server)));

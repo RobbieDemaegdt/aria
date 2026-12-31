@@ -877,6 +877,8 @@ export function redactedServerMetadata(
 export type ImportedMcpServer = Omit<StoredMcpServerConfig, "source" | "sourcePlugin" | "secretEnvKeys" | "secretHeaderKeys" | "urlKey" | "github" | "importedAt" | "updatedAt"> & {
   /** What stands in `args` for one that looked like a key. */
   withheld: string;
+  /** Its keys, when the file brought them and its passphrase was given: `url` is the whole address, `args` by their place. */
+  keys?: { token?: string | undefined; url?: string | undefined; args?: Record<string, string> | undefined; env?: Record<string, string> | undefined; headers?: Record<string, string> | undefined } | undefined;
 };
 
 const sorted = (values: Record<string, string> | undefined) => Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
@@ -1133,13 +1135,21 @@ export class McpConfigStore {
       }
       try {
         // What looks like a key isn't in the file, though it isn't kept with the keys here: it's filled in again when it's all the same.
-        const args = server.args?.map((arg, i) => (arg === server.withheld ? (existing?.args?.[i] ?? arg) : arg));
+        const { withheld: _withheld, keys, ...given } = server;
+        const filled = (mine?: StoredMcpServerConfig) => server.args?.map((arg, i) => (arg === server.withheld ? (keys?.args?.[String(i)] ?? mine?.args?.[i] ?? arg) : arg));
+        const args = filled(existing);
+        const brought = { ...(keys?.url ? { url: keys.url } : {}), ...(keys?.token ? { bearerToken: keys.token } : {}), source: "aria" as const, updatedAt: now };
         const refill = (values: Record<string, string> | undefined, mine: Record<string, string> | undefined) => ({
           ...Object.fromEntries(Object.entries(mine ?? {}).filter(([, value]) => redactText(value) !== value)),
           ...values,
         });
-        const { withheld: _withheld, ...given } = server;
-        const split = splitServerSecrets({ ...given, ...(args ? { args } : {}), env: refill(server.env, existing?.env), headers: refill(server.headers, existing?.headers), source: "aria", updatedAt: now });
+        const split = splitServerSecrets({
+          ...given,
+          ...(args ? { args } : {}),
+          ...brought,
+          env: refill({ ...server.env, ...keys?.env }, existing?.env),
+          headers: refill({ ...server.headers, ...keys?.headers }, existing?.headers),
+        });
         const same =
           existing !== undefined &&
           existing.transport === split.config.transport &&
@@ -1147,13 +1157,15 @@ export class McpConfigStore {
             ? JSON.stringify([existing.command, existing.args ?? [], existing.cwd, sorted(existing.env)]) === JSON.stringify([split.config.command, split.config.args ?? [], split.config.cwd, sorted(split.config.env)])
             : existing.urlKey === split.config.urlKey);
         // Another program or address: neither the keys, nor what looks like one, goes along.
-        const config = same ? split.config : splitServerSecrets({ ...given, source: "aria", updatedAt: now }).config;
+        const own = filled();
+        const { config, secrets: fresh } = same ? split : splitServerSecrets({ ...given, ...(own ? { args: own } : {}), ...brought, env: { ...server.env, ...keys?.env }, headers: { ...server.headers, ...keys?.headers } });
         const kept = same ? this.secretStore.getServerSecrets(server.name) : undefined;
         const secrets: McpServerSecrets = {
           ...kept,
-          ...(split.secrets?.env || kept?.env ? { env: { ...kept?.env, ...split.secrets?.env } } : {}),
-          ...(split.secrets?.headers || kept?.headers ? { headers: { ...kept?.headers, ...split.secrets?.headers } } : {}),
-          ...(split.secrets?.fullUrl ? { fullUrl: split.secrets.fullUrl } : {}),
+          ...(fresh?.bearerToken ? { bearerToken: fresh.bearerToken } : {}),
+          ...(fresh?.env || kept?.env ? { env: { ...kept?.env, ...fresh?.env } } : {}),
+          ...(fresh?.headers || kept?.headers ? { headers: { ...kept?.headers, ...fresh?.headers } } : {}),
+          ...(fresh?.fullUrl ? { fullUrl: fresh.fullUrl } : {}),
         };
         const some = (values: Record<string, string> | undefined) => values !== undefined && Object.keys(values).length > 0;
         this.secretStore.setServerSecrets(server.name, secrets.bearerToken || secrets.fullUrl || some(secrets.env) || some(secrets.headers) ? secrets : null);

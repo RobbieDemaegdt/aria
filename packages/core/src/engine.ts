@@ -28,6 +28,7 @@ import type {
   DataState,
   DoctorReport,
   EngineEvent,
+  ExportedSettings,
   GitHubState,
   ImportSettingsRequest,
   InstalledPluginItem,
@@ -72,6 +73,7 @@ import type {
   SettingsCheck,
   SettingsGroup,
   SettingsImportResult,
+  SettingsUndoResult,
   SetPhonePushSecretsInput,
   Task,
   TaskDiff,
@@ -694,7 +696,21 @@ export class AriaEngine {
         return runtime ? sameModelOn(model, runtime, this.models) : undefined;
       },
       githubLogins: () => this.github.githubPool?.availableLogins() ?? [],
-      previewKeys: () => ({ anthropic: options.anthropicKeyStore?.hasKey() === true, openai: options.openaiKeyStore?.hasKey() === true }),
+      keyStores: {
+        ...(options.voiceSecretStore ? { voice: options.voiceSecretStore } : {}),
+        ...(options.phoneSecretStore ? { phone: options.phoneSecretStore } : {}),
+        ...(options.telegramSecretStore ? { telegram: options.telegramSecretStore } : {}),
+        ...(options.anthropicKeyStore ? { anthropic: options.anthropicKeyStore } : {}),
+        ...(options.openaiKeyStore ? { openai: options.openaiKeyStore } : {}),
+      },
+      keyTrouble: () => {
+        const state = this.pc.keys?.state;
+        if (state === undefined || state === "keyring" || state === "file") return undefined;
+        return state === "none"
+          ? "This computer has no keyring, so ARIA has nowhere to keep your keys. Customize › General › Your keys says what you can do."
+          : "Your keyring is locked, so ARIA can't get to your keys. Unlock it in Customize › General › Your keys first.";
+      },
+      settingsPutBack: (groups) => this.settingsPutBack(groups),
       setProjectRoots: (roots) => this.replaceProjectRoots(roots),
       profilesChanged: async () => {
         this.emitProfiles();
@@ -888,6 +904,7 @@ export class AriaEngine {
     const compact = this.db.compactedAtOpen;
     if (compact?.error) this.fileLogger.warn("store", "Couldn't compact the database", { error: compact.error });
     else if (compact) this.fileLogger.info("store", "Compacted the database", { beforeBytes: compact.beforeBytes, afterBytes: compact.afterBytes, ms: compact.ms });
+    this.transfer.open();
     // The task tracker is chosen as soon as the store is open, before anything reads it.
     this.chooseTrackerAtStart();
     this.retention = new TranscriptRetentionRunner({
@@ -2504,7 +2521,8 @@ ${digest.text}` : note, note } : digest;
   }
 
   dataState(): DataState {
-    return this.retentionRunner.state();
+    const undoImport = this.transfer.undoable();
+    return { ...this.retentionRunner.state(), ...(undoImport ? { undoImport } : {}) };
   }
 
   setTranscriptRetention(patch: { enabled?: boolean | undefined; keepDays?: number | undefined }): DataState {
@@ -3098,18 +3116,51 @@ ${digest.text}` : note, note } : digest;
 
   // ── settings to another ARIA (docs/settings-transfer-plan.md; the work is in transfer/) ──────────────────────
 
-  /** Your settings as a file's name and text; without `groups`, all of them. Never a key. */
-  exportSettings(input: { groups?: readonly SettingsGroup[] } = {}): { name: string; text: string } {
-    return this.transfer.export(input.groups);
+  /** Your settings as a file's name and text; without `groups`, all of them. Your keys only with a passphrase, sealed with it. */
+  exportSettings(input: { groups?: readonly SettingsGroup[]; passphrase?: string } = {}): Promise<ExportedSettings> {
+    return this.transfer.export(input);
   }
 
-  /** What a settings file would do here, with a token for `importSettings`. Nothing changes. */
-  checkSettings(input: { text: string }): Promise<SettingsCheck> {
-    return this.transfer.check(input.text);
+  /** What a settings file would do here, with a token for `importSettings`. Nothing changes. The passphrase opens its keys. */
+  checkSettings(input: { text: string; passphrase?: string }): Promise<SettingsCheck> {
+    return this.transfer.check(input.text, input.passphrase);
   }
 
   importSettings(input: ImportSettingsRequest): Promise<SettingsImportResult> {
     return this.transfer.import(input);
+  }
+
+  /** Undo the last import: `dataState().undoImport` says which, while there is one. */
+  undoSettingsImport(): Promise<SettingsUndoResult> {
+    return this.transfer.undo();
+  }
+
+  /** Undoing an import put the rows of these groups back: what's kept in memory is read again, and the window hears of it. */
+  private async settingsPutBack(groups: readonly SettingsGroup[]): Promise<void> {
+    const has = (group: SettingsGroup) => groups.includes(group);
+    if (has("models")) {
+      this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
+      this.emit({ type: "utility", utility: this.utilitySettings() });
+      this.emit({ type: "budget", budget: this.dailyBudgetState() });
+      this.emit({ type: "settings", conductor: this.conductorSettings() });
+      this.emitNativeRuntime();
+    }
+    if (has("models") || has("prompts")) this.emitProfiles();
+    if (has("permissions")) this.emitPolicy();
+    if (has("proactive") || has("models")) this.proactive.reload();
+    if (has("notes") || has("prompts")) this.emitMemories();
+    if (has("time")) {
+      this.emit({ type: "time_rules", timeRules: this.db.listTimeRules(this.tracker.id) });
+      this.scheduler?.reload();
+    }
+    // The keys were put back too: what needs one starts, and the window hears which there are.
+    this.emit({ type: "attention", settings: this.attentionSettings() });
+    this.keysReadable();
+    await this.refreshConductorTools();
+    const { model, reasoningEffort } = this.conductorSettings();
+    if (has("models") && this.conductor && model && (this.status.model !== model || this.status.reasoningEffort !== reasoningEffort)) {
+      await this.setConductorModel({ model, ...(reasoningEffort ? { reasoningEffort } : {}) }).catch(this.logFailure("Going back to the chat's model"));
+    }
   }
 
   // ── UI state ────────────────────────────────────────────────────────────────────────────────────────────────

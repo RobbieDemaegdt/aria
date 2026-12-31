@@ -53,6 +53,7 @@ describe("what moves to another ARIA", () => {
       "core/src/store/store.ts: key: string",
       "core/src/store/store.ts: key: string",
       "core/src/transfer/collect.ts: key",
+      "core/src/transfer/copy.ts: key",
     ]);
   });
 

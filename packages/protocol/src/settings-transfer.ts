@@ -44,7 +44,8 @@ export type SettingsKind =
   | "prompt"
   | "note"
   | "timeRule"
-  | "routine";
+  | "routine"
+  | "key";
 
 /** One kind of entry in one group: what's new, what replaces yours, what goes (only when overwriting), and how many are the same. */
 export interface SettingsChange {
@@ -82,14 +83,32 @@ export interface SettingsPreview {
   changes: SettingsChange[];
   risks: SettingsRisk[];
   leftOut: SettingsRemark[];
+  keys: SettingsKeyChanges;
 }
+
+/**
+ * What happens to your keys here. `added` and `replaced` come from the file, once its passphrase opened them. `dropped`: a key only stays
+ * with the address or program it's for, so it goes when an import changes that, or removes its server.
+ */
+export interface SettingsKeyChanges {
+  added: SettingsKeyRef[];
+  replaced: SettingsKeyRef[];
+  dropped: SettingsKeyRef[];
+}
+
+/**
+ * The keys in a file. `locked`: they need its passphrase (`wrong`: not the one you gave); without it everything else comes along.
+ * `changed`: somebody changed the file after it was exported, so its keys stay out: they'd go where the file says now.
+ * `trouble`: why this computer can't keep a key now.
+ */
+export type SettingsKeysState = ({ state: "none" } | { state: "locked"; wrong?: true } | { state: "changed" } | { state: "open" }) & { trouble?: string };
 
 /** A key or token the other ARIA has: never its value. `server`: one of an MCP server's, by the name of its variable or header. */
 export type SettingsKeyRef =
   | { of: "voice" | "ntfyToken" | "ntfyTopic" | "pushover" | "telegram" | "anthropic" | "openai" }
   | { of: "server"; server: string; name: string };
 
-/** What the other ARIA has that its file doesn't bring: you enter it, sign in to it or install it here. */
+/** What the other ARIA has that its file doesn't bring, or has locked: you enter it, sign in to it or install it here. */
 export interface SettingsMissing {
   keys: SettingsKeyRef[];
   /** MCP servers set up in Copilot CLI alone. */
@@ -114,8 +133,17 @@ export type SettingsCheck =
       overwrite: SettingsPreview;
       /** Imported, but it needs something from you before it works. */
       todo: SettingsRemark[];
+      keys: SettingsKeysState;
       missing: SettingsMissing;
     };
+
+/** A file with your settings. `keys`: the ones that are in it, locked; `unreadable`: the ones ARIA couldn't read to put them in. */
+export interface ExportedSettings {
+  name: string;
+  text: string;
+  keys: SettingsKeyRef[];
+  unreadable: SettingsKeyRef[];
+}
 
 export interface ImportSettingsRequest {
   token: string;
@@ -132,4 +160,15 @@ export type SettingsImportResult =
   | { status: "failed"; error: string }
   /** Your settings, or what the file finds here, aren't what they were at the check: here's the new one. Nothing was changed. */
   | { status: "changed"; check: SettingsCheck }
-  | { status: "done"; changes: SettingsChange[]; leftOut: SettingsRemark[]; todo: SettingsRemark[]; keptOff: KeptOff[]; missing: SettingsMissing };
+  | { status: "done"; changes: SettingsChange[]; keys: SettingsKeyChanges; leftOut: SettingsRemark[]; todo: SettingsRemark[]; keptOff: KeptOff[]; missing: SettingsMissing };
+
+/** The last import, while it can be undone. */
+export interface UndoableImport {
+  at: number;
+  origin: SettingsOrigin;
+  mode: TransferMode;
+  groups: SettingsGroup[];
+}
+
+/** `leftOut`: what couldn't be put back, and why. */
+export type SettingsUndoResult = { status: "failed"; error: string } | { status: "done"; groups: SettingsGroup[]; leftOut: SettingsRemark[] };

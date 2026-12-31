@@ -34,7 +34,7 @@ const project = words(400);
 /** A folder or file: `~/…` in your home folder, else as it is. */
 const place = words(1_000);
 /** A name used as an object's key: `__proto__` isn't one. */
-const texts = (key: number, value: number) =>
+export const texts = (key: number, value: number) =>
   z.record(z.string().min(1).max(key), z.string().max(value)).refine((record) => !["__proto__", "constructor", "prototype"].some((name) => Object.hasOwn(record, name)), "isn't a name for a variable or header");
 
 const General = z.object({
@@ -216,13 +216,15 @@ const FileSchema = z.object({
   exportedAt: z.iso.datetime(),
   from: z.object({ appVersion: words(60), edition: z.enum(["stable", "preview"]), platform: words(20), host: z.enum(["desktop", "service"]) }),
   groups: z.object(GroupSchemas).partial(),
-  /** What the other ARIA has that isn't in here. */
+  /** What the other ARIA has that isn't in here, or only locked: the names of its keys, never one of them. */
   missing: z.object({
     keys: z.array(KeyRef).max(MANY),
     copilotServers: z.array(words(200)).max(MANY),
     plugins: z.array(words(500)).max(MANY),
     marketplaces: z.array(words(1_000)).max(MANY),
   }),
+  /** Its keys, if whoever exported it included them (seal.ts, secrets.ts). */
+  keys: z.object({ salt: z.base64().min(16).max(100), sealed: z.base64().min(16) }).optional(),
 });
 export type SettingsFile = z.output<typeof FileSchema>;
 

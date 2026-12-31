@@ -1,9 +1,11 @@
 /** Two computers for the settings transfer: each a home folder with its own ARIA, and one with everything set that a person can set. */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { SETTINGS_GROUPS, type ImportSettingsRequest, type SettingsCheck, type SettingsGroup, type SettingsImportResult } from "@aria/protocol";
 import { AriaEngine, createMemoryMcpSecretStore, FakeRuntime, type EngineOptions, type McpSecretStore } from "../../src/index.ts";
+import { SETTINGS } from "../../src/transfer/coverage.ts";
 import { makeRepo } from "../helpers.ts";
 import { ACME_CONFIG_FILE } from "./acme.ts";
 
@@ -53,7 +55,7 @@ export async function computer(options: Partial<EngineOptions> & { projects?: Re
 export const ACME_TEXT = readFileSync(ACME_CONFIG_FILE, "utf8");
 
 /** Everything a person can set, set to something else than ARIA's own. */
-export async function setUp({ engine, home }: Computer): Promise<void> {
+export async function setUp({ engine, home }: Pick<Computer, "engine" | "home">): Promise<void> {
   for (const folder of ["Plugins", "Skills", "Agents", "Reference", "voice"]) mkdirSync(path.join(home, folder), { recursive: true });
   writeFileSync(path.join(home, "voice", "model.bin"), "");
   await engine.addProjectRoot(path.join(home, "Projects"));
@@ -149,4 +151,52 @@ export async function importInto(engine: AriaEngine, text: string, request: Part
   const result = await engine.importSettings({ token, mode: "add", groups: everything(), keepOther: false, ...request });
   if (result.status !== "done") throw new Error(`The import says: ${JSON.stringify(result)}`);
   return result;
+}
+
+/** The folders `setUp` uses, on another computer. */
+export function folders(home: string): void {
+  for (const folder of ["Plugins", "Skills", "Agents", "Reference", "voice"]) mkdirSync(path.join(home, folder), { recursive: true });
+  writeFileSync(path.join(home, "voice", "model.bin"), "");
+}
+
+/** An ARIA that has settings of its own, some with a name `setUp`'s has too. Its projects: `mine`, `shop` and `scratch`. */
+export async function settle({ engine, home }: Pick<Computer, "engine" | "home">): Promise<void> {
+  folders(home);
+  await engine.addProjectRoot(path.join(home, "Projects"));
+  mkdirSync(path.join(home, "Extra"));
+  const mine = engine.getState().projects.find((p) => p.name === "mine")!;
+  await engine.saveProfile({ name: "Weekend", model: "fake-light", reasoningEffort: "low", mode: "autopilot" });
+  await engine.saveProfile({ name: "Careful", model: "fake-strong", reasoningEffort: "low", mode: "interactive", instructions: "Mine." });
+  engine.savePolicyRules([...engine.policySettings().rules, { match: "curl", effect: "never" }, { match: "npm run mine", effect: "auto", exact: true }]);
+  engine.setProjectSandbox({ repoId: mine.id, profile: "strict" });
+  engine.proactive.set({ mail: { addresses: ["me@example.com"], rules: [{ id: "own", enabled: true, conditions: [{ field: "from", value: "boss" }], outcome: "urgent" }] } });
+  engine.saveMcpServer({ name: "old-wiki", transport: "http", url: "https://old.example.com/mcp", bearerToken: "not-a-real-old-token" });
+  engine.setAriaSignInApp({ server: "old-wiki", clientId: "old" });
+  await engine.addPluginDirectory(path.join(home, "Extra"));
+  engine.savePrompt("conductor", "You are my ARIA. {{projectRoots}} {{memory}}");
+  engine.saveMemory({ text: "Only here.", scope: "global" });
+  engine.saveTimeRule({ kind: "branch", pattern: "feature/", defaultMinutes: 15 });
+  engine.saveRoutine({ name: "Mine", cron: "0 12 * * *", prompt: "Lunch?" });
+}
+
+const parsed = (text: unknown) => (typeof text === "string" ? (JSON.parse(text) as unknown) : text);
+/** Every setting that moves as it's stored, the ids and dates included. Without the sealed ones, and without what a routine did last. */
+export function stored(dataDir: string): Record<string, unknown> {
+  const db = new DatabaseSync(path.join(dataDir, "aria.db"), { readOnly: true });
+  try {
+    const all = (sql: string) => db.prepare(sql).all() as Array<Record<string, unknown>>;
+    const rows = new Map(all("SELECT * FROM settings").map((row) => [String(row.key), parsed(row.value_json)]));
+    const trackers = path.join(dataDir, "trackers");
+    return {
+      settings: Object.fromEntries(Object.entries(SETTINGS).flatMap(([key, where]) => (typeof where === "string" ? [[key, rows.get(key)]] : []))),
+      profiles: all("SELECT * FROM profiles ORDER BY id").map(({ data_json, ...row }) => ({ ...row, data: parsed(data_json) })),
+      memories: all("SELECT * FROM memories ORDER BY id"),
+      time_rules: all("SELECT * FROM time_rules ORDER BY id"),
+      routines: all("SELECT id, name, kind, cron, prompt, enabled, run_on_first_open, created_by, created_at FROM routines ORDER BY id"),
+      accounts: all("SELECT id, github_account FROM repos WHERE github_account IS NOT NULL ORDER BY id"),
+      trackers: existsSync(trackers) ? Object.fromEntries(readdirSync(trackers).map((file) => [file, readFileSync(path.join(trackers, file), "utf8")])) : {},
+    };
+  } finally {
+    db.close();
+  }
 }

@@ -16,12 +16,15 @@ import type { TransferDeps } from "./deps.ts";
 import { GroupSchemas, type Groups } from "./format.ts";
 import { alike, ID, withId, type Known } from "./merge-lists.ts";
 import { placeOut, Projects } from "./places.ts";
+import { soundKeys, type Keys, type ServerKeys } from "./secrets.ts";
 
 export interface Here {
   /** Every group, each entry with the id it has here. */
   groups: Groups;
   projects: Projects;
   missing: SettingsMissing;
+  /** Your keys, as far as they can be read now. They leave this computer only sealed. */
+  keys: Keys;
 }
 
 /** Stands in the file for an argument that looks like a key. */
@@ -81,8 +84,32 @@ export function collect(deps: TransferDeps): Here {
     notes: notes(deps, projects),
     time: time(deps, projects),
   };
-  return { groups, projects, missing: missing(deps, parts.flatMap((p) => p.keys)) };
+  return { groups, projects, missing: missing(deps, parts.flatMap((p) => p.needs)), keys: soundKeys({ ...ownKeys(deps), servers: parts.flatMap((p) => (p.keys ? [p.keys] : [])) }) };
 }
+
+/** The keys that aren't a server's. One that can't be read is left out: `missing` still names it. */
+function ownKeys(deps: TransferDeps): Omit<Keys, "servers"> {
+  const read = <T>(from: () => T | undefined): T | undefined => {
+    try {
+      return from() || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const { voice, phone, telegram, anthropic, openai } = deps.keyStores;
+  const push = read(() => phone?.getSecrets()) ?? {};
+  return definedOnly({
+    voice: read(() => voice?.getKey()),
+    ntfyTopic: read(() => deps.engine.attentionSettings().ntfyTopic),
+    ntfyToken: push.ntfyToken || undefined,
+    pushover: push.pushoverAppToken && push.pushoverUserKey ? { app: push.pushoverAppToken, user: push.pushoverUserKey } : undefined,
+    telegram: read(() => telegram?.getBotToken()),
+    anthropic: read(() => anthropic?.getKey()),
+    openai: read(() => openai?.getKey()),
+  });
+}
+
+const definedOnly = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 
 function general(deps: TransferDeps, attention: AttentionSettings | undefined, out: (folder: string) => string): Groups["general"] {
   const schema = GroupSchemas.general.shape;
@@ -199,25 +226,32 @@ function proactivePart(deps: TransferDeps, settings: ProactiveSettings, attentio
 /** Whether this value holds a key, by its look: then it isn't written in a file. */
 const looksSecret = (value: string): boolean => redactText(value) !== value;
 
-/** A server as a file has it: without its keys, and with the names of the ones it has. */
-function serverOut(server: StoredMcpServerConfig, secrets: McpServerSecrets | undefined, out: (folder: string) => string): { entry: Known<object>; keys: SettingsKeyRef[] } {
+/** A server as a file has it, without its keys; the names of the ones it has; and the keys themselves, for the sealed part. */
+export function serverOut(server: StoredMcpServerConfig, secrets: McpServerSecrets | undefined, out: (folder: string) => string): { entry: Known<object>; needs: SettingsKeyRef[]; keys?: ServerKeys } {
+  const withheld: Required<Pick<ServerKeys, "env" | "headers" | "args">> = { env: { ...secrets?.env }, headers: { ...secrets?.headers }, args: {} };
   const needs = new Set<string>([...(server.secretEnvKeys ?? []), ...(server.secretHeaderKeys ?? []), ...Object.keys(secrets?.env ?? {}), ...Object.keys(secrets?.headers ?? {})]);
-  const plain = (values: Record<string, string> | undefined) =>
+  const plain = (values: Record<string, string> | undefined, kept: Record<string, string>) =>
     Object.fromEntries(
       Object.entries(values ?? {}).filter(([key, value]) => {
         const secret = looksSecret(value);
-        if (secret) needs.add(key);
+        if (secret) {
+          needs.add(key);
+          kept[key] ??= value;
+        }
         return !secret;
       }),
     );
   const args = (server.args ?? []).map((arg, i, all) => {
     const secret = looksSecret(arg) || (i > 0 && SECRET_FLAG.test(all[i - 1]!) && !arg.startsWith("-"));
     // The stand-in of an earlier import is no key: it's still to be entered here.
-    if (secret && arg !== ENTER_AGAIN) needs.add("arguments");
+    if (secret && arg !== ENTER_AGAIN) {
+      needs.add("arguments");
+      withheld.args[String(i)] = arg;
+    }
     return secret ? ENTER_AGAIN : out(arg);
   });
-  const env = plain(server.env);
-  const headers = plain(server.headers);
+  const env = plain(server.env, withheld.env);
+  const headers = plain(server.headers, withheld.headers);
   const address = server.url !== undefined && !looksSecret(server.url) ? server.url : undefined;
   if (secrets?.fullUrl || (server.url !== undefined && address === undefined)) needs.add("address");
   if (secrets?.bearerToken) needs.add("token");
@@ -238,7 +272,14 @@ function serverOut(server: StoredMcpServerConfig, secrets: McpServerSecrets | un
     ...(server.oauthScopes ? { oauthScopes: server.oauthScopes } : {}),
     ...(server.oauthPublicClient !== undefined ? { oauthPublicClient: server.oauthPublicClient } : {}),
   };
-  return { entry: withId(entry, server.name), keys: [...needs].map((name) => ({ of: "server" as const, server: server.name, name })) };
+  const url = secrets?.fullUrl ?? (address === undefined ? server.url : undefined);
+  const some = <T extends object>(values: T) => (Object.keys(values).length > 0 ? values : undefined);
+  const keys = definedOnly({ token: secrets?.bearerToken || undefined, url, args: some(withheld.args), env: some(withheld.env), headers: some(withheld.headers) });
+  return {
+    entry: withId(entry, server.name),
+    needs: [...needs].map((name) => ({ of: "server" as const, server: server.name, name })),
+    ...(Object.keys(keys).length > 0 ? { keys: { name: server.name, ...keys } } : {}),
+  };
 }
 
 function integrationsPart(deps: TransferDeps, servers: Known<object>[], out: (folder: string) => string): Groups["integrations"] {
@@ -343,7 +384,6 @@ function missing(deps: TransferDeps, serverKeys: SettingsKeyRef[]): SettingsMiss
   const settings = deps.engine.attentionSettings();
   const { catalog, mcpConfigStore } = deps.integrations;
   const configured = new Set((mcpConfigStore?.getState().servers ?? []).map((s) => s.name));
-  const preview = deps.previewKeys();
   const has = (there: boolean | undefined, of: Exclude<SettingsKeyRef["of"], "server">): SettingsKeyRef[] => (there ? [{ of }] : []);
   return {
     keys: [
@@ -352,8 +392,8 @@ function missing(deps: TransferDeps, serverKeys: SettingsKeyRef[]): SettingsMiss
       ...has(settings.hasNtfyToken, "ntfyToken"),
       ...has(settings.hasPushoverCredentials, "pushover"),
       ...has(settings.hasTelegramBotToken, "telegram"),
-      ...has(preview.anthropic, "anthropic"),
-      ...has(preview.openai, "openai"),
+      ...has(deps.keyStores.anthropic?.hasKey(), "anthropic"),
+      ...has(deps.keyStores.openai?.hasKey(), "openai"),
       ...serverKeys,
     ],
     // GitHub's own server is there wherever Copilot is.

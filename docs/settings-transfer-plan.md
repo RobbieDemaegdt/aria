@@ -1,7 +1,7 @@
 # Plan: take your settings to another ARIA
 
-> Status: [phase 1](#phases) built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). There's nothing to see of it yet: the
-> buttons come with phase 3.
+> Status: [phases 1 and 2](#phases) built · 2026-12-31, D127 in [the decisions log](../PLAN.md#03-decisions-log). There's nothing to see of it yet:
+> the buttons come with phase 3.
 
 ## What you asked for
 
@@ -96,7 +96,8 @@ out: the project acme/shop isn't here*. No restart is needed.
   the plans and drafts ARIA makes by itself. Telegram gives a bot's messages to one reader at a time, so two ARIAs with the same bot get
   in each other's way.
 - **Undo.** Before it changes anything, ARIA keeps a copy of this computer's own settings, keys included. **Undo the last import** in the same
-  section puts everything back, also what Overwrite removed. It also takes back what you changed in the settings after the import, and says so.
+  section puts everything back, also what Overwrite removed. It's there for 30 days. In the groups you imported it also takes back what you
+  changed since, and says so.
 
 ## What moves, and what stays
 
@@ -158,8 +159,8 @@ One JSON file, `aria-settings-2026-12-31.json`, at most 4 MB:
 }
 ```
 
-`missing` names what the other ARIA has and the file doesn't bring: which keys (never their values), and what belongs to Copilot. `keys` comes with
-phase 2.
+`missing` names what the other ARIA has and the file doesn't bring, or only has locked: which keys (never their values), and what belongs to Copilot.
+`keys` is there when whoever exported it included them.
 
 It has its own version, apart from the database's. A file with a newer version is refused with *Update ARIA first*. An older one is brought up
 to date step by step, as the database is. ARIA and ARIA Preview read each other's files; what only Preview has is left out in ARIA.
@@ -187,8 +188,8 @@ computer (`\\server\share`) is left out before ARIA looks at it: on Windows, loo
 It follows **From link…** for tracker configs (D84), which already checks first and writes after:
 
 1. **Check** reads the text, checks its shape, compares it with what's here, and answers with a token and two previews, for Add and for
-   Overwrite. Nothing is written.
-2. **Import** takes the token, Add or Overwrite, the ticked groups, your answer about both computers, and the passphrase. It applies exactly
+   Overwrite. Nothing is written. With the passphrase it opens the keys, and the previews say what they change too.
+2. **Import** takes the token, Add or Overwrite, the ticked groups, and your answer about both computers. It applies exactly
    what was checked. If your settings changed in the meantime, it shows the preview again: Overwrite never removes something you didn't see.
 
 Both sides take the same form first: the file, and this ARIA's settings as an export of it would have them. What a group becomes is then worked out from
@@ -216,19 +217,21 @@ have. So the import saves it as ARIA's own server, unless Copilot CLI has one wi
 
 ### The copy, and Undo
 
-The copy is a settings file in ARIA's data folder, which tasks can't read, with two things a normal export doesn't have: this computer's own ids,
-and its keys and sign-ins as the database has them, still sealed. So only this computer can open it, and nobody has to think of a passphrase.
-ARIA keeps one copy, from before the last import, and writes it before the first change: if ARIA stops halfway, Undo is there at the next start.
+Before an import changes anything, ARIA keeps what the ticked groups have here, as it is stored: the rows of the database, the tracker configs, and
+the keys as the database has them, still sealed. So only this computer can open them, and nobody has to think of a passphrase. The copy is in the
+database itself, which tasks can't read. If ARIA can't make it, it imports nothing; if ARIA stops halfway, Undo is there at the next start.
 
-Undo is an Overwrite from that copy of every group, through the same code, with these differences:
+Undo puts those rows back, all at once. An import from a file couldn't do that: a file has no ids or dates, and it is checked as a stranger's. So this
+comes back exactly as it was: a profile's id, which earlier tasks know it by; a rule that marks notifications as read by itself; an old command rule
+that today's checks would refuse; and a key the import brought goes away again. What has an effect of its own, such as the chat's model or the
+tracker, goes through Customize's functions first.
 
-- **Keys become exactly what they were**, so one that the import brought goes away again. A normal Overwrite never removes a key only because the
-  file doesn't have it.
-- **Your own rules come back as they were.** The checks for a stranger's file don't apply: a rule you turned on stays on, and an old command rule
-  that today's checks would refuse is put back.
-- **Profiles keep their id**, so earlier tasks still know theirs.
-
-One thing stays: a tracker config file that the import added is still in the folder, and nothing uses it.
+- **Only the groups you imported** go back. In those, it also takes back what you changed since.
+- **A sign-in keeps the tokens it has now**, since a provider can end a whole sign-in when an old token is used again.
+- **A routine keeps when it last ran**, so that no morning brief comes twice. While a routine runs, or a timesheet is being made, Undo waits.
+- **One copy, for 30 days**: the last import's. The keys it replaced are in it, sealed, and shouldn't stay for good. An import that changes nothing
+  leaves the copy of the one before. After an update of ARIA that changes the database, the copy is of no use and goes.
+- **These stay**: a tracker config file the import added, which nothing uses then, and projects that came with its project folders.
 
 ### Keys and tokens
 
@@ -241,11 +244,15 @@ folders, and whoever has it would have your accounts.
 - The passphrase has at least 12 characters. ARIA doesn't keep it, and can't open the file without it.
 - The sealed part also holds a fingerprint of the rest of the file. If someone changed a server's address in the file, the fingerprint is
   wrong and ARIA imports no keys: otherwise your token would go to that address.
+- Someone who does know the passphrase can't hide anything among the keys either. A server's keys have to be exactly what the file says is missing from
+  it, or they stay out. What only passes for a key, such as another `PATH`, is shown in *Check these* for what it is.
 - A key in the file replaces the same key here, with Add too. Undo brings the old one back.
 - A key only stays with the address or program it was for. If the file gives your server "docs" another address and no key, your token for "docs"
-  is dropped rather than sent there, as the import from Copilot CLI already does. The preview says so, with Add too.
+  is dropped rather than sent there, as the import from Copilot CLI already does. The same goes for the keys of the cloud voice and of ntfy. The
+  preview names the keys that go, with Add too.
 - You can import without the passphrase: everything but the keys then comes along.
-- While the keyring is locked, ARIA can't read your keys. The export says so, and doesn't leave them out without a word.
+- While the keyring is locked, ARIA can't read your keys. The export says so, and doesn't leave them out without a word. It also names a key it
+  can't put in a file.
 - Without a keyring on Linux, ARIA has nowhere to keep them. The dialog says so, as Customize does.
 
 Without keys in the file, the result lists which ones to enter again. Two things that aren't keys by name are treated as one: the ntfy
@@ -284,7 +291,9 @@ New files are in `packages/core/src/transfer/`.
 | `apply.ts` | Makes this ARIA what `merge.ts` says, and *Yes, both* |
 | `transfer.ts` | Export, check with a token, import |
 | `coverage.ts` | Every setting ARIA stores: the group it's in, or why it stays |
-| `copy.ts`, `seal.ts` | Phase 2: the copy before an import with Undo, and the passphrase |
+| `secrets.ts` | The keys: what's sealed, whether it fits the file, and what it changes here |
+| `seal.ts` | The passphrase |
+| `copy.ts` | The copy before an import, and Undo |
 | [config.ts](../packages/core/src/integrations/config.ts), [integrations.ts](../packages/core/src/integrations/integrations.ts) | `importServers` and `importSetup`, and the fix below |
 | [engine.ts](../packages/core/src/engine.ts) | `exportSettings`, `checkSettings`, `importSettings`, `undoSettingsImport`; thin, since it's long already |
 | [actions.ts](../packages/core/src/api/actions.ts), [channels.ts](../packages/protocol/src/channels.ts), [index.ts](../packages/protocol/src/index.ts), [client.ts](../packages/protocol/src/client.ts) | Those four as `sensitive`, and `saveSettingsFile` and `openSettingsFile` as `pc`, for the dialogs |
@@ -309,12 +318,15 @@ because the form in Customize has no field for variables and Copilot's import ta
 | Phase | What | Size | Done when |
 | --- | --- | --- | --- |
 | 1, built | The bug above. Then the engine: the file, `places.ts`, export, check and import for every group but the keys, with Add and Overwrite | L | A test moves a fully set-up ARIA into an empty one, and an export of that one says the same. After an Overwrite of a full one too. |
-| 2 | Keys and tokens with a passphrase, the copy, and Undo | M | A test undoes an Overwrite, and every setting and key is as it was |
+| 2, built | Keys and tokens with a passphrase, the copy, and Undo | M | A test undoes an Overwrite, and every setting and key is as it was |
 | 3 | The window: the section, both dialogs, other devices, and a field for a server's variables in Customize, since there's none to enter a missing key in | M | You can move your settings between two computers |
 | 4 | *Coming from another computer?* in Getting Started, the manual (chapters 14 and 15), `SECURITY.md`, the release note | S | Someone new finds it on the first start |
 
-Phases 1 to 3 together are the first version worth trying. Overwrite doesn't go in a preview without Undo, so until then nothing can ask for an
-import: the engine has the functions, and the table of actions doesn't.
+Phases 1 to 3 together are the first version worth trying. Until phase 3 nothing can ask for an import: the engine has the functions, and the table
+of actions doesn't.
+
+Phase 2 also fixed a bug that was there before it. Replacing your Telegram bot's token by another one failed on the old bot's place in its messages, and
+after that every change of a setting such as Focus mode failed too, until ARIA was started again.
 
 ## Tests
 
@@ -326,8 +338,10 @@ import: the engine has the functions, and the table of actions doesn't.
   another system's folders; a server and a desktop; ARIA to Preview and back; both answers to *Will you keep using the other ARIA too?*; full lists.
 - **Add** removes nothing, for every group. **Overwrite** removes exactly what the preview named: not Copilot CLI's servers, a built-in or running
   routine, the last profile, a project, or a group that isn't ticked or isn't in the file. A note added after the check brings the preview back.
-- **Undo** after Add and after Overwrite: every setting, key and sign-in as before, a key the import brought gone, a live *Mark as read* rule still
-  live; after ARIA stopped halfway; a second import replaces the copy.
+- **Undo** ([settings-undo.test.ts](../packages/core/test/settings-undo.test.ts)) after Add and after Overwrite: the stored rows are what they were, one
+  by one; a live *Mark as read* rule still live; after ARIA stopped halfway; a second import replaces the copy; other groups stay as they are.
+- **Keys** ([settings-keys.test.ts](../packages/host/test/settings-keys.test.ts)), two computers that seal with keys of their own, put together as the
+  app does it: there and back, a wrong passphrase, a changed file, things hidden among the keys, a locked keyring and none, and Undo.
 - **Hostile files**: not JSON, too large, a newer version, unknown fields, `__proto__`, invisible characters in a name, a broad Auto rule, a
   folder with passwords, a wrong passphrase, a changed server address next to sealed keys, and one without keys for a server whose token is here.
 - **No secrets**: an export without a passphrase, of an ARIA with a fake one of every key, contains none of them. Neither does the log.

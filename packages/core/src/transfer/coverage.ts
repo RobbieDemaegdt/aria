@@ -60,6 +60,7 @@ export const SETTINGS: Readonly<Record<string, Travels>> = {
   "integrations.helpers": THIS_COMPUTER,
   "log.level": THIS_COMPUTER,
   "onboarding.state": THIS_COMPUTER,
+  "settings.lastImport": THIS_COMPUTER,
   "store.compactPending": THIS_COMPUTER,
   "store.lastCompact": THIS_COMPUTER,
   timeZone: THIS_COMPUTER,

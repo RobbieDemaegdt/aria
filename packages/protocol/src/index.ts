@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, OpenPairingInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput, SetTimeZoneInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
+import type { UndoableImport } from "./settings-transfer.ts";
 import type {
   FilterDecider,
   FilterLogEntry,
@@ -857,6 +858,8 @@ export interface DataState {
   /** The next start compacts the file. */
   compactPending: boolean;
   lastCompact?: DatabaseCompact;
+  /** Undo the last import of settings (docs/settings-transfer-plan.md): the import, while it can be undone. */
+  undoImport?: UndoableImport;
 }
 
 export interface TelegramRelayStatus {
