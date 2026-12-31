@@ -1,6 +1,7 @@
 # Plan: show which project a chat message starts a session in
 
-> Status: proposed, nothing built · 2026-12-31
+> Status: proposed, nothing built · 2026-12-31 · updated the same day: you want to see the project **before** you send, so B leads,
+> with the project highlighted in your text and `#project` as a reference
 
 ## The problem
 
@@ -34,12 +35,120 @@ Three things follow from this:
 
 | | What you see | When | Certain? | Size |
 |---|---|---|---|---|
-| **A. Say what happened** | "New session in billing" on your message and on the card, and a way to correct it | After | Yes, it's what the engine did | Small |
-| **B. Project chip in the composer** | The project ARIA matched, and the words it matched, while you type. You can change or pin it | Before | A match is a hint, a pinned project is enforced | Medium |
+| **B. Highlight and `#project`** (first) | The project lights up in your text while you type. `#billing` is a fixed reference to it | Before you send | A plain word is a hint, a `#` reference is enforced | Medium |
+| **A. Say what happened** | "New session in billing" under your message and on the card, and a way to correct it | After | Yes, it's what the engine did | Small |
 | **C. Ask when unsure** | A card with **Start in…** when your words don't point at one project | Between | Yes, you decide | Medium |
 
-**Recommendation: build all three, in the order A, B, C.** Each is useful alone. A fixes "what did it do?", B fixes "did it
-understand me?", and C stops the wrong guesses. If you want only one, take **B**: it's the direct answer to the question.
+**Recommendation: B first, then A.** B answers "did ARIA understand which project I mean?" while you can still change the message. A
+confirms it afterwards. C is optional, and may not be needed once `#` is there.
+
+### B. Highlight and `#project`
+
+```
+You type a project's name in plain words. ARIA recognises it: a dotted underline.
+
+  │ fix the failing invoice test in billing                               ➤ │
+                                    ·······
+  Looks like project billing · [Use #billing]
+
+You type # and pick from the list:
+
+  ┌───────────────────────────────────────────────┐
+  │ ▣ #billing          acme/billing              │
+  │ ▣ #billing-web      acme/billing-web          │
+  └───────────────────────────────────────────────┘
+  │ fix the failing invoice test in #bil                                  ➤ │
+
+It's a reference now: a filled label.
+
+  │ fix the failing invoice test in [#billing]                            ➤ │
+  If this starts a session, it starts in billing
+```
+
+**Two levels, and they look different:**
+
+| | Plain words: "billing" | Reference: `#billing` |
+|---|---|---|
+| Looks like | Dotted underline | Filled label |
+| Means | "ARIA recognises this" | "This project, no other" |
+| What ARIA gets | A hint | The exact project |
+| Session in another project | Possible | Refused by the engine |
+
+- **The line under the text field** says it in words, so it doesn't depend on colour alone. It also works for a screen reader. While
+  there's a match, it takes the place of the keyboard tips, and it shows on a phone too.
+- **Use #billing** turns the plain words into the reference with one click.
+- **No match, no highlight.** That is a signal too: ARIA doesn't recognise a project in your message yet.
+- **Several projects:** "make the same change in `#api` and `#web`" may start a session in both, and in no other project.
+- **It lasts for one message**, because it's part of the text. Delete the `#`, and the rule is gone.
+- **Your sent message keeps the label**, so you can look back at it.
+- It never promises a session. "What's in the README of `#billing`?" is a question, and ARIA just answers it for that project.
+
+#### Why `#` and not `@`
+
+| | `@billing` | `#billing` |
+|---|---|---|
+| Used today | Yes: `@task` at the start of a message goes straight to that task and skips ARIA | No |
+| Clash | A task and a project can have the same name. `@billing fix this` would then reach the wrong one | Only with numbers such as `#123`, for an issue or a tracker task |
+
+So **`@` is a task, `#` is a project**. A `#` only counts when a project really has that name, so `#123` and `#todo` stay plain
+text, and a name of only digits can't be a reference. If you type `@` out of habit at the start of a message, the list also shows
+your projects under the tasks, and picking one writes `#billing`.
+
+#### How a reference is written
+
+- The project's name, with `-` for spaces: `#Garden-Castle-Defense`. Letter case doesn't matter.
+- Two projects with one name: the list offers `#owner/repo` for each, or the parent folder's name with it when there's no GitHub remote.
+  The short form then isn't a reference, because it doesn't say which one.
+- `#` starts a reference at the start of the message or after a space or a bracket, never inside a word or a link.
+
+**The reference is the text itself.** Nothing extra is sent with the message, so it works the same from the quick prompt bar, a phone,
+Telegram and a kept draft.
+
+#### What counts as a match in plain words
+
+One plain function, no model call, so it runs on every key press and costs nothing:
+
+1. A GitHub link to the project's code (`codeLinks` in [repo-links.ts](../packages/core/src/tasks/repo-links.ts) finds these).
+2. The project's full name or `owner/repo`, as whole words. Letter case, spaces, `-` and `_` don't matter:
+   "garden castle defense" finds `garden-castle-defense`.
+3. Several words in a row from a longer name, if only one project has them: "castle defense".
+
+Never on part of a word or one short word. Hidden projects don't count. When words match several projects, the line asks
+"Which project?" with a button for each.
+
+**The project called "ARIA" is a special case.** "ARIA, what's running?" speaks to the assistant. In plain words, a project with the
+assistant's name only matches with a cue next to it ("in aria", "the aria repo", "aria project"). The same goes for names that
+are everyday words, such as `app`, `docs` or `test`. `#aria` always works: there you say it yourself.
+
+#### Can a text field show a highlight?
+
+Yes. The first version of this plan left it out, because a text field can't colour part of its text. The usual way
+round it is a second layer behind the field, with the same text, that draws only the underline and the label. A prototype in the
+Chromium that Playwright uses kept both layers aligned over several lines, scrolled to the end, and with a visible scrollbar.
+
+Three things to hold on to:
+
+- **Only decoration, no size.** The highlight must not make letters wider (no bold, no padding), or the layers drift apart.
+- **The same font on both layers**, also on a phone, where [styles.css](../apps/desktop/src/renderer/src/styles.css) makes a text field 16px.
+- **Not tried yet:** Safari on an iPhone, and Windows with display scaling. If a layer can't be kept aligned somewhere, the line under
+  the field still tells you the project there.
+
+#### Changes
+
+- New `packages/protocol/src/project-match.ts`, shared by the window and the engine so both always agree. It returns each match with
+  its project, its place in the text, and whether it's a reference or plain words. It also writes the reference for a project.
+- New component `HighlightedInput` in the renderer: the text field with the layer behind it. Used by
+  [Chat.tsx](../apps/desktop/src/renderer/src/components/Chat.tsx) and
+  [QuickPromptBar.tsx](../apps/desktop/src/renderer/src/components/QuickPromptBar.tsx). Not active while you reply to a task or type a
+  `/command`.
+- The `#` list, next to the `@` and `/` lists in both. It opens anywhere in the message, where those two open only at the start, so it
+  needs the cursor's position.
+- [engine.ts](../packages/core/src/engine.ts): add a short line to what ARIA gets with the message ("#billing is the project billing" or
+  "These words may mean the project billing"). Refuse `start_task` in another project while your message has a reference, and name the
+  right one so ARIA can correct itself.
+- [templates.ts](../packages/core/src/prompts/templates.ts): one rule on how to read that line. Someone who edited their ARIA prompt
+  keeps their own text, so the refusal in the engine must not depend on it.
+- `resolveProject`: also accept `owner/repo`, and give an error when two projects share a name, with their folders.
 
 ### A. Say what happened
 
@@ -76,61 +185,6 @@ understand me?", and C stops the wrong guesses. If you want only one, take **B**
   [CardsTask.tsx](../apps/desktop/src/renderer/src/components/CardsTask.tsx): the line and the label, on a phone too.
 - A new action `moveTask` in [actions.ts](../packages/core/src/api/actions.ts), using the existing cancel and start.
 
-### B. Project chip in the composer
-
-```
-A match (a hint, dashed):
-  ┌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┐
-  ╎ ▣ billing · from "billing"  ▾ ✕ ╎   A session for this would start here
-  └╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┘
-  │ fix the failing invoice test in billing                               ➤ │
-
-Pinned (your pick, solid):
-  [ ▣ billing ▾ ✕ ]   A session starts here
-
-Two match:
-  Which project?  [billing-api]  [billing-web]
-
-None matches: no chip, only a small [+ Project] button
-```
-
-- **It quotes the words it matched**, so you see why it chose that project.
-- **A match is a hint.** It goes to ARIA with your message, and ARIA can still answer without starting anything.
-- **A pinned project is a rule.** You pin by picking from the chip's list, from **+ Project**, or from a new Projects group in the
-  `@` list. Picking from `@` sets the chip and leaves no `@name` in the text, because `@name` already means a task. If ARIA
-  then calls `start_task` for another project, the engine refuses and names yours.
-- **A pin lasts for one message**, so it can't quietly steer a later, unrelated one.
-- **✕** drops the match for this message.
-
-**What counts as a match.** One plain function, no model call, so it runs on every key press and costs nothing:
-
-1. A GitHub link to the project's code (`codeLinks` in [repo-links.ts](../packages/core/src/tasks/repo-links.ts) does this).
-2. The project's full name or `owner/repo`, as whole words. Letter case, spaces, `-` and `_` don't matter:
-   "garden castle defense" finds `garden-castle-defense`.
-3. Several words in a row from a longer name, if only one project has them: "castle defense".
-
-Never on part of a word or one short word. Hidden projects don't count.
-
-**The project called "ARIA" is a special case.** "ARIA, what's running?" speaks to the assistant. A project whose name is the
-assistant's only matches with a cue next to it ("in aria", "the aria repo", "aria project") or by `owner/repo`.
-The same goes for names that are everyday words, such as `app`, `docs` or `test`.
-
-**Changes**
-
-- New `packages/protocol/src/project-match.ts`, shared by the window and the engine so both always agree. It returns the
-  projects with the matched words.
-- `SendMessageInput`: `projectId?: number | null` (a number is a pin, `null` is "you pressed ✕").
-- [engine.ts](../packages/core/src/engine.ts): add a short line to what ARIA gets with the message ("The user picked project
-  billing" or "These words match project billing"). Refuse `start_task` elsewhere while a project is pinned.
-- [templates.ts](../packages/core/src/prompts/templates.ts): one rule on how to read that line. Someone who edited their ARIA prompt
-  keeps their own text, so the refusal in the engine must not depend on it.
-- `resolveProject`: also accept `owner/repo`, and give an error when two projects share a name, with their folders.
-- [Chat.tsx](../apps/desktop/src/renderer/src/components/Chat.tsx) and
-  [QuickPromptBar.tsx](../apps/desktop/src/renderer/src/components/QuickPromptBar.tsx): the chip. Not shown while you reply to
-  a task or type a `/command`. The pin is kept with the draft.
-
-Telegram has no composer. The engine runs the same match there, so ARIA gets the hint and the reply names the project.
-
 ### C. Ask when unsure
 
 ```
@@ -146,10 +200,10 @@ When ARIA starts a session, the engine compares its project with your words, usi
 
 | Your words | What happens |
 |---|---|
-| Name or pin this project | Starts straight away, as today |
+| Name this project, or refer to it with `#` | Starts straight away |
 | Name no project, but one of your last few messages or ARIA's last reply named this one ("yes, do that") | Starts straight away |
 | Name no project at all | The card, with ARIA's guess filled in |
-| Match several projects, or a different one | The card, with a line saying why |
+| Match several projects, or a different one, without a `#` | The card, with a line saying why |
 
 - It's the **Ask me** proposal card with a project list added, so Start, Dismiss, "needs you" and the phone work already.
 - **Setting** in Customize › Models & budget: "Check the project before a session starts": *When unsure* (default), *Always*,
@@ -161,7 +215,7 @@ When ARIA starts a session, the engine compares its project with your words, usi
 [CardsTask.tsx](../apps/desktop/src/renderer/src/components/CardsTask.tsx), the setting.
 
 **The risk is asking too often.** Vague names that ARIA resolves well today ("the castle game") would now get a card. That's why C
-comes last: with B in use, the match has been tried on real messages first.
+comes last, and only if wrong guesses still happen with B in use.
 
 ### Looked at and left out
 
@@ -169,31 +223,37 @@ comes last: with B in use, the match has been tried on real messages first.
 - **Only change the prompt**, so ARIA says "I'll start this in billing". Cheap, but the model can forget it, and it comes too late
   to stop anything. The label in A says the same and is always right.
 - **Let the composer start the session itself**, without ARIA. The New session page does this already, with the project chosen.
-- **Colour the matched words inside the text field.** A text field can't do that without a second layer behind it that has to
-  stay aligned. Quoting the words in the chip gives the same answer.
+- **A separate project chip above the text field** (B in the first version of this plan). It works, but it's one more thing to look
+  at and to clear. The highlight is where you're already looking.
+- **`@` for projects as well.** See [Why `#` and not `@`](#why--and-not-).
 
 ## Order of work
 
-1. **A**, plus the `resolveProject` fix for two projects with one name.
-2. **B:** the match function and its tests first, then the engine, then the chip.
-3. **C**, after using B for a while.
+1. **B, the match:** `project-match.ts` with its tests, and the `resolveProject` fix for two projects with one name.
+2. **B, the text field:** the highlight, the line under it and the `#` list, in the chat and the quick prompt bar.
+3. **B, the engine:** the line ARIA gets, and the refusal. It ships together with step 2: a label that looks fixed has to be fixed.
+4. **A.**
+5. **C**, only if it's still needed.
 
-Each step is its own pull request, with a decision row in [PLAN.md](../PLAN.md) and an update of
+B, A and C are a pull request each, with a decision row in [PLAN.md](../PLAN.md) and an update of
 [chapter 3 of the manual](manual/03-background-tasks.md).
 
 ## Tests
 
 - **Match function:** letter case, `-`, `_` and spaces, `owner/repo`, links, part of a word, two matches, two projects with one name,
-  hidden projects, the project called ARIA, everyday words.
-- **Engine:** the line lands on the right message, also with two sessions or a second message sent meanwhile. A pinned project
-  refuses another one. A pin is gone after its message. A routine is never asked. "Yes, do that" doesn't ask.
-- **Move:** the old session stops and keeps its branch, and the new one starts from the other project's default branch.
-- **Window:** scripted UI specs on the fake runtime (no AI credits) for the line, the label, the chip and the card, on a phone too.
+  hidden projects, the project called ARIA, everyday words. For `#`: `#123`, `#todo`, inside a link, before a comma or a full stop, a
+  project that was removed.
+- **Text field:** both layers have the same height and scroll position with one line, wrapped lines, a long message with a scrollbar,
+  and on a phone. Typing, undo, paste and dictation work as before.
+- **Engine:** a reference refuses another project, two references allow both, and the rule is gone with the next message. A second
+  message sent while ARIA still answers the first doesn't change the first one's rule. The line under your message (A) lands on the
+  right message.
+- **Move (A):** the old session stops and keeps its branch, and the new one starts from the other project's default branch.
+- **Card (C):** a routine is never asked, and "yes, do that" doesn't ask.
+- **Window:** scripted UI specs on the fake runtime (no AI credits) for the highlight, the `#` list and the line, on a phone too.
 
 ## Questions for you
 
-1. **All three, or only some?** Proposed: all three, one at a time, starting with A.
-2. **Should a pin last one message?** Proposed: yes. The alternative keeps it until you press ✕, which suits a long talk about one
-   project but is easy to forget.
-3. **Should C ask when you name no project?** Proposed: yes, as *When unsure*. The alternative asks only when several
-   projects match, which means fewer cards and more silent guesses.
+1. **`#` for projects?** Proposed: yes, with `@` staying for tasks.
+2. **Should plain words light up as well, or only `#`?** Proposed: both. Only `#` is simpler and never wrong, but you'd have to
+   remember to type it, and a message without it would look the same as today.
