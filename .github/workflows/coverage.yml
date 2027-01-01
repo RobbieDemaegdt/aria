@@ -1,0 +1,156 @@
+# What the unit tests and the UI specs run between them, and the line a pull request mustn't drop under (D131,
+# docs/test-coverage-plan.md). A push to main makes the figures; a pull request is compared with them. ci.yml's jobs stay as they are: the
+# app here is built instrumented, and theirs is the one that ships.
+name: Coverage
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  # Both systems, so a line only one of them runs counts.
+  unit:
+    name: Unit tests with coverage (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm run coverage:unit
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-raw-unit-${{ matrix.os }}
+          path: coverage/raw
+          if-no-files-found: error
+          retention-days: 3
+
+  ui:
+    name: UI specs with coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox dbus gnome-keyring libnss3-tools
+          npx playwright install --with-deps chromium
+
+      - name: Fetch Electron
+        run: npx --no-install install-electron
+
+      - name: Let Electron have its sandbox
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
+      - name: Build and run the UI specs
+        run: apps/desktop/scripts/in-linux-desktop.sh npm run coverage:ui -- --timeout 180000
+
+      - name: Keep the pictures of what failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-ui-specs-failed
+          path: apps/desktop/e2e/.artifacts
+          include-hidden-files: true
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-raw-ui
+          path: coverage/raw
+          if-no-files-found: error
+          retention-days: 3
+
+  report:
+    name: Coverage against main
+    needs: [unit, ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # To fetch main's figures from its run.
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-raw-*
+          path: coverage/raw
+          merge-multiple: true
+
+      - name: Add it up
+        run: npm run coverage:report
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-summary
+          path: coverage/summary.json
+          retention-days: 90
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: coverage/html
+          retention-days: 14
+
+      - name: No worse than main
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          main_run() { gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty' "$@"; }
+          # The run of the commit this pull request is on, or else main's latest.
+          id=$(main_run --commit "$BASE_SHA")
+          [ -n "$id" ] || id=$(main_run)
+          if [ -z "$id" ]; then
+            echo "::warning::main has no coverage figures yet, so nothing was compared."
+            exit 0
+          fi
+          gh run download "$id" --repo "$GITHUB_REPOSITORY" --name coverage-summary --dir "$RUNNER_TEMP/main"
+          node tools/coverage/ratchet.mjs "$RUNNER_TEMP/main/summary.json" coverage/summary.json

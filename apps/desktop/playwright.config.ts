@@ -1,4 +1,7 @@
 import { defineConfig } from "@playwright/test";
+import { keepCoverage } from "./e2e/coverage-hook.ts";
+
+if (process.env.ARIA_COVERAGE) keepCoverage();
 
 export default defineConfig({
   testDir: "e2e",
