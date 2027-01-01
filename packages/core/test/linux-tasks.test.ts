@@ -285,6 +285,7 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
   const apt = (file: string) => file === "/usr/bin/apt";
   it.each([
     [policy("Bubblewrap: sandbox networking requires 'slirp4netns' on PATH: No such file or directory (os error 2). Install slirp4netns."), /^`slirp4netns`.*isn't installed$/, /sudo apt install bubblewrap slirp4netns iptables iproute2/],
+    [policy("Bubblewrap: slirp4netns startup and network rule installation exited during startup (exit status: 127)"), /^`slirp4netns`.*isn't installed$/, /slirp4netns/],
     [policy("Bubblewrap: sandbox networking requires 'iptables' on PATH to enforce proxy-only egress: No such file or directory (os error 2)."), /^`iptables`.*isn't installed$/, /sudo apt install/],
     [policy("Bubblewrap: sandbox networking requires 'ip', which was not found on PATH or in /usr/local/sbin:/usr/sbin:/sbin"), /^`ip`.*isn't installed$/, /iproute2/],
     [policy("Bubblewrap: sandbox networking requires util-linux 'unshare' on PATH: No such file or directory (os error 2)"), /^`unshare`.*isn't installed$/, /util-linux/],

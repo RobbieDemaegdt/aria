@@ -53,8 +53,8 @@ export function allowOnUbuntu(program: string): string {
 
 /** The program the runtime says it can't find: "sandbox networking requires 'slirp4netns' on PATH: No such file". It names one at a time. */
 const missingProgram = (said: string): string | undefined =>
-  /requires (?:[\w-]+ )?'([\w.-]+)' on PATH/i.exec(said)?.[1] ??
-  /(?:^|[\s:])(slirp4netns|iptables|ip|unshare)(?::\s*|\s+)(?:command\s+)?not found/i.exec(said)?.[1] ??
+  /requires (?:[\w-]+ )?'([\w.-]+)'(?: on PATH|, which was not found on PATH)/i.exec(said)?.[1] ??
+  /(?:^|[\s:'"`])(slirp4netns|iptables|ip|unshare)(?:['"`]?\s*:\s*(?:command\s+)?not found|\b[^\n]*(?:command\s+not\s+found|not\s+found|exit(?:ed)?(?: with)? (?:status|code):?\s*127))/i.exec(said)?.[1] ??
   (/(?:bwrap|bubblewrap)[^.]*(?:not found|not installed|isn't installed|could not be found)|install bubblewrap/i.test(said) ? "bwrap" : undefined);
 
 /** What a sandbox that doesn't work here means, from what the runtime or Bubblewrap said. */

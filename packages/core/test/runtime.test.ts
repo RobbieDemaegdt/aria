@@ -215,8 +215,10 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     const runtime = new CopilotRuntime(() => client as unknown as CopilotClient);
     await runtime.start();
     await runtime.openWorker(workerConfig({ sandbox: { ...sandbox, denied: ["/run/systemd/resolve/io.systemd.Resolve"] } }));
-    const sent = session.rpc.options.update.mock.calls[0]![0] as unknown as { sandboxConfig: { userPolicy: { filesystem: { deniedPaths?: string[] } } } };
-    expect(sent.sandboxConfig.userPolicy.filesystem.deniedPaths).toEqual(["/run/systemd/resolve/io.systemd.Resolve"]);
+    const sent = session.rpc.options.update.mock.calls[0]![0] as {
+      permissions: { sandbox: { userPolicy: { filesystem: { deniedPaths?: string[] } } } };
+    };
+    expect(sent.permissions.sandbox.userPolicy.filesystem.deniedPaths).toEqual(["/run/systemd/resolve/io.systemd.Resolve"]);
   });
 
   it("includes the SDK session workspacePath in the sandbox readwritePaths when reported", async () => {
