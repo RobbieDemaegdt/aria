@@ -2,7 +2,8 @@
  * What the tracker drafter's session may call (D83): the read tools of one server that ARIA may call on its own (read
  * class, named like a read, Auto for ARIA), without the generic request tools such as `api_get`, and its own
  * `propose_tracker_config`. No write tool, no built-in tool, no other server. The policy is the second line behind
- * `availableTools`, and it stops the reads after `MAX_DRAFTER_READS` or once the draft is done.
+ * `availableTools`, and it stops the reads after `MAX_DRAFTER_READS`, once the draft is done, or when time is nearly
+ * up with nothing proposed. The session's pre-tool hook asks it too: the runtime asks no permission for a read-only tool.
  */
 import type { McpConfigState } from "../../integrations/config.ts";
 import { duplicates, isSeen, viewTools, type Catalog, type CatalogTool, type StoredRule } from "../../integrations/rules.ts";
@@ -12,6 +13,10 @@ import type { PermissionAsk, PermissionVerdict, PolicyDecider } from "../../runt
 export const PROPOSE_TOOL = "propose_tracker_config";
 /** The reads a drafting session may make. */
 export const MAX_DRAFTER_READS = 30;
+/** The whole drafting session's time, Try it included. */
+export const DRAFTER_TIMEOUT_MS = 10 * 60_000;
+/** With nothing proposed after this long, no more reads: what is left is for proposing (D98). */
+export const DRAFTER_READ_MS = 5 * 60_000;
 
 /** A tool that sends any request it is given (`api_get`, `http_request`, `graphql`): the drafter reads with the server's own reads. */
 export function isGenericRequestTool(tool: string): boolean {
@@ -73,6 +78,7 @@ export class DrafterPolicy implements PolicyDecider {
     private readonly readWires: ReadonlySet<string>,
     private readonly done: () => boolean,
     private readonly maxReads = MAX_DRAFTER_READS,
+    private readonly timeUp: () => boolean = () => false,
   ) {}
 
   /** The reads it approved. */
@@ -91,6 +97,7 @@ export class DrafterPolicy implements PolicyDecider {
       if (!this.readWires.has(ask.tool)) return { approve: false, reason: `${ask.tool} isn't one of the drafter's read tools.` };
       if (this.done()) return { approve: false, reason: "The draft is done: no more reads." };
       if (this.reads >= this.maxReads) return { approve: false, reason: `The drafter has made its ${this.maxReads} reads. Propose the config with what you have.` };
+      if (this.timeUp()) return { approve: false, reason: "Time is nearly up: propose the config with what you have." };
       this.reads++;
       return { approve: true };
     }

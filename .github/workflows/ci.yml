@@ -34,3 +34,262 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+  # ARIA on Linux (docs/linux-plan.md): a real bash, letter case and links, which Windows can't try.
+  linux:
+    name: Typecheck and unit tests on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+  # A task's real sandbox: Copilot's runtime with Bubblewrap, and a scripted model on the same machine. No account and no credits.
+  sandbox:
+    name: Tasks in the real sandbox on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install what the sandbox needs
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
+
+      # Ubuntu doesn't allow sandboxes at first, and they find no names there. ARIA says which lines change that: they're done here as they're
+      # said, so the advice is tried too.
+      - name: What ARIA says on a fresh Ubuntu
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          ARIA_ADVICE="$RUNNER_TEMP/advice.sh" npm run test:sandbox -w @aria/core -- advice
+          cat "$RUNNER_TEMP/advice.sh"
+          bash -e "$RUNNER_TEMP/advice.sh"
+          grep '^hosts:' /etc/nsswitch.conf
+
+      - name: Tasks in the sandbox
+        run: npm run test:sandbox -w @aria/core
+
+  # The app itself on Linux: the scripted UI specs, in a small desktop with GNOME's keyring. No model, no account and no credits.
+  desktop:
+    name: The app in a Linux desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox dbus gnome-keyring libnss3-tools
+          npx playwright install --with-deps chromium
+
+      # It isn't in the package: Electron fetches itself at its first start, and here something has to be done to it before.
+      - name: Fetch Electron
+        run: npx --no-install install-electron
+
+      # Ubuntu lets Electron make its sandbox only by this program, and only when it's root's. A package does the same.
+      - name: Let Electron have its sandbox
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
+      - name: Build
+        run: npm run build
+
+      - name: UI specs
+        working-directory: apps/desktop
+        run: scripts/in-linux-desktop.sh npx playwright test ui- --trace off --timeout 180000
+
+      # In words too, for who only has the log: the page as it was when it failed.
+      - name: Say what was on the screen of what failed
+        if: failure()
+        run: find apps/desktop/e2e/.artifacts -name error-context.md -exec cat {} + | head -c 60000
+
+      - name: Keep the pictures of what failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-specs
+          path: apps/desktop/e2e/.artifacts
+          # A folder with a dot is left out otherwise.
+          include-hidden-files: true
+          retention-days: 7
+
+  # The packages a release would have, as two previews to update between. Compressed less, so they're there in a minute.
+  packages:
+    name: Build Linux packages (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04, kinds: deb rpm AppImage }
+          - { arch: arm64, runner: ubuntu-24.04-arm, kinds: deb }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install what makes an .rpm
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Build two previews
+        working-directory: apps/desktop
+        run: |
+          npm run build
+          for version in 99.0.0-beta.1 99.0.0-beta.2; do
+            npm pkg set version=$version
+            node scripts/dist.mjs ${{ matrix.kinds }} --quick
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages-${{ matrix.arch }}
+          path: |
+            apps/desktop/dist/*.deb
+            apps/desktop/dist/*.rpm
+            apps/desktop/dist/*.AppImage
+          compression-level: 0
+          retention-days: 3
+
+  # On a clean system: install, start, a sandbox that works without another step, and an update to the next version (test-package/run.sh).
+  try-packages:
+    name: ${{ matrix.name }}
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: The .deb on Ubuntu 24.04, runner: ubuntu-24.04, arch: x64, image: this-machine, kind: deb }
+          - { name: The .deb on Ubuntu 24.04 (arm64), runner: ubuntu-24.04-arm, arch: arm64, image: this-machine, kind: deb }
+          - { name: The .deb on Debian 12, runner: ubuntu-24.04, arch: x64, image: "debian:12", kind: deb }
+          - { name: The .deb on Debian 13, runner: ubuntu-24.04, arch: x64, image: "debian:13", kind: deb }
+          - { name: The .rpm on Fedora, runner: ubuntu-24.04, arch: x64, image: "fedora:latest", kind: rpm }
+          - { name: The AppImage, runner: ubuntu-24.04, arch: x64, image: "ubuntu:24.04", kind: appimage }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages-${{ matrix.arch }}
+          path: apps/desktop/dist
+
+      # Only Ubuntu has this limit, and a container here would get it from the machine around it.
+      - name: Let a container be another system
+        if: matrix.image != 'this-machine'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Try it
+        working-directory: apps/desktop
+        run: test-package/run.sh ${{ matrix.image }} ${{ matrix.kind }} 99.0.0-beta.1 99.0.0-beta.2
+
+  # ARIA as a service on a server with systemd: installed, used by a phone from another network, and there again after the machine started
+  # again with nobody signed in. The machine itself has Ubuntu's AppArmor as it comes; the others are containers that boot.
+  service:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: The service on servers, runner: ubuntu-24.04, others: "ubuntu:22.04 debian:12 debian:13 fedora:latest" }
+          - { name: The service on Ubuntu 24.04 (arm64), runner: ubuntu-24.04-arm, others: "ubuntu:22.04" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Three more, ARIA Preview's, to update from one to the next.
+      - name: Build it
+        run: |
+          npm run build -w @aria/server -- --version 99.0.0
+          for n in 1 2 3; do
+            npm run build -w @aria/server -- --version "99.0.0-beta.$n" --page "$PWD/apps/desktop/out/renderer" --tar
+          done
+
+      - name: Install what install.sh asks for
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables libnss-resolve
+
+      - name: Try it on this machine
+        working-directory: apps/server
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+          test-server/run.sh this-machine 99.0.0
+
+      - name: Try it on others
+        working-directory: apps/server
+        run: |
+          # Only Ubuntu has this limit, and a container here would get it from the machine around it.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Side by side: each waits a lot, for a machine to start or a version to fail.
+          declare -A tries
+          for image in ${{ matrix.others }}; do
+            test-server/run.sh "$image" 99.0.0-beta.1 99.0.0-beta.2 99.0.0-beta.3 > "/tmp/${image/:/-}.log" 2>&1 &
+            tries[$image]=$!
+          done
+          failed=
+          for image in "${!tries[@]}"; do
+            wait "${tries[$image]}" || failed="$failed $image"
+            echo "── $image"
+            cat "/tmp/${image/:/-}.log"
+          done
+          [ -z "$failed" ] || { echo "It doesn't work on:$failed"; exit 1; }

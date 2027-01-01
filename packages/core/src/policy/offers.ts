@@ -7,18 +7,19 @@
  */
 import { randomUUID } from "node:crypto";
 import type { PolicyRule, RuleOffer, RuleScope } from "@aria/protocol";
-import type { PermissionAsk } from "../runtime/types.ts";
-import { commandParts, WorkerPolicy } from "../tasks/policy.ts";
+import type { PermissionAsk, ShellKind } from "../runtime/types.ts";
+import { WorkerPolicy } from "../tasks/policy.ts";
 import { checkRule } from "./breadth.ts";
-import { commandStem, GLOBAL_VALUE_OPTIONS, parseCommand, type ParsedCommand } from "./command.ts";
+import { commandStem, GLOBAL_VALUE_OPTIONS, readCommands, type ParsedCommand } from "./command.ts";
 import { ruleKey } from "./settings.ts";
+import { shellOf } from "./shell/index.ts";
 import { decideWorker, destroysOf, fixedRefusal, namesFolder, type PolicyDecision, type WorkerPolicyContext } from "./worker.ts";
 
 export type OfferDraft = Pick<RuleOffer, "rules" | "exactRules" | "decided" | "scope" | "overrides">;
 export type OfferResult = { offer: OfferDraft } | { none: string };
 
-/** A word a rule can name as it is: nothing PowerShell would need quotes for, and no `@` in front (splatting). */
-const plainWord = (arg: string) => /^[\w.:/\\=+%@-]+$/.test(arg) && !arg.startsWith("@");
+/** A word a rule can name as it is: nothing its shell would need quotes for, and for PowerShell no `@` in front (splatting). */
+const plainFor = (shell: ShellKind) => (arg: string) => (shell === "powershell" ? /^[\w.:/\\=+%@-]+$/.test(arg) && !arg.startsWith("@") : /^[\w.:/=+%@,-]+$/.test(arg));
 const none = (why: string): OfferResult => ({ none: why });
 const collapse = (match: string) => match.trim().replace(/\s+/g, " ");
 
@@ -40,20 +41,21 @@ export function ruleOffer(ask: PermissionAsk, ctx: WorkerPolicyContext, decision
   const plainAsk = ask.sandboxBlock ? { ...ask, sandboxBlock: undefined } : ask;
   // The same code that refuses it: never offered for a fixed rule's refusal.
   if (fixedRefusal(plainAsk, base)) return none("a fixed rule refuses it");
-  const texts = commandParts(ask);
+  const shell = shellOf(ask, ctx.worktree);
+  const plainWord = plainFor(shell);
   const segments: Array<{ text: string; parsed: ParsedCommand }> = [];
-  for (const text of texts) {
-    const parsed = parseCommand(text);
+  for (const { text, parsed } of readCommands(ask, shell)) {
     if (!parsed) return none(`ARIA can't read \`${text}\``);
     if (parsed.unreadable) return none(`\`${text}\` can't be named exactly: ${parsed.unreadable}`);
     if (parsed.withEmpty) return none(`\`${text}\` has an empty argument`);
+    if (parsed.bash?.sets.length) return none(`\`${text}\` sets a variable`);
     if (!plainWord(parsed.programToken) || namesFolder(parsed.programToken)) return none(`\`${text}\` names its program by its folder or with quotes`);
     segments.push({ text, parsed });
   }
   if (destroysOf(segments, ctx, ask.cwd ?? ctx.worktree).some((what) => what !== undefined)) return none("it's destructive: it asks every time");
   if (!ctx.sandboxed || ask.sandboxBlock) {
     // A rule could only make the program count as allowed: its arguments are still checked.
-    const why = new WorkerPolicy({ worktree: ctx.worktree, readTools: ctx.readTools, extraAllow: () => true }).check({ ...plainAsk, segments: texts });
+    const why = new WorkerPolicy({ worktree: ctx.worktree, readTools: ctx.readTools, extraAllow: () => true }).check(shell === "powershell" ? { ...plainAsk, segments: segments.map((segment) => segment.text) } : plainAsk);
     if (why) return none(`a rule couldn't make it run on its own: ${why}`);
   }
   const scope: RuleScope = ask.sandboxBlock ? "unsandboxed" : ctx.sandboxed ? "sandboxed" : "everywhere";

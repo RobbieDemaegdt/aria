@@ -44,6 +44,18 @@ export function listSystemVoices(): SpeechSynthesisVoice[] {
   }
 }
 
+/**
+ * The voice to speak with: the one you named, or the system's own choice (undefined). Except on a Linux desktop, whose list has a hundred
+ * languages and no choice: Chromium takes the first, Afrikaans. ARIA speaks English, so there it takes an English one, yours if you have one.
+ */
+export function chooseVoice(voices: readonly SpeechSynthesisVoice[], name: string | undefined, at: { userAgent: string; language: string } = navigator): SpeechSynthesisVoice | undefined {
+  const wanted = name?.trim().toLowerCase();
+  const named = wanted ? voices.find((v) => v.name.toLowerCase() === wanted || v.voiceURI.toLowerCase() === wanted) : undefined;
+  if (named || !/Linux/.test(at.userAgent) || /Android/.test(at.userAgent)) return named;
+  const speaks = (language: string) => voices.find((v) => v.lang.toLowerCase().startsWith(language.toLowerCase()));
+  return (/^en-/i.test(at.language) ? speaks(at.language) : undefined) ?? speaks("en-US") ?? speaks("en");
+}
+
 function speakWithSystemVoice(text: string, settings: AttentionSettings): Promise<void> {
   if (
     typeof window === "undefined" ||
@@ -67,11 +79,8 @@ function speakWithSystemVoice(text: string, settings: AttentionSettings): Promis
       const utterance = new SpeechSynthesisUtterance(text);
       const rate = settings.ttsRate ?? 1;
       utterance.rate = Math.max(0.5, Math.min(2.0, Number.isFinite(rate) ? rate : 1));
-      if (settings.ttsVoice?.trim()) {
-        const target = settings.ttsVoice.trim().toLowerCase();
-        const match = synth.getVoices().find((v) => v.name.toLowerCase() === target || v.voiceURI.toLowerCase() === target);
-        if (match) utterance.voice = match;
-      }
+      const voice = chooseVoice(synth.getVoices(), settings.ttsVoice);
+      if (voice) utterance.voice = voice;
       utterance.onend = finish;
       utterance.onerror = finish;
       synth.speak(utterance);
@@ -459,6 +468,8 @@ export function usePushToTalk(onTranscribed: (transcript: string) => void): UseP
       }
     };
     const onWindowBlur = () => {
+      // The browser asks whether ARIA may use the microphone: that isn't you leaving.
+      if (startingRef.current) return;
       cancel();
     };
     window.addEventListener("pointerup", onWindowPointerUp);

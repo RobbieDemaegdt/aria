@@ -4,13 +4,13 @@
  * `aria/…`, so a bug can't touch your own folders or branches.
  */
 import { isAscii, isUtf8 } from "node:buffer";
-import { closeSync, existsSync, mkdirSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ENCODING_DAMAGE_MAX_PATHS, type AppEdition, type EncodingDamage } from "@aria/protocol";
 import { execa } from "execa";
-import { insideDir } from "../conductor/policy.ts";
+import { insideDir } from "../util/places.ts";
 import { onlyWaitedFor } from "../util/ignore.ts";
 import { cleanLine } from "./untrusted.ts";
 
@@ -57,7 +57,9 @@ export function resolveWorktreeRoot(configured?: string, edition: AppEdition = "
   let lastError: unknown;
   for (const candidate of candidates) {
     try {
-      mkdirSync(candidate, { recursive: true });
+      // Yours only: on Linux others may use this PC too. (Windows goes by the folder's own rights.)
+      mkdirSync(candidate, { recursive: true, mode: 0o700 });
+      if (candidate === home && process.platform !== "win32") chmodSync(candidate, 0o700);
       return path.resolve(candidate);
     } catch (error) {
       lastError = error;
@@ -121,6 +123,26 @@ export async function createWorktree(options: {
     mkdirSync(parent, { recursive: true });
     await git(repoPath, ["worktree", "add", "--quiet", "-b", branch, dir, baseCommit]);
     return { path: dir, branch, baseBranch: base, baseCommit };
+  });
+}
+
+/**
+ * A copy of the project's code to read, at `base`'s commit and on no branch (docs/proactive-plan.md: a plan reads the committed code,
+ * not what you're in the middle of). Removed with `removeWorktree`.
+ */
+export async function createReadingCopy(options: { repoPath: string; root: string; repoName: string; name: string; base: string }): Promise<{ path: string; commit: string }> {
+  const { repoPath, root, base } = options;
+  if (!SAFE_REF.test(base)) throw new Error(`${base} isn't a branch name ARIA can use.`);
+  const resolve = (ref: string) => git(repoPath, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then((sha) => sha.trim(), () => "");
+  const commit = (await resolve(`refs/heads/${base}`)) || (await resolve(`refs/remotes/origin/${base}`));
+  if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new Error(`There's no branch ${base} in ${repoPath}, nor origin/${base}.`);
+  return oneAtATime(repoPath, async () => {
+    const parent = path.join(root, slugify(options.repoName, 30));
+    const dir = path.join(parent, options.name);
+    if (existsSync(dir)) throw new Error(`${dir} is there already.`);
+    mkdirSync(parent, { recursive: true });
+    await git(repoPath, ["worktree", "add", "--quiet", "--detach", dir, commit]);
+    return { path: dir, commit };
   });
 }
 
@@ -561,20 +583,24 @@ export async function diff(worktree: string, baseCommit: string): Promise<{ text
 /**
  * Reads a file from a task's worktree for previewing (e.g. `.md` or `.html` files), confined strictly inside `worktree`
  * (including after resolving symlinks) and capped at `MAX_FILE_PREVIEW_BYTES`. Returns `null` when the file or worktree
- * is no longer on disk.
+ * is no longer on disk. `holdsSecrets`: what isn't shown even when it is in there.
  */
 export function readWorktreeFile(
   worktree: string,
   filePath: string,
   extraRoots: readonly string[] = [],
+  holdsSecrets: (target: string) => boolean = () => false,
 ): { path: string; content: string; truncated: boolean } | null {
   const trimmed = filePath.trim();
   if (!trimmed || trimmed.includes("\0")) throw new Error("Invalid file path.");
   const readRoot = (root: string): { path: string; content: string; truncated: boolean } | "outside" | null => {
   const resolvedWorktree = path.resolve(root);
-  // Treat a single leading slash ("/docs/report.md") as worktree-relative rather than drive-root on Windows.
-  const normalizedInput = /^\/(?!\/)/.test(trimmed) && /^[A-Za-z]:/.test(resolvedWorktree) ? trimmed.replace(/^\/+/, "") : trimmed;
-  const target = path.resolve(resolvedWorktree, normalizedInput);
+  // Treat a single leading slash ("/docs/report.md") as worktree-relative rather than drive-root on Windows. On Linux it's a path like any
+  // other: only one that isn't in here, while the worktree has a file by that name, means that file.
+  const slashed = /^\/(?!\/)/.test(trimmed);
+  const relative = path.resolve(resolvedWorktree, trimmed.replace(/^\/+/, ""));
+  const fromWorktree = slashed && (/^[A-Za-z]:/.test(resolvedWorktree) || (!insideDir(trimmed, resolvedWorktree) && existsSync(relative)));
+  const target = fromWorktree ? relative : path.resolve(resolvedWorktree, trimmed);
   if (!insideDir(target, resolvedWorktree) || pathKey(target) === pathKey(resolvedWorktree)) {
     return "outside";
   }
@@ -584,6 +610,8 @@ export function readWorktreeFile(
   if (!insideDir(realTarget, realWorktree) || pathKey(realTarget) === pathKey(realWorktree)) {
     throw new Error("That file points outside the task's worktree.");
   }
+  // A folder that isn't a repository is worked in directly, and it can be one with credentials in it.
+  if (root === worktree && holdsSecrets(realTarget)) throw new Error("That file holds passwords or keys, or it's ARIA's own data: ARIA doesn't show it.");
   const stat = statSync(realTarget);
   if (!stat.isFile()) return null;
   const truncated = stat.size > MAX_FILE_PREVIEW_BYTES;

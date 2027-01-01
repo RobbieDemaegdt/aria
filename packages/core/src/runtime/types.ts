@@ -9,6 +9,7 @@ import type {
   InstalledPluginItem,
   MarketplaceCatalogPlugin,
   MarketplaceItem,
+  NativeCreditRate,
   TaskMode,
   TranscriptEntry,
 } from "@aria/protocol";
@@ -17,6 +18,9 @@ import type { RuntimeAttachment } from "../attachments.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
 import type { ServerEntry, ToolEntry } from "../integrations/scope.ts";
+import type { NativeSessionStore } from "./native/sessions.ts";
+import type { RuntimeName, SessionKind } from "./routing.ts";
+import type { HostShell } from "../util/host.ts";
 
 export interface RuntimeModel {
   id: string;
@@ -27,6 +31,8 @@ export interface RuntimeModel {
   outputPrice?: number;
   efforts: string[];
   enabled: boolean;
+  /** False when it can't call tools: only the sessions that call none (`TOOLLESS_KINDS`, the Utility summaries) run on it. */
+  tools?: false;
 }
 
 /** A tool ARIA implements itself (custom tool). */
@@ -43,6 +49,9 @@ export interface AriaTool<TArgs = unknown> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- AriaTool<unknown> won't do: its handler takes its arguments.
 export type AnyAriaTool = AriaTool<any>;
 
+/** The shells ARIA reads commands for. `unknown`: another one, whose commands can't be told. */
+export type ShellKind = "powershell" | "bash" | "unknown";
+
 /** What a session asks permission for, in ARIA's own terms (mapped from the SDK's permission request). `intention` is
  * what the agent says it's for. */
 export type PermissionAsk =
@@ -50,6 +59,8 @@ export type PermissionAsk =
   | { kind: "write"; path: string; intention?: string; sandboxBlock?: true }
   | {
       kind: "shell";
+      /** The shell it's for, when the runtime says: a cloud task's is bash, also when ARIA runs on Windows. */
+      shell?: ShellKind;
       command: string;
       /** The runtime's parsed segments ("git status --short", "Select-String foo"); every one is checked. */
       segments: readonly string[];
@@ -74,6 +85,13 @@ export interface PolicyDecider {
   decide(ask: PermissionAsk): PermissionVerdict | Promise<PermissionVerdict>;
 }
 
+/** A skill as a runtime of ARIA's own offers it: its name, what it's for, and its SKILL.md (or the folder that has it). */
+export interface SkillRef {
+  name: string;
+  description: string;
+  path: string;
+}
+
 export interface ConductorConfig {
   sessionId: string;
   name: string;
@@ -89,7 +107,18 @@ export interface ConductorConfig {
   skillDirectories?: string[];
   agentDirectories?: string[];
   disabledSkills?: string[];
+  /**
+   * The skills a runtime of ARIA's own offers through its `skill` tool (docs/standalone-harness-plan.md, Phase 3), read
+   * at each turn: the ones in Customize › Plugins & skills that you haven't turned off. Copilot's runtime finds its own.
+   */
+  skills?: () => SkillRef[];
   policy: PolicyDecider;
+  /**
+   * Summarizes the conversation (`conversation`, as text) when a runtime of ARIA's own makes room in it
+   * (docs/standalone-harness-plan.md, Phase 3): the engine's Utility model, its cost counted in the daily budget.
+   * Nothing (or a failure): that runtime summarizes with the session's own model. Copilot's runtime compacts by itself.
+   */
+  summarize?: (conversation: string, signal: AbortSignal) => Promise<string | undefined>;
   /** Registered before the session is created or resumed, so early events (resume warnings) aren't missed. */
   onEvent: (event: RuntimeEvent) => void;
 }
@@ -143,7 +172,7 @@ export interface ToolInventory {
 
 export interface McpActionRequest {
   sessionId: string;
-  model: string;
+  model?: string;
   reasoningEffort?: string;
   server: string;
   tool: string;
@@ -173,7 +202,15 @@ export interface TimekeeperSessionRequest {
   mcpServers?: Record<string, RuntimeMcpServerConfig>;
   pluginDirectories?: string[];
   policy: PolicyDecider;
+  /** Each MCP tool's whole result (not the copy the model gets, which may be cut), with the tool's wire name. */
   onMcpToolResult?: (toolName: string, result: unknown) => void;
+  /** What the session cost, in nano AI credits, for the daily budget (D75); called once per model call. */
+  onUsage?: (nanoAiu: number) => void;
+  /**
+   * The routing runtime's pick for this one session (docs/standalone-harness-plan.md, Phase 2): `copilot` keeps it on
+   * Copilot's runtime when its kind's is ARIA's own but ARIA can't reach one of its servers itself. A runtime ignores it.
+   */
+  runtime?: "copilot" | "native";
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -181,6 +218,8 @@ export interface TimekeeperSessionRequest {
 export interface TimekeeperSessionResult {
   ok: boolean;
   error?: string;
+  /** The session didn't finish within its time limit. */
+  timedOut?: boolean;
 }
 
 /**
@@ -188,7 +227,26 @@ export interface TimekeeperSessionResult {
  * tool of its own (`propose_tracker_config`); `onUsage` counts what it costs toward the daily budget (D75).
  */
 export interface TrackerDrafterSessionRequest extends Omit<TimekeeperSessionRequest, "onMcpToolResult"> {
-  onUsage?: (nanoAiu: number) => void;
+  /**
+   * Asked before every MCP call (D98): the runtime asks no permission for a tool marked read-only, so `policy` alone
+   * can't refuse one. A call it refuses doesn't run; one it approves runs without a permission request.
+   */
+  beforeTool?: (call: { tool: string; args: Record<string, unknown> }) => PermissionVerdict | Promise<PermissionVerdict>;
+  /**
+   * Told each MCP call's end, with the whole answer's texts however large (`failed`: there is none). What it returns is
+   * what the model gets in place of an answer (undefined: the answer as it is).
+   */
+  shapeResult?: (answer: { tool: string; texts: readonly string[]; failed?: boolean }) => string | undefined;
+}
+
+/**
+ * The task planner's session (docs/proactive-plan.md, Part 3): short-lived, in a copy of a project's code it can only read, with the
+ * runtime's file readers and one tool of ARIA's. `beforeTool` decides every call, as the runtime asks no permission for
+ * a read. The project's own MCP and plugin configuration isn't loaded.
+ */
+export interface TaskPlannerSessionRequest extends Omit<TrackerDrafterSessionRequest, "shapeResult" | "mcpServers" | "pluginDirectories"> {
+  /** Unset: a plan without code. */
+  workingDirectory?: string;
 }
 
 export interface UtilitySummaryRequest {
@@ -200,6 +258,8 @@ export interface UtilitySummaryRequest {
   disabledMcpServers: string[];
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** What the summary cost, in nano AI credits, for the daily budget (D75); called once per model call. */
+  onUsage?: (nanoAiu: number) => void;
 }
 
 export type UtilitySummaryResult =
@@ -239,15 +299,36 @@ export interface WorkerPlanDecision {
 export interface WorkerSandbox {
   readwrite: string[];
   readonly: string[];
+  /** What the runtime would give it by itself, and it doesn't get. */
+  denied?: string[];
   allowedHosts: string[];
   blockedHosts: string[];
   /** Workspace sandbox mode: outbound + loopback network open without proxy host-list filtering so intra-sandbox loopback works. */
   unfilteredNetwork?: boolean;
   /** Workspace sandbox mode: enable the runtime's standard developer tool grants (`allowDevToolAccess`). */
   allowDevToolAccess?: boolean;
-  /** A PowerShell script every command runs first (package caches). */
+  /** The shell the sandbox's commands run in. */
+  shell: HostShell;
+  /** A script for that shell, which every command runs first (package caches). */
   initScript: string;
+  /** What the shell is started with; none leaves it to the runtime. */
   processFlags: string[];
+}
+
+/** A command of ARIA's own for the sandbox (`AgentRuntime.runSandboxed`). */
+export interface SandboxedCommand {
+  /** Unset: outside any sandbox, to ask about the runtime itself. */
+  sandbox?: WorkerSandbox;
+  workingDirectory: string;
+  command: string;
+  timeoutMs?: number;
+}
+
+export interface SandboxedResult {
+  /** It ran and ended with 0. */
+  ok: boolean;
+  /** What it said, and what the sandbox said when it couldn't run it. */
+  output: string;
 }
 
 export interface CloudWorkerConfig {
@@ -359,9 +440,17 @@ export interface RuntimeFallback {
   version?: string;
 }
 
+export interface RuntimeStart {
+  tempDir?: string;
+  environment?: Record<string, string>;
+}
+
 export interface AgentRuntime {
-  /** `tempDir`: the runtime's TEMP/TMP (the sandbox grants the runtime's temp folder, so it shouldn't be the user's). */
-  start(options?: { tempDir?: string }): Promise<void>;
+  /**
+   * `tempDir`: the runtime's TEMP, TMP and TMPDIR (the sandbox grants the runtime's temp folder, so it shouldn't be the user's).
+   * `environment`: what it and every command get, when that isn't ARIA's own environment (`runtimeEnv`).
+   */
+  start(options?: RuntimeStart): Promise<void>;
   /** Set while the running runtime isn't the CLI ARIA looked for first; what to tell you about it. */
   runtimeFallback?(): RuntimeFallback | undefined;
   stop(): Promise<void>;
@@ -441,14 +530,41 @@ export interface AgentRuntime {
       disabledMcpServers?: string[];
     },
   ): Promise<DirectMcpTestResult | undefined>;
-  /** Whether this PC can run the runtime's sandbox (D20). */
+  /** Whether this PC can run the runtime's sandbox (D20), as far as the runtime can tell without running anything in it. */
   sandboxSupport(): Promise<{ supported: boolean; reason?: string }>;
+  /** Runs one command in this sandbox, in a session of its own that's gone afterwards. No model is asked. */
+  runSandboxed?(request: SandboxedCommand): Promise<SandboxedResult>;
   /**
    * The runtime's own programs that its built-in tools run inside a task's sandbox (`grep` and `glob` run its
    * ripgrep), for the sandbox to grant read-only. Known once it has started; empty when they aren't found, and then
    * those tools find nothing in a sandbox.
    */
   sandboxToolPaths(): string[];
+  /**
+   * The runtime a new session of this kind starts on, when this one routes sessions between runtimes (D92): its model
+   * has to be one of that runtime's (`modelRuntime`). A runtime that doesn't route has none.
+   */
+  nameFor?(kind: SessionKind): RuntimeName;
+  /** Moves kinds of session to the native runtime while ARIA runs (D96), when this one routes sessions; see `nameFor`. */
+  setNativeKinds?(kinds: Iterable<SessionKind>): void;
+  /** Whether this routing has a native runtime to move kinds of session to. */
+  hasNative?(): boolean;
+  /**
+   * The AI-credit rate a runtime of ARIA's own counts what it spends at (D92), and where it comes from; undefined when
+   * there's no such runtime.
+   */
+  creditRate?(): Promise<NativeCreditRate | undefined>;
+  /**
+   * Sets the AI credits per US dollar a runtime of ARIA's own counts at (ARIA Preview's runtime section, D96), from its
+   * next cost on; undefined goes back to Copilot's prices. A rate fixed when it was made (`ARIA_NATIVE_CREDITS_PER_USD`)
+   * still wins.
+   */
+  setCreditsPerUsd?(rate: number | undefined): void;
+  /**
+   * Where a runtime of ARIA's own keeps its sessions: ARIA's store, given as it opens, before the runtime starts
+   * (docs/standalone-harness-plan.md, Phase 3). Copilot's runtime keeps its own.
+   */
+  useSessionStore?(store: NativeSessionStore): void;
   sessionExists(sessionId: string): Promise<boolean>;
   /** Resumes `config.sessionId` if it exists, otherwise creates it. */
   openConductor(config: ConductorConfig): Promise<ConductorHandle>;
@@ -466,6 +582,8 @@ export interface AgentRuntime {
   runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult>;
   /** Runs the short-lived, read-only tracker drafter session (D83) until it ends its turn, the time is up or it's cancelled. */
   runTrackerDrafter?(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult>;
+  /** Writes a plan for a tracker task (docs/proactive-plan.md): reads code, and can't change or run anything. */
+  runTaskPlanner?(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult>;
   /**
    * Runs a short-lived, tool-free Utility model session (Phase 6B, PLAN.md §4.12, §10 Phase 6B) to write a brief prose
    * summary from plain-code facts.

@@ -6,7 +6,8 @@
  * and nothing in the repository runs while it fetches (no hooks, no fsmonitor, no local or `ext::` transports).
  */
 import { execa } from "execa";
-import { ghEnvironment } from "../github/access.ts";
+import { ghCredentialArgs, ghEnvironment } from "../github/access.ts";
+import { asFirstAllowed } from "../github/accounts.ts";
 import { parseRemote } from "../memory/repos.ts";
 import { oneAtATime } from "./worktrees.ts";
 
@@ -34,6 +35,8 @@ export interface RefFetchOptions {
   allowLocalRemotes?: boolean;
   /** Resolved GitHub account + `gh` path when fetching from an `https://github.com/...` remote. */
   githubAccount?: string;
+  /** Signed-in accounts to try next when that one can't see the repository: only while no account is set for the project. */
+  otherAccounts?: readonly string[];
   ghPath?: string;
   timeoutMs?: number;
 }
@@ -44,7 +47,7 @@ export interface Remote {
 }
 
 const REMOTE_NAME = /^[A-Za-z0-9._-]{1,100}$/;
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/;
 const REPO = /^[A-Za-z0-9._-]{1,100}$/;
 /** A branch name ARIA passes to git: no option, no `..`, `@{`, `\`, spaces or glob characters (git checks the rest). */
 const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock(?:\/|$))[\w./@+-]{1,200}(?<![./])$/;
@@ -67,17 +70,12 @@ export function refFetchConfigArgs(options: RefFetchOptions, remoteUrl?: string)
     "-c", "gc.auto=0",
     "-c", "maintenance.auto=false",
     "-c", "fetch.recurseSubmodules=false",
-    ...(useGhAccount
-      ? [
-          "-c", "credential.helper=",
-          "-c", `credential.https://github.com.username=${options.githubAccount}`,
-          "-c", `credential.https://github.com.helper=!"${options.ghPath!.replace(/\\/g, "/")}" auth git-credential`,
-        ]
-      : []),
+    ...(useGhAccount ? ghCredentialArgs(options.ghPath!, options.githubAccount) : []),
   ];
 }
 
-async function git(repoPath: string, args: string[], options?: RefFetchOptions, remoteUrl?: string): Promise<string> {
+/** git in the project's repository; with `options`, the locked-down git that may talk to `remoteUrl`. */
+export async function git(repoPath: string, args: string[], options?: RefFetchOptions, remoteUrl?: string): Promise<string> {
   const useGhEnv = Boolean(options && !options.allowLocalRemotes && isGitHubHttps(remoteUrl) && options.ghPath && options.githubAccount);
   const baseEnv = useGhEnv ? ghEnvironment(process.env).env : process.env;
   const { stdout } = await execa("git", [...(options ? refFetchConfigArgs(options, remoteUrl) : ["-c", "core.fsmonitor=false"]), "-C", repoPath, ...args], {
@@ -107,7 +105,7 @@ const describeRemote = (remote: Remote) => {
 };
 
 /** A remote reached over the network (https, ssh, git), not a folder, `file://` or `ext::`. */
-const networkRemote = (url: string) => /^(?:https?|ssh|git):\/\//i.test(url) || /^[^@/\\\s]+@[^:/\\\s]+:(?!\/\/)/.test(url);
+export const networkRemote = (url: string) => /^(?:https?|ssh|git):\/\//i.test(url) || /^[^@/\\\s]+@[^:/\\\s]+:(?!\/\/)/.test(url);
 
 /**
  * What a task or a start means by `text`: a github.com link to a branch (`/tree/<branch>`, `/blob/<branch>/…`,
@@ -180,6 +178,21 @@ const gitError = (error: unknown) => {
     .join(" ");
 };
 
+/** Runs a git command that asks `remote`, as the project's account, then as the others that may see it. Throws git's own error. */
+export function gitOnRemote(repoPath: string, remote: Remote, args: string[], options: RefFetchOptions): Promise<string> {
+  const others = isGitHubHttps(remote.url) && options.ghPath ? (options.otherAccounts ?? []) : [];
+  return asFirstAllowed([options.githubAccount, ...others], (githubAccount) =>
+    git(repoPath, args, { ...options, ...(githubAccount ? { githubAccount } : {}) }, remote.url),
+  );
+}
+
+/** Why a remote gave no answer, when it's one of the two you can do something about. */
+export function remoteTrouble(error: unknown): "timeout" | "sign-in" | undefined {
+  const why = gitError(error);
+  if (/timed out/i.test(why) || (error as { timedOut?: boolean }).timedOut) return "timeout";
+  return /authentication|could not read username|permission denied|403|401|terminal prompts disabled/i.test(why) ? "sign-in" : undefined;
+}
+
 /** Fetches a branch or a pull request head from one of the project's remotes (B2). Throws a message for the task. */
 export async function fetchRef(repoPath: string, wanted: string | RefTarget, options: RefFetchOptions): Promise<FetchedRef> {
   const remotes = await listRemotes(repoPath);
@@ -202,12 +215,13 @@ export async function fetchRef(repoPath: string, wanted: string | RefTarget, opt
   const missing = target.kind === "branch" ? `branch ${target.branch}` : `pull request #${target.number}`;
   return oneAtATime(repoPath, async () => {
     try {
-      await git(repoPath, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", remote.name, `+${source}:${ref}`], options, remote.url);
+      await gitOnRemote(repoPath, remote, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-prune", remote.name, `+${source}:${ref}`], options);
     } catch (error) {
       const why = gitError(error);
       if (/couldn't find remote ref|no such ref|not our ref/i.test(why)) throw new Error(`${remote.name} (${describeRemote(remote)}) has no ${missing}.`, { cause: error });
-      if (/timed out/i.test(why) || (error as { timedOut?: boolean }).timedOut) throw new Error(`Fetching ${what} from ${remote.name} took too long, so ARIA stopped it.`, { cause: error });
-      if (/authentication|could not read username|permission denied|403|401|terminal prompts disabled/i.test(why)) {
+      const trouble = remoteTrouble(error);
+      if (trouble === "timeout") throw new Error(`Fetching ${what} from ${remote.name} took too long, so ARIA stopped it.`, { cause: error });
+      if (trouble === "sign-in") {
         throw new Error(`git couldn't sign in to ${remote.name} (${describeRemote(remote)}): ${why}. The user can fetch it once in a terminal so git keeps the sign-in.`, { cause: error });
       }
       throw new Error(`Couldn't fetch ${what} from ${remote.name}: ${why}`, { cause: error });
@@ -249,8 +263,8 @@ const resolveCommit = (repoPath: string, ref: string) =>
 /**
  * Where a task with this `base` starts, fetching it first when it isn't here (B3). A branch name that is here (or
  * origin's) starts as it always did, without a fetch. One that isn't is fetched from origin, else from upstream. A
- * link, `<remote>/<branch>` or a pull request is fetched from the remote it names; a pull request's task has the
- * project's default branch as its base, and starts from the pull request's head.
+ * link, `<remote>/<branch>` or a pull request is fetched from the remote it names and starts from what was fetched, also
+ * when a local branch has that name; a pull request's task has the project's default branch as its base.
  */
 export async function resolveStart(options: { repoPath: string; base: string; defaultBranch?: string; fetch: RefFetchOptions }): Promise<StartPoint> {
   const { repoPath, base } = options;
@@ -279,7 +293,8 @@ export async function resolveStart(options: { repoPath: string; base: string; de
     if (!options.defaultBranch) throw new Error("ARIA couldn't tell the project's default branch, the base of a task on a pull request.");
     return { baseBranch: options.defaultBranch, startFrom: fetched.sha, startRef: `pull request #${target.number} of ${fetched.remote}` };
   }
-  return fetched.remote === "origin" ? { baseBranch: target.branch } : { baseBranch: target.branch, startFrom: fetched.sha, startRef: fetched.name };
+  // Also for origin: by its name alone, a local branch called the same would win over the one that was fetched.
+  return { baseBranch: target.branch, startFrom: fetched.sha, startRef: fetched.name };
 }
 
 /** Whether `base` is more than a branch name: a link, `pr:…`, or `<remote>/<branch>` of one of `remotes`. */

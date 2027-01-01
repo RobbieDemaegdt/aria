@@ -205,10 +205,10 @@ describe("Outlook email watcher: payload parsing, webLink validation, and Stage 
     expect(parsed[1]!.messageId).toBe("msg-banner-only");
     expect(parsed[1]!.preview).toBeUndefined();
     // Stripping the "Please do not click..." banner prevents a false-positive action cue on CC-only FYI mail
-    expect(evaluateOutlookMessageRules(acmeTracker, parsed[1]!, { userEmail: "sam@example.com" }).candidate).toBe(false);
+    expect(evaluateOutlookMessageRules(acmeTracker, parsed[1]!, { addresses: ["sam@example.com"] }).candidate).toBe(false);
   });
 
-  it("filters out automated/GitHub/read/CC-only noise and scores VIP, High-importance, and action-needed emails", () => {
+  it("filters out automated/GitHub/read/CC-only noise and scores action-needed emails", () => {
     const baseMsg = {
       messageId: "m1",
       subject: "Weekly newsletter",
@@ -248,27 +248,9 @@ describe("Outlook email watcher: payload parsing, webLink validation, and Stage 
           toAddresses: ["team@example.com"],
           ccAddresses: ["sam@example.com"],
         },
-        { userEmail: "sam@example.com" },
+        { addresses: ["sam@example.com"] },
       ).candidate,
     ).toBe(false);
-
-    // VIP sender -> urgent
-    expect(
-      evaluateOutlookMessageRules(
-        acmeTracker,
-        {
-          ...baseMsg,
-          fromName: "Thomas",
-          fromAddress: "thomas@example.com",
-          subject: "Quick sync",
-        },
-        { vipSenders: ["thomas@example.com"] },
-      ),
-    ).toMatchObject({
-      candidate: true,
-      urgency: "urgent",
-      recipientRole: "to",
-    });
 
     // Direct question -> action_needed
     expect(
@@ -739,7 +721,10 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     const runtime = new FakeRuntime();
     (runtime as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
     (runtime as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    // Who you are (`/me`) is asked of the unified server too: here it doesn't say (outlook-rules.test.ts has the answer).
+    const whoAmI = (args: Record<string, unknown>) => String((args.entityUrls as string[] | undefined)?.[0]).startsWith("/me?");
     runtime.runMcpAction = async (req) => {
+      if (whoAmI(req.approvedArgs)) return { ok: false, error: "Not now." };
       calls.push({ server: req.server, tool: req.tool, args: req.approvedArgs });
       if (req.server === "Work IQ Mail") {
         return { ok: false, error: "Work IQ Mail needs signing in first (Customize › Integrations)." };
@@ -826,6 +811,7 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     (runtime2 as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
     (runtime2 as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
     runtime2.runMcpAction = async (req) => {
+      if (whoAmI(req.approvedArgs)) return { ok: false, error: "Not now." };
       calls2.push({ server: req.server, tool: req.tool, args: req.approvedArgs });
       if (req.server === "Work IQ Mail") {
         return { ok: false, error: "Work IQ Mail needs signing in first (Customize › Integrations)." };
@@ -922,5 +908,63 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     await engine3.start();
     expect(askCalls).toBe(0);
     expect((await engine3.myWork(false)).outlook).toBeUndefined();
+
+    // Case 4: Polls OAuth workiq via runMcpAction even before a Conductor model is configured, and falls back on "does not exist"
+    const dir4 = makeTempDir();
+    const calls4: Array<{ server: string; tool: string; model?: string }> = [];
+    const runtime4 = new FakeRuntime();
+    runtime4.models = []; // No Conductor model available/configured yet
+    (runtime4 as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
+    (runtime4 as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    runtime4.runMcpAction = async (req) => {
+      calls4.push({ server: req.server, tool: req.tool, ...(req.model ? { model: req.model } : {}) });
+      if (req.tool === "SearchMessagesQueryParameters") {
+        return { ok: false, error: "Tool 'Work-IQ-Mail-SearchMessagesQueryParameters' does not exist." };
+      }
+      return {
+        ok: true,
+        result: JSON.stringify({
+          value: [
+            {
+              id: "msg-nomodel-1",
+              subject: "Can you check this?",
+              from: { emailAddress: { name: "Dana", address: "dana@example.com" } },
+              toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+              receivedDateTime: new Date(clock.now() - 10_000).toISOString(),
+              isRead: false,
+              isDraft: false,
+              importance: "high",
+              bodyPreview: "Urgent question.",
+            },
+          ],
+        }),
+      };
+    };
+    runtime4.inventoryResult = {
+      servers: [{ name: "Work IQ Mail", status: "connected", source: "plugin", sourcePlugin: "workiq" }],
+      tools: [{ name: "Work-IQ-Mail-SearchMessages", server: "Work IQ Mail", tool: "SearchMessages" }],
+    };
+    const engine4 = new AriaEngine({
+      dataDir: path.join(dir4, "data"),
+      runtime: runtime4,
+      projectRoots: [],
+      tracker: acmeTracker,
+      attentionClock: clock,
+      watchClock: clock,
+      watchJitter: 0,
+    });
+    engines.push(engine4);
+    await engine4.start();
+
+    for (let i = 0; i < 40 && calls4.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(calls4.map((c) => c.tool)).toEqual(["SearchMessagesQueryParameters", "SearchMessages"]);
+    expect(calls4[0]!.model).toBeUndefined();
+    const myWork4 = await engine4.myWork(false);
+    expect(myWork4.outlook?.status).toBe("ok");
+    expect(myWork4.outlook?.messages.map((m) => m.messageId)).toEqual(["msg-nomodel-1"]);
   });
 });

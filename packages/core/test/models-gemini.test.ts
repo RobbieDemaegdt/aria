@@ -69,9 +69,10 @@ describe("Copilot CLI with a wire protocol the SDK doesn't speak", () => {
       throw new Error(NEWER_CLI);
     });
     await runtime.start({ tempDir: "C:\\aria\\tmp" });
+    const temp = { TEMP: "C:\\aria\\tmp", TMP: "C:\\aria\\tmp", ...(process.platform === "win32" ? {} : { TMPDIR: "C:\\aria\\tmp" }) };
     expect(factory.mock.calls.map(([env, cliPath]) => [env, cliPath])).toEqual([
-      [{ TEMP: "C:\\aria\\tmp", TMP: "C:\\aria\\tmp" }, PATH_CLI],
-      [{ TEMP: "C:\\aria\\tmp", TMP: "C:\\aria\\tmp" }, BUNDLED],
+      [temp, PATH_CLI],
+      [temp, BUNDLED],
     ]);
     expect(runtime.runtimeFallback()).toEqual({ from: PATH_CLI, to: BUNDLED, reason: NEWER_CLI, cliProtocol: 4, sdkProtocols: { min: 3, max: 3 }, version: "1.0.98" });
     // The running client is the bundled one: stopping stops that one.

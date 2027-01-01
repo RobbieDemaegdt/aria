@@ -13,6 +13,7 @@ import {
   installerNameFor,
   installerUrlFor,
   type FetchLike,
+  type ReleasePackage,
 } from "@aria/core";
 import { isPrereleaseVersion } from "@aria/protocol";
 
@@ -26,9 +27,9 @@ interface FakeRelease {
   bytes: Uint8Array;
 }
 
-function fakeRelease(version: string, mode?: string): FakeRelease {
+function fakeRelease(version: string, mode?: string, pkg?: ReleasePackage): FakeRelease {
   const tagName = `v${version}`;
-  const name = installerNameFor(version);
+  const name = installerNameFor(version, pkg);
   const assetUrl = installerUrlFor(tagName, name);
   const cdnUrl = `https://release-assets.githubusercontent.com/github-production-release-asset/fake/${name}`;
   const bytes = new TextEncoder().encode(`ARIA v${version}: not a real installer.\n`.repeat(8192));
@@ -70,9 +71,9 @@ function slowBody(bytes: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-export function fakeUpdateFetch(versions: readonly string[], mode?: string): FetchLike {
+export function fakeUpdateFetch(versions: readonly string[], mode?: string, pkg?: ReleasePackage): FetchLike {
   // Newest first, as GitHub lists them.
-  const releases = [...versions].sort((a, b) => compareSemver(b, a)).map((version) => fakeRelease(version, mode));
+  const releases = [...versions].sort((a, b) => compareSemver(b, a)).map((version) => fakeRelease(version, mode, pkg));
   // GitHub's latest release is never a pre-release; with none but pre-releases there is no latest (404).
   const latest = releases.find((r) => r.release.prerelease !== true);
   return async (input) => {

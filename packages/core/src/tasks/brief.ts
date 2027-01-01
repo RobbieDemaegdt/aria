@@ -1,7 +1,9 @@
 /** The brief a worker gets (PLAN.md §9.5): the brief template (Customize › Prompts) filled in from its task and profile. */
 import type { EncodingDamage } from "@aria/protocol";
+import type { NameTrouble } from "../policy/sandbox-names.ts";
 import { DEFAULT_BRIEF_TEMPLATE, renderTemplate } from "../prompts/templates.ts";
 import type { TaskRecord } from "../store/store.ts";
+import { hostShell, type HostShell } from "../util/host.ts";
 
 /** A short title from the first line of a brief. */
 export function titleFrom(brief: string): string {
@@ -11,12 +13,16 @@ export function titleFrom(brief: string): string {
 }
 
 /**
- * How a sandboxed task changes files (R1): Windows PowerShell 5.1 writes Windows-1252 with `Set-Content`, UTF-16 with
- * `Out-File` and `>`, and adds a byte-order mark with their `UTF8`. .NET resolves a relative path against its own
- * current folder, which `cd` doesn't move, so the recipe uses full paths.
+ * How a sandboxed task changes files (R1). On Linux that's its edit tool, and nothing more to say. Windows PowerShell 5.1 writes
+ * Windows-1252 with `Set-Content`, UTF-16 with `Out-File` and `>`, and adds a byte-order mark with their `UTF8`. .NET resolves a relative
+ * path against its own current folder, which `cd` doesn't move, so the recipe uses full paths.
  */
-export const SANDBOX_FILE_RULE =
-  "- Files are UTF-8: keep a byte-order mark only where a file already has one, and leave a file that isn't UTF-8 in its own encoding. Change files with your edit tool. A script that must rewrite a UTF-8 file uses its full path, reads it with `[IO.File]::ReadAllText($path)` and writes it with `[IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))` (`$true` where it had a byte-order mark), never with `Set-Content`, `Out-File` or `>`.";
+export const sandboxFileRule = (shell: HostShell = hostShell()): string =>
+  "- Files are UTF-8: keep a byte-order mark only where a file already has one, and leave a file that isn't UTF-8 in its own encoding. Change files with your edit tool." +
+  (shell === "bash"
+    ? ""
+    : " A script that must rewrite a UTF-8 file uses its full path, reads it with `[IO.File]::ReadAllText($path)` and writes it with `[IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))` (`$true` where it had a byte-order mark), never with `Set-Content`, `Out-File` or `>`.");
+export const SANDBOX_FILE_RULE = sandboxFileRule();
 
 const REPLACEMENT_CHARACTER = String.fromCharCode(0xfffd);
 
@@ -73,11 +79,19 @@ export interface EnvironmentFacts {
   searchTools?: boolean | undefined;
   /** Workspace sandbox mode (default): loopback, intra-sandbox servers (`dotnet test`) and outbound network are open. */
   workspaceSandbox?: boolean | undefined;
+  /** Why it can't look up names in that sandbox, and what solves it (policy/sandbox-names.ts). */
+  nameTrouble?: NameTrouble | undefined;
+  /** The shell its commands run in; unset: this system's. */
+  shell?: HostShell | undefined;
 }
 
 /** What a sandboxed task without `glob` and `grep` is told to search with (C3). */
-export const SHELL_SEARCH_RULE =
-  "- The `glob` and `grep` tools aren't available in this sandbox: find files with `Get-ChildItem -Recurse -File -Filter` and search their text with `Select-String`.";
+export const shellSearchRule = (shell: HostShell = hostShell()): string =>
+  `- The \`glob\` and \`grep\` tools aren't available in this sandbox: ${shell === "bash" ? "find files with `find . -name` and search their text with `grep -rn`" : "find files with `Get-ChildItem -Recurse -File -Filter` and search their text with `Select-String`"}.`;
+export const SHELL_SEARCH_RULE = shellSearchRule();
+
+/** Each command of the runtime's bash starts a shell of its own, in the task's folder. */
+const BASH_RULE = "- Shell commands run in bash, each in a new shell in this folder: a `cd`, a variable or a function is gone in the next command.";
 
 /**
  * What the worker should know about where it runs (D20): the sandbox, or which commands wait for the user, and how it
@@ -87,8 +101,12 @@ export const SHELL_SEARCH_RULE =
 const WORKSPACE_SANDBOX_RULE =
   "- Local builds, test runners (including `dotnet test`), loopback dev servers on 127.0.0.1/localhost and outbound network work directly in this workspace sandbox; commands that need access outside the sandbox wait for the user's approval.";
 
+/** A task that doesn't know tries a download again and again, and each try costs. */
+const namesRule = ({ fix }: NameTrouble): string =>
+  `- Except that this sandbox can't look up host names on this PC: a download fails with "Could not resolve host", EAI_AGAIN or the like, however often it's tried. Work with what's here. If the task can't be done without a download, ask the user to do this first, and say that it's for the sandbox: ${fix}`;
+
 export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {}): string {
-  const { allowedPaths, githubTools, nonGit, fetchRef, requestAccess, searchTools, workspaceSandbox } = facts;
+  const { allowedPaths, githubTools, nonGit, fetchRef, requestAccess, searchTools, workspaceSandbox, nameTrouble, shell = hostShell() } = facts;
   const place = nonGit ? "folder" : "worktree";
   const pathsNote = allowedPaths && allowedPaths.length > 0
     ? `\n- You may also read files from these allowed external paths: ${allowedPaths.map((p) => `\`${p}\``).join(", ")}.`
@@ -104,6 +122,7 @@ export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {
       `- Commands other than tests, builds, lockfile installs, git basics and read-only ones, and anything outside this ${place} or on the network, wait for the user's approval.${pathsNote}`,
       ...(github ? [github] : []),
       ...(fetchRef ? [`- ${fetchLine}`] : []),
+      ...(shell === "bash" ? [BASH_RULE] : []),
     ].join("\n");
   }
   return [
@@ -111,14 +130,15 @@ export function environmentRules(sandboxed: boolean, facts: EnvironmentFacts = {
       ? `- You work in a workspace sandbox: only this ${place} can be changed, and you can't push.${pathsNote}`
       : `- You work in a sandbox: only this ${place} can be changed, and the shell's network only reaches package registries, so you can't push.${pathsNote}`,
     ...(workspaceSandbox ? [WORKSPACE_SANDBOX_RULE] : []),
+    ...(workspaceSandbox && nameTrouble ? [namesRule(nameTrouble)] : []),
     ...(github ? [github] : []),
     `- In the shell, \`gh\` isn't signed in and \`git fetch\` can't reach GitHub.${fetchRef ? ` ${fetchLine}` : ""} Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.`,
     requestAccess
       ? `- If you need something you can't reach (a file outside this ${place}, a branch that isn't here, another host), ask for it with \`request_access\`: ARIA fetches a branch itself, and the user decides on a path or a host. Don't ask the user to paste it or make a checkout for you. If you still can't get it, finish what you can, and say in your summary what you couldn't reach and why it mattered.`
       : `- If you need something you can't reach (a file outside this ${place}, a branch that isn't here, another host), don't ask the user to paste it or make a checkout for you: finish what you can, and say in your summary what you couldn't reach and why it mattered.`,
-    "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
-    ...(searchTools === false ? [SHELL_SEARCH_RULE] : []),
-    SANDBOX_FILE_RULE,
+    shell === "bash" ? BASH_RULE : "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
+    ...(searchTools === false ? [shellSearchRule(shell)] : []),
+    sandboxFileRule(shell),
   ].join("\n");
 }
 

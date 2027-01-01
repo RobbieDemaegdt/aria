@@ -42,6 +42,7 @@ import {
   redactedServerMetadata,
   type StoredMcpServerConfig,
 } from "../src/index.ts";
+import { ENTER_AGAIN, loadMcpConfig } from "../src/integrations/config.ts";
 import { ACME_LEDGER, acmeCreated, acmeIssue, acmeIssues, acmeTracker, acmeWorklogs } from "./helpers/acme.ts";
 import "./no-network.ts";
 
@@ -259,6 +260,68 @@ describe("Phase 7A: CLI MCP config parsing, secret separation, and buildScopedSd
       headers: { Authorization: "Bearer DIRECT_TOKEN_2" },
       tools: ["get_items"],
     });
+  });
+
+  it("keeps the secret variables of a server you save, and starts the server with them", () => {
+    const secretStore = createMemoryMcpSecretStore();
+    const store = new McpConfigStore({ secretStore });
+    const saved = store.saveServer({ name: "docs", transport: "stdio", command: "node", args: ["docs.js"], env: { API_TOKEN: "not-a-real-token", LOG: "1" } });
+    expect(saved).toMatchObject({ env: { LOG: "1" }, secretEnvKeys: ["API_TOKEN"] });
+    expect(JSON.stringify(saved)).not.toContain("not-a-real-token");
+    expect(secretStore.getServerSecrets("docs")).toEqual({ env: { API_TOKEN: "not-a-real-token" } });
+    expect(store.buildScopedServers().docs).toMatchObject({ env: { LOG: "1", API_TOKEN: "not-a-real-token" } });
+    // Turning it off and on again gives no variables: the ones it has stay.
+    store.saveServer({ name: "docs", transport: "stdio", enabled: false });
+    expect(secretStore.getServerSecrets("docs")).toEqual({ env: { API_TOKEN: "not-a-real-token" } });
+    // Saved with none, it has none.
+    store.saveServer({ name: "docs", transport: "stdio", env: {} });
+    expect(secretStore.getServerSecrets("docs")).toBeUndefined();
+  });
+
+  it("changes one variable or header at a time, and the window needn't know the others", () => {
+    const secretStore = createMemoryMcpSecretStore();
+    const store = new McpConfigStore({ secretStore });
+    store.saveServer({ name: "docs", transport: "stdio", command: "node", env: { API_TOKEN: "old", OTHER_TOKEN: "other", LOG: "1", GONE: "x" } });
+    const saved = store.saveServer({ name: "docs", transport: "stdio", envChanges: { API_TOKEN: "new", NEW_SECRET: "s", LEVEL: "2", GONE: null } });
+    expect(saved).toMatchObject({ env: { LOG: "1", LEVEL: "2" }, secretEnvKeys: ["API_TOKEN", "OTHER_TOKEN", "NEW_SECRET"] });
+    expect(secretStore.getServerSecrets("docs")).toEqual({ env: { API_TOKEN: "new", OTHER_TOKEN: "other", NEW_SECRET: "s" } });
+    // No changes, as the form sends it when you only changed something else.
+    store.saveServer({ name: "docs", transport: "stdio", args: ["a.js"], envChanges: {} });
+    expect(secretStore.getServerSecrets("docs")).toEqual({ env: { API_TOKEN: "new", OTHER_TOKEN: "other", NEW_SECRET: "s" } });
+
+    store.saveServer({ name: "wiki", transport: "http", url: "https://wiki.example.com/mcp", headers: { "X-Api-Key": "k", "X-Team": "blue" }, bearerToken: "t" });
+    expect(store.saveServer({ name: "wiki", transport: "http", headerChanges: { "X-Team": null, "X-Room": "2" } }).headers).toEqual({ "X-Room": "2" });
+    expect(secretStore.getServerSecrets("wiki")).toEqual({ bearerToken: "t", headers: { "X-Api-Key": "k" } });
+  });
+
+  it("knows what an imported server still needs, until you enter it or take it out", () => {
+    const secretStore = createMemoryMcpSecretStore();
+    const store = new McpConfigStore({ secretStore });
+    const needs = (name: string) => redactedServerMetadata(store.getServer(name)!, store.getServerSecrets(name)).needs;
+    const problems = store.importServers([
+      { name: "docs", transport: "stdio", command: "node", args: ["docs.js", "--key", ENTER_AGAIN], env: { LOG: "1" }, enabled: true, lacks: ["API_TOKEN", "OTHER_TOKEN", "LOG", "arguments"] },
+      { name: "wiki", transport: "http", url: "https://wiki.example.com/mcp", enabled: true, lacks: ["token", "X-Api-Key"] },
+    ]);
+    expect(problems).toEqual([]);
+    expect(needs("docs")).toEqual(["API_TOKEN", "OTHER_TOKEN", "arguments"]);
+    expect(needs("wiki")).toEqual(["token", "X-Api-Key"]);
+    // Kept with the server: after a restart it still says so.
+    expect(loadMcpConfig(JSON.parse(JSON.stringify(store.getState()))).servers[0]!.toEnter).toEqual(["API_TOKEN", "OTHER_TOKEN"]);
+
+    // With a stand-in among its arguments it can't be turned on.
+    expect(store.getServer("docs")!.enabled).toBe(false);
+    expect(() => store.saveServer({ name: "docs", transport: "stdio", enabled: true })).toThrow("Enter its arguments first");
+    store.saveServer({ name: "docs", transport: "stdio", enabled: false, args: ["docs.js", "--key", "k"], envChanges: { API_TOKEN: "t" } });
+    expect(needs("docs")).toEqual(["OTHER_TOKEN"]);
+    store.saveServer({ name: "docs", transport: "stdio", enabled: true });
+    expect(needs("docs")).toEqual(["OTHER_TOKEN"]);
+    store.saveServer({ name: "docs", transport: "stdio", envChanges: { OTHER_TOKEN: null } });
+    expect(needs("docs")).toBeUndefined();
+
+    store.setServerToken("wiki", "t");
+    expect(needs("wiki")).toEqual(["X-Api-Key"]);
+    store.saveServer({ name: "wiki", transport: "http", headerChanges: { "X-Api-Key": "k" } });
+    expect(needs("wiki")).toBeUndefined();
   });
 });
 

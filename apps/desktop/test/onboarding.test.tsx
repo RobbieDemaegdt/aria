@@ -103,6 +103,10 @@ describe("Onboarding, Copilot CLI Doctor, GUI Tour & What's New UI", () => {
     expect(html).toContain("4 of 4 setup items ready");
     expect(html).toContain('data-testid="welcome-start-tour"');
     expect(html).toContain('data-testid="welcome-open-setup"');
+    // On a second computer, importing your settings comes before the steps it saves you.
+    expect(html).toContain("Coming from another computer?");
+    expect(html.indexOf("welcome-import-settings")).toBeGreaterThan(0);
+    expect(html.indexOf("welcome-import-settings")).toBeLessThan(html.indexOf("welcome-item-models"));
 
     useAria.setState({
       onboarding: {
@@ -159,6 +163,7 @@ describe("Onboarding, Copilot CLI Doctor, GUI Tour & What's New UI", () => {
     expect(modalHtml).toContain('data-testid="onboarding-modal"');
     expect(modalHtml).toContain("Setup Guide &amp; Copilot CLI Doctor");
     expect(modalHtml).toContain('data-testid="onboarding-complete"');
+    expect(modalHtml).toContain('data-testid="setup-import-settings"');
 
     const tourHtml = renderToStaticMarkup(<OnboardingTour />);
     expect(tourHtml).toContain('data-testid="onboarding-tour"');

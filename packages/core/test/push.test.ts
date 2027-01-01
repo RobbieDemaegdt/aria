@@ -115,7 +115,7 @@ describe("pushCommit", () => {
       "- GITHUB PUSH PROTECTION",
       `  Push cannot contain secrets: ghp_${"A".repeat(36)}\u202e evil\u001b[31m`,
     ];
-    writeFileSync(path.join(s.remote, "hooks", "pre-receive"), `#!/bin/sh\n${lines.map((l) => `printf '%s\\n' '${l}' >&2`).join("\n")}\nexit 1\n`);
+    writeFileSync(path.join(s.remote, "hooks", "pre-receive"), `#!/bin/sh\n${lines.map((l) => `printf '%s\\n' '${l}' >&2`).join("\n")}\nexit 1\n`, { mode: 0o755 });
     const failed = await pushCommit({ gitDir: s.gitDir, tip: s.tip, remoteBranch: "aria/fix-login", target: s.target, scratchRoot: s.scratchRoot }).catch((e: unknown) => e);
     expect(failed).toBeInstanceOf(PushRefused);
     const refused = failed as PushRefused;
@@ -134,9 +134,9 @@ describe("pushCommit", () => {
     const hooks = path.join(s.base, "planted-hooks");
     mkdirSync(hooks, { recursive: true });
     const hook = `#!/bin/sh\necho ran > "${marker.replace(/\\/g, "/")}"\n`;
-    writeFileSync(path.join(hooks, "pre-push"), hook);
-    writeFileSync(path.join(s.gitDir, "hooks", "pre-push"), hook);
-    writeFileSync(path.join(s.gitDir, "hooks", "reference-transaction"), hook);
+    writeFileSync(path.join(hooks, "pre-push"), hook, { mode: 0o755 });
+    writeFileSync(path.join(s.gitDir, "hooks", "pre-push"), hook, { mode: 0o755 });
+    writeFileSync(path.join(s.gitDir, "hooks", "reference-transaction"), hook, { mode: 0o755 });
     const included = path.join(s.base, "included.gitconfig");
     writeFileSync(included, `[url "${evilRoot}/"]\n\tinsteadOf = https://github.com/\n`);
     const planted = [
@@ -164,7 +164,7 @@ describe("pushCommit", () => {
     mkdirSync(hooks, { recursive: true });
     // pre-push: the client's own hook. (The bare repository's side reads this config too in a test, as GitHub's side
     // would run GitHub's hooks: those aren't ARIA's to stop, so they're left out here.)
-    writeFileSync(path.join(hooks, "pre-push"), `#!/bin/sh\necho pre-push >> "${marker.replace(/\\/g, "/")}"\n`);
+    writeFileSync(path.join(hooks, "pre-push"), `#!/bin/sh\necho pre-push >> "${marker.replace(/\\/g, "/")}"\n`, { mode: 0o755 });
     writeFileSync(s.config, `[url "${s.root.replace(/\\/g, "/")}/"]\n\tinsteadOf = https://github.com/\n[core]\n\thooksPath = ${hooks.replace(/\\/g, "/")}\n`);
     await pushCommit({ gitDir: s.gitDir, tip: s.tip, remoteBranch: "aria/fix-login", target: s.target, scratchRoot: s.scratchRoot });
     expect(s.remoteRef("refs/heads/aria/fix-login")).toBe(s.tip);

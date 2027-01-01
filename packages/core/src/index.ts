@@ -1,3 +1,13 @@
+export { ariaActions, type Action, type ActionLevel, type ActionTable, type LanControl, type Shell } from "./api/actions.ts";
+export { isPrivateAddress } from "./lan/certificates.ts";
+export { answerIn, comesBackTo, type ComesBack } from "./integrations/sign-in-back.ts";
+export { LanAccess, LAN_PORT, LAN_PREVIEW_PORT, windowsFirewall, type Firewall, type LanAccessOptions, type LanSecretStore, type LanSystem } from "./lan/lan.ts";
+export { linuxFirewall, type LinuxFirewallDeps } from "./lan/linux-firewall.ts";
+export { fromAnotherUser, type Ends } from "./lan/own-machine.ts";
+export type { PcAddress } from "./lan/network.ts";
+export { isTimeZone, timeZoneNow } from "./util/time-zone.ts";
+export type { LanCertificates } from "./lan/certificates.ts";
+export type { LanSettings, LanStored } from "./lan/devices.ts";
 export { AriaEngine, DEFAULT_CONDUCTOR_SESSION_ID, type EngineOptions } from "./engine.ts";
 export {
   appendAttachmentNote,
@@ -18,6 +28,7 @@ export {
   type RuntimeAttachment,
 } from "./attachments.ts";
 export { ManualClock, realClock, type Clock } from "./attention/clock.ts";
+export { loginEnvironment } from "./runtime/environment.ts";
 export { CLOUD_START_TIMEOUT_MS, CopilotRuntime, extractMissionControlUrl, findCopilotCli, runtimeEnv } from "./runtime/copilot.ts";
 export {
   DEFAULT_LOG_MAX_BYTES,
@@ -50,6 +61,15 @@ export {
   shlexSplit,
 } from "./policy/aliases.ts";
 export { FakeRuntime, type FakeReply, type FakeWorkerScript, type FakeWorkerStep } from "./runtime/fake.ts";
+export { modelRuntime, nativeSwitch, RoutingRuntime, runsKind, SESSION_KINDS, TOOLLESS_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
+export { NATIVE_KINDS, NativeRuntime, type NativeRuntimeOptions } from "./runtime/native/runtime.ts";
+export { parseCreditsPerUsd } from "./runtime/native/credits.ts";
+export { AnthropicProvider, type AnthropicKeyStore } from "./runtime/native/anthropic.ts";
+export { OpenAIProvider, type OpenAIKeyStore } from "./runtime/native/openai.ts";
+export { OllamaProvider, ollamaHost } from "./runtime/native/ollama.ts";
+export type { ApiKeyStore, LocalModelSource } from "./runtime/native/model.ts";
+export { ScriptedProvider, type ScriptedAnswer } from "./runtime/native/scripted.ts";
+export { MemorySessionStore, type NativeSessionStore } from "./runtime/native/sessions.ts";
 export type {
   AgentRuntime,
   CloudWorkerConfig,
@@ -89,6 +109,20 @@ export {
   validateActionArgs,
   type ActionTracker,
 } from "./integrations/actions.ts";
+export {
+  ariaSignInAppProblem,
+  AriaSignIns,
+  memoryAriaSignInStore,
+  openLoopback,
+  SIGN_IN_TIMEOUT_MS,
+  type AriaSignInApp,
+  type AriaSignInsOptions,
+  type AriaSignInStart,
+  type AriaSignInStatus,
+  type AriaSignInStore,
+  type SignInLoopback,
+  type StoredAriaSignIn,
+} from "./integrations/aria-sign-in.ts";
 export {
   buildScopedSdkMcpServers,
   createMemoryMcpSecretStore,
@@ -341,6 +375,9 @@ export {
   type TimeRegisteredCard,
   type TimesheetCard,
 } from "./timekeeper/session.ts";
+export { findGh } from "./github/access.ts";
+export { howToInstall } from "./util/install.ts";
+export { aesCipher, newKey, type SecretCipher } from "./util/cipher.ts";
 export { cleanUntrustedText, normalizeUntrustedText, truncateText } from "./util/clean-text.ts";
 export { extractJsonPayloads, resolveJsonRefs } from "./util/mcp-payloads.ts";
 export {
@@ -359,9 +396,20 @@ export {
   type StoredTrackerWatcherState,
 } from "./watchers/tracker.ts";
 export type { TrackerTask } from "./trackers/types.ts";
+export { bareSubject, decideMail, evaluateOutlookMessageRules, mailRuleOffers, recipientRole, type AiVerdict, type MailDecision, type OutlookRuleEvaluation } from "./filters/mail.ts";
+export { firstMatch, type FieldReader } from "./filters/rules.ts";
+export { aiRulesKey, aiRulesPrompt, untrustedJson } from "./filters/ai.ts";
+export { patchProactiveSettings, readProactiveSettings, rulesFromSenderLists } from "./proactive/settings.ts";
+export { decideInbox, inboxRuleOffers, needsYou, parseInboxVerdicts, type InboxFacts } from "./filters/github.ts";
+export { previewNewRules, starterInboxRules } from "./proactive/settings.ts";
+export { globLeaves, PlannerPolicy, planBrief, projectFor, readsInside, taskDetails, taskInAnswer } from "./proactive/planner.ts";
+export { answeredAfter, cleanDraft, draftReply, gapsIn, recipients, type ThreadMail } from "./proactive/drafter.ts";
+export { mailWrite, type MailWriteInput } from "./proactive/mail-writes.ts";
+export { Suggestions, withinHours, type SuggestionsDeps } from "./proactive/suggestions.ts";
+export { assertRuleGrounded, proposalProblem, ruleFromFeedback } from "./proactive/learning.ts";
+export { isYou, Proactive } from "./proactive/proactive.ts";
 export {
   DEFAULT_OUTLOOK_POLL_MINUTES,
-  evaluateOutlookMessageRules,
   EXTERNAL_EMAIL_BANNER_RULES,
   formatOutlookDigestLine,
   formatOutlookToastTitle,
@@ -373,14 +421,16 @@ export {
   OUTLOOK_COOLDOWN_MS,
   OUTLOOK_MAX_BACKOFF_MS,
   OutlookWatcher,
+  ownAddresses,
   parseOutlookMessagesPayload,
+  parseThread,
   parseUtilityTriageResponse,
   readStoredOutlookWatcherState,
   SETTING_OUTLOOK_WATCHER,
   stripExternalEmailBanners,
   validateOutlookWebLink,
   type EmailBannerRule,
-  type OutlookRuleEvaluation,
+  type KnownOutlookMail,
   type OutlookWatcherDeps,
   type ParsedOutlookMessage,
   type StoredOutlookWatcherState,
@@ -406,6 +456,7 @@ export {
   releasesSince,
   resolveOnboardingStartup,
   type OnboardingStartupResolution,
+  type ReleasePackage,
 } from "./releases/releases.ts";
 export {
   DOWNLOAD_HOSTS,

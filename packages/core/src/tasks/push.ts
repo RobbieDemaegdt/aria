@@ -14,8 +14,9 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execa } from "execa";
-import { ghEnvironment } from "../github/access.ts";
+import { ghCredentialArgs, ghEnvironment } from "../github/access.ts";
 import { githubText, login as asLogin, validName } from "../github/text.ts";
+import { endTree, OWN_GROUP } from "../util/processes.ts";
 
 export interface PushTarget {
   /** `https://github.com/<owner>/<repo>.git`: the only address a push goes to. */
@@ -118,9 +119,7 @@ export function pushArgs(
     "-c", "push.gpgSign=false",
     "-c", "push.recurseSubmodules=no",
     // gh's credentials for github.com, and no other helper (your credential manager isn't asked).
-    "-c", "credential.helper=",
-    ...(target.account ? ["-c", `credential.https://github.com.username=${target.account}`] : []),
-    "-c", `credential.https://github.com.helper=!"${SLASHES(target.ghPath)}" auth git-credential`,
+    ...ghCredentialArgs(target.ghPath, target.account),
     "-C", scratch,
     "push", "--porcelain", "--no-verify", "--no-follow-tags", "--recurse-submodules=no",
     remote,
@@ -149,12 +148,6 @@ function classify(output: string, exitCode: number | undefined): PushRefused {
   if (/Authentication failed|could not read Username|terminal prompts disabled|invalid credentials/i.test(text)) return new PushRefused("auth", "GitHub didn't take GitHub CLI's credentials for the push. Run `gh auth status` in a terminal.");
   if (/Could not resolve host|Failed to connect|Connection timed out|Couldn't connect|unable to access|Connection reset/i.test(text)) return new PushRefused("offline", "GitHub can't be reached.");
   return new PushRefused("failed", `git push failed (exit ${exitCode ?? "unknown"}).`);
-}
-
-/** Ends the push and what it started (on Windows, git-remote-https outlives git.exe otherwise). */
-function killTree(pid: number | undefined, kill: () => void): void {
-  if (process.platform === "win32" && pid) void execa("taskkill", ["/PID", String(pid), "/T", "/F"], { reject: false, windowsHide: true });
-  else kill();
 }
 
 export interface PushOutcome {
@@ -267,17 +260,15 @@ export async function fetchCommit(options: { gitDir: string; sha: string; target
         "-c", "core.fsmonitor=false",
         "-c", `core.hooksPath=${SLASHES(noHooks)}`,
         "-c", "core.askPass=",
-        "-c", "credential.helper=",
-        ...(target.account ? ["-c", `credential.https://github.com.username=${target.account}`] : []),
-        "-c", `credential.https://github.com.helper=!"${SLASHES(target.ghPath)}" auth git-credential`,
+        ...ghCredentialArgs(target.ghPath, target.account),
         "-c", "fetch.recurseSubmodules=no",
         "-c", "transfer.fsckObjects=true",
         "-C", s.dir,
         "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", remote, sha,
       ],
-      { env, extendEnv: false, reject: false, windowsHide: true, timeout: 5 * 60_000, stdin: "ignore", all: true },
+      { ...OWN_GROUP, env, extendEnv: false, reject: false, windowsHide: true, timeout: 5 * 60_000, stdin: "ignore", all: true },
     );
-    const onAbort = () => killTree(child.pid, () => child.kill());
+    const onAbort = () => endTree(child.pid, () => child.kill());
     options.signal?.addEventListener("abort", onAbort, { once: true });
     const result = await child.finally(() => options.signal?.removeEventListener("abort", onAbort));
     if (options.signal?.aborted) throw new PushRefused("stopped", "ARIA is stopping.");
@@ -329,8 +320,8 @@ async function pushFrom(scratchRepo: Scratch, options: { tip: string; remoteBran
   const same = process.platform === "win32" ? SLASHES(resolved).toLowerCase() === SLASHES(target.expectedUrl).toLowerCase() : resolved === target.expectedUrl;
   if (asked.exitCode !== 0 || !same) throw new PushRefused("rewritten", "Your git config rewrites github.com's address for this push (url.<…>.insteadOf or pushInsteadOf): ARIA only pushes over https as GitHub CLI's account. Push it yourself, or drop the rewrite.");
   if (options.signal?.aborted) throw new PushRefused("stopped", "ARIA is stopping.");
-  const child = execa("git", pushArgs(scratch, noHooks, target, tip, remoteBranch, remote), { env, extendEnv: false, reject: false, windowsHide: true, timeout: 5 * 60_000, stdin: "ignore", all: true });
-  const onAbort = () => killTree(child.pid, () => child.kill());
+  const child = execa("git", pushArgs(scratch, noHooks, target, tip, remoteBranch, remote), { ...OWN_GROUP, env, extendEnv: false, reject: false, windowsHide: true, timeout: 5 * 60_000, stdin: "ignore", all: true });
+  const onAbort = () => endTree(child.pid, () => child.kill());
   options.signal?.addEventListener("abort", onAbort, { once: true });
   const result = await child.finally(() => options.signal?.removeEventListener("abort", onAbort));
   if (options.signal?.aborted) throw new PushRefused("stopped", "ARIA is stopping.");

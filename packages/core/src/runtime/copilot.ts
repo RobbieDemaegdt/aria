@@ -2,7 +2,7 @@
  * AgentRuntime over `@github/copilot-sdk` 1.0.22 (runtime 1.0.98). The only module that imports the SDK.
  * Behavior notes come from the Phase 0 spike (docs/spike-notes.md).
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -15,6 +15,7 @@ import type {
   MarketplaceItem,
 } from "@aria/protocol";
 import { CopilotClient, RuntimeConnection, defineTool, type CopilotSession, type MCPServerConfig, type PermissionRequest, type PermissionRequestResult, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
+import { usualFolders } from "../util/install.ts";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
@@ -33,10 +34,12 @@ import type {
   RuntimeEvent,
   RuntimeFallback,
   RuntimeModel,
+  ShellKind,
   SignInOutcome,
   SignInStart,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
+  TaskPlannerSessionRequest,
   TrackerDrafterSessionRequest,
   ToolInventory,
   UtilitySummaryRequest,
@@ -44,31 +47,18 @@ import type {
   WorkerConfig,
   WorkerHandle,
   WorkerSandbox,
+  RuntimeStart,
+  SandboxedCommand,
+  SandboxedResult,
 } from "./types.ts";
+import { runtimeEnv } from "./environment.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "../util/ignore.ts";
 import { toolBlockTexts } from "../util/mcp-payloads.ts";
 import { sanitizeSessionName } from "../util/session-name.ts";
 
-export { sanitizeSessionName };
+export { runtimeEnv, sanitizeSessionName };
 
 type Effort = NonNullable<SessionConfig["reasoningEffort"]>;
-
-const STRIPPED_KEYS = new Set(["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"]);
-
-/**
- * Environment for the runtime process: the current one without COPILOT_* (set when ARIA is started from a Copilot
- * app or CLI shell) and without GitHub tokens, so the runtime always authenticates as the CLI's logged-in user.
- */
-export function runtimeEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (value === undefined) continue;
-    const upper = key.toUpperCase();
-    if (STRIPPED_KEYS.has(upper) || upper.startsWith("COPILOT_")) continue;
-    env[key] = value;
-  }
-  return env;
-}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long a shutdown may take before the runtime process is force-stopped. */
@@ -128,6 +118,9 @@ async function boundedWait(ms: number, work: () => Promise<unknown>): Promise<vo
  */
 const CONDUCTOR_MAPPER = { maxMessageText: Number.POSITIVE_INFINITY, maxToolText: 20_000 } as const;
 
+/** The shell a request names. Another one than these two has rules of its own, which ARIA doesn't know. */
+const shellKind = (name: string): ShellKind => (/^(?:powershell|pwsh)$/i.test(name) ? "powershell" : /^bash$/i.test(name) ? "bash" : "unknown");
+
 function toAsk(request: PermissionRequest): PermissionAsk {
   // Keep the original operation and target when the runtime asks to cross its sandbox boundary. The worker policy
   // decides the operation first; the manager can then offer one-time, task and (where safe) persistent access.
@@ -142,6 +135,8 @@ function toAsk(request: PermissionRequest): PermissionAsk {
       // Phase 0: for PowerShell, commands[] holds the whole line unparsed; commandSegments[] is the parsed view.
       return {
         kind: "shell",
+        // Sent, but not in the SDK's types.
+        ...("shellType" in request && typeof request.shellType === "string" ? { shell: shellKind(request.shellType) } : {}),
         command: request.fullCommandText,
         segments: request.commandSegments?.length ? request.commandSegments.map((s) => s.fullCommandText) : request.commands.map((c) => c.identifier),
         ...(request.resolvedWorkingDirectory ? { cwd: request.resolvedWorkingDirectory } : {}),
@@ -214,6 +209,42 @@ function toSdkTool(tool: AnyAriaTool) {
     handler: async (args: unknown) => tool.handler(args),
   });
 }
+
+/**
+ * The tracker drafter's hooks (D98). `beforeTool` decides every MCP call: the runtime asks no permission for a tool
+ * marked read-only. `shapeResult` sees each answer whole (its `contents`, not the model's copy, which is cut when it is
+ * large) and may replace what the model gets. The session's own tools go as they did.
+ */
+function drafterHooks({ tools, beforeTool, shapeResult }: Pick<TrackerDrafterSessionRequest, "tools" | "beforeTool" | "shapeResult">): NonNullable<SessionConfig["hooks"]> {
+  const own = new Set(tools.map((tool) => tool.name));
+  const hooks: NonNullable<SessionConfig["hooks"]> = {};
+  if (beforeTool) {
+    hooks.onPreToolUse = async (input) => {
+      if (own.has(input.toolName)) return undefined;
+      const args = input.toolArgs && typeof input.toolArgs === "object" ? (input.toolArgs as Record<string, unknown>) : {};
+      // A check that fails refuses the call: a hook that throws would leave it to run.
+      const verdict = await Promise.resolve()
+        .then(() => beforeTool({ tool: input.toolName, args }))
+        .catch((): PermissionVerdict => ({ approve: false, reason: "ARIA couldn't check this call." }));
+      return verdict.approve ? { permissionDecision: "allow" } : { permissionDecision: "deny", permissionDecisionReason: verdict.reason };
+    };
+  }
+  if (shapeResult) {
+    hooks.onPostToolUse = (input) => {
+      if (own.has(input.toolName)) return undefined;
+      const texts = toolBlockTexts(input.toolResult);
+      const shaped = shapeResult({ tool: input.toolName, texts: texts.length ? texts : [input.toolResult.textResultForLlm] });
+      return shaped === undefined ? undefined : { modifiedResult: { ...input.toolResult, textResultForLlm: shaped } };
+    };
+    hooks.onPostToolUseFailure = (input) => {
+      if (!own.has(input.toolName)) shapeResult({ tool: input.toolName, texts: [], failed: true });
+    };
+  }
+  return hooks;
+}
+
+/** An answer up to this goes to the Timekeeper's model whole (the runtime's own limit is about 20 KB): it needs every item. */
+const TIMEKEEPER_ANSWER_MAX_BYTES = 200 * 1024;
 
 /** The part of CopilotClient that start/stop use; tests can pass a stand-in. `env` is added to the runtime's
  * environment (its TEMP/TMP); `cliPath` is the program to run (unset: the SDK's own runtime). */
@@ -325,7 +356,7 @@ export function findCopilotCli(
     .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
     .filter((dir) => dir !== "" && p.isAbsolute(dir))
     .map((dir) => p.join(dir, name));
-  const found = onPath.find((f) => exists(f));
+  const found = [...onPath, ...(platform === "linux" ? usualFolders(source.HOME).map((dir) => p.join(dir, name)) : [])].find((f) => exists(f));
   if (found) return found;
   if (resourcesPath) {
     const unpacked = bundledRuntimeIn(p.join(resourcesPath, "app.asar.unpacked", "node_modules"), platform, arch);
@@ -483,10 +514,11 @@ export class CopilotRuntime implements AgentRuntime {
     return this.client;
   }
 
-  async start(options: { tempDir?: string } = {}): Promise<void> {
+  async start(options: RuntimeStart = {}): Promise<void> {
     if (this.client) return;
     if (!this.starting) {
-      const env: Record<string, string> = options.tempDir ? { TEMP: options.tempDir, TMP: options.tempDir } : {};
+      // Linux looks at TMPDIR. In the sandbox /tmp is then empty, and the command's own.
+      const env: Record<string, string> = { ...options.environment, ...(options.tempDir ? { TEMP: options.tempDir, TMP: options.tempDir, ...(process.platform === "win32" ? {} : { TMPDIR: options.tempDir }) } : {}) };
       const cliPath = this.findCli();
       const starting: Starting = { client: this.createClient(env, cliPath), done: Promise.resolve() };
       this.starting = starting;
@@ -973,6 +1005,39 @@ export class CopilotRuntime implements AgentRuntime {
     return runtimeSearchDirs(this.cliPath ?? this.findBundled());
   }
 
+  async runSandboxed({ sandbox, workingDirectory, command, timeoutMs = 20_000 }: SandboxedCommand): Promise<SandboxedResult> {
+    const sessionId = `aria-sandbox-${randomUUID()}`;
+    const session = await this.c.createSession({
+      clientName: "aria",
+      sessionId,
+      remoteSession: "off",
+      enableConfigDiscovery: false,
+      workingDirectory,
+      availableTools: [],
+      onPermissionRequest: () => ({ kind: "reject" as const }),
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      if (sandbox) await applySandbox(session, sandbox);
+      const requestId = randomUUID();
+      const late = new Promise<SandboxedResult>((resolve) => {
+        timer = setTimeout(() => {
+          void session.rpc.shell.cancelUserRequested({ requestId }).catch(ignoreCleanupFailure);
+          resolve({ ok: false, output: `It didn't end within ${Math.round(timeoutMs / 1000)} seconds.` });
+        }, timeoutMs);
+      });
+      const ran = session.rpc.shell.executeUserRequested({ requestId, command }).then(
+        (result) => ({ ok: result.success && (result.exitCode ?? 0) === 0, output: [result.output, result.error].filter(Boolean).join("\n") }),
+        (error: unknown) => ({ ok: false, output: errorText(error) }),
+      );
+      return await Promise.race([ran, late]);
+    } finally {
+      clearTimeout(timer);
+      await session.disconnect().catch(ignoreCleanupFailure);
+      await this.c.deleteSession(sessionId).catch(ignoreCleanupFailure);
+    }
+  }
+
   async sandboxSupport(): Promise<{ supported: boolean; reason?: string }> {
     try {
       const support = await this.c.rpc.sandbox.getHostSupport();
@@ -1360,7 +1425,9 @@ export class CopilotRuntime implements AgentRuntime {
     let session: CopilotSession | undefined;
     let preToolAttempts = 0;
     let permAttempts = 0;
+    let preApprovedOnce = false;
     let approvedOnce = false;
+    let permRejected = false;
     let approvedCallId: string | undefined;
     let firstCallRejectedReason: string | undefined;
     let startedCallId: string | undefined;
@@ -1378,10 +1445,20 @@ export class CopilotRuntime implements AgentRuntime {
       const blocks = toolBlockTexts(raw);
       if (blocks.length > 0) return blocks.join("\n");
       if (raw && typeof raw === "object") {
-        const obj = raw as { content?: unknown; message?: unknown; detailedContent?: unknown };
+        const obj = raw as {
+          textResultForLlm?: unknown;
+          content?: unknown;
+          message?: unknown;
+          detailedContent?: unknown;
+          error?: unknown;
+          resultType?: unknown;
+        };
+        if (typeof obj.textResultForLlm === "string" && obj.textResultForLlm.trim()) return obj.textResultForLlm;
         if (typeof obj.content === "string" && obj.content.trim()) return obj.content;
         if (typeof obj.detailedContent === "string" && obj.detailedContent.trim()) return obj.detailedContent;
         if (typeof obj.message === "string" && obj.message.trim()) return obj.message;
+        if (typeof obj.error === "string" && obj.error.trim()) return obj.error;
+        if (obj.resultType === "success" && typeof obj.textResultForLlm === "string") return "Done";
       }
       try {
         return JSON.stringify(raw ?? "Done", null, 2);
@@ -1390,14 +1467,34 @@ export class CopilotRuntime implements AgentRuntime {
       }
     };
 
+    const formatAuthAwareError = (raw: unknown): string => {
+      const blocks = toolBlockTexts(raw);
+      const obj = raw && typeof raw === "object" ? (raw as { error?: unknown; textResultForLlm?: unknown; toolTelemetry?: { properties?: { failure_category?: unknown } } }) : undefined;
+      const failureCategory = obj?.toolTelemetry?.properties?.failure_category;
+      const text =
+        blocks.length > 0
+          ? blocks.join("\n")
+          : typeof obj?.error === "string" && obj.error.trim()
+            ? obj.error
+            : typeof obj?.textResultForLlm === "string" && obj.textResultForLlm.trim()
+              ? obj.textResultForLlm
+              : formatOutput(raw ?? "The server rejected the action.");
+      if (failureCategory === "auth_required" || /re-?authentication required|run \/mcp auth/i.test(text)) {
+        return `${server} needs signing in first (Customize › Integrations).`;
+      }
+      return text;
+    };
+
     try {
       session = await this.c.createSession({
         sessionId,
         clientName: "aria",
         remoteSession: "off",
         enableConfigDiscovery: true,
-        model,
-        ...(reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
+        ...(model ? { model } : {}),
+        ...(model && reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
+        largeOutput: { enabled: false },
+        toolSearch: { enabled: false },
         mcpOAuthTokenStorage: "persistent",
         ...(github ? GITHUB_TOOLS : {}),
         disabledMcpServers,
@@ -1428,17 +1525,19 @@ export class CopilotRuntime implements AgentRuntime {
             rejectFirstAndAbort("the action was cancelled");
             return { kind: "reject", feedback: "Cancelled." };
           }
-          if (permAttempts > 1) {
+          if (permAttempts > 1 || completedTool !== undefined) {
             // The first call was already decided; block any second call and abort the turn without erasing the first call's outcome.
             void session?.abort().catch(ignoreCleanupFailure);
             return { kind: "reject", feedback: "Blocked: only one tool call was approved." };
           }
           if (req.kind !== "mcp" || req.serverName !== server || (req.toolName !== wireName && req.toolName !== tool)) {
+            permRejected = true;
             rejectFirstAndAbort(`only ${wireName} on ${server} was approved`);
             return { kind: "reject", feedback: `Blocked: only ${wireName} is allowed.` };
           }
           const check = checkExactPayload(req.args, approvedArgs);
           if (!check.ok) {
+            permRejected = true;
             rejectFirstAndAbort(check.reason);
             return { kind: "reject", feedback: `Blocked: ${check.reason}` };
           }
@@ -1466,6 +1565,7 @@ export class CopilotRuntime implements AgentRuntime {
               rejectFirstAndAbort(check.reason);
               return { permissionDecision: "deny", permissionDecisionReason: `Blocked: ${check.reason}` };
             }
+            preApprovedOnce = true;
             return undefined;
           },
         },
@@ -1490,6 +1590,84 @@ export class CopilotRuntime implements AgentRuntime {
         }
         if (signal?.aborted) return { ok: false, error: "The action was cancelled." };
 
+        const toolsRpc = session.rpc?.tools as
+          | {
+              initializeAndValidate?: () => Promise<unknown>;
+              execute?: (params: { name: string; arguments: Record<string, unknown> }) => Promise<unknown>;
+            }
+          | undefined;
+
+        if (typeof toolsRpc?.execute === "function") {
+          try {
+            if (typeof toolsRpc.initializeAndValidate === "function") {
+              await toolsRpc.initializeAndValidate();
+            }
+            if (signal?.aborted) return { ok: false, error: "The action was cancelled." };
+
+            const effectiveTimeoutMs = timeoutMs ?? 120_000;
+            let timer: NodeJS.Timeout | undefined;
+            let timedOut = false;
+            const execOutcome = await Promise.race([
+              toolsRpc.execute({ name: wireName, arguments: approvedArgs }),
+              new Promise<undefined>((resolve) => {
+                timer = setTimeout(() => {
+                  timedOut = true;
+                  void session?.abort().catch(ignoreCleanupFailure);
+                  resolve(undefined);
+                }, effectiveTimeoutMs);
+              }),
+            ]).finally(() => {
+              if (timer) clearTimeout(timer);
+            });
+
+            const directApproved = (approvedOnce || preApprovedOnce) && !permRejected;
+            if (!directApproved && firstCallRejectedReason !== undefined) {
+              return { ok: false, error: `Blocked by ARIA's exact-payload check: ${firstCallRejectedReason}.`, blocked: true };
+            }
+            if (timedOut) {
+              return {
+                ok: false,
+                error: directApproved
+                  ? "The approved call was sent, but the session ended before the server answered. Check whether it went through before trying again."
+                  : `Timed out waiting for ${server}.`,
+                ...(directApproved ? {} : { blocked: true }),
+              };
+            }
+            if (signal?.aborted) {
+              return { ok: false, error: "The action was cancelled." };
+            }
+            if (typeof execOutcome === "string") {
+              return { ok: true, result: execOutcome };
+            }
+            if (execOutcome && typeof execOutcome === "object") {
+              const resultType = (execOutcome as { resultType?: unknown }).resultType;
+              if (resultType === undefined || resultType === "success") {
+                return { ok: true, result: formatOutput(execOutcome) };
+              }
+              return { ok: false, error: formatAuthAwareError(execOutcome) };
+            }
+            return { ok: true, result: formatOutput(execOutcome) };
+          } catch (rpcErr) {
+            const msg = rpcErr instanceof Error ? rpcErr.message : String(rpcErr);
+            const canFallbackToModel =
+              !approvedOnce &&
+              !preApprovedOnce &&
+              firstCallRejectedReason === undefined &&
+              /method not found|unknown method|-32601|not supported/i.test(msg);
+            if (!canFallbackToModel) {
+              if (signal?.aborted) return { ok: false, error: "The action was cancelled." };
+              if (/re-?authentication required|run \/mcp auth/i.test(msg)) {
+                return { ok: false, error: `${server} needs signing in first (Customize › Integrations).` };
+              }
+              return { ok: false, error: `The action couldn't run: ${msg}` };
+            }
+          }
+        }
+
+        if (!model) {
+          return { ok: false, error: "No model is configured for ARIA.", blocked: true };
+        }
+
         const payloadJson = JSON.stringify(approvedArgs);
         let nonce = randomBytes(8).toString("hex");
         while (payloadJson.includes(nonce)) nonce = randomBytes(8).toString("hex");
@@ -1513,16 +1691,18 @@ export class CopilotRuntime implements AgentRuntime {
         signal?.removeEventListener("abort", onAbort);
       }
 
-      if (!approvedOnce && firstCallRejectedReason !== undefined) {
+      // Read-only MCP tools (`readOnlyHint: true`) run `hooks.onPreToolUse` without triggering `onPermissionRequest`.
+      const callApproved = (approvedOnce || preApprovedOnce) && !permRejected;
+      if (!callApproved && firstCallRejectedReason !== undefined) {
         return { ok: false, error: `Blocked by ARIA's exact-payload check: ${firstCallRejectedReason}.`, blocked: true };
       }
-      if (approvedOnce && completedTool) {
+      if (callApproved && completedTool) {
         if (!completedTool.success) {
-          return { ok: false, error: formatOutput(completedTool.error ?? completedTool.result ?? "The server rejected the action.") };
+          return { ok: false, error: formatAuthAwareError(completedTool.error ?? completedTool.result ?? "The server rejected the action.") };
         }
         return { ok: true, result: formatOutput(completedTool.result) };
       }
-      if (approvedOnce) {
+      if (callApproved) {
         return {
           ok: false,
           error: "The approved call was sent, but the session ended before the server answered. Check whether it went through before trying again.",
@@ -1542,15 +1722,28 @@ export class CopilotRuntime implements AgentRuntime {
   }
 
   async runTimekeeper(request: TimekeeperSessionRequest): Promise<TimekeeperSessionResult> {
-    const { onMcpToolResult } = request;
+    const { onMcpToolResult, onUsage } = request;
     return this.runReadSession(request, {
       ...(onMcpToolResult ? { onToolResult: (name: string, result: unknown) => name !== "propose_timesheet" && onMcpToolResult(name, result) } : {}),
+      ...(onUsage ? { onUsage } : {}),
+      largeOutput: { maxSizeBytes: TIMEKEEPER_ANSWER_MAX_BYTES },
       timeoutMs: 180_000,
     });
   }
 
   async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
-    return this.runReadSession(request, { ...(request.onUsage ? { onUsage: request.onUsage } : {}), timeoutMs: 360_000 });
+    return this.runReadSession(request, { ...(request.onUsage ? { onUsage: request.onUsage } : {}), hooks: drafterHooks(request), timeoutMs: 600_000 });
+  }
+
+  async runTaskPlanner(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult> {
+    return this.runReadSession(request, {
+      ...(request.onUsage ? { onUsage: request.onUsage } : {}),
+      hooks: drafterHooks(request),
+      ...(request.workingDirectory ? { workingDirectory: request.workingDirectory } : {}),
+      // A repository's own configuration could bring servers, hooks and tools along.
+      configDiscovery: false,
+      timeoutMs: 600_000,
+    });
   }
 
   /**
@@ -1559,10 +1752,18 @@ export class CopilotRuntime implements AgentRuntime {
    */
   private async runReadSession(
     request: Omit<TimekeeperSessionRequest, "onMcpToolResult">,
-    options: { onToolResult?: (toolName: string, result: unknown) => void; onUsage?: (nanoAiu: number) => void; timeoutMs: number },
+    options: {
+      onToolResult?: (toolName: string, result: unknown) => void;
+      onUsage?: (nanoAiu: number) => void;
+      hooks?: SessionConfig["hooks"];
+      largeOutput?: SessionConfig["largeOutput"];
+      workingDirectory?: string;
+      configDiscovery?: boolean;
+      timeoutMs: number;
+    },
   ): Promise<TimekeeperSessionResult> {
     const { sessionId, model, reasoningEffort, systemPrompt, prompt, tools, availableTools, disabledMcpServers, policy, timeoutMs, signal } = request;
-    const { onToolResult, onUsage } = options;
+    const { onToolResult, onUsage, hooks, largeOutput, workingDirectory, configDiscovery = true } = options;
     if (signal?.aborted) return { ok: false, error: "Cancelled." };
     let session: CopilotSession | undefined;
     let sessionError: string | undefined;
@@ -1573,7 +1774,8 @@ export class CopilotRuntime implements AgentRuntime {
         sessionId,
         clientName: "aria",
         remoteSession: "off",
-        enableConfigDiscovery: true,
+        enableConfigDiscovery: configDiscovery,
+        ...(workingDirectory ? { workingDirectory } : {}),
         model,
         ...(reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
         systemMessage: { mode: "append", content: systemPrompt },
@@ -1586,6 +1788,8 @@ export class CopilotRuntime implements AgentRuntime {
         ...(request.pluginDirectories?.length ? { pluginDirectories: request.pluginDirectories } : {}),
         mcpOAuthTokenStorage: "persistent",
         ...GITHUB_TOOLS,
+        ...(hooks ? { hooks } : {}),
+        ...(largeOutput ? { largeOutput } : {}),
         onAutoModeSwitchRequest: () => "no",
         onPermissionRequest: async (req: PermissionRequest) => toResult(await policy.decide(toAsk(req))),
         onEvent: (event: SessionEvent) => {
@@ -1620,7 +1824,9 @@ export class CopilotRuntime implements AgentRuntime {
         signal?.removeEventListener("abort", onAbort);
       }
       if (signal?.aborted) return { ok: false, error: "Cancelled." };
-      return sessionError ? { ok: false, error: sessionError } : { ok: true };
+      if (!sessionError) return { ok: true };
+      // The SDK's own words for a turn that didn't end in time.
+      return { ok: false, error: sessionError, ...(/waiting for session\.idle/.test(sessionError) ? { timedOut: true } : {}) };
     } finally {
       await boundedWait(SIGN_IN_CLEANUP_MS, async () => {
         await session?.abort().catch(ignoreCleanupFailure);
@@ -1631,7 +1837,7 @@ export class CopilotRuntime implements AgentRuntime {
   }
 
   async runUtilitySummary(request: UtilitySummaryRequest): Promise<UtilitySummaryResult> {
-    const { sessionId, model, reasoningEffort, systemPrompt, prompt, disabledMcpServers, timeoutMs, signal } = request;
+    const { sessionId, model, reasoningEffort, systemPrompt, prompt, disabledMcpServers, timeoutMs, signal, onUsage } = request;
     if (signal?.aborted) return { ok: false, error: "Cancelled." };
     let session: CopilotSession | undefined;
     let assistantText = "";
@@ -1657,6 +1863,9 @@ export class CopilotRuntime implements AgentRuntime {
           if (event.agentId) return;
           if (event.type === "assistant.message" && event.data.content.trim()) {
             assistantText = event.data.content.trim();
+          } else if (event.type === "assistant.usage") {
+            const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
+            if (onUsage && typeof nano === "number" && nano > 0) onUsage(nano);
           } else if (event.type === "session.error") {
             sessionError ??= event.data.message;
           }
@@ -2121,12 +2330,13 @@ async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sand
       allowDevToolAccess: sandbox.allowDevToolAccess === true,
       sandboxMcpServers: false,
       userPolicy: {
-        filesystem: { readwritePaths, readonlyPaths: sandbox.readonly },
+        filesystem: { readwritePaths, readonlyPaths: sandbox.readonly, ...(sandbox.denied ? { deniedPaths: sandbox.denied } : {}) },
         network,
       },
     },
     sandboxConfigSource: "session_flag",
-    shell: { processFlags: sandbox.processFlags, initScripts: [{ path: sandbox.initScript, shell: "powershell" }] },
+    // Without flags of ARIA's the runtime starts its shell its own way (bash: `--norc --noprofile`).
+    shell: { ...(sandbox.processFlags.length ? { processFlags: sandbox.processFlags } : {}), initScripts: [{ path: sandbox.initScript, shell: sandbox.shell }] },
   });
   if (!result.success) throw new Error("the runtime didn't accept the sandbox settings");
 }

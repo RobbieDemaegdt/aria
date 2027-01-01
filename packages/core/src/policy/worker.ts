@@ -17,28 +17,35 @@
  */
 import path from "node:path";
 import type { PermissionKind, PolicyRule, RuleEffect, SandboxPermission, TaskGrant } from "@aria/protocol";
-import { insideDir } from "../conductor/policy.ts";
+import { insideDir, insideWorktree, leadsOut, pathsOf } from "../util/places.ts";
 import { githubFixed, isGithubName, type McpRule } from "../integrations/rules.ts";
 import { classifyTool, serverWirePrefix } from "../integrations/scope.ts";
-import type { PermissionAsk } from "../runtime/types.ts";
-import { commandParts, insideWorktree, WorkerPolicy } from "../tasks/policy.ts";
+import type { PermissionAsk, ShellKind } from "../runtime/types.ts";
+import { WorkerPolicy } from "../tasks/policy.ts";
 import type { PushSettings } from "../tasks/worktrees.ts";
 import { DEFAULT_GH_ALIASES, GH_TOP_COMMANDS, GIT_COMMANDS, gitSplit, shlexSplit } from "./aliases.ts";
+import { argValues, clusterTails } from "./arguments.ts";
+import { harmlessVariable, NOWHERE } from "./bash-auto.ts";
 import {
   canonicalPath,
   commandIdentity,
   parseArgs,
   parseCommand,
+  programName,
+  readCommands,
   ruleMatches,
   ruleShape,
   ruleWeight,
+  startsCommand,
   type GhReading,
   type Identity,
   type ParsedCommand,
+  type ReadCommand,
   type RuleShape,
 } from "./command.ts";
 import { destructive, destructiveTogether } from "./destructive.ts";
 import { grantablePaths, reachesSecrets } from "./sandbox.ts";
+import { shellOf } from "./shell/index.ts";
 
 export interface WorkerPolicyContext {
   worktree: string;
@@ -106,16 +113,18 @@ interface CompiledRule {
   weight: number;
 }
 
-/** Rules that can't be read (an empty match) are left out. */
-export function compileRules(rules: readonly PolicyRule[]): CompiledRule[] {
+/** Your rules as they read for this shell. Rules that can't be read (an empty match) are left out. */
+export function compileRules(rules: readonly PolicyRule[], shell: ShellKind): CompiledRule[] {
   return rules.flatMap((rule) => {
-    const shape = ruleShape(rule.match, rule.exact === true);
+    const shape = ruleShape(rule.match, rule.exact === true, shell);
     return shape ? [{ rule, shape, weight: ruleWeight(shape) }] : [];
   });
 }
 
 /** A program named by its folder (`.\npm.cmd`, `C:\wt\…\node.exe`, `C:npm`): a task can put its own program there. */
 export const namesFolder = (programToken: string) => /[\\/:]/.test(programToken);
+/** In bash `NPM` can be another program than `npm`, and which one `$x` is can't be told. */
+const otherProgram = (parsed: ParsedCommand) => parsed.shell !== "powershell" && !/^[a-z0-9][\w.+-]*$/.test(parsed.programToken);
 
 /** A rule with an explicit task-boundary scope (`sandboxed` or `unsandboxed`) is narrower than an everywhere default. */
 const scopedRule = (rule: PolicyRule) => rule.scope === "sandboxed" || rule.scope === "unsandboxed";
@@ -143,7 +152,7 @@ export function ruleFor(rules: readonly CompiledRule[], parsed: ParsedCommand | 
     } else {
       if (candidate.rule.scope === "sandboxed" && !sandboxed) continue;
     }
-    if (candidate.rule.effect === "auto" && namesFolder(parsed.programToken)) continue;
+    if (candidate.rule.effect === "auto" && (namesFolder(parsed.programToken) || otherProgram(parsed))) continue;
     if (!ruleMatches(candidate.shape, parsed)) continue;
     if (!best || candidate.weight > best.weight || (candidate.weight === best.weight && beatsEqualWeight(candidate.rule, best.rule))) {
       best = candidate;
@@ -193,7 +202,7 @@ const mentions = (pattern: RegExp, text: string) => readings(text).some((reading
 /** A git alias's arguments in place of the word that called it, git's own options before it and the arguments after it. */
 function expandGit(parsed: ParsedCommand, tokens: string[]): ParsedCommand {
   const at = parsed.positionalAt[0]!;
-  return { ...parseArgs("git", [...parsed.args.slice(0, at), ...tokens, ...parsed.args.slice(at + 1)]), programToken: parsed.programToken, text: parsed.text };
+  return { ...parseArgs("git", [...parsed.args.slice(0, at), ...tokens, ...parsed.args.slice(at + 1)], parsed.shell), programToken: parsed.programToken, text: parsed.text };
 }
 
 /** The arguments after an alias's words. */
@@ -246,22 +255,28 @@ type RuleContext = WorkerPolicyContext & {
  * way git and gh do. A push or a merge they can't see through (run by another program, by a shell alias, or by a
  * program written as an expression) is refused as well, and so are changes to what git and gh read (their aliases and
  * push settings, the environment they read them from). Code inside scripts and interpreters isn't read: in the
- * sandbox that can't reach GitHub, and without it the command asks first.
+ * sandbox that can't reach GitHub, and without it the command asks first. Bash has a few ways of its own (bashRule).
  */
 function hardRule(parsed: ParsedCommand | undefined, ctx: RuleContext): string | undefined {
   if (!parsed) return undefined;
+  if (parsed.shell !== "powershell") {
+    const why = bashRule(parsed, ctx);
+    if (why) return why;
+  }
   if (parsed.program === "git" || parsed.program === "gh") {
     // The rules read the words the program gets, so those have to be in the text.
     if (parsed.unreadable) return `ARIA can't tell what this ${parsed.program} command does: ${parsed.unreadable}. Write it out (single quotes keep text as it is)`;
     if (parsed.program === "git") return gitRule(parsed, ctx);
     // Windows PowerShell 5.1, the sandbox's shell, passes a `"` inside an argument on unescaped: gh splits it again.
-    if (ctx.sandboxed && parsed.args.some((arg) => arg.includes('"'))) {
+    if (parsed.shell === "powershell" && ctx.sandboxed && parsed.args.some((arg) => arg.includes('"'))) {
       return "Windows PowerShell 5.1 (the sandbox's shell) passes a \" inside an argument on as it is, so gh may read it as more than one argument: leave it out";
     }
     // As gh finds its command, and with only the flags ARIA knows taking a value: both readings have to pass.
-    return ghRule(parsed, ctx, "cobra") ?? ghRule({ ...parseArgs("gh", parsed.args, "known"), programToken: parsed.programToken, text: parsed.text }, ctx, "known");
+    return ghRule(parsed, ctx, "cobra") ?? ghRule({ ...parseArgs("gh", parsed.args, parsed.shell, "known"), programToken: parsed.programToken, text: parsed.text }, ctx, "known");
   }
   const decoded = [parsed.programToken, ...parsed.args].join(" ");
+  // A here-document that's only a text (a file's, a commit message's) isn't a command.
+  const text = parsed.bash?.onlyText ? decoded : parsed.text;
   if (
     mentions(GIT_ENVIRONMENT, parsed.text) ||
     mentions(CONFIG_HOMES, parsed.text) ||
@@ -270,12 +285,94 @@ function hardRule(parsed: ParsedCommand | undefined, ctx: RuleContext): string |
   ) {
     return "changing the environment git and gh read their settings from isn't allowed in tasks";
   }
-  if (SHELLS.has(parsed.program) && mentions(PUSH_OR_MERGE, decoded)) return "running a push or a merge through another program isn't allowed: run git directly";
-  if (mentions(WRAPPED, parsed.text) || mentions(WRAPPED, decoded)) return "running git push or gh pr merge through another program isn't allowed: run it directly";
+  if ((SHELLS.has(parsed.program) || (parsed.shell !== "powershell" && BASH_SHELLS.has(parsed.program))) && mentions(PUSH_OR_MERGE, decoded)) return "running a push or a merge through another program isn't allowed: run git directly";
+  if (mentions(WRAPPED, text) || mentions(WRAPPED, decoded)) return "running git push or gh pr merge through another program isn't allowed: run it directly";
   if ((DEFINITIONS.has(parsed.program) || mentions(/\b(?:function|alias):/i, decoded)) && mentions(GIT_OR_GH, decoded)) {
     return "defining a PowerShell alias or function for git or gh in a command isn't allowed";
   }
-  if (EXPRESSION.test(parsed.programToken) && mentions(PUSH_OR_MERGE, decoded)) return "ARIA can't tell which program this runs, and it mentions a push or a merge: run git directly";
+  if (parsed.shell === "powershell" && EXPRESSION.test(parsed.programToken) && mentions(PUSH_OR_MERGE, decoded)) return "ARIA can't tell which program this runs, and it mentions a push or a merge: run git directly";
+  return undefined;
+}
+
+/** Bash's own commands and other shells that run the text they're given. */
+const BASH_SHELLS = new Set(["dash", "zsh", "ksh", "ash", "eval", "source", ".", "trap", "watch"]);
+/** Bash's commands that set the variables their arguments name. */
+const BASH_SETTERS = new Set(["export", "declare", "typeset", "local", "readonly", "env", "read", "mapfile", "readarray", "getopts", "printf", "unset"]);
+const BASH_DEFINITIONS = new Set(["alias", "function", "hash", "enable"]);
+/** What git and gh read their settings from, and the programs git starts. */
+const BASH_GIT_VARIABLE = /^(?:GIT_(?:CONFIG\w*|DIR|WORK_TREE|COMMON_DIR|EXEC_PATH|NAMESPACE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|TEMPLATE_DIR|SSH|SSH_COMMAND|ASKPASS|PROXY_COMMAND|EXTERNAL_DIFF)|GH_CONFIG_DIR|XDG_CONFIG_HOME|HOME)$/;
+/** Who made a commit and when, for one git command. */
+const COMMIT_VARIABLE = /^GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)$/;
+/** Programs that start commands of their own arguments, and those that fill in arguments they read somewhere. */
+const GIVES_COMMANDS = new Set(["xargs", "parallel", "find", "fd", "sudo", "su", "doas", "pkexec", "runuser", "script", "flock", "strace", "ssh"]);
+const FILLS_ARGUMENTS = new Set(["xargs", "parallel"]);
+/** git's commands that take files, where a file pattern is what it looks like. */
+const PATTERN_COMMANDS = new Set(["add", "rm", "mv", "restore", "checkout", "ls-files", "status", "diff", "log", "show", "grep", "blame", "commit", "stash", "reset", "clean", "shortlog", "check-ignore"]);
+/** Of those, the ones a file called like an option could make do nothing worse than the command does already. */
+const OPEN_PATTERN_COMMANDS = new Set(["add", "rm", "mv", "restore", "checkout", "ls-files", "status"]);
+
+/**
+ * What only bash has: variables set in front of a command, commands that start another one, programs named by a pattern or a variable,
+ * file patterns that become arguments, and lines ARIA doesn't know the form of.
+ */
+function bashRule(parsed: ParsedCommand, ctx: RuleContext): string | undefined {
+  const { program, args, bash } = parsed;
+  const decoded = [parsed.programToken, ...args].join(" ");
+  if (bash?.opaque) {
+    const joined = parsed.text.replace(/\\\n/g, "");
+    if (mentions(GIT_OR_GH, joined)) return `ARIA can't tell what this does (${parsed.unreadable}), and it has git or gh in it: write that command on its own, in a simple form`;
+    return undefined;
+  }
+  const isGit = program === "git" || program === "gh";
+  const set = bash?.sets ?? [];
+  const named = BASH_SETTERS.has(program) ? args.map((arg) => /^[A-Za-z_]\w*/.exec(arg)?.[0] ?? "") : [];
+  if ([...set.map((variable) => variable.name), ...named].some((name) => BASH_GIT_VARIABLE.test(name))) return "changing the environment git and gh read their settings from isn't allowed in tasks";
+  if (isGit) {
+    const other = set.find((variable) => !harmlessVariable(variable) && !COMMIT_VARIABLE.test(variable.name));
+    if (other) return `setting ${other.name} for a ${program} command isn't allowed in tasks: it can change what the command runs`;
+    return patternRule(parsed);
+  }
+  // Which program it is comes out only when it runs.
+  if ((bash?.loose.includes(-1) || bash?.patterns.includes(-1) || (parsed.unreadable !== undefined && /[$`]/.test(parsed.programToken))) && mentions(PUSH_OR_MERGE, decoded)) {
+    return "ARIA can't tell which program this runs, and it mentions a push or a merge: run git directly";
+  }
+  if (BASH_DEFINITIONS.has(program) && mentions(GIT_OR_GH, decoded)) return "defining an alias or a function for git or gh in a command isn't allowed";
+  // `env -S "git …"` splits a text into a command.
+  if (program === "env" && args.some((arg) => /^-[A-Za-z0]*S/.test(arg) || arg.startsWith("--s")) && mentions(GIT_OR_GH, decoded)) return "ARIA doesn't read a git or gh command inside `env -S`: run it directly";
+  // `env git …`, `timeout 5 git …`, `find … -exec git …`: the rules for git hold for what it starts.
+  if (startsCommand(program) || GIVES_COMMANDS.has(program)) {
+    // `env -C elsewhere git …`
+    const place = program === "env" && args.some((arg) => /^-[A-Za-z0]*C/.test(arg) || arg.startsWith("--c")) ? { ...ctx, moved: true } : ctx;
+    for (let i = 0; i < args.length; i++) {
+      const name = programName(args[i]!, parsed.shell);
+      if (name !== "git" && name !== "gh") continue;
+      const started: ParsedCommand = { ...parseArgs(name, args.slice(i + 1), parsed.shell), programToken: args[i]!, text: parsed.text, ...(parsed.unreadable ? { unreadable: parsed.unreadable } : {}) };
+      const why = hardRule(started, place);
+      if (why) return why;
+      // What xargs and its like add can be any argument. For a command that takes files, it's files.
+      if (FILLS_ARGUMENTS.has(program) && !(name === "git" && PATTERN_COMMANDS.has(started.words[0] ?? ""))) {
+        return `ARIA can't tell which arguments \`${program}\` gives this ${name} command: write them out`;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** The files a pattern finds become git's arguments: one called like an option would be one. gh takes no files there. */
+function patternRule(parsed: ParsedCommand): string | undefined {
+  const places = parsed.bash?.patterns ?? [];
+  if (places.length === 0) return undefined;
+  const end = parsed.args.indexOf("--");
+  const [word] = parsed.words;
+  for (const place of places) {
+    const arg = parsed.args[place] ?? "";
+    if (parsed.program === "gh") return `bash looks for files called \`${arg}\` here: put it in single quotes`;
+    const isFile = place > (parsed.positionalAt[0] ?? Number.POSITIVE_INFINITY) && word !== undefined && PATTERN_COMMANDS.has(word);
+    const begins = arg.slice(0, arg.search(/[*?[]/));
+    // `src/*.ts` and `--format=[…]` stay what they are; `*` can be anything.
+    const safe = (end >= 0 && place > end) || /^[^-]/.test(begins) || /^--?[\w-]+=/.test(begins) || (begins === "" && OPEN_PATTERN_COMMANDS.has(word ?? ""));
+    if (!isFile || !safe) return `ARIA can't tell what \`${arg}\` becomes for this git command: put it in single quotes, or \`--\` in front of the files`;
+  }
   return undefined;
 }
 
@@ -417,7 +514,7 @@ function configRule(parsed: ParsedCommand, ctx: RuleContext): string | undefined
       } else {
         filePath = arg.length > 2 ? arg.slice(2) : (args[++i] ?? "");
       }
-      if (!filePath || !insideWorktree(path.resolve(ctx.worktree, filePath), ctx.worktree)) {
+      if (!filePath || !insideWorktree(filePath, ctx.worktree)) {
         return "using git config --file outside the task's worktree isn't allowed";
       }
     }
@@ -479,7 +576,7 @@ function ghRule(first: ParsedCommand, ctx: RuleContext, reading: GhReading): str
     const tokens = shlexSplit(text);
     if (!tokens) return `the gh alias \`${name}\` can't be read`;
     // gh runs the expansion as its whole command line.
-    parsed = { ...parseArgs("gh", [...tokens, ...extra], reading), programToken: first.programToken, text: first.text };
+    parsed = { ...parseArgs("gh", [...tokens, ...extra], first.shell, reading), programToken: first.programToken, text: first.text };
   }
   return ghCommandRule(parsed, ctx);
 }
@@ -762,7 +859,7 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
       const requested = path.resolve(ctx.worktree, ask.path);
       const safeTarget = grantablePaths([requested], ctx.protectedDirs)[0];
       if (!safeTarget) return never(`the sandbox cannot safely expose ${requested}: it is protected, too broad or no longer exists`);
-      const target = canonicalPath(safeTarget, ctx.worktree);
+      const target = canonicalPath(safeTarget, safeTarget);
       sandbox = {
         access: ask.kind,
         target,
@@ -782,27 +879,27 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
     case "shell": {
       const runDir = ask.cwd ?? ctx.worktree;
       const cwd = canonicalPath(runDir, ctx.worktree);
-      const candidates = ask.possiblePaths.map((p) => path.resolve(runDir, p));
+      const shell = shellOf(ask, ctx.worktree);
+      const segments = readCommands(plain as ShellAsk, shell);
+      const candidates = [...ask.possiblePaths.map((p) => pathsOf(ctx.worktree).resolve(runDir, p)), ...(shell === "powershell" ? [] : pathsNamed(segments, runDir, ctx.worktree))];
       if (candidates.some((p) => reachesSecrets(p, ctx.protectedDirs))) return never(`the command would cross a protected path`);
       const outsideCandidates = candidates.filter((p) => !insideWorktree(p, ctx.worktree));
       const resolvedHints = outsideCandidates.map((p) => grantablePaths([p], ctx.protectedDirs)[0]);
-      const texts = commandParts(plain as ShellAsk);
-      const segments = texts.map((text) => ({ text, parsed: parseCommand(text) }));
       const destroys = destroysOf(segments, ctx, runDir);
       const unreadable = segments.some((s) => !s.parsed || s.parsed.unreadable !== undefined);
       oneTimeOnly = resolvedHints.some((p) => !p) || unreadable || destroys.some((d) => d !== undefined);
 
-      const compiled = compileRules(ctx.rules);
+      const compiled = compileRules(ctx.rules, shell);
       const bypassRuleOf = (parsed: ParsedCommand | undefined) =>
-        readingsOf(parsed)
+        readingsWithStarted(parsed)
           .map((reading) => ruleFor(compiled, reading, ctx.sandboxed, true))
           .reduce((a, b) => (strictness(b) > strictness(a) ? b : a));
       const bypassRuled = segments.map((segment, i) => ({
         ...segment,
         rule: bypassRuleOf(segment.parsed),
         destroys: destroys[i],
-        ghWriteAsk: readingsOf(segment.parsed).map(ghApiUnsandboxedWriteAsk).find(Boolean),
-        gitExecAsk: readingsOf(segment.parsed).map(runsGitSubcommandShell).find(Boolean),
+        ghWriteAsk: readingsWithStarted(segment.parsed).map(ghApiUnsandboxedWriteAsk).find(Boolean),
+        gitExecAsk: readingsWithStarted(segment.parsed).map(runsGitSubcommandShell).find(Boolean),
       }));
       const bypassRefused = bypassRuled.find((s) => s.rule?.effect === "never");
       if (bypassRefused) {
@@ -825,7 +922,7 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
       ) {
         const why = new WorkerPolicy({ worktree: ctx.worktree, readTools: ctx.readTools, extraAllow: () => true }).check({
           ...(plain as ShellAsk),
-          segments: texts,
+          segments: segments.map((s) => s.text),
         });
         if (why === undefined) return AUTO;
       }
@@ -836,7 +933,7 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
       const everyTime = oneTimeOnly || (ordinary.effect === "ask" && ordinary.request.everyTime === true);
       const shellIdentities = everyTime
         ? []
-        : segments.map((s) => {
+        : wholeLine(segments, plain as ShellAsk, shell).map((s) => {
             const id = s.parsed ? commandIdentity(s.parsed, runDir) : { key: JSON.stringify(s.text), target: cwd };
             return { key: `sandbox-shell:${id.key}`, target: id.target, label: `run ${s.text} outside the sandbox` };
           });
@@ -987,11 +1084,14 @@ function hostOf(url: string): string {
 
 function files(ask: Extract<PermissionAsk, { kind: "read" | "write" }>, ctx: WorkerPolicyContext): PolicyDecision {
   const verb = ask.kind === "read" ? "reading" : "writing";
-  if (insideWorktree(ask.path, ctx.worktree)) return AUTO;
+  // The runtime names a link, not where it leads: a repository can have one that leads to your keys.
+  const real = insideWorktree(ask.path, ctx.worktree) ? leadsOut(ask.path, ctx.worktree) : undefined;
+  if (insideWorktree(ask.path, ctx.worktree) && real === undefined) return AUTO;
   // Inside the worktree but its .git link: rewriting it points git (ARIA's own git too) at another repository.
-  if (insideDir(ask.path, ctx.worktree)) return never(`${verb} the worktree's .git link isn't allowed`);
+  if (insideDir(ask.path, ctx.worktree) && real === undefined) return never(`${verb} the worktree's .git link isn't allowed`);
   // A task's own Copilot session folder (`~/.copilot/session-state/<sessionId>`), where plan mode reads/writes `plan.md`.
-  const resolved = path.resolve(ctx.worktree, ask.path);
+  const resolved = real ?? pathsOf(ctx.worktree).resolve(ctx.worktree, ask.path);
+  const what = real === undefined ? ask.path : `${ask.path}, a link that leads to ${real}`;
   if (
     ctx.sessionDir &&
     insideDir(resolved, ctx.sessionDir) &&
@@ -1012,15 +1112,15 @@ function files(ask: Extract<PermissionAsk, { kind: "read" | "write" }>, ctx: Wor
   if (ctx.sandboxed) {
     return never(
       ctx.requestAccess === false
-        ? `${verb} ${ask.path} is outside this task's sandbox. Say in your summary what you couldn't reach`
-        : `${verb} ${ask.path} is outside this task's sandbox: ask for it with request_access, and the user decides on a card`,
+        ? `${verb} ${what} is outside this task's sandbox. Say in your summary what you couldn't reach`
+        : `${verb} ${what} is outside this task's sandbox: ask for it with request_access, and the user decides on a card`,
     );
   }
-  const dir = path.dirname(path.resolve(ctx.worktree, ask.path));
+  const dir = pathsOf(ctx.worktree).dirname(resolved);
   const scope = `${ask.kind} files in ${dir}`;
   return askFor(ctx, {
     kind: ask.kind,
-    what: ask.path,
+    what,
     where: dir,
     ...(ask.intention ? { why: ask.intention } : {}),
     reason: `${verb} files outside the task's worktree`,
@@ -1031,6 +1131,25 @@ function files(ask: Extract<PermissionAsk, { kind: "read" | "write" }>, ctx: Wor
 
 /** A command as Windows PowerShell 5.1 passes it and, when an empty argument makes it different, as PowerShell 7 does. */
 export const readingsOf = (parsed: ParsedCommand | undefined): Array<ParsedCommand | undefined> => (parsed?.withEmpty ? [parsed, parsed.withEmpty] : [parsed]);
+
+/**
+ * The same, and in bash also the command it starts: a rule about `npm install` holds for `timeout 60 npm install x` and `xargs npm install`.
+ * Where that command begins isn't known (`timeout -s KILL 60 npm …`), so each argument that can be a program is taken for one.
+ */
+function readingsWithStarted(parsed: ParsedCommand | undefined): Array<ParsedCommand | undefined> {
+  const readings = readingsOf(parsed);
+  if (!parsed || parsed.shell === "powershell" || !(startsCommand(parsed.program) || GIVES_COMMANDS.has(parsed.program))) return readings;
+  // `command -v npm` only looks.
+  if (parsed.program === "command" && /^-[A-Za-z]*[vV]/.test(parsed.args[0] ?? "")) return readings;
+  const filled = FILLS_ARGUMENTS.has(parsed.program) ? ["{}"] : [];
+  for (const [i, arg] of parsed.args.entries()) {
+    if (!/^[\w./]/.test(arg) || arg.includes("=")) continue;
+    // What it prints isn't a command.
+    if (arg === "echo" || arg === "printf") break;
+    readings.push({ ...parseArgs(programName(arg, parsed.shell), [...parsed.args.slice(i + 1), ...filled], parsed.shell), programToken: arg, text: parsed.text, ...(parsed.unreadable ? { unreadable: parsed.unreadable } : {}) });
+  }
+  return readings;
+}
 /** How strict a rule is; no rule at all is stricter than Auto (not allowed on its own) and looser than Ask. */
 const strictness = (rule: PolicyRule | undefined) => (rule ? STRICTNESS[rule.effect] * 2 : 1);
 
@@ -1042,11 +1161,15 @@ type ShellAsk = Extract<PermissionAsk, { kind: "shell" }>;
  * never offered for what it refuses (it's the same code).
  */
 export function fixedRefusal(ask: ShellAsk, ctx: WorkerPolicyContext): string | undefined {
-  const texts = commandParts(ask);
-  if (texts.length === 0) return "ARIA couldn't tell what this command runs";
+  const commands = readCommands(ask, shellOf(ask, ctx.worktree));
+  if (commands.length === 0) return "ARIA couldn't tell what this command runs";
   let moved = false;
-  for (const text of texts) {
-    const parsed = parseCommand(text);
+  // `export $x` can be `export GIT_DIR=…`, for a git command anywhere in the line.
+  const sets = commands.find(({ parsed }) => parsed?.bash && BASH_SETTERS.has(parsed.program) && parsed.args.some((arg, i) => parsed.bash!.loose.includes(i) && !/^[A-Za-z_]\w*=/.test(arg) && !(parsed.program === "printf" && !parsed.args.includes("-v"))));
+  if (sets && commands.some(({ parsed }) => parsed?.program === "git" || parsed?.program === "gh")) {
+    return `ARIA can't tell which variable \`${sets.text}\` sets, and git or gh runs in the same command: write its name out, or run them apart`;
+  }
+  for (const { parsed } of commands) {
     // Both ways PowerShell may pass it: without empty arguments (Windows PowerShell 5.1) and with them (PowerShell 7).
     for (const reading of readingsOf(parsed)) {
       const why = hardRule(reading, moved ? { ...ctx, moved } : ctx);
@@ -1090,17 +1213,34 @@ export function destroysOf(
   return segments.map((segment) => destructiveIn(segment.parsed, ctx, cwd) ?? (together && readingsOf(segment.parsed).some((reading) => reading?.program === "remove-item") ? together : undefined));
 }
 
+/**
+ * What "Approve for this task" covers in bash: the line as it is. A part of it can mean something else in another line (`cat $x` after
+ * another `x=…`, `./run.sh` after another `cd`), so a line of several commands is approved as a whole.
+ */
+function wholeLine(commands: readonly ReadCommand[], ask: ShellAsk, shell: ShellKind): readonly ReadCommand[] {
+  if (shell === "powershell" || commands.length <= 1) return commands;
+  return [{ text: ask.command.trim(), parsed: undefined }];
+}
+
+/** The files outside the worktree a bash command names, for the runtime doesn't say them: its arguments and redirections, and where they lead. */
+function pathsNamed(commands: readonly ReadCommand[], cwd: string, worktree: string): string[] {
+  const named = commands.flatMap(({ parsed }) => (parsed ? [...(parsed.program === "gh" ? [] : parsed.args).flatMap((arg) => [...argValues(arg, false), ...clusterTails(arg)]), ...(parsed.bash?.writes ?? []), ...(parsed.bash?.reads ?? [])] : []));
+  const files = named.filter((name): name is string => name !== undefined && name !== "" && name !== "/" && !NOWHERE.has(name));
+  const places = files.map((name) => pathsOf(worktree).resolve(cwd, name)).map((file) => (insideWorktree(file, worktree) ? leadsOut(file, worktree) : file));
+  return [...new Set(places)].filter((file) => file !== undefined);
+}
+
 function shell(ask: ShellAsk, ctx: WorkerPolicyContext): PolicyDecision {
   const cwd = ask.cwd ?? ctx.worktree;
+  const kind = shellOf(ask, ctx.worktree);
   const fixed = fixedRefusal(ask, ctx);
   if (fixed) return never(fixed);
   // Each command of the line on its own, as ARIA reads it and as the runtime split it.
-  const texts = commandParts(ask);
-  const segments = texts.map((text) => ({ text, parsed: parseCommand(text) }));
-  const rules = compileRules(ctx.rules);
+  const segments = readCommands(ask, kind);
+  const rules = compileRules(ctx.rules, kind);
   // Your rules see both readings as well, and the stricter one counts (one no rule matches isn't allowed on its own).
   const ruleOf = (parsed: ParsedCommand | undefined) =>
-    readingsOf(parsed)
+    readingsWithStarted(parsed)
       .map((reading) => ruleFor(rules, reading, ctx.sandboxed))
       .reduce((a, b) => (strictness(b) > strictness(a) ? b : a));
   const destroys = destroysOf(segments, ctx, cwd);
@@ -1108,8 +1248,8 @@ function shell(ask: ShellAsk, ctx: WorkerPolicyContext): PolicyDecision {
     ...segment,
     rule: ruleOf(segment.parsed),
     destroys: destroys[i],
-    ghAsk: readingsOf(segment.parsed).map(ghApiWorkflowAsk).find(Boolean),
-    gitExecAsk: ctx.sandboxed ? undefined : readingsOf(segment.parsed).map(runsGitSubcommandShell).find(Boolean),
+    ghAsk: readingsWithStarted(segment.parsed).map(ghApiWorkflowAsk).find(Boolean),
+    gitExecAsk: ctx.sandboxed ? undefined : readingsWithStarted(segment.parsed).map(runsGitSubcommandShell).find(Boolean),
   }));
   const refused = ruled.find((segment) => segment.rule?.effect === "never");
   if (refused) return { effect: "never", reason: `\`${refused.text}\` isn't allowed in tasks${refused.rule!.note ? ` (${refused.rule!.note})` : ""}`, rule: refused.rule! };
@@ -1137,8 +1277,8 @@ function shell(ask: ShellAsk, ctx: WorkerPolicyContext): PolicyDecision {
   if (!ctx.sandboxed) {
     // Not sandboxed: only what the Phase 2 checks allow runs on its own (your Auto rules count as allowed commands, but
     // their arguments are still checked).
-    const autoRule = (segment: string) => readingsOf(parseCommand(segment)).every((reading) => ruleFor(rules, reading, false)?.effect === "auto");
-    const why = new WorkerPolicy({ worktree: ctx.worktree, readTools: ctx.readTools, extraAllow: autoRule }).check({ ...ask, segments: texts });
+    const autoRule = (segment: string, parsed = parseCommand(segment, kind)) => readingsWithStarted(parsed).every((reading) => ruleFor(rules, reading, false)?.effect === "auto");
+    const why = new WorkerPolicy({ worktree: ctx.worktree, readTools: ctx.readTools, extraAllow: autoRule }).check(kind === "powershell" ? { ...ask, segments: segments.map((segment) => segment.text) } : ask);
     if (why) {
       asking = ruled;
       // A rule's own explanation says more than "not one of the commands that run on their own".
@@ -1148,7 +1288,7 @@ function shell(ask: ShellAsk, ctx: WorkerPolicyContext): PolicyDecision {
   if (asking.length === 0) return AUTO;
   // Not where the task's commands usually run: say where, on the card and in what "Approve for this task" covers.
   const elsewhere = ask.cwd !== undefined && canonicalPath(ask.cwd, ctx.worktree) !== canonicalPath(ctx.worktree, ctx.worktree);
-  const identities = asking.map((segment) => ({
+  const identities = wholeLine(asking.length > 0 && kind !== "powershell" ? segments : asking, ask, kind).map((segment) => ({
     ...(segment.parsed ? commandIdentity(segment.parsed, cwd) : { key: JSON.stringify([segment.text]), target: canonicalPath(cwd, cwd) }),
     label: elsewhere ? `${segment.text} (in ${cwd})` : segment.text,
   }));

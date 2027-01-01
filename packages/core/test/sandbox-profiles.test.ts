@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Task } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { AriaEngine } from "../src/engine.ts";
-import { ariaDirs, prepareAriaDirs, sandboxSpec } from "../src/policy/sandbox.ts";
+import { ariaDirs, nameServiceDoors, prepareAriaDirs, sandboxSpec } from "../src/policy/sandbox.ts";
 import { PolicyStore } from "../src/policy/settings.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import type { FakeWorkerStep } from "../src/runtime/fake-worker.ts";
@@ -96,6 +96,9 @@ describe("workspace vs strict in the sandbox's spec (C1)", () => {
     expect(workspace.blockedHosts).toEqual([]);
     expect(workspace.unfilteredNetwork).toBe(true);
     expect(workspace.allowDevToolAccess).toBe(true);
+    // The doors of this machine's name service, where it has them (systemd-resolved): shut without the internet, and left alone with it.
+    expect(strict.denied ?? []).toEqual(process.platform === "linux" ? nameServiceDoors() : []);
+    expect(workspace).not.toHaveProperty("denied");
   });
 });
 

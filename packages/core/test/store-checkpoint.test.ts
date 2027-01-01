@@ -209,12 +209,16 @@ describe("checkpoints in a worker", { timeout: 2 * SLOW_MS }, () => {
     // The worker asks within a few checkpoints of the first write, however long they take on a slow disk.
     const tries = checkpointer.passes + 50;
     const deadline = Date.now() + SLOW_MS;
+    let [pass, during] = [checkpointer.passes, 0];
     for (let i = 0; !finished() && checkpointer.passes < tries && Date.now() < deadline; i++) {
       // A new value each time: SQLite writes no page for a row that stays the same.
       store.setSetting(`k${i % 100}`, `${i}${value}`);
       // Not a second later: by then 60,000 pages here, all to sync on a slow disk before it asks.
       if (i === 0) checkpointer.wake();
-      await new Promise((resolve) => setImmediate(resolve));
+      if (checkpointer.passes !== pass) [pass, during] = [checkpointer.passes, 0];
+      // They keep coming during each checkpoint. After some dozens not as fast as they can: a slow disk has to save them all before the
+      // worker asks, and a very slow one (a CI machine's, once) got further behind with each checkpoint.
+      await new Promise((resolve) => (++during < 60 ? setImmediate(resolve) : setTimeout(resolve, 10)));
     }
     expect(finished()).toBe(true);
 

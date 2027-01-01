@@ -1,0 +1,42 @@
+# ARIA as a service. Written by install.sh, which fills in the names between @. Your own changes: systemctl edit @NAME@
+[Unit]
+Description=@PRODUCT@
+Documentation=https://github.com/RobbieDemaegdt/aria
+Wants=network-online.target
+After=network-online.target
+# One that keeps failing stays down after a minute. Restarting it by hand a few times is fine.
+StartLimitIntervalSec=1min
+StartLimitBurst=8
+
+[Service]
+Type=notify
+# Said by systemd-notify, a program ARIA starts.
+NotifyAccess=all
+User=@USER@
+Group=@GROUP@
+ExecStart=/opt/@NAME@/current/bin/node /opt/@NAME@/current/app/service.mjs
+WorkingDirectory=/var/lib/@NAME@
+# Closed to everyone else, and so is what ARIA makes in them.
+StateDirectory=@NAME@
+StateDirectoryMode=0700
+RuntimeDirectory=@NAME@
+RuntimeDirectoryMode=0700
+UMask=0077
+# The key your keys and tokens are encrypted with. ARIA reads it from a folder only it can open.
+@KEY@
+Environment=SHELL=/bin/bash NODE_USE_ENV_PROXY=1
+EnvironmentFile=-/etc/@NAME@/aria.env
+
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=5min
+# ARIA ends its tasks in order. What's left after that is ended too.
+KillMode=mixed
+TimeoutStopSec=90
+
+# What ARIA and its tasks can't do. Each of these leaves the tasks' sandbox working, which was tried. Not here because they break it:
+# RestrictSUIDSGID (it takes openat2 away, which newer Bubblewraps use), ProtectHostname, ProtectKernelTunables, ProtectKernelLogs, ProtectProc, ProtectClock, PrivateDevices, RestrictNamespaces.
+@HARDENING@
+
+[Install]
+WantedBy=multi-user.target

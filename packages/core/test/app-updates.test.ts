@@ -17,6 +17,7 @@ import {
   downloadInstaller,
   installProblem,
   ManualClock,
+  installerNameFor,
   parseLatestGitHubRelease,
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_SNOOZE_MS,
@@ -500,6 +501,108 @@ describe("AppUpdates: the check, Update now and the clean-up (D80)", () => {
     await until(() => !existsSync(path.join(dir, "ARIA-Setup-0.2.0.exe")) && !existsSync(path.join(dir, "ARIA-Setup-0.3.0.exe.partial")));
     expect(readdirSync(dir)).toEqual(["notes.txt"]);
     updates.stop();
+  });
+});
+
+describe("the packages for Linux (docs/linux-plan.md, Phase D)", () => {
+  const DEB = "aria-desktop_0.2.0_amd64.deb";
+  const debUrl = `https://github.com/RobbieDemaegdt/aria/releases/download/v0.2.0/${DEB}`;
+  const both = () => {
+    const made = release();
+    return { ...made, assets: [...made.assets, { name: DEB, browser_download_url: debUrl, size: BYTES.byteLength, digest: `sha256:${SHA}` }] };
+  };
+  const linux = (over: Partial<ConstructorParameters<typeof AppUpdates>[0]> = {}) => {
+    const events: EngineEvent[] = [];
+    const asked: string[] = [];
+    const fetch: FetchLike = async (input) => {
+      asked.push(input);
+      if (input === ARIA_LATEST_RELEASE_URL) return Response.json(both());
+      if (input === debUrl) return new Response(null, { status: 302, headers: { location: CDN_URL } });
+      return input === CDN_URL ? new Response(BYTES, { headers: { "content-length": String(BYTES.byteLength) } }) : new Response(null, { status: 404 });
+    };
+    const updates = new AppUpdates({ appVersion: "0.1.0", clock: new ManualClock(), checkFetch: fetch, package: "deb-x64", emit: (event) => events.push(event), logFailure: () => () => {}, ...over });
+    const phases = () => events.flatMap((e) => (e.type === "update_status" ? [e.updateStatus.phase] : []));
+    return { updates, fetch, asked, phases };
+  };
+  const settled = async (updates: AppUpdates, phase: UpdateStatus["phase"]) => {
+    for (let i = 0; i < 200 && updates.updateStatus().phase !== phase; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(updates.updateStatus().phase).toBe(phase);
+  };
+
+  it("takes the file of the kind of package it came from, and no other's", () => {
+    expect(parseLatestGitHubRelease(both(), "0.1.0", "deb-x64")).toMatchObject({ installerName: DEB, installerUrl: debUrl });
+    expect(parseLatestGitHubRelease(both(), "0.1.0")).toMatchObject({ installerName: "ARIA-Setup-0.2.0.exe" });
+    for (const pkg of ["deb-arm64", "rpm-x64", "appimage-x64", null] as const) {
+      const found = parseLatestGitHubRelease(both(), "0.1.0", pkg);
+      expect(found?.version).toBe("0.2.0");
+      expect(found).not.toHaveProperty("installerUrl");
+    }
+    const deb = parseLatestGitHubRelease(both(), "0.1.0", "deb-x64")!;
+    expect(installProblem(deb, "0.1.0", "deb-x64")).toBeUndefined();
+    expect(installProblem(deb, "0.1.0")).toBe("The release has no installer ARIA can download.");
+    expect(installProblem(deb, "0.1.0", "rpm-x64")).toBe("The release has no installer ARIA can download.");
+  });
+
+  it("says that a password is asked for, why it didn't happen, and doesn't download the same file twice", async () => {
+    const dir = path.join(tempDir(), "update");
+    const launched: string[] = [];
+    let answer: () => Promise<void> = () => Promise.reject(new DownloadError("The question was closed."));
+    const made = linux();
+    const { updates, asked } = linux({ checkFetch: made.fetch, installer: { fetch: made.fetch, dir, asks: true, launch: (file, version) => (launched.push(`${version} ${path.basename(file)}`), answer()) } });
+    await updates.checkNow();
+    updates.install();
+    await settled(updates, "failed");
+    expect(updates.updateStatus()).toEqual({ phase: "failed", version: "0.2.0", reason: "The question was closed." });
+    expect(readdirSync(dir)).toEqual([DEB]);
+
+    answer = () => Promise.resolve();
+    updates.install();
+    await settled(updates, "installing");
+    expect(updates.updateStatus()).toEqual({ phase: "installing", version: "0.2.0", asks: true });
+    expect(launched).toEqual([`0.2.0 ${DEB}`, `0.2.0 ${DEB}`]);
+    expect(made.asked.filter((url) => url === CDN_URL)).toHaveLength(1);
+    expect(asked).toEqual([]);
+
+    // One that was changed meanwhile is downloaded again.
+    writeFileSync(path.join(dir, DEB), Buffer.alloc(BYTES.byteLength));
+    const again = await downloadInstaller({ fetch: made.fetch, dir, update: parseLatestGitHubRelease(both(), "0.1.0", "deb-x64") as InstallableUpdate });
+    expect(createHash("sha256").update(readFileSync(again)).digest("hex")).toBe(SHA);
+    expect(made.asked.filter((url) => url === CDN_URL)).toHaveLength(2);
+  });
+
+  it("has a file for a service too, whose version says whether it's ARIA Preview's", () => {
+    expect(installerNameFor("0.8.0", "server-x64")).toBe("ARIA-Server-0.8.0-linux-x64.tar.gz");
+    expect(installerNameFor("0.8.0-beta.1", "server-arm64")).toBe("ARIA-Server-0.8.0-beta.1-linux-arm64.tar.gz");
+    // What the program that installs it asks GitHub for.
+    const script = readFileSync(path.resolve(import.meta.dirname, "../../../apps/server/install/aria-update.sh"), "utf8");
+    expect(script).toContain("file=ARIA-Server-$new-linux-$arch.tar.gz");
+  });
+
+  it("has nothing to install when it came from none of them, and says so", async () => {
+    const { updates, fetch } = linux({ package: null });
+    const none = linux({ checkFetch: fetch, package: null, installer: { fetch, dir: tempDir(), launch: () => {} } });
+    expect((await updates.checkNow()).status).toBe("available");
+    await none.updates.checkNow();
+    none.updates.install();
+    expect(none.updates.updateStatus()).toMatchObject({ phase: "failed", reason: "The release has nothing ARIA can install here." });
+  });
+
+  it("starts with what went wrong once ARIA had quit for it", () => {
+    const { updates } = linux({ failed: { version: "0.2.0", reason: "The system's package manager couldn't install it." } });
+    expect(updates.updateStatus()).toEqual({ phase: "failed", version: "0.2.0", reason: "The system's package manager couldn't install it." });
+  });
+
+  it("deletes the packages it downloaded at the next start, and nothing else", async () => {
+    const dir = tempDir();
+    const mine = [DEB, `${DEB}.partial`, "aria-preview-desktop-0.2.0-beta.1.x86_64.rpm", "ARIA-0.2.0-x86_64.AppImage", "ARIA-Preview-0.2.0-beta.1-arm64.AppImage", "ARIA-Server-0.2.0-linux-x64.tar.gz", "ARIA-Server-0.2.0-beta.1-linux-arm64.tar.gz.partial"];
+    for (const name of [...mine, "notes.txt", "other_1.0_amd64.deb"]) writeFileSync(path.join(dir, name), "x");
+    const { updates, fetch } = linux();
+    void updates;
+    const cleaned = linux({ checkFetch: fetch, installer: { fetch, dir, launch: () => {} } }).updates;
+    cleaned.start();
+    for (let i = 0; i < 100 && readdirSync(dir).length > 2; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(readdirSync(dir).sort()).toEqual(["notes.txt", "other_1.0_amd64.deb"]);
+    cleaned.stop();
   });
 });
 

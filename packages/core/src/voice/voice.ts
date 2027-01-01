@@ -200,7 +200,8 @@ export class VoiceService {
 
   private async transcribeWithWhisperCpp(wavBuffer: Buffer, binPath: string, modelPath: string): Promise<string> {
     const tempWav = path.join(os.tmpdir(), `aria-ptt-${randomUUID()}.wav`);
-    await writeFile(tempWav, wavBuffer);
+    // What you said is yours: on Linux everyone on the PC shares this folder.
+    await writeFile(tempWav, wavBuffer, { mode: 0o600, flag: "wx" });
     try {
       const args = ["-m", modelPath, "-f", tempWav, "-nt", "-np"];
       const isNodeScript = /\.(?:c|m)?js$/iu.test(binPath);

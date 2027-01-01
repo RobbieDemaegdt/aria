@@ -564,7 +564,7 @@ export class TelegramRelay {
   async test(): Promise<{ ok: boolean; botUsername?: string; error?: string }> {
     const token = this.secretStore.getBotToken();
     const chatId = this.options.settings().telegramChatId?.trim();
-    if (!token) return { ok: false, error: "Save a Telegram bot token in the OS keychain first." };
+    if (!token) return { ok: false, error: process.platform === "win32" ? "Save a Telegram bot token in the OS keychain first." : "Save a Telegram bot token first." };
     if (!isValidTelegramChatId(chatId)) {
       return { ok: false, error: "Enter a valid numeric Telegram Chat / User ID first." };
     }
