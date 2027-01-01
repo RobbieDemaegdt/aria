@@ -283,7 +283,8 @@ test("a newer version is installed from the phone, whose page follows, and one t
 
 /** The laptop's page of the settings, once it's of this version. */
 async function opened(version: string): Promise<{ page: Page }> {
-  if (await laptop.getByTestId("whats-new-modal").isVisible()) await laptop.getByTestId("whats-new-close").click();
+  // What's new opens by itself once the page has the new version's state, which may be a moment after it loaded.
+  await laptop.addLocatorHandler(laptop.getByTestId("whats-new-modal"), () => laptop.getByTestId("whats-new-close").click());
   await expect.poll(() => laptop.evaluate(() => (window as unknown as { aria: { getState(): Promise<{ appVersion: string }> } }).aria.getState().then((s) => s.appVersion)).catch(() => "")).toBe(version);
   await laptop.getByTestId("nav-customize").click();
   await laptop.getByTestId("customize-general").click();
