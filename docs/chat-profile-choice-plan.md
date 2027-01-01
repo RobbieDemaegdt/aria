@@ -48,13 +48,11 @@ as "do a thorough investigation" starting on Deep.
 | | What it is | When you choose | Size |
 |---|---|---|---|
 | **A. `!deep`** | Your profiles in a list while you type, and the one that will run | Before sending | Medium |
-| **B. A profile per project** | billing always starts on Deep | Once | Small |
-| **C. Ask when unsure** | A card, only when it isn't clear what you meant | Before it starts | Small to medium |
-| **D. Change it on the card** | Pick another profile for a session that runs | After | Small to medium |
+| **B. Ask when unsure** | A card, only when it isn't clear what you meant | Before it starts | Small to medium |
+| **C. Change it on the card** | Pick another profile for a session that runs | After | Small to medium |
 
-**Recommendation: the fix, then A, then B.** A answers the question while you type, as `#project` did for
-[projects](chat-project-target-plan.md). B means that for most sessions you don't have to answer it at all. C and D only if still
-needed.
+**Recommendation: the fix, then A.** A answers the question while you type, as `#project` did for
+[projects](chat-project-target-plan.md). B and C only if still needed.
 
 ### A. `!deep` in your message
 
@@ -93,29 +91,7 @@ way (as `project-match.ts` does). The list and the line go in
 [Chat.tsx](../apps/desktop/src/renderer/src/components/Chat.tsx) and
 [QuickPromptBar.tsx](../apps/desktop/src/renderer/src/components/QuickPromptBar.tsx). `forTask` holds the `!` choice.
 
-### B. A profile per project
-
-```
-  billing  ⋯
-  ┌─────────────────────────────┐
-  │ Sessions here start with    │
-  │ ○ The default (Default)     │
-  │ ○ Quick                     │
-  │ ● Deep                      │
-  └─────────────────────────────┘
-```
-
-- Set it once, in the project's menu in the sidebar, next to its GitHub account.
-- **What you say still wins:** `!quick`, then "use Quick", then the project's profile, then the default.
-- The card says "Deep: billing's profile." New session preselects it too.
-- [PLAN.md §4.12](../PLAN.md#412-model-and-reasoning-control) already describes this, but it was never built.
-
-**Changes:** a column on `repos` ([migrations.ts](../packages/core/src/store/migrations.ts)), the project's profile as the fallback in
-`forTask`, the menu in [Sidebar.tsx](../apps/desktop/src/renderer/src/components/Sidebar.tsx),
-[newSession.ts](../apps/desktop/src/renderer/src/newSession.ts), and the settings export
-([coverage.ts](../packages/core/src/transfer/coverage.ts)). A deleted profile falls back to the default.
-
-### C. Ask when unsure
+### B. Ask when unsure
 
 Show the card that **Ask me** already has, but only when:
 
@@ -123,11 +99,11 @@ Show the card that **Ask me** already has, but only when:
 - ARIA picks a profile other than the default, and your words don't name it.
 
 So "use the strongest model" asks "Deep?" instead of quietly running on Default. Routines are never asked, as nobody is there to press
-**Start**. The risk is asking too often, which is why this comes after A and B.
+**Start**. The risk is asking too often, which is why this comes after A.
 
 **Changes:** `startTask` in [engine.ts](../packages/core/src/engine.ts) decides when to propose. The card and its Start already exist.
 
-### D. Change it on the card
+### C. Change it on the card
 
 Click **Default · Sonnet · medium** on a session's card and pick another profile. It switches the model and effort from the session's
 next turn, as **Switch** in the session view does today, and the work so far stays. Mode, budget and extra instructions would stay
@@ -138,7 +114,6 @@ records the new profile's name.
 
 ## Looked at and left out
 
-- **Remember the last profile used in each project.** It picks behind your back, which ARIA doesn't do. B is the version you set.
 - **Make Ask me the default.** One more click for every session.
 - **Only tell ARIA more in its prompt.** The code has the last say over the profile, so the table at the top wouldn't change.
 
@@ -146,15 +121,13 @@ records the new profile's name.
 
 1. **The fix.**
 2. **A:** the `!` reference in the engine, then the list and the line. They ship together: a label that looks fixed has to be fixed.
-3. **B.**
-4. **C** or **D**, only if still needed.
+3. **B** or **C**, only if still needed.
 
 Each is a pull request of its own, with a decision row in [PLAN.md](../PLAN.md) and an update of
 [chapter 10 of the manual](manual/10-models-and-budget.md).
 
 **Tests:** the three messages in the table at the top; `!deep`, "Done!", "!important", two `!` in one message and a removed profile;
-`!` over the project's profile over the default, under all three settings; scripted UI specs on the fake runtime for the list and
-the line.
+`!` over the default, under all three settings; scripted UI specs on the fake runtime for the list and the line.
 
 ## To decide
 
