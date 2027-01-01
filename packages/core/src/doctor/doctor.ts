@@ -7,11 +7,16 @@ import type {
   DoctorReport,
   GitHubState,
   IntegrationsState,
+  KeyStoreState,
+  LanCheckItem,
   ModelOption,
   MyWorkTrackerState,
   SandboxStatus,
 } from "@aria/protocol";
+import { forHost } from "@aria/protocol";
 import { findGh } from "../github/access.ts";
+import type { NameTrouble } from "../policy/sandbox-names.ts";
+import { howToInstall } from "../util/install.ts";
 import { findCopilotCli } from "../runtime/copilot.ts";
 import { describeRuntimeFallback } from "../runtime/fallback.ts";
 import type { RuntimeFallback } from "../runtime/types.ts";
@@ -45,11 +50,21 @@ export interface DoctorDeps {
   worktreeRoot: () => { path?: string; error?: string };
   projectsCount: () => number;
   sandbox: () => SandboxStatus;
+  /** Linux: why a sandboxed task can't look up names, when it can't. */
+  sandboxNames?: () => NameTrouble | undefined;
   github: () => GitHubState;
   integrations: () => IntegrationsState;
   /** The watcher's view of the tracker in use: how its last read of your tasks went (D82). */
   trackerRead?: () => MyWorkTrackerState | undefined;
+  /** Using ARIA from other devices, and what Check says about it (D109). */
+  devices?: () => Promise<DevicesView>;
+  /** Linux: where your keys are kept. */
+  keys?: () => KeyStoreState | undefined;
+  /** False when ARIA's window has no sandbox of its own (an AppImage where the system doesn't allow it). */
+  windowSandbox?: () => boolean | undefined;
   logDir?: string;
+  /** ARIA is a service: its own command (`aria`). There's no window there to click in, and signing in is done with that. */
+  command?: string | undefined;
 }
 
 export function classifyCliSource(
@@ -66,16 +81,17 @@ export function classifyCliSource(
   return "path";
 }
 
-function classifyRuntimeError(detail: string | undefined): {
+function classifyRuntimeError(detail: string | undefined, command?: string): {
   summary: string;
   remediation: string;
   action: NonNullable<DoctorCheck["action"]>;
 } {
   const text = (detail ?? "").trim();
+  const signIn = command && `Run \`sudo ${command} sign-in\` on the server, then click Reconnect.`;
   if (/not logged in|sign[\s-]?in|auth|unauthorized|401|403|entitlement|subscription|login/i.test(text)) {
     return {
       summary: "Copilot CLI needs you to sign in with your GitHub Copilot account.",
-      remediation: "Open a terminal and run `copilot` once to finish signing in, then click Reconnect.",
+      remediation: signIn || "Open a terminal and run `copilot` once to finish signing in, then click Reconnect.",
       action: "open_copilot_login",
     };
   }
@@ -88,9 +104,48 @@ function classifyRuntimeError(detail: string | undefined): {
   }
   return {
     summary: text ? `Copilot runtime connection failed: ${text}` : "ARIA couldn't connect to the Copilot runtime.",
-    remediation: "Run `copilot` in a terminal to verify it starts and is signed in, then click Reconnect.",
+    remediation: signIn || "Run `copilot` in a terminal to verify it starts and is signed in, then click Reconnect.",
     action: "open_copilot_login",
   };
+}
+
+/** What the doctor needs to know about access from other devices. */
+export interface DevicesView {
+  enabled: boolean;
+  added: number;
+  hasPin: boolean;
+  /** Check's lines (Customize › General › Devices); none while it's off. */
+  items: LanCheckItem[];
+}
+
+/** Where your keys are kept on Linux (`KeyStoreState`). Without the file's place: that has your name in it. */
+export function keysCheck({ state }: KeyStoreState): DoctorCheck {
+  const check = { id: "keys", title: "Your keys", category: "optional", action: "open_keys" } as const;
+  const change = "Open Customize › General › Your keys.";
+  switch (state) {
+    case "keyring":
+      return { ...check, status: "ok", summary: "Your desktop's keyring keeps the key to your saved keys and tokens." };
+    case "file":
+      return { ...check, status: "info", summary: "A file that only you can read keeps the key to your saved keys and tokens." };
+    case "none":
+      return { ...check, status: "warning", summary: "This desktop has no keyring, so ARIA keeps no keys or tokens, and other devices can't use it.", remediation: change };
+    case "refused":
+      return { ...check, status: "warning", summary: "Your keyring stayed locked, so ARIA can't reach its keys.", remediation: change };
+    default:
+      return { ...check, status: "warning", summary: "Your keyring is locked: ARIA can't reach its keys yet.", remediation: "Answer your desktop's question for its password." };
+  }
+}
+
+/** Without addresses: `/doctor` in the chat can go on to Telegram. */
+export function devicesCheck({ enabled, added, hasPin, items }: DevicesView): DoctorCheck {
+  const check = { id: "devices", title: "Other devices", category: "optional", action: "open_devices" } as const;
+  if (!enabled) return { ...check, status: "info", summary: "Using ARIA from a phone or another PC is off (optional)." };
+  const wrong = items.filter((item) => !item.ok);
+  if (wrong.length > 0) {
+    return { ...check, status: "warning", summary: `Other devices may not reach this PC. ${wrong.map((item) => item.text).join(" ")}`, remediation: "Open Customize › General › Devices and click Check." };
+  }
+  const devices = added === 0 ? "On, with no device added yet." : `On, with ${plural(added, "device")} added.`;
+  return { ...check, status: "ok", summary: `${devices}${hasPin ? "" : " Without a PIN, devices can't make sensitive changes."}` };
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -257,7 +312,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
         ? {}
         : {
             remediation:
-              "Install GitHub Copilot CLI (`winget install GitHub.Copilot` or `npm i -g @github/copilot`), then click Reconnect.",
+              `Install GitHub Copilot CLI (${howToInstall("copilot", platform, exists)}), then click Reconnect.`,
             action: "open_copilot_login" as const,
           }),
     });
@@ -286,7 +341,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       action: "reconnect",
     });
   } else {
-    const diag = classifyRuntimeError(status.detail);
+    const diag = classifyRuntimeError(status.detail, deps.command);
     checks.push({
       id: "copilot_runtime",
       title: "Copilot runtime & models",
@@ -335,7 +390,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       status: "error",
       summary: "ARIA couldn't create the folder for task worktrees.",
       ...(wt.error ? { detail: wt.error } : {}),
-      remediation: "Ensure C:\\wt or your user home directory is writable.",
+      remediation: platform === "win32" ? "Ensure C:\\wt or your user home directory is writable." : deps.command ? "Ensure ARIA's user can write in its folder on the server." : "Ensure ~/.aria-wt, or the folder it would be in, is writable.",
     });
   } else if (projectsCount === 0) {
     checks.push({
@@ -376,14 +431,38 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       remediation: "Turn on 'Run tasks in the sandbox' in Customize › Permissions for stronger isolation.",
       action: "open_permissions",
     });
+  } else if (sandbox.required && sandbox.enabled) {
+    checks.push({
+      id: "sandbox",
+      title: "Task sandbox",
+      category: "required",
+      status: "error",
+      summary: `Tasks don't start: on a server they only run in the sandbox, which doesn't work here${sandbox.reason ? ` (${sandbox.reason})` : ""}.`,
+      ...(sandbox.fix ? { remediation: sandbox.fix } : {}),
+      action: "open_permissions",
+    });
   } else {
     checks.push({
       id: "sandbox",
       title: "Task sandbox",
       category: "recommended",
-      status: "info",
+      status: sandbox.fix ? "warning" : "info",
       summary: `Host sandbox unavailable${sandbox.reason ? ` (${sandbox.reason})` : ""}; tasks use ARIA's safe-list command policy.`,
+      ...(sandbox.fix ? { remediation: sandbox.fix } : {}),
       action: "open_permissions",
+    });
+  }
+
+  // 5b. Names in the sandbox: a task that has the internet and finds nothing there
+  const names = sandbox.supported && sandbox.enabled ? deps.sandboxNames?.() : undefined;
+  if (names) {
+    checks.push({
+      id: "sandbox_names",
+      title: "Names in the sandbox",
+      category: "recommended",
+      status: "warning",
+      summary: `Tasks have the internet in the sandbox but can't look up an address there, so npm install and other downloads fail: ${names.reason}.`,
+      remediation: names.fix,
     });
   }
 
@@ -409,7 +488,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
           : "GitHub CLI (gh) not found on PATH.",
       ...(ghCandidates.length === 0
         ? {
-            remediation: "Install GitHub CLI (`winget install GitHub.cli`) and run `gh auth login`.",
+            remediation: `Install GitHub CLI (${howToInstall("gh", platform, exists)}) and run \`gh auth login\`.`,
             action: "open_gh_login" as const,
           }
         : {}),
@@ -421,7 +500,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       category: "recommended",
       status: "warning",
       summary: "GitHub CLI (gh) was not found on PATH or in its usual install folders.",
-      remediation: "Install GitHub CLI (`winget install GitHub.cli`) and run `gh auth login` to unlock My Work and PR/CI watches.",
+      remediation: `Install GitHub CLI (${howToInstall("gh", platform, exists)}) and run \`gh auth login\` to unlock My Work and PR/CI watches.`,
       action: "open_gh_login",
     });
   } else {
@@ -493,6 +572,26 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     checks.push(trackerCheck(deps.tracker().label, integrations.tracker?.error, deps.trackerRead?.()));
   }
 
+  if (deps.devices) {
+    const view = await deps.devices().catch(() => undefined);
+    if (view) checks.push(devicesCheck(view));
+  }
+
+  // 10. Where your keys are kept: only Linux has more than one answer
+  const keys = deps.keys?.();
+  if (keys && keys.state !== "asking") checks.push(keysCheck(keys));
+
+  if (deps.windowSandbox?.() === false) {
+    checks.push({
+      id: "window_sandbox",
+      title: "The window's sandbox",
+      category: "recommended",
+      status: "warning",
+      summary: "ARIA's window runs without Chromium's sandbox, because this system doesn't let an AppImage make one. Your tasks' sandbox is another one, above.",
+      remediation: "Install ARIA's .deb or .rpm instead: it brings what the system asks for.",
+    });
+  }
+
   const hasError = checks.some((c) => c.status === "error");
   const hasWarning = checks.some((c) => c.status === "warning");
 
@@ -503,7 +602,18 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     cliSource,
     ...(wt.path ? { worktreeRoot: wt.path } : {}),
     ...(deps.logDir ? { logDir: deps.logDir } : {}),
-    checks,
+    checks: deps.command ? checks.map((check) => onServer(check, deps.command!)) : checks,
+  };
+}
+
+/** What only a click at a PC does, a server's terminal does. */
+function onServer({ action, ...check }: DoctorCheck, command: string): DoctorCheck {
+  const remediation = check.id === "devices" && check.status === "warning" ? `Run \`sudo ${command} devices on\` on the server: it says what's in the way.` : check.remediation;
+  return {
+    ...check,
+    summary: forHost(command, check.summary),
+    ...(remediation ? { remediation: forHost(command, remediation) } : {}),
+    ...(action && action !== "open_copilot_login" && action !== "open_gh_login" ? { action } : {}),
   };
 }
 

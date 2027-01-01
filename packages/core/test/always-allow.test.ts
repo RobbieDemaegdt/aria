@@ -6,13 +6,17 @@
 import type { PolicyRule, RuleScope, TaskGrant } from "@aria/protocol";
 import { describe, expect, it } from "vitest";
 import { checkRule } from "../src/policy/breadth.ts";
-import { canonicalPath, parseCommand, ruleMatches, ruleShape, ruleWeight } from "../src/policy/command.ts";
+import { canonicalPath, parseCommand as parse, ruleMatches, ruleShape as shapeOf, ruleWeight } from "../src/policy/command.ts";
 import { DEFAULT_RULES } from "../src/policy/defaults.ts";
 import { destructive, destructiveTogether } from "../src/policy/destructive.ts";
 import { applyOffer, ruleOffer } from "../src/policy/offers.ts";
 import { decideWorker, type WorkerPolicyContext } from "../src/policy/worker.ts";
-import { scanCommand } from "../src/tasks/policy.ts";
+import { scanPowerShell as scanCommand } from "../src/policy/shell/powershell.ts";
 import type { PermissionAsk } from "../src/runtime/types.ts";
+
+// These are PowerShell's. bash-policy.test.ts has bash's.
+const parseCommand = (segment: string) => parse(segment, "powershell");
+const ruleShape = (match: string, exact = false) => shapeOf(match, exact, "powershell");
 
 const WT = "C:\\wt\\moonrise\\fix-login";
 const open = { sandboxed: false };

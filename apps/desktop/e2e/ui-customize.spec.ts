@@ -77,7 +77,7 @@ test("Customize: the side menu, its sections, the settings search and the Saved 
   const search = page.getByTestId("settings-search");
   await search.fill("startup");
   const results = page.getByTestId("settings-result");
-  await expect(results.first()).toContainText("Start ARIA when I sign in to Windows");
+  await expect(results.first()).toContainText(process.platform === "win32" ? "Start ARIA when I sign in to Windows" : "Start ARIA when I sign in");
   await expect(results.first()).toContainText("General › Desktop & shortcuts");
   // While it searches, the menu shows the results instead of the pages.
   await expect(page.getByTestId("customize-data")).toHaveCount(0);

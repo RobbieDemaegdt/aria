@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { PermissionAsk } from "../src/runtime/types.ts";
-import { hasEscapeHatch, scanCommand, shellArgs, WorkerPolicy } from "../src/tasks/policy.ts";
+import { shellArgs as argsOf } from "../src/policy/shell/index.ts";
+import { hasEscapeHatch, scanPowerShell as scanCommand } from "../src/policy/shell/powershell.ts";
+import { WorkerPolicy } from "../src/tasks/policy.ts";
+
+// These are PowerShell's. bash-policy.test.ts has bash's.
+const shellArgs = (segment: string) => argsOf(segment, "powershell");
 
 const WT = "C:\\wt\\moonrise\\fix-login";
 const policy = new WorkerPolicy({ worktree: WT, readTools: new Set(["github-get_issue"]) });

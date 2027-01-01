@@ -91,7 +91,7 @@ export class PolicyStore {
     const seen = new Set<string>();
     const rules = input.map((rule): PolicyRule => {
       const match = collapse(rule.match);
-      const shape = ruleShape(match);
+      const shape = ruleShape(match, false, "powershell");
       if (!shape || /^[<-]/.test(shape.program) || shape.program.startsWith("/")) throw new Error(`\`${match}\` doesn't start with a command.`);
       const key = ruleKey({ match, exact: rule.exact, scope: rule.scope });
       if (seen.has(key)) throw new Error(`There are two rules for \`${match}\`.`);

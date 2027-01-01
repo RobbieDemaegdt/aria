@@ -2,6 +2,7 @@ import type { PromptInfo, PromptVersion } from "@aria/protocol";
 import { RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "../lineDiff";
+import { usePhone } from "../phone";
 import { errorText, useAria } from "../store";
 
 const WHEN: Record<string, string> = {
@@ -30,6 +31,7 @@ function VersionDiff({ before, after }: { before: string; after: string }) {
 
 /** Customize › Prompts (PLAN.md §5.3): ARIA's system prompt, the worker brief template and profile instructions, with every version. */
 export function CustomizePrompts() {
+  const phone = usePhone();
   const profiles = useAria((s) => s.profiles);
   const [prompts, setPrompts] = useState<PromptInfo[] | null>(null);
   const [name, setName] = useState("brief");
@@ -110,8 +112,19 @@ export function CustomizePrompts() {
   const braces = (names: string[]) => names.map((p) => `{{${p}}}`).join(", ");
 
   return (
-    <div className="flex h-full min-h-0">
-      <nav className="w-56 shrink-0 space-y-0.5 overflow-y-auto border-r border-line p-3" aria-label="Prompts">
+    <div className="flex h-full min-h-0 phone:flex-col">
+      {phone && (
+        <div className="shrink-0 border-b border-line p-3">
+          <select aria-label="Prompt" data-testid="prompt-pick" value={name} onChange={(e) => setName(e.target.value as typeof name)} className="w-full rounded-md border border-line bg-canvas px-2">
+            {prompts.map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <nav className="phone:hidden w-56 shrink-0 space-y-0.5 overflow-y-auto border-r border-line p-3" aria-label="Prompts">
         {prompts.map((p) => (
           <button
             key={p.name}
@@ -128,7 +141,7 @@ export function CustomizePrompts() {
       </nav>
       {current && (
         <div className="min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-3xl space-y-3 p-6">
+          <div className="mx-auto max-w-3xl space-y-3 p-6 phone:p-3">
             <div>
               <div className="font-medium" data-testid="prompt-label">
                 {current.label}
@@ -138,7 +151,7 @@ export function CustomizePrompts() {
                 <div className="mt-1 text-xs text-muted">
                   Placeholders:{" "}
                   {current.placeholders.map((p) => (
-                    <code key={p} className={`mr-1 rounded bg-raised px-1 ${current.required.includes(p) ? "text-fg" : ""}`} title={current.required.includes(p) ? "Required" : undefined}>
+                    <code key={p} className={`mr-1 inline-block rounded bg-raised px-1 ${current.required.includes(p) ? "text-fg" : ""}`} title={current.required.includes(p) ? "Required" : undefined}>
                       {`{{${p}}}`}
                     </code>
                   ))}
@@ -149,7 +162,7 @@ export function CustomizePrompts() {
             <textarea
               data-testid="prompt-text"
               aria-label={current.label}
-              rows={18}
+              rows={phone ? 14 : 18}
               spellCheck={false}
               value={text}
               onChange={(e) => {
@@ -176,7 +189,7 @@ export function CustomizePrompts() {
                 maxLength={200}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="What you changed (optional)"
-                className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-sm outline-none focus:border-accent"
+                className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-sm outline-none focus:border-accent phone:basis-full"
               />
               <button
                 data-testid="prompt-save"
@@ -220,7 +233,7 @@ export function CustomizePrompts() {
                 const previous = history[i + 1]?.text ?? current.defaultText;
                 return (
                   <div key={v.version} className="rounded-md border border-line px-2 py-1.5 text-xs" data-testid="prompt-version">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 phone:flex-wrap">
                       <span className="font-medium">Version {v.version}</span>
                       {i === 0 && <span className="rounded bg-ok/15 px-1 text-ok">in use</span>}
                       <span className="text-muted">{dated(v.createdAt)}</span>

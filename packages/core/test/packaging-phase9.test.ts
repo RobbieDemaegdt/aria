@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { isTestRun } from "../../../apps/desktop/src/main/github-options.ts";
+import { isTestRun } from "../../host/src/github-options.ts";
 import { findCopilotCli } from "../src/index.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));

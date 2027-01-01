@@ -16,7 +16,7 @@ import type { AppState, AriaApi } from "@aria/protocol";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
 import { MockGitHub } from "../../../packages/core/test/mock-github.ts";
-import { TEST_GITHUB_TOKEN } from "../src/main/github-options.ts";
+import { TEST_GITHUB_TOKEN } from "@aria/host";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const shots = path.join(appDir, "e2e", ".artifacts");

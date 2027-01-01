@@ -8,7 +8,6 @@ import {
   CircleX,
   Clock,
   Cloud,
-  Code,
   ExternalLink,
   Folder,
   FolderPlus,
@@ -27,17 +26,20 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { expandedByDefault, projectMarks, projectWatches, rows, watchStatus } from "../rows";
+import { FILES_KEY, hasContent } from "../newSession";
 import { useAria } from "../store";
+import { OpenInEditor } from "./OpenInEditor";
 import { formatHoursMinutes } from "./Cards";
 import { WatchIcon } from "./MyWork";
 import { SidebarHelpFooter } from "./Onboarding";
 import { byAttention, credits, isActive, modelLabel, needsYou, StateIcon } from "./tasks";
 import { openPage } from "../openPage";
+import { useWords } from "../words";
 
-function NavButton(props: { icon: LucideIcon; label: string; active?: boolean; disabled?: boolean; title?: string; onClick?: () => void; testId?: string }) {
-  const { icon: Icon, label, active, disabled, title, onClick, testId } = props;
+function NavButton(props: { icon: LucideIcon; label: string; active?: boolean; disabled?: boolean; title?: string; onClick?: () => void; testId?: string; children?: ReactNode }) {
+  const { icon: Icon, label, active, disabled, title, onClick, testId, children } = props;
   return (
     <button
       data-testid={testId}
@@ -50,6 +52,7 @@ function NavButton(props: { icon: LucideIcon; label: string; active?: boolean; d
     >
       <Icon className="h-4 w-4 shrink-0" />
       <span className="truncate">{label}</span>
+      {children}
     </button>
   );
 }
@@ -84,7 +87,7 @@ function AriaRow() {
           openInspector();
         }}
         // Not drawn as "on" while the inspector is open: pressing it again doesn't close it, it moves the focus there.
-        className={`mx-1 shrink-0 rounded p-0.5 hover:text-fg focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 ${inspecting ? "opacity-100" : "opacity-0"}`}
+        className={`mx-1 shrink-0 rounded p-0.5 hover:text-fg focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 phone:opacity-100 ${inspecting ? "opacity-100" : "opacity-0"}`}
       >
         <ScanSearch className="h-3.5 w-3.5" />
       </button>
@@ -117,13 +120,13 @@ function WatchRow({ watch }: { watch: Watch }) {
           title="Open on GitHub"
           onClick={() => openPage(watch.url!)}
           data-testid="watch-row-open"
-          className="hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block"
+          className="hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block phone:block"
         >
           <ExternalLink className="h-3 w-3" />
         </button>
       )}
       {watch.state === "active" && (
-        <button aria-label={`Stop watching ${watch.title}`} title="Stop watching" onClick={() => void unwatch(watch.id)} data-testid="watch-row-stop" className="mr-1 hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block">
+        <button aria-label={`Stop watching ${watch.title}`} title="Stop watching" onClick={() => void unwatch(watch.id)} data-testid="watch-row-stop" className="mr-1 hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block phone:block">
           <X className="h-3 w-3" />
         </button>
       )}
@@ -155,7 +158,7 @@ function ProjectMenu({ project, ciWatch, close, opener }: { project: Project; ci
   })();
   const showAccountPicker = Boolean(onGitHub && (accountChoices.length > 1 || project.githubAccount));
   const item = "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-muted hover:bg-panel hover:text-fg focus:bg-panel focus:text-fg focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
-  const items = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not([disabled])') ?? [])];
+  const items = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [])];
   useEffect(() => {
     items()[0]?.focus();
     const outside = (e: MouseEvent) => {
@@ -295,7 +298,6 @@ function SessionMenu({
 }) {
   const cancelTask = useAria((s) => s.cancelTask);
   const discardTask = useAria((s) => s.discardTask);
-  const openInEditor = useAria((s) => s.openInEditor);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -303,7 +305,7 @@ function SessionMenu({
   const item =
     "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-muted hover:bg-panel hover:text-fg focus:bg-panel focus:text-fg focus:outline-none disabled:cursor-not-allowed disabled:opacity-50";
   const items = () => [
-    ...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not([disabled])') ?? []),
+    ...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? []),
   ];
 
   useEffect(() => {
@@ -360,20 +362,7 @@ function SessionMenu({
           Stop session
         </button>
       )}
-      {task.worktreePath && (
-        <button
-          role="menuitem"
-          data-testid="session-menu-editor"
-          onClick={async () => {
-            await openInEditor(task.id);
-            close();
-          }}
-          className={item}
-        >
-          <Code className="h-3.5 w-3.5" />
-          Open in VS Code
-        </button>
-      )}
+      <OpenInEditor task={task} role="menuitem" testId="session-menu-editor" icon="h-3.5 w-3.5" className={item} done={close} />
       {task.pr && (
         <button
           role="menuitem"
@@ -450,7 +439,7 @@ function SessionMenu({
   );
 }
 
-function SessionRow({ task, testId = "session" }: { task: Task; testId?: string }) {
+export function SessionRow({ task, testId = "session" }: { task: Task; testId?: string }) {
   const openTaskId = useAria((s) => s.openTaskId);
   const openTask = useAria((s) => s.openTask);
   const [menu, setMenu] = useState(false);
@@ -509,7 +498,7 @@ function SessionRow({ task, testId = "session" }: { task: Task; testId?: string 
             e.stopPropagation();
             setMenu(!menu);
           }}
-          className="mr-1 hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block"
+          className="mr-1 hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block phone:block"
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
         </button>
@@ -517,6 +506,28 @@ function SessionRow({ task, testId = "session" }: { task: Task; testId?: string 
       {menu && <SessionMenu task={task} close={closeMenu} opener={menuButton} />}
     </div>
   );
+}
+
+/** The row `showProject` asked for shows itself: scrolled into view and lit up, once. */
+function useShown(repoId: number, open?: () => void) {
+  const row = useRef<HTMLDivElement>(null);
+  const wanted = useAria((s) => s.shownProject === repoId);
+  useEffect(() => {
+    if (!wanted) return;
+    useAria.setState({ shownProject: null });
+    open?.();
+    // A sidebar that's opening for it has no width yet: scrolled to then, the row would be out of sight for good.
+    let frames = 30;
+    const show = () => {
+      const el = row.current;
+      if (!el) return;
+      if (el.offsetWidth === 0 && frames-- > 0) return void requestAnimationFrame(show);
+      el.scrollIntoView({ block: "nearest" });
+      el.animate?.([{ outline: "2px solid rgb(47 129 247)", outlineOffset: "-2px" }, { outline: "2px solid transparent", outlineOffset: "-2px" }], { duration: 1600 });
+    };
+    requestAnimationFrame(show);
+  }, [wanted, open]);
+  return row;
 }
 
 function ProjectRow({ project }: { project: Project }) {
@@ -532,6 +543,7 @@ function ProjectRow({ project }: { project: Project }) {
   const tasks = allTasks.filter((t) => t.repoId === project.id).sort(byAttention);
   const watches = projectWatches(allWatches, project.id, now);
   const [open, setOpen] = useState<boolean | null>(null);
+  const row = useShown(project.id, useCallback(() => setOpen(true), []));
   const [showOlder, setShowOlder] = useState(false);
   const [menu, setMenu] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -551,7 +563,7 @@ function ProjectRow({ project }: { project: Project }) {
         ? `${project.owner}/${project.repo}`
         : "no GitHub remote";
   return (
-    <div data-testid="project" data-project={project.name}>
+    <div ref={row} data-testid="project" data-project={project.name}>
       <div
         className="group flex items-center rounded-md hover:bg-raised"
         onContextMenu={(e) => {
@@ -584,7 +596,7 @@ function ProjectRow({ project }: { project: Project }) {
           aria-label={`New session in ${project.name}`}
           data-testid="project-new-session"
           onClick={() => openNewSession(project.id)}
-          className="hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block"
+          className="hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block phone:block"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
@@ -596,14 +608,14 @@ function ProjectRow({ project }: { project: Project }) {
           aria-expanded={menu}
           data-testid="project-menu-button"
           onClick={() => setMenu(!menu)}
-          className="mr-1 hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block"
+          className="mr-1 hidden rounded p-0.5 text-muted hover:text-fg group-focus-within:block group-hover:block phone:block"
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
         </button>
       </div>
       {menu && <ProjectMenu project={project} ciWatch={ciWatch} close={closeMenu} opener={menuButton} />}
       {expanded && (
-        <div className="mb-1 ml-5 space-y-0.5 text-xs">
+        <div className="mb-1 ml-5 space-y-0.5 text-xs phone:ml-3 phone:text-sm">
           {shown.map((row) =>
             row.kind === "watch" ? (
               <WatchRow key={`w${row.watch.id}`} watch={row.watch} />
@@ -632,7 +644,7 @@ function ProjectRow({ project }: { project: Project }) {
   );
 }
 
-function ChatsSection() {
+export function ChatsSection() {
   const allTasks = useAria((s) => s.tasks);
   const openNewSession = useAria((s) => s.openNewSession);
   const [showOlder, setShowOlder] = useState(false);
@@ -643,9 +655,10 @@ function ChatsSection() {
   );
   const older = chatTasks.length - recentChats.length;
   const shown = showOlder ? chatTasks : recentChats;
+  const row = useShown(0);
 
   return (
-    <div data-testid="chats-section">
+    <div ref={row} data-testid="chats-section">
       <div className="flex items-center justify-between px-3 pb-1 pt-2 text-[11px] font-semibold tracking-wide text-muted">
         <span>CHATS</span>
         <button
@@ -658,7 +671,7 @@ function ChatsSection() {
           <Plus className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="space-y-0.5 px-2 pb-1 text-xs">
+      <div className="space-y-0.5 px-2 pb-1 text-xs phone:text-sm">
         {shown.map((task) => (
           <SessionRow key={task.id} task={task} testId="chat-session" />
         ))}
@@ -675,17 +688,11 @@ function ChatsSection() {
   );
 }
 
-export function Sidebar() {
-  const ui = useAria((s) => s.ui);
+/** Your projects with their sessions, and the ways to add one. The list takes the height that's left and scrolls. */
+export function ProjectsSection() {
+  const words = useWords();
   const projects = useAria((s) => s.projects);
   const projectRoots = useAria((s) => s.projectRoots);
-  const todayTime = useAria((s) => s.todayTime);
-  const reminders = useAria((s) => s.reminders);
-  const setView = useAria((s) => s.setView);
-  const openTimeView = useAria((s) => s.openTimeView);
-  const openAutomations = useAria((s) => s.openAutomations);
-  const openSearch = useAria((s) => s.openSearch);
-  const firedReminders = reminders.filter((r) => r.status === "fired").length;
   const rescanProjects = useAria((s) => s.rescanProjects);
   const addProjectFolder = useAria((s) => s.addProjectFolder);
   const addProjectRoot = useAria((s) => s.addProjectRoot);
@@ -693,9 +700,6 @@ export function Sidebar() {
   const pickProjectRoot = useAria((s) => s.pickProjectRoot);
   const createProject = useAria((s) => s.createProject);
   const cloneProject = useAria((s) => s.cloneProject);
-  const openNewSession = useAria((s) => s.openNewSession);
-  const myWorkOpen = useAria((s) => s.myWorkOpen);
-  const openMyWork = useAria((s) => s.openMyWork);
   const [menu, setMenu] = useState(false);
   const [configureRootsOpen, setConfigureRootsOpen] = useState(false);
   const [rootInput, setRootInput] = useState("");
@@ -710,56 +714,7 @@ export function Sidebar() {
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
   return (
-    <nav className="flex h-full flex-col border-r border-line bg-panel" data-testid="sidebar" hidden={ui.sidebarCollapsed}>
-      <div className="space-y-0.5 p-2">
-        <NavButton icon={Plus} label="New session" onClick={() => openNewSession()} testId="nav-new-session" />
-        <AriaRow />
-        {/* No count (D40): My work searches only while it's open. */}
-        <NavButton icon={Briefcase} label="My work" active={myWorkOpen} onClick={() => openMyWork()} testId="nav-my-work" />
-        <button
-          data-testid="nav-automations"
-          onClick={() => openAutomations()}
-          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
-            ui.view === "automations" ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"
-          }`}
-        >
-          <CalendarClock className="h-4 w-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Automations</span>
-          {firedReminders > 0 && (
-            <span
-              data-testid="nav-automations-due"
-              className="shrink-0 rounded-full bg-bad/20 px-1.5 text-[11px] text-bad"
-              title={`${firedReminders} reminder${firedReminders === 1 ? "" : "s"} due`}
-            >
-              {firedReminders}
-            </span>
-          )}
-        </button>
-        <button
-          data-testid="nav-time"
-          onClick={() => openTimeView()}
-          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
-            ui.view === "time" ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"
-          }`}
-        >
-          <Clock className="h-4 w-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Time</span>
-          {todayTime && todayTime.dayTotalMinutes > 0 && (
-            <span
-              data-testid="nav-time-total"
-              className="shrink-0 font-mono text-[11px] text-muted"
-              title={`Today: ${formatHoursMinutes(todayTime.dayTotalMinutes)} of ${formatHoursMinutes(todayTime.expectedMinutes)}`}
-            >
-              {formatHoursMinutes(todayTime.dayTotalMinutes)}
-            </span>
-          )}
-        </button>
-        <NavButton icon={Settings} label="Customize" active={ui.view === "customize"} onClick={() => setView("customize")} testId="nav-customize" />
-        <NavButton icon={Search} label="Search" active={ui.view === "search"} onClick={() => openSearch()} testId="nav-search" />
-      </div>
-
-      <ChatsSection />
-
+    <>
       <div className="flex items-center justify-between px-3 pb-1 pt-3 text-[11px] font-semibold tracking-wide text-muted">
         <span>PROJECTS</span>
         <button title="Add project" aria-label="Add project" data-testid="add-project" onClick={() => setMenu(!menu)} className="rounded p-0.5 hover:bg-raised hover:text-fg">
@@ -874,7 +829,7 @@ export function Sidebar() {
               data-testid="sidebar-project-root-input"
               value={rootInput}
               onChange={(e) => setRootInput(e.target.value)}
-              placeholder="C:\Users\...\Repos"
+              placeholder={words.reposExample}
               className="min-w-0 flex-1 rounded border border-line bg-canvas px-1.5 py-1 font-mono text-[11px] outline-none focus:border-accent"
             />
             <button
@@ -974,6 +929,79 @@ export function Sidebar() {
         ))}
         {ranked.length === 0 && <div className="px-3 py-2 text-xs text-muted">No projects yet. Add one with +.</div>}
       </div>
+    </>
+  );
+}
+
+export function Sidebar() {
+  const ui = useAria((s) => s.ui);
+  const todayTime = useAria((s) => s.todayTime);
+  const reminders = useAria((s) => s.reminders);
+  const setView = useAria((s) => s.setView);
+  const openTimeView = useAria((s) => s.openTimeView);
+  const openAutomations = useAria((s) => s.openAutomations);
+  const openSearch = useAria((s) => s.openSearch);
+  const firedReminders = reminders.filter((r) => r.status === "fired").length;
+  const openNewSession = useAria((s) => s.openNewSession);
+  const newSessionOpen = useAria((s) => s.newSessionPage?.kind === "draft");
+  const draftWaiting = useAria((s) => s.newSessionPage?.kind !== "draft" && hasContent(s.newSessions.draft, s.stagedFiles[FILES_KEY.draft]?.length ?? 0));
+  const myWorkOpen = useAria((s) => s.myWorkOpen);
+  const openMyWork = useAria((s) => s.openMyWork);
+
+  return (
+    <nav className="flex h-full flex-col border-r border-line bg-panel" data-testid="sidebar" hidden={ui.sidebarCollapsed}>
+      <div className="space-y-0.5 p-2">
+        <NavButton icon={Plus} label="New session" title="New session (Ctrl+N)" active={newSessionOpen} onClick={() => openNewSession()} testId="nav-new-session">
+          {draftWaiting && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent" role="img" aria-label="You have a draft" title="You have a draft" data-testid="nav-new-session-draft" />}
+        </NavButton>
+        <AriaRow />
+        {/* No count (D40): My work searches only while it's open. */}
+        <NavButton icon={Briefcase} label="My work" active={myWorkOpen} onClick={() => openMyWork()} testId="nav-my-work" />
+        <button
+          data-testid="nav-automations"
+          onClick={() => openAutomations()}
+          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
+            ui.view === "automations" ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"
+          }`}
+        >
+          <CalendarClock className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Automations</span>
+          {firedReminders > 0 && (
+            <span
+              data-testid="nav-automations-due"
+              className="shrink-0 rounded-full bg-bad/20 px-1.5 text-[11px] text-bad"
+              title={`${firedReminders} reminder${firedReminders === 1 ? "" : "s"} due`}
+            >
+              {firedReminders}
+            </span>
+          )}
+        </button>
+        <button
+          data-testid="nav-time"
+          onClick={() => openTimeView()}
+          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
+            ui.view === "time" ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"
+          }`}
+        >
+          <Clock className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Time</span>
+          {todayTime && todayTime.dayTotalMinutes > 0 && (
+            <span
+              data-testid="nav-time-total"
+              className="shrink-0 font-mono text-[11px] text-muted"
+              title={`Today: ${formatHoursMinutes(todayTime.dayTotalMinutes)} of ${formatHoursMinutes(todayTime.expectedMinutes)}`}
+            >
+              {formatHoursMinutes(todayTime.dayTotalMinutes)}
+            </span>
+          )}
+        </button>
+        <NavButton icon={Settings} label="Customize" active={ui.view === "customize"} onClick={() => setView("customize")} testId="nav-customize" />
+        <NavButton icon={Search} label="Search" active={ui.view === "search"} onClick={() => openSearch()} testId="nav-search" />
+      </div>
+
+      <ChatsSection />
+
+      <ProjectsSection />
       <SidebarHelpFooter />
     </nav>
   );

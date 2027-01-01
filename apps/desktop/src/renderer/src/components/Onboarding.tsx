@@ -5,6 +5,8 @@ import {
   type DoctorCheck,
   type ReleaseFeatureItem,
   type ReleaseNoteEntry,
+  systemWords,
+  type SystemWords,
   type UiState,
 } from "@aria/protocol";
 import {
@@ -28,6 +30,7 @@ import {
   Settings,
   Sparkles,
   Terminal,
+  Upload,
   TriangleAlert,
   Wrench,
   X,
@@ -35,8 +38,12 @@ import {
 import { useEffect, useLayoutEffect, useState } from "react";
 import { openPage } from "../openPage";
 import { canUpdateNow, useHasTracker, useAria, useTracker } from "../store";
+import { isServer, onServer, onThePc, say } from "../pc";
+import { useWords } from "../words";
+import { useBackLayer } from "../phone";
 import { trackerLabel, trackerServerHint } from "../tracker";
 import { Button, Shell } from "./CardParts";
+import { Copyable, WhereItIs } from "./Copyable";
 
 export interface TourStop {
   id: string;
@@ -62,13 +69,13 @@ const myWorkStop = (tracker: string, hasTracker: boolean): Pick<TourStop, "title
         tip: "To read your tasks and register your time, pick a task tracker in Customize › Integrations (optional).",
       };
 
-export const tourStops = (tracker: string, hasTracker = true): readonly TourStop[] => [
+export const tourStops = (tracker: string, hasTracker = true, words: SystemWords = systemWords(undefined)): readonly TourStop[] => [
   {
     id: "chat",
     targetTestId: "composer",
     title: "1. One Chat for Everything",
     summary:
-      "Ask questions or delegate coding work in plain English. ARIA runs coding tasks in the background in isolated git worktrees (under C:\\wt) and reports back here with interactive cards.",
+      `Ask questions or delegate coding work in plain English. ARIA runs coding tasks in the background in isolated git worktrees (${words.worktrees}) and reports back here with interactive cards.`,
     tip: "Type @ to message a running task directly, or / for zero-cost commands (/status, /tasks, /budget, /doctor).",
     view: "chat",
   },
@@ -110,7 +117,7 @@ export const tourStops = (tracker: string, hasTracker = true): readonly TourStop
     targetTestId: "open-quick-prompt",
     title: "6. Quick Prompt Bar & Focus Mode",
     summary:
-      "Press Ctrl+Alt+Space from any application on Windows (or Ctrl+Space inside ARIA) to summon the Spotlight-style Quick Prompt bar without switching windows. Turn on Focus mode when you only want blocking questions to toast.",
+      `Press ${words.hotkeyFrom ? `Ctrl+Alt+Space ${words.hotkeyFrom} (or Ctrl+Space inside ARIA)` : "Ctrl+Space"} to summon the Spotlight-style Quick Prompt bar without switching windows. Turn on Focus mode when you only want blocking questions to toast.`,
     tip: "Hold Ctrl+Shift+Space (or the mic button) for push-to-talk voice transcription.",
     view: "chat",
   },
@@ -164,7 +171,7 @@ export function CopilotErrorTroubleshooter() {
       </div>
       <div className="mt-1 text-muted">{status.detail}</div>
       <div className="mt-2 text-xs text-muted">
-        Check that Copilot CLI is installed and signed in (run `copilot` once), then reconnect.
+        {isServer() ? "Sign in to Copilot on the server with the command below, then reconnect." : "Check that Copilot CLI is installed and signed in (run `copilot` once), then reconnect."}
       </div>
 
       {relevantChecks && relevantChecks.length > 0 && (
@@ -197,9 +204,13 @@ export function CopilotErrorTroubleshooter() {
         <Button testId="reconnect" primary onClick={() => void reconnect()}>
           <RotateCcw className="h-3 w-3" /> Reconnect
         </Button>
-        <Button testId="error-copilot-login" onClick={() => void launchCopilotSignIn()}>
-          <Terminal className="h-3 w-3" /> Sign in to Copilot CLI
-        </Button>
+        {isServer() ? (
+          <Copyable text={onServer("sign-in")} testId="error-server-sign-in" />
+        ) : (
+          <Button testId="error-copilot-login" onClick={() => void launchCopilotSignIn()}>
+            <Terminal className="h-3 w-3" /> Sign in to Copilot CLI
+          </Button>
+        )}
         <Button
           testId="error-run-doctor"
           disabled={doctorLoading}
@@ -208,9 +219,15 @@ export function CopilotErrorTroubleshooter() {
           {doctorLoading ? <LoaderCircle className="h-3 w-3 animate-spin" /> : <Activity className="h-3 w-3" />}
           Diagnose
         </Button>
-        <Button testId="error-open-logs" onClick={() => void openLogsFolder()}>
-          <FolderOpen className="h-3 w-3" /> Logs
-        </Button>
+        {isServer() ? (
+          <WhereItIs testId="error-open-logs" find={openLogsFolder}>
+            Where the logs are
+          </WhereItIs>
+        ) : (
+          <Button testId="error-open-logs" onClick={() => void openLogsFolder()}>
+            <FolderOpen className="h-3 w-3" /> Logs
+          </Button>
+        )}
         <Button testId="error-open-setup" onClick={() => openOnboardingModal()}>
           <Wrench className="h-3 w-3" /> Setup guide
         </Button>
@@ -224,6 +241,21 @@ export function CopilotErrorTroubleshooter() {
  * Shows live readiness across Required, Recommended, and Optional configuration, and launches the
  * 1-minute GUI Tour or full Setup & Doctor modal.
  */
+/** The first thing to do on a second computer: it brings most of what the steps under it are about. */
+function MoveHint({ testId, onOpen }: { testId: string; onOpen: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas/60 p-2.5 text-xs">
+      <div className="min-w-0 flex-1 basis-56">
+        <span className="font-medium text-fg">Coming from another computer?</span> <span className="text-muted">Export your settings there, then import them here.</span>
+      </div>
+      <Button testId={testId} onClick={onOpen}>
+        <Upload className="h-3.5 w-3.5" /> Import settings…
+      </Button>
+    </div>
+  );
+}
+const MOVE_SETTINGS = { view: "customize", page: "data", section: "move-settings" } as const;
+
 export function WelcomeSetupBanner() {
   const onboarding = useAria((s) => s.onboarding);
   const trackerName = trackerLabel(useTracker());
@@ -285,7 +317,10 @@ export function WelcomeSetupBanner() {
         </button>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+      <div className="mt-3">
+        <MoveHint testId="welcome-import-settings" onOpen={() => openSetting(MOVE_SETTINGS)} />
+      </div>
+      <div className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
         <button
           type="button"
           data-testid="welcome-item-models"
@@ -320,7 +355,7 @@ export function WelcomeSetupBanner() {
             </div>
             <div className="truncate text-muted">
               {visibleProjects.length > 0
-                ? `${visibleProjects.length} repo${visibleProjects.length === 1 ? "" : "s"} found in ~/Documents/GitHub`
+                ? `${visibleProjects.length} repo${visibleProjects.length === 1 ? "" : "s"} found`
                 : "Add or clone a repository to run tasks"}
             </div>
           </div>
@@ -341,7 +376,7 @@ export function WelcomeSetupBanner() {
             <div className="truncate text-muted">
               {githubReady
                 ? `Signed in${github.login ? ` as @${github.login}` : ""} · PRs & watches active`
-                : "Sign in with `gh auth login` for My work & CI"}
+                : say("Sign in with `gh auth login` for My work & CI")}
             </div>
           </div>
         </button>
@@ -371,9 +406,11 @@ export function WelcomeSetupBanner() {
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button testId="welcome-start-tour" primary onClick={() => startTour(0)}>
+          <span className="phone:hidden">
+<Button testId="welcome-start-tour" primary onClick={() => startTour(0)}>
             <Compass className="h-3.5 w-3.5" /> Take 1-minute GUI tour
           </Button>
+          </span>
           <Button testId="welcome-open-setup" onClick={() => openOnboardingModal()}>
             <Wrench className="h-3.5 w-3.5" /> Setup & Copilot CLI doctor
           </Button>
@@ -405,6 +442,7 @@ export function OnboardingModal() {
   const trackerServer = trackerServerHint(tracker);
   const hasTracker = useHasTracker();
   const close = useAria((s) => s.closeOnboardingModal);
+  useBackLayer(useAria((s) => s.onboardingModalOpen), close);
   const status = useAria((s) => s.status);
   const conductor = useAria((s) => s.conductor);
   const projects = useAria((s) => s.projects);
@@ -422,6 +460,7 @@ export function OnboardingModal() {
   const openCliTerminal = useAria((s) => s.openCliTerminal);
   const openLogsFolder = useAria((s) => s.openLogsFolder);
   const setCustomizePage = useAria((s) => s.setCustomizePage);
+  const openSetting = useAria((s) => s.openSetting);
   const setView = useAria((s) => s.setView);
   const startTour = useAria((s) => s.startTour);
   const setOnboardingState = useAria((s) => s.setOnboardingState);
@@ -447,6 +486,16 @@ export function OnboardingModal() {
     setCustomizePage(page);
   };
 
+  const goDevices = () => {
+    close();
+    openSetting({ view: "customize", page: "general", section: "devices" });
+  };
+
+  const goKeys = () => {
+    close();
+    openSetting({ view: "customize", page: "general", section: "keys" });
+  };
+
   const handleImportMcp = async () => {
     setBusy(true);
     setFeedback(null);
@@ -470,14 +519,14 @@ export function OnboardingModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 phone:p-0"
       data-testid="onboarding-modal"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl phone:h-full phone:max-h-none phone:max-w-none phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5 phone:flex-wrap phone:px-4 phone:py-2">
           <div className="flex items-center gap-2">
             <Wrench className="h-4 w-4 text-accent" />
             <h2 className="text-sm font-semibold text-fg">Setup Guide & Copilot CLI Doctor</h2>
@@ -530,6 +579,13 @@ export function OnboardingModal() {
 
           {tab === "checklist" ? (
             <>
+              <MoveHint
+                testId="setup-import-settings"
+                onOpen={() => {
+                  close();
+                  openSetting(MOVE_SETTINGS);
+                }}
+              />
               <div className="space-y-2.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-accent">
                   Required — Needed for Core Chat & Coding Tasks
@@ -537,7 +593,7 @@ export function OnboardingModal() {
 
                 {/* 1. Copilot Runtime & Models */}
                 <div className="rounded-lg border border-line bg-canvas/60 p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2">
                     <div className="flex items-start gap-2">
                       <StatusIcon status={runtimeReady ? "ok" : "error"} />
                       <div>
@@ -545,16 +601,20 @@ export function OnboardingModal() {
                         <div className="mt-0.5 text-muted">
                           {runtimeReady
                             ? `Connected · ARIA uses ${conductor.model ?? status.model ?? "default"}${conductor.reasoningEffort ? ` (${conductor.reasoningEffort})` : ""}.`
-                            : `Not connected${status.detail ? `: ${status.detail}` : ""}. Sign in to Copilot CLI first.`}
+                            : `Not connected${status.detail ? `: ${status.detail}` : ""}. ${isServer() ? "Sign in on the server first." : "Sign in to Copilot CLI first."}`}
                         </div>
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-1.5">
                       {!runtimeReady && (
                         <>
-                          <Button testId="setup-copilot-login" onClick={() => void handleTerminal("copilot")}>
-                            <Terminal className="h-3 w-3" /> Sign in (`copilot`)
-                          </Button>
+                          {isServer() ? (
+                            <Copyable text={onServer("sign-in")} testId="setup-server-sign-in" />
+                          ) : (
+                            <Button testId="setup-copilot-login" onClick={() => void handleTerminal("copilot")}>
+                              <Terminal className="h-3 w-3" /> Sign in (`copilot`)
+                            </Button>
+                          )}
                           <Button testId="setup-reconnect" primary onClick={() => void reconnect()}>
                             <RotateCcw className="h-3 w-3" /> Reconnect
                           </Button>
@@ -569,7 +629,7 @@ export function OnboardingModal() {
 
                 {/* 2. Projects */}
                 <div className="rounded-lg border border-line bg-canvas/60 p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2">
                     <div className="flex items-start gap-2">
                       <StatusIcon status={visibleProjects.length > 0 ? "ok" : "warning"} />
                       <div>
@@ -580,11 +640,13 @@ export function OnboardingModal() {
                                 .slice(0, 4)
                                 .map((p) => p.name)
                                 .join(", ")}${visibleProjects.length > 4 ? "…" : ""}).`
-                            : "No repositories registered yet. ARIA scans ~/Documents/GitHub automatically, or you can add any local git folder."}
+                            : isServer()
+                              ? "No repositories registered yet. Have ARIA clone one from GitHub, or add a git folder of the server."
+                              : "No repositories registered yet. ARIA scans ~/Documents/GitHub automatically, or you can add any local git folder."}
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 gap-1.5">
+                    <div className="flex shrink-0 gap-1.5 phone:flex-wrap">
                       <Button testId="setup-add-project" onClick={() => void addProjectFolder()}>
                         <FolderPlus className="h-3 w-3" /> Add folder…
                       </Button>
@@ -603,7 +665,7 @@ export function OnboardingModal() {
 
                 {/* 3. GitHub CLI */}
                 <div className="rounded-lg border border-line bg-canvas/60 p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2">
                     <div className="flex items-start gap-2">
                       <StatusIcon status={github.status === "ok" ? "ok" : "warning"} />
                       <div>
@@ -611,16 +673,20 @@ export function OnboardingModal() {
                         <div className="mt-0.5 text-muted">
                           {github.status === "ok"
                             ? `Signed in${github.login ? ` as @${github.login}` : ""}. Powers My work, PR creation, CI watches, and 1-click Fix it.`
-                            : "Sign in with `gh auth login` so ARIA can watch your PRs, CI runs, and review requests."}
+                            : `Sign in ${isServer() ? "on the server" : "with `gh auth login`"} so ARIA can watch your PRs, CI runs, and review requests.`}
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 gap-1.5">
+                    <div className="flex shrink-0 gap-1.5 phone:flex-wrap">
                       {github.status !== "ok" && (
                         <>
-                          <Button testId="setup-gh-login" onClick={() => void handleTerminal("gh_login")}>
-                            <Terminal className="h-3 w-3" /> `gh auth login`
-                          </Button>
+                          {isServer() ? (
+                            <Copyable text={onServer("sign-in")} testId="setup-server-gh-sign-in" />
+                          ) : (
+                            <Button testId="setup-gh-login" onClick={() => void handleTerminal("gh_login")}>
+                              <Terminal className="h-3 w-3" /> `gh auth login`
+                            </Button>
+                          )}
                           <Button
                             testId="setup-gh-retry"
                             onClick={async () => {
@@ -642,7 +708,7 @@ export function OnboardingModal() {
 
                 {/* 4. MCP Integrations */}
                 <div className="rounded-lg border border-line bg-canvas/60 p-3">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2">
                     <div className="flex items-start gap-2">
                       <StatusIcon
                         status={
@@ -664,7 +730,7 @@ export function OnboardingModal() {
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 gap-1.5">
+                    <div className="flex shrink-0 gap-1.5 phone:flex-wrap">
                       <Button testId="setup-import-mcp" disabled={busy} onClick={() => void handleImportMcp()}>
                         <RefreshCw className="h-3 w-3" /> Import from CLI
                       </Button>
@@ -682,6 +748,8 @@ export function OnboardingModal() {
                           key={srv.name}
                           testId={`setup-signin-${srv.name}`}
                           onClick={async () => {
+                            // There the page to open shows, and where its address goes.
+                            if (isServer()) goCustomize("integrations");
                             const err = await signIn(srv.name);
                             setFeedback(err ?? `Opened browser sign-in for ${srv.displayName ?? srv.name}.`);
                           }}
@@ -756,9 +824,15 @@ export function OnboardingModal() {
                     {doctorLoading ? <LoaderCircle className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                     Re-run checks
                   </Button>
-                  <Button testId="doctor-open-logs" onClick={() => void openLogsFolder()}>
-                    <FolderOpen className="h-3 w-3" /> Open logs
-                  </Button>
+                  {isServer() ? (
+                    <WhereItIs testId="doctor-open-logs" find={openLogsFolder}>
+                      Where the logs are
+                    </WhereItIs>
+                  ) : (
+                    <Button testId="doctor-open-logs" onClick={() => void openLogsFolder()}>
+                      <FolderOpen className="h-3 w-3" /> Open logs{onThePc()}
+                    </Button>
+                  )}
                 </div>
               </div>
 
@@ -768,12 +842,12 @@ export function OnboardingModal() {
                     key={check.id}
                     data-testid={`doctor-check-${check.id}`}
                     data-status={check.status}
-                    className="flex items-start justify-between gap-3 rounded-lg border border-line bg-canvas/60 p-3"
+                    className="flex items-start justify-between phone:flex-col phone:items-stretch gap-3 rounded-lg border border-line bg-canvas/60 p-3"
                   >
                     <div className="flex min-w-0 items-start gap-2">
                       <StatusIcon status={check.status} />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 phone:flex-wrap">
                           <span className="font-medium text-fg">{check.title}</span>
                           <span className="rounded bg-raised px-1.5 py-px text-[10px] uppercase text-muted">
                             {check.category}
@@ -791,12 +865,12 @@ export function OnboardingModal() {
 
                     {check.action && (
                       <div className="shrink-0">
-                        {check.action === "open_copilot_login" && (
+                        {!isServer() && check.action === "open_copilot_login" && (
                           <Button testId={`doctor-act-${check.id}`} onClick={() => void handleTerminal("copilot")}>
                             <Terminal className="h-3 w-3" /> Sign in (`copilot`)
                           </Button>
                         )}
-                        {check.action === "open_gh_login" && (
+                        {!isServer() && check.action === "open_gh_login" && (
                           <Button testId={`doctor-act-${check.id}`} onClick={() => void handleTerminal("gh_login")}>
                             <Terminal className="h-3 w-3" /> `gh auth login`
                           </Button>
@@ -821,6 +895,16 @@ export function OnboardingModal() {
                             Integrations
                           </Button>
                         )}
+                        {check.action === "open_devices" && (
+                          <Button testId={`doctor-act-${check.id}`} onClick={goDevices}>
+                            Devices
+                          </Button>
+                        )}
+                        {check.action === "open_keys" && (
+                          <Button testId={`doctor-act-${check.id}`} onClick={goKeys}>
+                            Your keys
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -831,9 +915,11 @@ export function OnboardingModal() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-raised/40 px-5 py-3">
-          <Button testId="onboarding-start-tour" onClick={() => startTour(0)}>
+          <span className="phone:hidden">
+<Button testId="onboarding-start-tour" onClick={() => startTour(0)}>
             <Compass className="h-3.5 w-3.5" /> Start 1-minute GUI tour
           </Button>
+          </span>
           <div className="flex items-center gap-2">
             <Button testId="onboarding-close-btn" onClick={close}>
               Close
@@ -865,7 +951,7 @@ export function OnboardingTour() {
   const nextTourStep = useAria((s) => s.nextTourStep);
   const prevTourStep = useAria((s) => s.prevTourStep);
   const stopTour = useAria((s) => s.stopTour);
-  const stops = tourStops(trackerLabel(useTracker()), useHasTracker());
+  const stops = tourStops(trackerLabel(useTracker()), useHasTracker(), useWords());
 
   const [rect, setRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
   const stop = stops[stepIndex] ?? stops[0]!;
@@ -1033,11 +1119,11 @@ function ReleaseBody({
       {release.features.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">New Features</div>
-          <ul className="space-y-1.5">
+          <ul className="space-y-1.5 phone:space-y-2">
             {release.features.map((feat) => (
               <li
                 key={feat.title}
-                className="flex items-start justify-between gap-2 rounded-md border border-line bg-canvas/60 p-2"
+                className="flex items-start justify-between phone:flex-col phone:items-stretch gap-2 rounded-md border border-line bg-canvas/60 p-2"
               >
                 <div className="min-w-0">
                   <div className="font-medium text-fg">{feat.title}</div>
@@ -1071,7 +1157,7 @@ function ReleaseBody({
       {release.newSettings && release.newSettings.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">New Settings to Configure</div>
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-1.5 phone:gap-2 sm:grid-cols-2">
             {release.newSettings.map((s) => (
               <button
                 key={s.title}
@@ -1113,7 +1199,7 @@ export function WhatsNewCardView({ card }: { card: Extract<CardItem, { cardType:
           data-testid="whats-new-card-dismiss"
           title="Dismiss release notes"
           onClick={() => void dismissCard(card.id)}
-          className="rounded p-0.5 text-muted hover:bg-raised hover:text-fg"
+          className="rounded p-0.5 text-muted hover:bg-raised hover:text-fg phone:hidden"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -1136,6 +1222,7 @@ export function WhatsNewCardView({ card }: { card: Extract<CardItem, { cardType:
 export function WhatsNewModal() {
   const open = useAria((s) => s.whatsNewModalOpen);
   const close = useAria((s) => s.closeWhatsNewModal);
+  useBackLayer(open, close);
   const releases = useAria((s) => s.releases);
   const appVersion = useAria((s) => s.appVersion);
   const availableUpdate = useAria((s) => s.availableUpdate);
@@ -1150,14 +1237,14 @@ export function WhatsNewModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 phone:p-0"
       data-testid="whats-new-modal"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-2xl phone:h-full phone:max-h-none phone:max-w-none phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]">
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5 phone:flex-wrap phone:px-4 phone:py-2">
           <div className="flex items-center gap-2">
             {availableUpdate ? (
               <Download className="h-4 w-4 text-warn" />
@@ -1242,7 +1329,8 @@ export function WhatsNewModal() {
         </div>
 
         <div className="flex items-center justify-between border-t border-line bg-raised/40 px-5 py-3">
-          <Button
+          <span className="phone:hidden">
+<Button
             testId="whats-new-tour"
             onClick={() => {
               close();
@@ -1251,6 +1339,7 @@ export function WhatsNewModal() {
           >
             <Compass className="h-3.5 w-3.5" /> Take GUI tour
           </Button>
+          </span>
           <Button testId="whats-new-done" primary onClick={close}>
             Got it
           </Button>

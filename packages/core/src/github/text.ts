@@ -49,9 +49,9 @@ export function fullName(value: unknown): { owner: string; repo: string } | unde
   return more === undefined && validName(owner) && validName(repo) ? { owner, repo } : undefined;
 }
 
-/** A login as GitHub allows them (bots end in [bot]); else nothing. */
+/** A login as GitHub allows them (bots end in [bot]; a company's managed accounts are `name_company`); else nothing. */
 export function login(value: unknown): string | undefined {
-  return typeof value === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/.test(value) ? value : undefined;
+  return typeof value === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})(?:\[bot\])?$/.test(value) ? value : undefined;
 }
 
 /** A positive whole number from GitHub (an id, a run or PR number). */

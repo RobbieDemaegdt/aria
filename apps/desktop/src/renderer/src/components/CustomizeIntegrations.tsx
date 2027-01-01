@@ -8,12 +8,16 @@ import type {
 import { Activity, ChevronDown, ChevronRight, Download, KeyRound, LogIn, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useFocusLater } from "../focus";
-import { accessText, canRetry, inboxLine } from "../github";
+import { accessText, canRetry, inboxLines } from "../github";
 import { canSignIn, effectLabel, filterTools, noteShown, orderedServers, runningTasks, shortDate, sourceLabel, statusLabel, workDataWarning, yourRules } from "../integrations";
 import { useAria, useTracker } from "../store";
+import { isRemote, isServer, onThePc, say } from "../pc";
+import { SignInElsewhere } from "./SignInElsewhere";
 import { stopChoice } from "../trackerSetup";
 import { TrackerSection, UseAsTrackerDialog } from "./CustomizeTracker";
+import { ServerValues, serverValues, valueChanges, type ServerValue } from "./ServerValues";
 import { SettingsSection } from "./Settings";
+import { useWords } from "../words";
 
 const button = "inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-fg disabled:opacity-40";
 const field = "rounded-md border border-line bg-canvas px-2 py-1 text-xs outline-none focus:border-accent";
@@ -23,7 +27,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** GitHub access (who ARIA reads it as: GitHub CLI's token, PLAN.md §4.6) and the inbox switch (D37). */
 function GitHubSection() {
   const github = useAria((s) => s.github);
-  const inbox = useAria((s) => s.watches.find((w) => w.kind === "inbox" && w.state === "active"));
+  const watches = useAria((s) => s.watches);
   const retry = useAria((s) => s.retryGitHub);
   const setInbox = useAria((s) => s.setInboxWatch);
   const [busy, setBusy] = useState(false);
@@ -35,7 +39,7 @@ function GitHubSection() {
   };
   const retryInbox = useAria((s) => s.retryInbox);
   const problem = canRetry(github.status);
-  const inboxNow = inboxLine(inbox, github.status === "ok");
+  const inboxes = inboxLines(watches, github);
   return (
     <SettingsSection id="github" testId="github-section" className="space-y-1.5">
       <div className="font-medium">GitHub</div>
@@ -44,8 +48,7 @@ function GitHubSection() {
       </p>
       {github.ignored?.length ? (
         <p className="text-xs text-muted" data-testid="github-ignored">
-          {github.ignored.join(" and ")} {github.ignored.length === 1 ? "is" : "are"} set in ARIA's environment but not used: ARIA reads GitHub with GitHub CLI's own sign-in (`gh auth login`), so a token meant for something
-          else (a Copilot app shell sets one) can't stand in for yours.
+          {github.ignored.join(" and ")} {github.ignored.length === 1 ? "is" : "are"} {say("set in ARIA's environment but not used: ARIA reads GitHub with GitHub CLI's own sign-in (`gh auth login`), so a token meant for something else (a Copilot app shell sets one) can't stand in for yours.")}
         </p>
       ) : null}
       {problem && (
@@ -62,13 +65,14 @@ function GitHubSection() {
           <p className="text-xs text-muted">
             A review request shows up as a card in the chat (and pops up while you're away); the rest doesn't interrupt you. Titles from your inbox (anyone can write them) are shown to you and never sent to ARIA.
           </p>
-          {inboxNow && (
-            <p className={`text-xs ${inboxNow.problem ? "text-warn" : "text-muted"}`} data-testid="github-inbox-status" data-problem={inboxNow.problem}>
-              {inboxNow.text}
+          {inboxes.map((line) => (
+            <p key={line.account ?? ""} className={`text-xs ${line.problem ? "text-warn" : "text-muted"}`} data-testid="github-inbox-status" data-problem={line.problem}>
+              {line.account ? `@${line.account}: ` : ""}
+              {line.text}
             </p>
-          )}
-          {/* The inbox's own Try again: only for its own wait (GitHub access is fine), and it asks only the inbox again. */}
-          {inboxNow?.problem && (
+          ))}
+          {/* The inbox's own Try again: only for its own wait (GitHub access is fine), and it asks only the inboxes again. */}
+          {inboxes.some((line) => line.problem) && (
             <button
               data-testid="github-inbox-retry"
               disabled={busy}
@@ -94,7 +98,8 @@ function SignIn({ server }: { server: IntegrationServer }) {
   const [busy, setBusy] = useState(false);
   // Its own flag: Cancel works while the Sign in click is still on its way (the runtime is starting the sign-in).
   const [cancelling, setCancelling] = useState(false);
-  const mine = state?.server === server.name ? state : undefined;
+  // Copilot's sign-in; ARIA's own shows under the server (AriaSignIn).
+  const mine = state?.server === server.name && !state.by ? state : undefined;
   const open = (s: typeof state) => s?.state === "starting" || s?.state === "waiting";
   const busyElsewhere = open(state) && !mine;
   const act = async (action: () => Promise<string | null>) => {
@@ -111,12 +116,13 @@ function SignIn({ server }: { server: IntegrationServer }) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="sign-in-state" data-state={mine!.state}>
         <span className="text-muted">
-          {mine!.state === "starting" ? "Starting the sign-in…" : `Finish signing in in your browser${mine!.host ? ` (${mine!.host})` : ""}.`}
+          {mine!.state === "starting" ? "Starting the sign-in…" : `Finish signing in in your browser${isServer() ? "" : onThePc()}${mine!.host ? ` (${mine!.host})` : ""}.`}
         </span>
         <button data-testid="sign-in-cancel" className={button} disabled={cancelling} onClick={() => void cancel()}>
           Cancel
         </button>
         {error && <span className="text-bad">{error}</span>}
+        {isServer() && mine!.state === "waiting" && <SignInElsewhere state={mine!} />}
       </div>
     );
   }
@@ -141,10 +147,164 @@ function SignIn({ server }: { server: IntegrationServer }) {
         data-testid="sign-in"
         className={button}
         disabled={busy || busyElsewhere || !runtimeUp}
-        title={busyElsewhere ? "Another sign-in is waiting" : "Opens the sign-in page in your browser"}
+        title={busyElsewhere ? "Another sign-in is waiting" : isServer() ? "Gets the sign-in page, for you to open" : `Opens the sign-in page in your browser${onThePc()}`}
         onClick={() => void act(() => signIn(server.name))}
       >
         <LogIn className="h-3 w-3" /> {ended ? "Try again" : "Sign in"}
+      </button>
+      {isRemote() && !isServer() && <span className="text-muted">The sign-in page opens on the PC.</span>}
+      {error && <span className="text-bad">{error}</span>}
+    </div>
+  );
+}
+
+/**
+ * ARIA's own sign-in to a remote server (docs/standalone-harness-plan.md, Phase 2): as an app your organization registered
+ * for ARIA, by its client ID. It's in addition to Copilot's: ARIA's own MCP client (Test, approved writes, the tracker's
+ * direct reads) and sessions on ARIA's own runtime use it, and sessions on Copilot's runtime keep Copilot's sign-in.
+ */
+function AriaSignIn({ server }: { server: IntegrationServer }) {
+  const own = server.ariaSignIn;
+  const state = useAria((s) => s.integrations.signIn);
+  const signIn = useAria((s) => s.signIn);
+  const cancelSignIn = useAria((s) => s.cancelSignIn);
+  const setApp = useAria((s) => s.setAriaSignInApp);
+  const [editing, setEditing] = useState(false);
+  const [clientId, setClientId] = useState(own?.clientId ?? "");
+  const [tenant, setTenant] = useState(own?.tenant ?? "");
+  const [useCode, setUseCode] = useState(own?.useCode ?? false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!own) return null;
+  const mine = state?.server === server.name && state.by === "aria" ? state : undefined;
+  const isOpen = (s: typeof state) => s?.state === "starting" || s?.state === "waiting";
+  const busyElsewhere = isOpen(state) && !mine;
+  const act = async (action: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(await action());
+    setBusy(false);
+  };
+  const edit = () => {
+    setClientId(own.clientId ?? "");
+    setTenant(own.tenant ?? "");
+    setUseCode(own.useCode ?? false);
+    setError(null);
+    setEditing(true);
+  };
+  const saveAndSignIn = () =>
+    act(async () => {
+      const failed = await setApp(server.name, { clientId: clientId.trim(), ...(tenant.trim() ? { tenant: tenant.trim() } : {}), ...(useCode ? { useCode: true } : {}) });
+      if (failed) return failed;
+      setEditing(false);
+      return signIn(server.name, "aria");
+    });
+
+  if (isOpen(mine)) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 pl-3 text-xs" data-testid="aria-sign-in-state" data-state={mine!.state}>
+        <span className="text-muted">
+          {mine!.state === "starting" ? (
+            "Starting ARIA's own sign-in…"
+          ) : mine!.userCode ? (
+            <>
+              Enter the code <code className="rounded bg-canvas px-1 font-mono text-fg" data-testid="aria-sign-in-code">{mine!.userCode}</code> on the {isServer() ? "page below" : `page that opened in your browser${onThePc()}`}
+              {mine!.host ? ` (${mine!.host})` : ""}.
+            </>
+          ) : (
+            `Finish ARIA's own sign-in in your browser${isServer() ? "" : onThePc()}${mine!.host ? ` (${mine!.host})` : ""}.`
+          )}
+        </span>
+        <button data-testid="aria-sign-in-cancel" className={button} disabled={busy} onClick={() => void act(cancelSignIn)}>
+          Cancel
+        </button>
+        {error && <span className="text-bad">{error}</span>}
+        {isServer() && mine!.state === "waiting" && <SignInElsewhere state={mine!} />}
+      </div>
+    );
+  }
+
+  if (!own.clientId && !editing) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 pl-3 text-xs">
+        <button
+          data-testid="aria-sign-in-setup"
+          className={button}
+          title="Sign in as an app your organization registered for ARIA, so ARIA reaches this server itself"
+          onClick={edit}
+        >
+          <KeyRound className="h-3 w-3" /> ARIA's own sign-in…
+        </button>
+      </div>
+    );
+  }
+
+  if (editing) {
+    return (
+      <div className="space-y-1.5 rounded-md border border-line p-2 text-xs" data-testid="aria-sign-in-form">
+        <p className="text-muted">
+          ARIA signs in to {server.displayName ?? server.name} as an app your organization registered for it: a public client with the redirect address <code className="font-mono">http://localhost</code>,
+          allowed to use this server. ARIA's own runtime and ARIA's direct calls use this sign-in; sessions on Copilot's runtime keep Copilot's. Without such an app, leave this off and use Copilot's sign-in.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1">
+            <span className="text-muted">Client ID</span>
+            <input data-testid="aria-sign-in-client-id" className={`${field} w-72 font-mono`} value={clientId} placeholder="00000000-0000-0000-0000-000000000000" onChange={(e) => setClientId(e.target.value)} />
+          </label>
+          <label className="flex items-center gap-1" title="Microsoft Entra ID: the directory of an app registered for one organization only">
+            <span className="text-muted">Directory (optional)</span>
+            <input data-testid="aria-sign-in-tenant" className={`${field} w-72 font-mono`} value={tenant} placeholder="Tenant ID or contoso.onmicrosoft.com" onChange={(e) => setTenant(e.target.value)} />
+          </label>
+          <label className="flex items-center gap-1" title="For an app that allows the device code flow: a code you enter on the provider's page instead of a redirect back to ARIA">
+            <input type="checkbox" data-testid="aria-sign-in-use-code" checked={useCode} onChange={(e) => setUseCode(e.target.checked)} />
+            Sign in with a code
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button data-testid="aria-sign-in-save" className={button} disabled={busy || busyElsewhere || !clientId.trim()} onClick={() => void saveAndSignIn()}>
+            <LogIn className="h-3 w-3" /> Save and sign in
+          </button>
+          <button data-testid="aria-sign-in-close" className={button} disabled={busy} onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+          {error && <span className="text-bad">{error}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  const ended = mine ? { failed: "ARIA's sign-in failed", timed_out: "ARIA's sign-in timed out", cancelled: "ARIA's sign-in was cancelled", connected: undefined }[mine.state as "failed" | "timed_out" | "cancelled" | "connected"] : undefined;
+  return (
+    <div className="flex flex-wrap items-center gap-2 pl-3 text-xs">
+      <span className={own.signedIn ? "text-ok" : "text-muted"} data-testid="aria-sign-in-status" data-signed-in={own.signedIn}>
+        {own.signedIn ? "ARIA signed in itself" : "ARIA isn't signed in itself"} (app <span className="font-mono">{own.clientId}</span>
+        {own.tenant ? <>, directory <span className="font-mono">{own.tenant}</span></> : null})
+      </span>
+      {ended && (
+        <span className="text-warn" data-testid="aria-sign-in-ended" data-state={mine!.state}>
+          {ended}
+          {mine!.message ? `: ${mine!.message}` : ""}
+        </span>
+      )}
+      <button
+        data-testid="aria-sign-in"
+        className={button}
+        disabled={busy || busyElsewhere}
+        title={busyElsewhere ? "Another sign-in is waiting" : own.useCode ? "Shows a code to enter on the provider's page" : isServer() ? "Gets the sign-in page, for you to open" : `Opens the sign-in page in your browser${onThePc()}`}
+        onClick={() => void act(() => signIn(server.name, "aria"))}
+      >
+        <LogIn className="h-3 w-3" /> {own.signedIn ? "Sign in again" : "Sign in as ARIA"}
+      </button>
+      <button data-testid="aria-sign-in-edit" className={button} disabled={busy} onClick={edit}>
+        Change app
+      </button>
+      <button
+        data-testid="aria-sign-in-remove"
+        className={`${button} text-bad hover:border-bad`}
+        disabled={busy}
+        title="Forget the app and ARIA's tokens for this server: ARIA's own runtime can't reach it then, and Copilot's sign-in stays as it is"
+        onClick={() => void act(() => setApp(server.name, null))}
+      >
+        Remove
       </button>
       {error && <span className="text-bad">{error}</span>}
     </div>
@@ -342,7 +502,11 @@ function ToolRow({ tool, server, onChanged }: { tool: IntegrationTool; server: I
  * @modelcontextprotocol/sdk), Sign in for servers that need it, and a rule per tool for ARIA and for tasks. Plugins,
  * agents and skills are on their own page (CustomizePlugins.tsx).
  */
+/** Edit is further down than the form it opens. */
+const intoView = (form: HTMLElement | null) => form?.scrollIntoView({ block: "nearest" });
+
 export function CustomizeIntegrations() {
+  const words = useWords();
   const integrations = useAria((s) => s.integrations);
   const tasks = useAria((s) => s.tasks);
   const refreshIntegrations = useAria((s) => s.refreshIntegrations);
@@ -392,10 +556,12 @@ export function CustomizeIntegrations() {
   const [formToken, setFormToken] = useState("");
   const [formCommand, setFormCommand] = useState("");
   const [formArgs, setFormArgs] = useState("");
+  const [formValues, setFormValues] = useState<readonly ServerValue[]>([]);
   const [formSaving, setFormSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const servers = orderedServers(integrations.servers);
+  const editing = servers.find((s) => s.name === editingName);
   const seen = servers.filter((s) => s.seen);
   const shown = filterTools(integrations.tools, query, onlyChanged);
   const running = runningTasks(tasks);
@@ -447,6 +613,7 @@ export function CustomizeIntegrations() {
     setFormToken("");
     setFormCommand("");
     setFormArgs("");
+    setFormValues([]);
     setFormError(null);
     setShowForm(true);
   };
@@ -459,6 +626,7 @@ export function CustomizeIntegrations() {
     setFormToken("");
     setFormCommand(server.command ?? "");
     setFormArgs("");
+    setFormValues(serverValues(server));
     setFormError(null);
     setShowForm(true);
   };
@@ -480,10 +648,12 @@ export function CustomizeIntegrations() {
         ? {
             ...(formCommand.trim() ? { command: formCommand.trim() } : {}),
             ...(formArgs.trim() ? { args: argsList } : {}),
+            envChanges: valueChanges(formValues),
           }
         : {
             ...(formUrl.trim() ? { url: formUrl.trim() } : {}),
             ...(formToken.trim() ? { bearerToken: formToken.trim() } : {}),
+            headerChanges: valueChanges(formValues),
           }),
     });
     setFormSaving(false);
@@ -520,7 +690,7 @@ export function CustomizeIntegrations() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-5xl space-y-5 p-6">
+      <div className="mx-auto max-w-5xl space-y-5 p-6 phone:p-3">
         <GitHubSection />
 
         <SettingsSection id="tracker" card={false}>
@@ -569,7 +739,7 @@ export function CustomizeIntegrations() {
             </span>
           </div>
           <div className="text-xs text-muted">
-            Import servers from the Copilot CLI (/mcp, /plugin) or add them directly in ARIA. Bearer tokens and secret headers are stored encrypted in the OS keychain.
+            Import servers from the Copilot CLI (/mcp, /plugin) or add them directly in ARIA. Bearer tokens and secret headers are stored encrypted in {words.theKeychain}.
           </div>
           {importMessage && (
             <div className="text-xs text-ok" data-testid="mcp-import-result">
@@ -579,7 +749,7 @@ export function CustomizeIntegrations() {
           {(refreshError ?? integrations.refreshError) && <div className="text-xs text-bad">{refreshError ?? integrations.refreshError}</div>}
 
           {showForm && (
-            <div className="space-y-2 rounded-md border border-line bg-canvas p-3 text-xs" data-testid="mcp-server-form">
+            <div key={editingName ?? ""} ref={intoView} className="space-y-2 rounded-md border border-line bg-canvas p-3 text-xs" data-testid="mcp-server-form">
               <div className="font-medium text-fg">{editingName ? `Edit MCP server: ${editingName}` : "Add MCP server"}</div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <label className="space-y-1">
@@ -599,7 +769,11 @@ export function CustomizeIntegrations() {
                     data-testid="mcp-form-transport"
                     className={`${field} w-full`}
                     value={formTransport}
-                    onChange={(e) => setFormTransport(e.target.value as McpServerTransport)}
+                    onChange={(e) => {
+                      setFormTransport(e.target.value as McpServerTransport);
+                      // A variable isn't a header.
+                      if ((e.target.value === "stdio") !== (formTransport === "stdio")) setFormValues([]);
+                    }}
                   >
                     <option value="http">HTTP (Streamable)</option>
                     <option value="sse">SSE</option>
@@ -632,7 +806,7 @@ export function CustomizeIntegrations() {
               </div>
               {formTransport === "stdio" ? (
                 <label className="block space-y-1">
-                  <span className="text-muted">Arguments (space-separated)</span>
+                  <span className="text-muted">{editing?.argCount ? `New arguments (space-separated; leave blank to keep the ${editing.argCount} it has)` : "Arguments (space-separated)"}</span>
                   <input
                     data-testid="mcp-form-args"
                     className={`${field} w-full`}
@@ -643,7 +817,7 @@ export function CustomizeIntegrations() {
                 </label>
               ) : (
                 <label className="block space-y-1">
-                  <span className="text-muted">Bearer token (optional, encrypted in OS keychain)</span>
+                  <span className="text-muted">Bearer token (optional, encrypted in {words.keychain})</span>
                   <input
                     type="password"
                     data-testid="mcp-form-token"
@@ -654,6 +828,7 @@ export function CustomizeIntegrations() {
                   />
                 </label>
               )}
+              <ServerValues transport={formTransport} values={formValues} onChange={setFormValues} />
               {formError && <div className="text-bad" data-testid="mcp-form-error">{formError}</div>}
               <div className="flex items-center gap-2">
                 <button
@@ -724,6 +899,11 @@ export function CustomizeIntegrations() {
                   )}
                   {server.duplicateOf && <span className="text-xs text-muted">Same server as {server.duplicateOf}: ARIA uses that one's tools.</span>}
                 </div>
+                {server.needs && (
+                  <div className="text-xs text-warn" data-testid="server-needs">
+                    It came with your settings without its keys. Enter with Edit: {server.needs.join(", ")}.
+                  </div>
+                )}
                 {server.seen ? (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <SignIn server={server} />
@@ -800,6 +980,7 @@ export function CustomizeIntegrations() {
                 ) : (
                   <GoneServer server={server} others={seen} />
                 )}
+                {server.seen && <AriaSignIn server={server} />}
               </div>
             );
           })}

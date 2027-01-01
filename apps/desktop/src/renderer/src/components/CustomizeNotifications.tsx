@@ -1,12 +1,15 @@
-import type { OutlookMailTriageMode, PhonePushProvider, PhonePushScope } from "@aria/protocol";
+import type { PhonePushProvider, PhonePushScope } from "@aria/protocol";
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { SettingsSection, SettingsStatus } from "./Settings";
+import { useWords } from "../words";
+import { isServer, say } from "../pc";
 
 /**
  * Phone push notifications section in Customize › Notifications (Phase 8B, PLAN.md §4.7, §10 Phase 8B, D73).
  */
 function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
+  const words = useWords();
   const attention = useAria((s) => s.attention);
   const setAttention = useAria((s) => s.setAttention);
   const setPhonePushSecrets = useAria((s) => s.setPhonePushSecrets);
@@ -33,7 +36,8 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
     <SettingsSection id="phone-push" testId="phone-push-section">
       <div className="font-medium">Phone push notifications</div>
       <p className="text-xs text-muted">
-        Pushes sanitized plain-text notifications to your phone when you're away from your desk (including while your PC screen is locked). Milestones coalesce on a 30-second window.
+        Pushes sanitized plain-text notifications to your phone{" "}
+        {isServer() ? "while ARIA isn't open on any of your devices." : "when you're away from your desk (including while your PC screen is locked)."} Milestones coalesce on a 30-second window.
       </p>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -138,7 +142,7 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
           </div>
           <div className="flex flex-wrap items-end gap-2 pt-1">
             <label className="min-w-[200px] flex-1 text-muted">
-              Access token (optional · {attention.hasNtfyToken ? "saved in OS keychain" : "not set"})
+              Access token (optional · {attention.hasNtfyToken ? `saved in ${words.keychain}` : "not set"})
               <input
                 type="password"
                 data-testid="phone-ntfy-token"
@@ -158,7 +162,7 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
                 setBusy(false);
                 if (ok) {
                   setNtfyToken("");
-                  onSaved("Saved ntfy access token in OS keychain.");
+                  onSaved(`Saved ntfy access token in ${words.keychain}.`);
                 }
               }}
               className="rounded border border-line px-2.5 py-1 text-fg hover:border-accent disabled:opacity-40"
@@ -188,7 +192,7 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
       {provider === "pushover" && (
         <div className="space-y-2 rounded-lg border border-line bg-canvas/40 p-3 text-xs">
           <div className="font-medium text-fg">
-            Pushover credentials ({attention.hasPushoverCredentials ? "saved in OS keychain" : "not set"})
+            Pushover credentials ({attention.hasPushoverCredentials ? `saved in ${words.keychain}` : "not set"})
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <label className="block text-muted">
@@ -268,6 +272,8 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
         </div>
       )}
 
+      {provider !== "off" && <PushLinks provider={provider} onSaved={onSaved} />}
+
       {provider !== "off" && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button
@@ -302,10 +308,48 @@ function PhonePushSection({ onSaved }: { onSaved: (msg: string) => void }) {
   );
 }
 
+/** A tap on a notification opens its card, on a phone that was added to ARIA (D111). */
+function PushLinks({ provider, onSaved }: { provider: PhonePushProvider; onSaved: (msg: string) => void }) {
+  const on = useAria((s) => s.attention.phonePushLinks === true);
+  const setAttention = useAria((s) => s.setAttention);
+  const lan = useAria((s) => s.lan);
+  useEffect(() => {
+    // Without an answer there's just no hint about what's missing.
+    window.aria.getLanState?.().then((state) => useAria.setState({ lan: state })).catch(() => undefined);
+  }, []);
+  const ready = lan?.enabled === true && lan.devices.length > 0;
+  const service = provider === "ntfy" ? "your ntfy server" : "Pushover";
+  return (
+    <div className="space-y-1 text-xs">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          data-testid="phone-push-links"
+          checked={on}
+          onChange={(e) => {
+            const next = e.target.checked;
+            void setAttention({ phonePushLinks: next }).then((ok) => ok && onSaved(next ? "A tap on a notification opens its card." : "Notifications have no link to ARIA."));
+          }}
+        />
+        A tap on a notification opens its card in ARIA
+      </label>
+      <p className="text-muted">
+        {say(`Your PC's address on your network then goes through ${service}. It lets nobody in: only a device you added can open it, on the same network as the PC.`)}
+      </p>
+      {on && lan && !ready && (
+        <p className="text-warn" data-testid="phone-push-links-missing">
+          Add your phone first, in Customize › General › Devices. Until then notifications have no link.
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * Two-way Telegram relay section in Customize › Notifications (Phase 8B, PLAN.md §4.7, §10 Phase 8B, D74).
  */
 function TelegramSection({ onSaved }: { onSaved: (msg: string) => void }) {
+  const words = useWords();
   const attention = useAria((s) => s.attention);
   const telegram = useAria((s) => s.telegram);
   const setAttention = useAria((s) => s.setAttention);
@@ -421,7 +465,7 @@ function TelegramSection({ onSaved }: { onSaved: (msg: string) => void }) {
 
         <div className="flex flex-wrap items-end gap-2 pt-1">
           <label className="min-w-[200px] flex-1 text-muted">
-            Bot token ({attention.hasTelegramBotToken ? "saved in OS keychain" : "not set"})
+            Bot token ({attention.hasTelegramBotToken ? `saved in ${words.keychain}` : "not set"})
             <input
               type="password"
               data-testid="telegram-bot-token"
@@ -441,7 +485,7 @@ function TelegramSection({ onSaved }: { onSaved: (msg: string) => void }) {
               setBusy(false);
               if (ok) {
                 setBotToken("");
-                onSaved("Saved Telegram bot token in OS keychain.");
+                onSaved(`Saved Telegram bot token in ${words.keychain}.`);
               }
             }}
             className="rounded border border-line px-2.5 py-1 text-fg hover:border-accent disabled:opacity-40"
@@ -502,155 +546,12 @@ function TelegramSection({ onSaved }: { onSaved: (msg: string) => void }) {
 }
 
 /**
- * Proactive Outlook email alerts section in Customize › Notifications.
- */
-function OutlookSection({ onSaved }: { onSaved: (msg: string) => void }) {
-  const attention = useAria((s) => s.attention);
-  const setAttention = useAria((s) => s.setAttention);
-
-  const enabled = attention.outlookWatchEnabled !== false;
-  const triageMode = attention.outlookTriageMode ?? "rules_and_utility";
-  const [pollMinutes, setPollMinutes] = useState(String(attention.outlookPollMinutes ?? 5));
-  const [vipInput, setVipInput] = useState((attention.outlookVipSenders ?? []).join(", "));
-  const [ignoreInput, setIgnoreInput] = useState((attention.outlookIgnoreSenders ?? []).join(", "));
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setPollMinutes(String(attention.outlookPollMinutes ?? 5));
-    setVipInput((attention.outlookVipSenders ?? []).join(", "));
-    setIgnoreInput((attention.outlookIgnoreSenders ?? []).join(", "));
-  }, [attention.outlookPollMinutes, attention.outlookVipSenders, attention.outlookIgnoreSenders]);
-
-  const pollVal = Number(pollMinutes);
-  const pollValid = Number.isInteger(pollVal) && pollVal >= 1 && pollVal <= 60;
-
-  return (
-    <SettingsSection id="outlook" testId="outlook-section">
-      <div className="font-medium">Outlook email alerts</div>
-      <label className="flex items-center gap-2 font-medium text-xs">
-        <input
-          type="checkbox"
-          data-testid="outlook-watch-enabled"
-          checked={enabled}
-          onChange={(e) => {
-            const next = e.target.checked;
-            void setAttention({ outlookWatchEnabled: next }).then((ok) => {
-              if (ok) {
-                onSaved(next ? "Outlook email watcher is on." : "Outlook email watcher is off.");
-              }
-            });
-          }}
-        />
-        Watch unread Outlook emails and ping me when something needs my attention
-      </label>
-      <p className="text-xs text-muted">
-        Polls <code className="font-mono">Work IQ Mail</code> or <code className="font-mono">workiq</code> for unread emails, filters out automated noise, and uses plain-code rules + your optional Utility model to surface emails that need a reply or action from you.
-      </p>
-
-      <div className="space-y-2 rounded-lg border border-line bg-canvas/40 p-3 text-xs">
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <label className="block text-muted">
-            Triage mode
-            <select
-              data-testid="outlook-triage-mode"
-              value={triageMode}
-              onChange={(e) => {
-                const next = e.target.value as OutlookMailTriageMode;
-                void setAttention({ outlookTriageMode: next }).then((ok) => {
-                  if (ok) {
-                    onSaved(
-                      next === "rules_and_utility"
-                        ? "Using plain-code filter + Utility model triage."
-                        : "Using plain-code rules only (zero AI credits).",
-                    );
-                  }
-                });
-              }}
-              className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent"
-            >
-              <option value="rules_and_utility">Two-stage: plain-code pre-filter + Utility model triage</option>
-              <option value="rules_only">Plain-code rules only (zero AI credits)</option>
-            </select>
-          </label>
-          <label className="block text-muted">
-            Check interval (1–60 minutes)
-            <input
-              type="number"
-              min={1}
-              max={60}
-              data-testid="outlook-poll-minutes"
-              value={pollMinutes}
-              onChange={(e) => setPollMinutes(e.target.value)}
-              className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent"
-            />
-          </label>
-        </div>
-
-        <label className="block text-muted">
-          VIP senders (comma-separated emails or names — always ping as Urgent)
-          <input
-            type="text"
-            data-testid="outlook-vip-senders"
-            value={vipInput}
-            placeholder="alice@example.com, Thomas"
-            onChange={(e) => setVipInput(e.target.value)}
-            className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent"
-          />
-        </label>
-
-        <label className="block text-muted">
-          Ignored senders or subjects (comma-separated)
-          <input
-            type="text"
-            data-testid="outlook-ignore-senders"
-            value={ignoreInput}
-            placeholder="newsletter@, Daily Digest"
-            onChange={(e) => setIgnoreInput(e.target.value)}
-            className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent"
-          />
-        </label>
-
-        <div className="flex justify-end pt-1">
-          <button
-            type="button"
-            data-testid="outlook-save"
-            disabled={busy || !pollValid}
-            onClick={async () => {
-              setBusy(true);
-              const vips = vipInput
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-                .slice(0, 50);
-              const ignores = ignoreInput
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-                .slice(0, 50);
-              const ok = await setAttention({
-                outlookPollMinutes: pollVal,
-                outlookVipSenders: vips,
-                outlookIgnoreSenders: ignores,
-              });
-              setBusy(false);
-              if (ok) onSaved("Saved Outlook email watcher settings.");
-            }}
-            className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40"
-          >
-            Save Outlook settings
-          </button>
-        </div>
-      </div>
-    </SettingsSection>
-  );
-}
-
-/**
  * Customize › Notifications (PLAN.md §4.5, §5.5, D25, D81): Focus mode, when the "while you were away" card shows, and
- * the ways ARIA reaches you away from your desk (Outlook alerts, phone push, Telegram). Toasts only ever come while
+ * the ways ARIA reaches you away from your desk (phone push, Telegram). Toasts only ever come while
  * you're away from ARIA.
  */
 export function CustomizeNotifications() {
+  const words = useWords();
   const attention = useAria((s) => s.attention);
   const setAttention = useAria((s) => s.setAttention);
   const actionError = useAria((s) => s.actionError);
@@ -667,7 +568,7 @@ export function CustomizeNotifications() {
   };
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-2xl space-y-5 p-6 text-sm">
+      <div className="mx-auto max-w-2xl space-y-5 p-6 phone:p-3 text-sm">
         <SettingsStatus saved={saved} error={actionError} savedTestId="notifications-saved">
           <SettingsSection id="focus-mode" className="space-y-1">
             <label className="flex items-center gap-2 font-medium">
@@ -675,7 +576,7 @@ export function CustomizeNotifications() {
               Focus mode
             </label>
             <p className="text-xs text-muted">
-              While you're away, only questions, approvals, plans, budget pauses and failures pop up. Finished tasks wait for the "while you were away" card, which then shows when you come back, however long you were gone. Also in the chat header and the tray menu.
+              While you're away, only questions, approvals, plans, budget pauses and failures pop up. Finished tasks wait for the "while you were away" card, which then shows when you come back, however long you were gone. {isServer() ? "Also in the chat header." : "Also in the chat header and the tray menu."}
             </p>
           </SettingsSection>
           <SettingsSection id="away-summary" className="space-y-1.5">
@@ -688,7 +589,7 @@ export function CustomizeNotifications() {
               />
               "While you were away" summary
             </label>
-            <div className="flex items-center gap-2 text-xs text-muted">
+            <div className="flex items-center gap-2 text-xs text-muted phone:flex-wrap">
               <span>When I come back after</span>
               <input
                 data-testid="away-minutes"
@@ -704,7 +605,7 @@ export function CustomizeNotifications() {
                 }}
                 className="w-20 rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent disabled:opacity-50"
               />
-              <span>minutes or more away, one card sums up what finished, failed and needs you.</span>
+              <span className="phone:basis-3/4">minutes or more away, one card sums up what finished, failed and needs you.</span>
               <button
                 data-testid="away-save"
                 disabled={attention.awayMinutes === null || !valid || value === attention.awayMinutes}
@@ -716,16 +617,17 @@ export function CustomizeNotifications() {
             </div>
             {!valid && attention.awayMinutes !== null && <div className="text-xs text-bad">Between 1 and 1440 minutes.</div>}
           </SettingsSection>
-          <OutlookSection onSaved={(msg) => setSaved(msg)} />
           <PhonePushSection onSaved={(msg) => setSaved(msg)} />
           <TelegramSection onSaved={(msg) => setSaved(msg)} />
+          {!isServer() && (
           <SettingsSection id="toasts" className="space-y-1 text-xs text-muted">
             <div className="text-sm font-medium text-fg">Toasts</div>
             <p>
               Toasts come only while you're away: the window isn't in front, the screen is locked, the PC sleeps, or there's been no input for 5 minutes. While ARIA is in front, the cards and the "needs you" count show everything.
             </p>
-            <p>Windows may only show toasts for an installed app (one with a Start Menu shortcut). While ARIA runs from its source folder they may not appear; the chat and the tray dot still show everything.</p>
+            <p>{words.toasts}</p>
           </SettingsSection>
+          )}
         </SettingsStatus>
       </div>
     </div>

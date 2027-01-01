@@ -152,7 +152,7 @@ export function Inspector() {
           <div className="min-w-0 flex-1 truncate font-semibold">
             ARIA <span className="font-normal text-muted">· what it was sent and did</span>
           </div>
-          <button aria-label={full ? "Show the chat" : "Full width"} title={full ? "Show the chat" : "Full width"} onClick={() => setFull(!full)} className="rounded p-1 text-muted hover:bg-raised hover:text-fg">
+          <button aria-label={full ? "Show the chat" : "Full width"} title={full ? "Show the chat" : "Full width"} onClick={() => setFull(!full)} className="rounded p-1 phone:hidden text-muted hover:bg-raised hover:text-fg">
             {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
           <button data-testid="inspector-close" aria-label="Close the inspector" title="Close (Esc)" onClick={close} className="rounded p-1 text-muted hover:bg-raised hover:text-fg">

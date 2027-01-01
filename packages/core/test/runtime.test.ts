@@ -1,8 +1,9 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { mergeEntries, type TranscriptEntry } from "@aria/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { COPILOT_CLI_ENTRA_CLIENT_ID, CopilotRuntime } from "../src/runtime/copilot.ts";
-import type { ConductorConfig, PermissionVerdict, RuntimeEvent, WorkerConfig, WorkerPlanDecision, WorkerSandbox } from "../src/runtime/types.ts";
+import type { ConductorConfig, PermissionVerdict, RuntimeEvent, TrackerDrafterSessionRequest, WorkerConfig, WorkerPlanDecision, WorkerSandbox } from "../src/runtime/types.ts";
 
 /** A stand-in for the SDK client whose startup handshake finishes when the test says so. */
 function slowClient() {
@@ -158,6 +159,7 @@ const sandbox: WorkerSandbox = {
   readonly: ["C:\\repo\\.git"],
   allowedHosts: ["registry.npmjs.org"],
   blockedHosts: ["localhost", "127.0.0.1", "::1"],
+  shell: "powershell",
   initScript: "C:\\wt\\.aria\\sandbox\\aria-env.ps1",
   processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
 };
@@ -208,6 +210,15 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     expect(session.rpc.options.update.mock.invocationCallOrder[0]!).toBeLessThan(session.rpc.mode.set.mock.invocationCallOrder[0]!);
   });
 
+  it("keeps from the sandbox what the runtime would give it by itself, when ARIA says so", async () => {
+    const { client, session } = workerClient();
+    const runtime = new CopilotRuntime(() => client as unknown as CopilotClient);
+    await runtime.start();
+    await runtime.openWorker(workerConfig({ sandbox: { ...sandbox, denied: ["/run/systemd/resolve/io.systemd.Resolve"] } }));
+    const sent = session.rpc.options.update.mock.calls[0]![0] as unknown as { sandboxConfig: { userPolicy: { filesystem: { deniedPaths?: string[] } } } };
+    expect(sent.sandboxConfig.userPolicy.filesystem.deniedPaths).toEqual(["/run/systemd/resolve/io.systemd.Resolve"]);
+  });
+
   it("includes the SDK session workspacePath in the sandbox readwritePaths when reported", async () => {
     const { client, session } = workerClient();
     (session as { workspacePath?: string }).workspacePath = "C:\\Users\\me\\.copilot\\session-state\\aria-task-1";
@@ -253,7 +264,7 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     const runtime = new CopilotRuntime(factory);
     await runtime.start({ tempDir: "C:\\wt\\.aria\\tmp" });
     // No program of its own to run here (a stand-in factory is given none): the SDK's own runtime.
-    expect(factory).toHaveBeenCalledWith({ TEMP: "C:\\wt\\.aria\\tmp", TMP: "C:\\wt\\.aria\\tmp" }, undefined);
+    expect(factory).toHaveBeenCalledWith({ TEMP: "C:\\wt\\.aria\\tmp", TMP: "C:\\wt\\.aria\\tmp", ...(process.platform === "win32" ? {} : { TMPDIR: "C:\\wt\\.aria\\tmp" }) }, undefined);
     client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({ supported: false, reason: "No ProcessContainer", capabilities: [] });
     expect(await runtime.sandboxSupport()).toEqual({ supported: false, reason: "No ProcessContainer" });
     client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({ supported: true, capabilities: [{ name: "shell", supported: true }, { name: "network_filtering", supported: false, reason: "Update Windows" }] });
@@ -299,6 +310,12 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     await config().permissions.onRequest({ kind: "read", path: "C:\\Work\\notes.txt", resolvedPath: "C:\\Work\\notes.txt", requestSandboxBypass: true });
     // asks[0] and asks[1] are the two shell requests above.
     expect(asks[2]).toMatchObject({ kind: "read", path: "C:\\Work\\notes.txt", sandboxBlock: true });
+    // Which shell reads the command, as the runtime says it. Without that ARIA goes by the task's folder.
+    expect(asks[0]).not.toHaveProperty("shell");
+    for (const [shellType, kind] of [["bash", "bash"], ["powershell", "powershell"], ["pwsh", "powershell"], ["zsh", "unknown"]]) {
+      await config().onPermissionRequest({ ...shell, shellType });
+      expect(asks.at(-1)).toMatchObject({ kind: "shell", shell: kind });
+    }
   });
 
   it("sanitizes session name so it does not contain double quotes or control characters", async () => {
@@ -539,5 +556,104 @@ describe("CopilotRuntime: ARIA's own session for the inspector (PLAN.md §5.3)",
     // Its answer whole, as in the chat (6,000+ characters, an open code block included).
     expect(answer).toEqual({ kind: "assistant", id: "m1", at: Date.parse("2026-10-17T09:00:07Z"), text: sdk.answer });
     expect(compaction).toMatchObject({ kind: "info", detail: "Earlier: the user asked about Moonrise." });
+  });
+});
+
+describe("CopilotRuntime read sessions: the Timekeeper's and the tracker drafter's", () => {
+  /** A stand-in client whose session ends its turn as `send` says. */
+  function readClient(send: () => Promise<unknown> = async () => undefined) {
+    let config: Record<string, any> = {};
+    const session = {
+      rpc: { mcp: { list: vi.fn(async () => ({ servers: [] })) } },
+      sendAndWait: vi.fn((_options: unknown, _timeout: number) => send()),
+      abort: vi.fn(async () => {}),
+      disconnect: vi.fn(async () => {}),
+    };
+    const client = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => []),
+      forceStop: vi.fn(async () => {}),
+      createSession: vi.fn(async (c: Record<string, any>) => {
+        config = c;
+        return session;
+      }),
+      deleteSession: vi.fn(async () => {}),
+    };
+    return { client, session, config: () => config };
+  }
+
+  async function started(client: unknown) {
+    const runtime = new CopilotRuntime(() => client as CopilotClient);
+    await runtime.start();
+    return runtime;
+  }
+
+  const request = (extra: Partial<TrackerDrafterSessionRequest> = {}): TrackerDrafterSessionRequest => ({
+    sessionId: "aria-helper-1",
+    model: "claude-haiku-5.5",
+    systemPrompt: "Draft.",
+    prompt: "Go.",
+    tools: [{ name: "propose_tracker_config", description: "Propose.", parameters: z.object({}), readOnly: true, handler: async () => ({}) }],
+    availableTools: ["custom:*", "mcp:Acme-Cloud-list_my_issues"],
+    disabledMcpServers: [],
+    policy: { decide: () => ({ approve: true }) },
+    ...extra,
+  });
+
+  it("gives hooks to the drafter's session alone, and a larger answer limit to the Timekeeper's alone", async () => {
+    const { client, config, session } = readClient();
+    const runtime = await started(client);
+    await runtime.runTimekeeper(request());
+    expect(config().hooks).toBeUndefined();
+    expect(config().largeOutput).toEqual({ maxSizeBytes: 204_800 });
+    await runtime.runTrackerDrafter(request({ beforeTool: () => ({ approve: true }), shapeResult: () => undefined }));
+    expect(Object.keys(config().hooks)).toEqual(["onPreToolUse", "onPostToolUse", "onPostToolUseFailure"]);
+    expect(config().largeOutput).toBeUndefined();
+    expect(session.sendAndWait.mock.calls.map((call) => call[1])).toEqual([180_000, 600_000]);
+  });
+
+  it("asks beforeTool about every MCP call, lets the session's own tool through, and refuses a call it can't check", async () => {
+    const { client, config } = readClient();
+    const runtime = await started(client);
+    const beforeTool = vi.fn(({ tool }: { tool: string; args: Record<string, unknown> }): PermissionVerdict => {
+      if (tool === "Acme-Cloud-get_issues") return { approve: false, reason: "The draft is done: no more reads." };
+      if (tool === "Acme-Cloud-list_worklogs") throw new Error("database is closed");
+      return { approve: true };
+    });
+    await runtime.runTrackerDrafter(request({ beforeTool }));
+    const pre = (toolName: string, toolArgs: unknown = {}) => config().hooks.onPreToolUse({ toolName, toolArgs }, {});
+    expect(await pre("propose_tracker_config")).toBeUndefined();
+    expect(beforeTool).not.toHaveBeenCalled();
+    expect(await pre("Acme-Cloud-list_my_issues", { limit: 5 })).toEqual({ permissionDecision: "allow" });
+    expect(beforeTool).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-list_my_issues", args: { limit: 5 } });
+    expect(await pre("Acme-Cloud-get_issues")).toEqual({ permissionDecision: "deny", permissionDecisionReason: "The draft is done: no more reads." });
+    expect(await pre("Acme-Cloud-list_worklogs")).toEqual({ permissionDecision: "deny", permissionDecisionReason: "ARIA couldn't check this call." });
+  });
+
+  it("gives shapeResult each whole answer, and the model what it returns in its place", async () => {
+    const { client, config } = readClient();
+    const runtime = await started(client);
+    const shapeResult = vi.fn(({ texts }: { tool: string; texts: readonly string[]; failed?: boolean }) => (texts[0] === "a long answer" ? "shortened" : undefined));
+    await runtime.runTrackerDrafter(request({ shapeResult }));
+    const result = (text: string) => ({ textResultForLlm: "Output too large to read at once", resultType: "success", contents: [{ type: "text", text }] });
+    const post = (toolName: string, toolResult: unknown) => config().hooks.onPostToolUse({ toolName, toolArgs: {}, toolResult }, {});
+    expect(await post("Acme-Cloud-list_my_issues", result("a long answer"))).toEqual({ modifiedResult: { ...result("a long answer"), textResultForLlm: "shortened" } });
+    expect(shapeResult).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-list_my_issues", texts: ["a long answer"] });
+    expect(await post("Acme-Cloud-list_my_issues", result("a short one"))).toBeUndefined();
+    expect(await post("propose_tracker_config", result("a long answer"))).toBeUndefined();
+    await config().hooks.onPostToolUseFailure({ toolName: "Acme-Cloud-get_issues", toolArgs: {}, error: "Server error" }, {});
+    expect(shapeResult).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-get_issues", texts: [], failed: true });
+    expect(shapeResult).toHaveBeenCalledTimes(3);
+  });
+
+  it("says when a session ran out of time", async () => {
+    const failWith = async (message: string) => {
+      const { client } = readClient(async () => {
+        throw new Error(message);
+      });
+      return (await started(client)).runTrackerDrafter(request());
+    };
+    expect(await failWith("Timeout after 600000ms waiting for session.idle")).toEqual({ ok: false, error: "Timeout after 600000ms waiting for session.idle", timedOut: true });
+    expect(await failWith("Not signed in")).toEqual({ ok: false, error: "Not signed in" });
   });
 });

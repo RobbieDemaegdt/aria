@@ -12,7 +12,7 @@ import type { Clock } from "../attention/clock.ts";
 import type { FetchLike } from "../github/fetch.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
 import { DownloadError, downloadInstaller, installProblem, isInstallable, type InstallableUpdate } from "./download.ts";
-import { ARIA_LATEST_RELEASE_URL, ARIA_RELEASES_URL, parseLatestGitHubRelease, parseNewestPreviewRelease } from "./releases.ts";
+import { ARIA_LATEST_RELEASE_URL, ARIA_RELEASES_URL, parseLatestGitHubRelease, parseNewestPreviewRelease, type ReleasePackage } from "./releases.ts";
 
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** How long Later hides the update bar. */
@@ -23,8 +23,13 @@ export interface UpdateInstaller {
   fetch: FetchLike;
   /** ARIA's own download folder: the installers left in it are deleted at start. */
   dir: string;
-  /** The installer is downloaded and checked: quit ARIA and start it. */
-  launch(file: string): void;
+  /** Your system asks for a password before it installs anything: the window says so while it does. */
+  asks?: boolean;
+  /**
+   * The installer is downloaded and checked: quit ARIA and start it. A promise that's rejected says why it wasn't started (a `DownloadError`
+   * has words for you), and ARIA goes on.
+   */
+  launch(file: string, version: string): void | Promise<void>;
 }
 
 export interface AppUpdatesDeps {
@@ -39,6 +44,10 @@ export interface AppUpdatesDeps {
   autoCheck?(): boolean;
   /** Which app this is (D94; default: ARIA): ARIA Preview updates only to pre-releases, ARIA only to releases. */
   edition?: AppEdition;
+  /** What ARIA was installed from (default: Windows' installer). Null: nothing a release has, so an update is only a page to open. */
+  package?: ReleasePackage | null;
+  /** The last update that went wrong once ARIA had quit for it. */
+  failed?: { version: string; reason: string };
   /** The tasks a restart would stop, and those queued: Update when they're done waits until there are none. */
   busyTasks?(): number;
   emit(event: EngineEvent): void;
@@ -46,7 +55,8 @@ export interface AppUpdatesDeps {
 }
 
 /** An installer, or what's left of one, that ARIA or ARIA Preview downloaded (each has a folder of its own). */
-const DOWNLOADED = /^ARIA-(?:Preview-)?Setup-[0-9A-Za-z.-]+\.exe(?:\.partial)?$/;
+const DOWNLOADED =
+  /^(?:ARIA-(?:Preview-)?Setup-[0-9A-Za-z.-]+\.exe|aria-(?:preview-)?desktop[_-][0-9A-Za-z._-]+\.(?:deb|rpm)|ARIA-(?:Preview-)?[0-9A-Za-z._-]+\.AppImage|ARIA-Server-[0-9A-Za-z._-]+\.tar\.gz)(?:\.partial)?$/;
 
 export class AppUpdates {
   private available: AvailableUpdateInfo | undefined;
@@ -61,7 +71,17 @@ export class AppUpdates {
   private started = false;
   private stopped = false;
 
-  constructor(private readonly deps: AppUpdatesDeps) {}
+  constructor(private readonly deps: AppUpdatesDeps) {
+    if (deps.failed) this.status = { phase: "failed", ...deps.failed };
+  }
+
+  private get package(): ReleasePackage | null {
+    return this.deps.package === undefined ? "windows" : this.deps.package;
+  }
+
+  private problem(update: AvailableUpdateInfo): string | undefined {
+    return this.package ? installProblem(update, this.deps.appVersion, this.package) : "The release has nothing ARIA can install here.";
+  }
 
   get canInstall(): boolean {
     return this.deps.installer !== undefined;
@@ -138,9 +158,8 @@ export class AppUpdates {
     if (this.status.phase === "downloading" || this.status.phase === "installing") return;
     const update = this.available;
     if (!update) throw new Error("There is no update to install.");
-    if (!isInstallable(update, this.deps.appVersion)) {
-      const reason = installProblem(update, this.deps.appVersion) ?? "ARIA can't install this update.";
-      this.setStatus({ phase: "failed", version: update.version, reason });
+    if (!this.package || !isInstallable(update, this.deps.appVersion, this.package)) {
+      this.setStatus({ phase: "failed", version: update.version, reason: this.problem(update) ?? "ARIA can't install this update." });
       return;
     }
     void this.runInstall(installer, update, options.whenIdle === true);
@@ -206,7 +225,7 @@ export class AppUpdates {
     }
     if (this.stopped) return { status: "failed", reason: "ARIA is stopping." };
     const found =
-      (preview ? parseNewestPreviewRelease(raw, this.deps.appVersion) : parseLatestGitHubRelease(raw, this.deps.appVersion)) ??
+      (preview ? parseNewestPreviewRelease(raw, this.deps.appVersion, this.package) : parseLatestGitHubRelease(raw, this.deps.appVersion, this.package)) ??
       undefined;
     if (JSON.stringify(found) !== JSON.stringify(this.available)) {
       this.available = found;
@@ -238,7 +257,7 @@ export class AppUpdates {
       });
       if (this.stopped) return;
       // Once more, right before it runs: never a version that isn't newer.
-      const problem = installProblem(update, this.deps.appVersion);
+      const problem = this.problem(update);
       if (problem) throw new DownloadError(problem);
       this.ready = { file, update };
       if (whenIdle && this.busy() > 0) this.setStatus({ phase: "waiting", version });
@@ -261,12 +280,16 @@ export class AppUpdates {
     if (!ready || !installer || this.stopped) return;
     this.ready = undefined;
     const { version } = ready.update;
-    this.setStatus({ phase: "installing", version });
-    try {
-      installer.launch(ready.file);
-    } catch (error) {
+    this.setStatus({ phase: "installing", version, ...(installer.asks ? { asks: true } : {}) });
+    const failed = (error: unknown) => {
+      if (this.stopped) return;
       this.deps.logFailure(`Starting the ARIA v${version} installer`)(error);
-      this.setStatus({ phase: "failed", version, reason: "ARIA couldn't start the installer." });
+      this.setStatus({ phase: "failed", version, reason: error instanceof DownloadError ? error.message : "ARIA couldn't start the installer." });
+    };
+    try {
+      void Promise.resolve(installer.launch(ready.file, version)).catch(failed);
+    } catch (error) {
+      failed(error);
     }
   }
 

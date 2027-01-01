@@ -1,5 +1,5 @@
 /** D81: Customize's pages, their sections and the settings search, held to the pages as they render. */
-import { UiPatchInput, type AriaApi, type CustomizePage, type DataState } from "@aria/protocol";
+import { UiPatchInput, type AriaApi, type CustomizePage, type DataState, type OllamaState } from "@aria/protocol";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -25,14 +25,15 @@ import { CustomizeMemory } from "../src/renderer/src/components/CustomizeMemory"
 import { CustomizeModels } from "../src/renderer/src/components/CustomizeModels";
 import { CustomizeNotifications } from "../src/renderer/src/components/CustomizeNotifications";
 import { CustomizePermissions } from "../src/renderer/src/components/CustomizePermissions";
+import { CustomizeProactive } from "../src/renderer/src/components/CustomizeProactive";
 import { CustomizePlugins } from "../src/renderer/src/components/CustomizePlugins";
-import { CUSTOMIZE_PAGES, normalizeSearch, searchSettings, SETTINGS, settingDomId, whereText } from "../src/renderer/src/settingsIndex";
+import { CUSTOMIZE_PAGES, normalizeSearch, searchSettings, sectionsIn, SETTINGS, settingDomId, whereText } from "../src/renderer/src/settingsIndex";
 import { useAria } from "../src/renderer/src/store";
 
 (globalThis as { window?: unknown }).window = { aria: {} as Partial<AriaApi> };
 
 const data: DataState = { retention: { enabled: true, keepDays: 30 }, fileBytes: 1024, freeBytes: 0, cleaning: false, compactPending: false };
-const DataPage = () => <DataPanel state={data} saving={false} cleaning={false} onRetention={() => Promise.resolve(true)} onCleanUp={() => undefined} />;
+const DataPage = () => <DataPanel state={data} saving={false} cleaning={false} onRetention={() => Promise.resolve(true)} onCleanUp={() => undefined} onImported={() => undefined} />;
 
 /** Every page with sections, as it renders (Prompts has none: it's one editor). */
 const PAGES: Partial<Record<CustomizePage, ComponentType>> = {
@@ -40,6 +41,7 @@ const PAGES: Partial<Record<CustomizePage, ComponentType>> = {
   models: CustomizeModels,
   permissions: CustomizePermissions,
   notifications: CustomizeNotifications,
+  proactive: CustomizeProactive,
   integrations: CustomizeIntegrations,
   plugins: CustomizePlugins,
   memory: CustomizeMemory,
@@ -57,16 +59,24 @@ describe("Customize's pages (D81)", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("renders every section the menu lists, on its own page and no other", () => {
+  it("renders every section the menu lists, on its own page and no other, in ARIA and in ARIA Preview", () => {
     useAria.setState({ memory: { ...useAria.getState().memory, memories: [] } });
-    for (const info of CUSTOMIZE_PAGES) {
-      const Page = PAGES[info.page];
-      if (info.sections.length === 0) continue;
-      if (!Page) throw new Error(`No page to render for ${info.page}`);
-      const html = renderToStaticMarkup(<Page />);
-      const rendered = [...html.matchAll(/data-setting-section="([^"]+)"/g)].map((m) => m[1]);
-      expect(rendered, info.page).toEqual(info.sections.map((s) => s.id));
-      for (const s of info.sections) expect(html).toContain(`id="${settingDomId(s.id)}"`);
+    const { appEdition } = useAria.getState();
+    try {
+      for (const edition of ["stable", "preview"] as const) {
+        useAria.setState({ appEdition: edition });
+        for (const info of CUSTOMIZE_PAGES) {
+          const Page = PAGES[info.page];
+          if (info.sections.length === 0) continue;
+          if (!Page) throw new Error(`No page to render for ${info.page}`);
+          const html = renderToStaticMarkup(<Page />);
+          const rendered = [...html.matchAll(/data-setting-section="([^"]+)"/g)].map((m) => m[1]);
+          expect(rendered, `${info.page} in ${edition}`).toEqual(sectionsIn(info, edition).map((s) => s.id));
+          for (const s of sectionsIn(info, edition)) expect(html).toContain(`id="${settingDomId(s.id)}"`);
+        }
+      }
+    } finally {
+      useAria.setState({ appEdition });
     }
   });
 
@@ -104,6 +114,136 @@ describe("The Updates section in each app (D94)", () => {
       expect(html).not.toContain('data-testid="update-get-preview"');
     } finally {
       useAria.setState({ appVersion, appEdition });
+    }
+  });
+});
+
+describe("ARIA's own runtime in ARIA Preview (D96)", () => {
+  const kinds = [
+    { kind: "utility" as const, runtime: "native" as const },
+    { kind: "drafter" as const, runtime: "copilot" as const, note: "It uses the Timekeeper's model, GPT, which ARIA's own runtime doesn't have." },
+    { kind: "timekeeper" as const, runtime: "copilot" as const },
+  ];
+
+  it("isn't in ARIA, nor in its settings search", () => {
+    expect(renderToStaticMarkup(<CustomizeModels />)).not.toContain('data-testid="native-runtime"');
+    expect(searchSettings("anthropic").map((m) => m.entry.title)).not.toContain("ARIA's own runtime (preview)");
+  });
+
+  it("in ARIA Preview, has a switch for each kind, says where it runs, where the credentials and costs go, and takes a key", () => {
+    const { appEdition, nativeRuntime } = useAria.getState();
+    try {
+      useAria.setState({
+        appEdition: "preview",
+        nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: { perUsd: 94.736842, source: "copilot", copilot: 94.736842 }, kinds },
+      });
+      const html = renderToStaticMarkup(<CustomizeModels />);
+      expect(html).toContain('data-testid="native-runtime"');
+      // Each kind's dropdown shows the engine it starts on now.
+      const selected = (kind: string) => html.match(new RegExp(`data-testid="native-runtime-${kind}".*?<option value="(\\w+)" selected=""`))?.[1];
+      expect(selected("utility")).toBe("native");
+      expect(selected("drafter")).toBe("copilot");
+      // The kinds differ, so the toggle for everything has neither engine on.
+      expect(html).not.toMatch(/aria-pressed="true"[^>]*>(GitHub Copilot|ARIA)/);
+      expect(html).toContain("Mixed: the ones below are on different engines.");
+      expect(html).toContain("ARIA&#x27;s own runtime</option>");
+      expect(html).toContain("GitHub Copilot");
+      expect(html).toContain('data-testid="native-runtime-drafter-note"');
+      expect(html).toContain("Timesheet drafts");
+      expect(html).not.toContain('data-testid="native-runtime-timekeeper-note"');
+      expect(html).toContain("ANTHROPIC_API_KEY");
+      expect(html).toContain("count in AI credits");
+      // The key field: none saved yet, so nothing to remove.
+      expect(html).toMatch(/data-testid="anthropic-key"[^>]*type="password"|type="password"[^>]*data-testid="anthropic-key"/);
+      expect(html).toContain('data-testid="anthropic-key-status">none saved<');
+      expect(html).not.toContain('data-testid="anthropic-key-remove"');
+      // OpenAI's key field, next to it: its models are offered only with a key.
+      expect(html).toMatch(/data-testid="openai-key"[^>]*type="password"|type="password"[^>]*data-testid="openai-key"/);
+      expect(html).toContain('data-testid="openai-key-status">none saved<');
+      expect(html).not.toContain('data-testid="openai-key-remove"');
+      expect(html).toContain("OPENAI_API_KEY");
+      expect(html).toContain("models are offered only with a key");
+      expect(html).not.toContain('data-testid="native-runtime-environment"');
+      expect(searchSettings("anthropic", 10, "preview")[0]?.where).toBe("Models & budget › ARIA's own runtime (preview)");
+      // The credit rate: from Copilot's prices, shown short, and the field empty with that rate as its hint.
+      expect(html).toMatch(/data-testid="native-credit-rate"[^>]*placeholder="Copilot&#x27;s prices: 94.74"/);
+      expect(html).toMatch(/data-testid="native-credit-rate"[^>]*value=""/);
+      expect(html).toContain("It counts at 94.74 AI credits per US dollar, from Copilot&#x27;s prices");
+      expect(html).toMatch(/data-testid="native-credit-rate-save"[^>]*disabled=""/);
+      expect(searchSettings("credit rate", 10, "preview")[0]?.entry.title).toBe("ARIA's own runtime (preview)");
+
+      // A development build's ARIA_NATIVE_RUNTIME decides: the switches say so, and don't switch.
+      // A key is saved (and stays usable: it applies whatever decides where the kinds run). A rate is set here.
+      useAria.setState({
+        nativeRuntime: { available: true, fromEnvironment: true, anthropicKey: true, openaiKey: true, creditRate: { perUsd: 120, source: "setting", copilot: 94.736842 }, kinds },
+      });
+      const locked = renderToStaticMarkup(<CustomizeModels />);
+      expect(locked).toContain('data-testid="native-runtime-environment"');
+      expect(locked).toMatch(/data-testid="native-runtime-utility"[^>]*disabled=""/);
+      expect(locked).toContain('data-testid="anthropic-key-status">saved in the OS keychain<');
+      expect(locked).toContain('data-testid="anthropic-key-remove"');
+      expect(locked).toContain('data-testid="openai-key-status">saved in the OS keychain<');
+      expect(locked).toContain('data-testid="openai-key-remove"');
+      // The cloud voice's key is OpenAI's too: both are found.
+      expect(searchSettings("openai", 10, "preview").map((m) => m.entry.title)).toContain("ARIA's own runtime (preview)");
+      expect(locked).toMatch(/data-testid="native-credit-rate"[^>]*value="120"/);
+      expect(locked).toContain("It counts at 120 AI credits per US dollar, the rate set here. Copilot&#x27;s prices give 94.74.");
+
+      // No rate: what it spends isn't counted, and the section says so.
+      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: {}, kinds } });
+      const unpriced = renderToStaticMarkup(<CustomizeModels />);
+      expect(unpriced).toMatch(/data-testid="native-credit-rate"[^>]*placeholder="None"/);
+      expect(unpriced).toContain("No rate: none of its models has a price in Copilot&#x27;s list, so what it spends isn&#x27;t counted in the daily budget.");
+
+      // ARIA_NATIVE_CREDITS_PER_USD in a development build: the field is locked, and says why.
+      useAria.setState({ nativeRuntime: { available: true, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: { perUsd: 7, source: "environment" }, kinds } });
+      const fixed = renderToStaticMarkup(<CustomizeModels />);
+      expect(fixed).toMatch(/data-testid="native-credit-rate"[^>]*disabled=""/);
+      expect(fixed).toContain("ARIA_NATIVE_CREDITS_PER_USD sets it to 7 AI credits per US dollar");
+    } finally {
+      useAria.setState({ appEdition, nativeRuntime });
+    }
+  });
+
+  it("in ARIA Preview, turns local models from Ollama on, and says what it found there or why it found none", () => {
+    const { appEdition, nativeRuntime } = useAria.getState();
+    const base = { available: true, fromEnvironment: false, anthropicKey: false, openaiKey: false, creditRate: {}, kinds };
+    const host = "http://127.0.0.1:11434";
+    const render = (ollama?: OllamaState) => {
+      useAria.setState({ appEdition: "preview", nativeRuntime: { ...base, ...(ollama ? { ollama } : {}) } });
+      return renderToStaticMarkup(<CustomizeModels />);
+    };
+    try {
+      // A build without Ollama's provider has no switch for it.
+      expect(render()).not.toContain('data-testid="ollama-on"');
+
+      const off = render({ on: false, host });
+      expect(off).toMatch(/data-testid="ollama-on"/);
+      expect(off).not.toMatch(/data-testid="ollama-on"[^>]*checked=""/);
+      expect(off).not.toContain('data-testid="ollama-look"');
+      expect(off).toContain("They run on this PC and cost nothing. Off: ARIA doesn&#x27;t connect to Ollama.");
+      expect(off).toContain("local ones from Ollama");
+
+      const found = render({ on: true, host, models: 3 });
+      expect(found).toMatch(/data-testid="ollama-on"[^>]*checked=""/);
+      expect(found).toContain('data-testid="ollama-look"');
+      expect(found).toContain(`3 models found at ${host}. One that can&#x27;t call tools runs only the Utility summaries.`);
+      expect(render({ on: true, host, models: 1 })).toContain(`1 model found at ${host}.`);
+
+      const none = render({ on: true, host, models: 0 });
+      expect(none).toContain(`Ollama at ${host} has no model ARIA can use. Pull one with <code>ollama pull</code>, then look again.`);
+      expect(none).toMatch(/class="text-warn" data-testid="ollama-status"/);
+
+      const down = render({ on: true, host, models: 0, problem: `ARIA couldn't reach Ollama at ${host}. Start Ollama, or set OLLAMA_HOST to where it runs.` });
+      expect(down).toContain("ARIA couldn&#x27;t reach Ollama at http://127.0.0.1:11434. Start Ollama, or set OLLAMA_HOST to where it runs.");
+      expect(down).toMatch(/class="text-warn" data-testid="ollama-status"/);
+
+      expect(render({ on: true, host })).toContain(`It looks for them at ${host} once ARIA has started.`);
+      expect(searchSettings("ollama", 10, "preview")[0]?.entry.title).toBe("ARIA's own runtime (preview)");
+      expect(searchSettings("local models", 10, "preview").map((m) => m.entry.title)).toContain("ARIA's own runtime (preview)");
+      expect(searchSettings("ollama").map((m) => m.entry.title)).not.toContain("ARIA's own runtime (preview)");
+    } finally {
+      useAria.setState({ appEdition, nativeRuntime });
     }
   });
 });

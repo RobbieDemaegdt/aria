@@ -1,30 +1,42 @@
-import type { LogLevel, ReleaseNoteEntry } from "@aria/protocol";
+import type { HostKind, LogLevel, ReleaseNoteEntry } from "@aria/protocol";
 import type { Clock } from "./attention/clock.ts";
 import type { PhoneSecretStore } from "./attention/phone.ts";
 import type { GitHubOptions } from "./github/access.ts";
 import type { FetchLike } from "./github/fetch.ts";
+import type { AriaSignIns } from "./integrations/aria-sign-in.ts";
 import type { McpSecretStore } from "./integrations/config.ts";
 import type { McpDirectClient, TransportFactory } from "./integrations/mcp-client.ts";
 import type { TelegramSecretStore } from "./relay/telegram.ts";
+import type { ReleasePackage } from "./releases/releases.ts";
 import type { UpdateInstaller } from "./releases/updates.ts";
+import type { AnthropicKeyStore } from "./runtime/native/anthropic.ts";
+import type { LocalModelSource } from "./runtime/native/model.ts";
+import type { OpenAIKeyStore } from "./runtime/native/openai.ts";
 import type { AgentRuntime } from "./runtime/types.ts";
 import type { BackupHooks } from "./store/store.ts";
+import type { DevicesView } from "./doctor/doctor.ts";
 import type { TaskTracker } from "./trackers/types.ts";
 import type { VoiceSecretStore, VoiceSynthesizer, VoiceTranscriber } from "./voice/voice.ts";
 
-/** What the desktop app (or a test) gives AriaEngine. */
+/** What gives AriaEngine its place: the desktop app or a service (packages/host), or a test. */
 export interface EngineOptions {
   /** Folder for aria.db. */
   dataDir: string;
   runtime: AgentRuntime;
+  /** What it runs in, so the page can say the right words (default: the desktop app). */
+  host?: HostKind;
+  /** A service's own command (`aria`), for ARIA's sentences about what to do on the server. */
+  command?: string | undefined;
   /** The task tracker, as it is (tests). Without it `start()` chooses one: the setting, or the tracker of the data. */
   tracker?: TaskTracker;
   /** A config id (in `<dataDir>/trackers`) that stands in for a missing tracker setting: dev and e2e runs only. */
   trackerConfig?: string;
   /** Tests: stand-ins for what the store's backups ask the system (the room on the drive, the copy), as `StoreOptions.backup`. */
   storeBackup?: BackupHooks;
-  /** Where projects are scanned. Default: ~/Documents/GitHub when it exists. */
+  /** Where projects are scanned. Default: ~/Documents/GitHub, and on Linux ~/projects, ~/src, ~/code and ~/repos, those that exist. */
   projectRoots?: string[];
+  /** Your home folder (tests: another one), for the folders a settings file names by `~`. */
+  homeDir?: string;
   /** Folders never registered as projects (ARIA's own repo). */
   excludePaths?: string[];
   /** Overrides the stored Conductor session id (tests). */
@@ -58,6 +70,12 @@ export interface EngineOptions {
   inspectorHoldTurns?: number;
   /** The attention engine's clock (toasts, the away card); tests move a manual one. */
   attentionClock?: Clock;
+  /** ARIA is open on another device (lan/): what can be said aloud goes there too. */
+  heardElsewhere?: () => boolean;
+  /** How that is set up, for the doctor. */
+  devices?: () => Promise<DevicesView>;
+  /** The address that opens a card in ARIA on your phone; nothing when no device could open it. */
+  deviceLink?: (target: { cardId?: string | undefined; taskId?: string | undefined }) => string | undefined;
   /**
    * GitHub for the watchers (PLAN.md §4.6): github.com with gh's token (the desktop app), or a test's server on
    * loopback. Left out, this run of ARIA has no GitHub at all (no gh, no request).
@@ -82,6 +100,32 @@ export interface EngineOptions {
   voiceFetch?: typeof globalThis.fetch;
   /** Phase 7A: OS keychain / safeStorage adapter for MCP server tokens, headers, env vars, and query URLs. */
   mcpSecretStore?: McpSecretStore;
+  /**
+   * ARIA's own sign-ins to remote MCP servers, as apps your organization registered (docs/standalone-harness-plan.md,
+   * Phase 2): the desktop app keeps them in the OS keychain, and gives the same ones to the native runtime. In memory
+   * when unset.
+   */
+  ariaSignIns?: AriaSignIns;
+  /**
+   * A development build's `ARIA_NATIVE_RUNTIME` set which kinds of session start on ARIA's own runtime (D92): it wins
+   * over ARIA Preview's setting for them (D96), which then changes nothing.
+   */
+  nativeRuntimeFromEnvironment?: boolean;
+  /**
+   * Where ARIA Preview keeps the Anthropic API key ARIA's own runtime signs in with (the desktop app: the OS keychain,
+   * read by its Anthropic provider before each request). Without it there's no key to save.
+   */
+  anthropicKeyStore?: AnthropicKeyStore;
+  /**
+   * Where ARIA Preview keeps the OpenAI API key ARIA's own runtime signs in with (the desktop app: the OS keychain, read
+   * by its OpenAI provider before each request). Without it there's no key to save.
+   */
+  openaiKeyStore?: OpenAIKeyStore;
+  /**
+   * Local models from Ollama for ARIA's own runtime, which ARIA Preview's runtime section turns on (the desktop app: its
+   * Ollama provider). Without it there are none to turn on.
+   */
+  localModels?: LocalModelSource;
   /** Phase 7A: Optional built-in MCP client override for tests. */
   mcpClient?: McpDirectClient;
   /** Phase 7A: Optional transport factory for NativeMcpClient in tests (e.g. InMemoryTransport). */
@@ -125,4 +169,8 @@ export interface EngineOptions {
   trackerLinkFetch?: FetchLike;
   /** An installed build's Update now (D80): where installers are downloaded, and how the shell starts one. */
   updateInstaller?: UpdateInstaller;
+  /** What this ARIA was installed from (default: Windows' installer), and null for none of a release's packages. */
+  updatePackage?: ReleasePackage | null;
+  /** The last update went wrong after ARIA had quit for it: the bar says why. */
+  updateFailed?: { version: string; reason: string };
 }

@@ -10,10 +10,12 @@ export interface PromptContext {
   projectRoots: string[];
   /** Global and project memory notes formatted for the Conductor's system prompt (Phase 6A, completing D23). */
   memory?: string;
+  /** ARIA runs on a server of yours: nobody sits at it. */
+  server?: boolean;
 }
 
-export function conductorPrompt({ projectRoots, memory }: PromptContext, template: string = DEFAULT_CONDUCTOR_PROMPT): string {
-  return renderTemplate(template, {
+export function conductorPrompt({ projectRoots, memory, server }: PromptContext, template: string = DEFAULT_CONDUCTOR_PROMPT): string {
+  return renderTemplate(server ? template.replace("on the user's Linux PC", "on the user's Linux server, which has no screen") : template, {
     projectRoots: projectRoots.join("; ") || "(no project folder configured)",
     memory: memory ?? "",
   });

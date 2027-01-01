@@ -12,3 +12,15 @@ nsis:
   artifactName: "ARIA-Preview-Setup-${version}.${ext}"
   shortcutName: ARIA Preview
   uninstallDisplayName: ARIA Preview
+extraMetadata:
+  desktopName: dev.aria.ARIAPreview.desktop
+linux:
+  executableName: aria-preview-desktop
+deb:
+  packageName: aria-preview-desktop
+  artifactName: "aria-preview-desktop_${version}_${arch}.${ext}"
+rpm:
+  packageName: aria-preview-desktop
+  artifactName: "aria-preview-desktop-${version}.${arch}.${ext}"
+appImage:
+  artifactName: "ARIA-Preview-${version}-${arch}.${ext}"

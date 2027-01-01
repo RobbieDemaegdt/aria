@@ -58,6 +58,11 @@ Before upgrading `@microsoft/copilot-sdk`, verify that every class, method, RPC 
 
 ### 2.5 Session Callbacks, Hooks & Events
 - **Callbacks**: `permissions.onRequest`, `interaction.onUserInputRequest`, `interaction.onExitPlanModeRequest`, `interaction.onAutoModeSwitchRequest`, `events.onEvent`.
+  A shell request also has `shellType` (`bash` or `powershell`), which isn't in the SDK's types. ARIA picks its reader by it
+  ([linux-plan.md](linux-plan.md#reading-bash)). For bash it has no paths and no addresses, and leaves out redirections: ARIA reads those itself.
+  On Linux the job *Tasks in the real sandbox* (`npm run test:sandbox -w @aria/core`) tries a new version's sandbox: it also notices when
+  `COPILOT_DISABLE_LOGIN_SHELL_ENV`, an undocumented switch that keeps your profile's variables from every command, stops working.
+  Each bash command starts in a new shell in the task's folder. If a new version keeps the shell open, `cd` and variables of an earlier command count.
 - **Hooks**: `hooks.handlers.onPreToolUse` (enforces exact-payload and single-call invariants in `runMcpAction` and tool-free execution in `runUtilitySummary`).
 - **Events (`SessionEvent["type"]`)**:
   - `session.start`, `session.resume`, `session.idle`, `session.error`, `session.warning`, `session.info`, `session.model_change`, `session.task_complete`, `session.compaction_complete`, `session.mcp_server_status_changed`

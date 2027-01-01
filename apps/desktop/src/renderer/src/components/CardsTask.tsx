@@ -1,7 +1,8 @@
 // A task's cards: the task itself, its questions, budget, result and failure, and the tasks ARIA proposes.
-import { encodingDamageText, type CardItem, type EncodingDamage, type PendingQuestion, type Task } from "@aria/protocol";
+import { canMoveTask, encodingDamageText, type CardItem, type EncodingDamage, type PendingQuestion, type Task } from "@aria/protocol";
 import {
   Check,
+  ChevronDown,
   CircleAlert,
   CircleMinus,
   CirclePause,
@@ -9,9 +10,11 @@ import {
   Cloud,
   ExternalLink,
   FileDiff,
+  Folder,
   GitBranch,
   GitPullRequest,
   UserRoundCog,
+  MessageSquare,
   MessageSquareReply,
   Plug,
   Reply,
@@ -30,7 +33,9 @@ import { AttachmentButton, AttachmentStrip, toWireAttachments, useAttachments } 
 import { SaveMemory } from "./Flow";
 import { Markdown } from "./Markdown";
 import { credits, elapsed, isActive, modelLabel, StateChip, useNow } from "./tasks";
+import { startableProjects } from "../newSession";
 import { openPage } from "../openPage";
+import { showProject } from "../sidebar";
 import { openTrackerTask, ownsTask, trackerLabel, trackerRef } from "../tracker";
 import { Button, oneLine, Receipt, Shell, ShortId, useTask } from "./CardParts";
 
@@ -136,7 +141,7 @@ export function TaskReplyForm({ task }: { task: Task }) {
         onDismissError={attachments.clearError}
         compact
       />
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 phone:gap-2">
         <AttachmentButton
           compact
           disabled={busy || attachments.busy}
@@ -165,6 +170,80 @@ export function TaskReplyForm({ task }: { task: Task }) {
   );
 }
 
+/** The project a session is in, in front of its title. With `onClick` it's a button, which `open` says is open. */
+function ProjectLabel({ repoId, name, open, onClick }: { repoId: number; name: string; open?: boolean; onClick?: () => void }) {
+  const Icon = repoId === 0 ? MessageSquare : Folder;
+  const look = "mr-1.5 inline-flex max-w-48 items-center gap-1 rounded border border-accent/40 bg-accent/10 px-1.5 py-px align-bottom phone:align-middle text-xs font-medium text-fg phone:max-w-full";
+  const inside = (
+    <>
+      <Icon className="h-3 w-3 shrink-0 text-accent" />
+      <span className="truncate">{name}</span>
+    </>
+  );
+  if (!onClick) return <span data-testid="card-project" className={look}>{inside}</span>;
+  return (
+    <button type="button" data-testid="card-project" aria-expanded={open} title={repoId === 0 ? "This session has no project" : `This session is in the project ${name}`} onClick={onClick} className={`${look} hover:border-accent`}>
+      {inside}
+      <ChevronDown className="h-3 w-3 shrink-0 text-muted" />
+    </button>
+  );
+}
+
+/** What the project's label opens: where the session is, and "Wrong project?" for one ARIA started (D130). */
+function ProjectPanel({ task, close }: { task: Task; close: () => void }) {
+  const projects = useAria((s) => s.projects);
+  const moveTask = useAria((s) => s.moveTask);
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const others = canMoveTask(task) ? startableProjects(projects).filter((p) => p.id !== task.repoId) : [];
+  const target = others.find((p) => String(p.id) === to);
+  const stops = isActive(task) || task.state === "queued";
+  return (
+    <div className="mt-1.5 space-y-1.5 rounded border border-line bg-canvas px-2.5 py-2 text-xs text-muted" data-testid="project-panel">
+      <div className="flex flex-wrap items-center gap-2">
+        <span>{task.repoId === 0 ? "In Chats, without a project." : <>In the project <span className="font-medium text-fg">{task.repoName}</span>.</>}</span>
+        <Button testId="project-show" onClick={() => showProject(task.repoId)}>
+          Show in the list
+        </Button>
+      </div>
+      {others.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex min-w-0 flex-wrap items-center gap-2">
+            Wrong project? Start it in
+            <select data-testid="project-move-to" value={to} disabled={busy} onChange={(e) => setTo(e.target.value)} className="min-w-0 max-w-[14rem] rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent">
+              <option value="">Choose a project…</option>
+              {others.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {target && (
+            <>
+              <Button
+                testId="project-move"
+                primary
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  if (await moveTask(task.id, target.id)) close();
+                  setBusy(false);
+                }}
+              >
+                {busy ? "Starting…" : `Start in ${target.name}`}
+              </Button>
+              <div className="basis-full" data-testid="project-move-note">
+                The same brief starts from {target.name}&apos;s default branch{stops ? ", and the session here stops" : ""}. What it did here stays until you discard it.
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** A task, drawn from its live state: it updates in place while the task runs. */
 export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" }> }) {
   const task = useTask(card.payload.taskId);
@@ -175,6 +254,7 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
   const cancelTask = useAria((s) => s.cancelTask);
   const setTaskAgent = useAria((s) => s.setTaskAgent);
   const replyTo = useAria((s) => s.replyTo);
+  const [projectOpen, setProjectOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState(false);
   const [busyAgent, setBusyAgent] = useState(false);
   const now = useNow(task ? isActive(task) : false);
@@ -189,11 +269,22 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
       tone={isReplying ? "border-accent/60" : "border-line"}
       title={
         <span>
-          {task.title} <span className="font-normal text-muted">· {task.repoName}</span>
+          <ProjectLabel repoId={task.repoId} name={task.repoName} open={projectOpen} onClick={() => setProjectOpen(!projectOpen)} />
+          {task.title}
         </span>
       }
       right={<StateChip state={task.state} />}
     >
+      {projectOpen && <ProjectPanel task={task} close={() => setProjectOpen(false)} />}
+      {task.movedTo && (
+        <div className="mt-1 text-xs text-muted" data-testid="task-moved">
+          Moved to{" "}
+          <button type="button" className="text-accent hover:underline" onClick={() => openTask(task.movedTo!.taskId)}>
+            {task.movedTo.repoName}
+          </button>
+          {", where the same brief started over."}
+        </div>
+      )}
       {task.intent && isActive(task) && <div className="mt-1 truncate text-xs text-muted" data-testid="task-intent">{task.intent}</div>}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
         {time && <span>{time}</span>}
@@ -242,7 +333,7 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
               data-testid="task-agent-edit"
               onClick={() => setEditingAgent(true)}
               title={task.agent ? "Change or clear this session's agent" : "Select an agent for this session"}
-              className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-fg"
+              className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 text-[11px] text-muted hover:text-fg phone:hidden"
             >
               <UserRoundCog className="h-3 w-3" />
               {task.agent ? "Change agent" : "+ Agent"}
@@ -312,7 +403,7 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
             #{task.trackerTaskId}
           </span>
         )}
-        <span className="ml-auto flex gap-1.5">
+        <span className="ml-auto flex gap-1.5 phone:ml-0 phone:w-full phone:flex-wrap phone:gap-2">
           {(task.where === "cloud" || task.remote) && task.missionControlUrl && (
             <Button
               testId="task-mission-control"
@@ -385,7 +476,7 @@ export function QuestionForm({ task, question }: { task: Task; question: Pending
       }`}
     >
       {question.choices && question.choices.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1.5 phone:flex-col phone:gap-2">
           {question.choices.map((choice) => (
             <Button key={choice} testId="question-choice" disabled={busy || attachments.busy} onClick={() => void submit(choice, false)}>
               {choice}
@@ -409,7 +500,7 @@ export function QuestionForm({ task, question }: { task: Task; question: Pending
             onDismissError={attachments.clearError}
             compact
           />
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 phone:gap-2">
             <AttachmentButton
               compact
               disabled={busy || attachments.busy}
@@ -530,7 +621,7 @@ export function BudgetCard({ card }: { card: Extract<CardItem, { cardType: "task
         {outcome}
       </div>
       {paused && task && (
-        <div className="mt-2 flex gap-1.5">
+        <div className="mt-2 flex gap-1.5 phone:gap-2">
           <Button testId="budget-continue" primary onClick={() => void continueBudget(task.id, add)}>
             Continue (+{credits(add)})
           </Button>
@@ -681,7 +772,7 @@ export function DoneCard({ card }: { card: Extract<CardItem, { cardType: "task_d
       )}
       {encodingDamage && <EncodingDamageNote damage={encodingDamage} task={task} testId="done-encoding" />}
       {task && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
           {(task.where === "cloud" || task.remote) && task.missionControlUrl && (
             <Button testId="done-mission-control" onClick={() => openPage(task.missionControlUrl!)}>
               <ExternalLink className="h-3 w-3" /> Mission Control
@@ -719,7 +810,7 @@ export function FailedCard({ card }: { card: Extract<CardItem, { cardType: "task
     <Shell testId="card-failed" cardId={card.id} tone="border-bad/50" icon={<CircleAlert className="h-4 w-4 text-bad" />} title={`${task?.title ?? "A task"} failed`} right={task && <StateChip state={task.state} />}>
       <div className="mt-1 whitespace-pre-wrap wrap-anywhere text-xs text-muted">{card.payload.error}</div>
       {task && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
           {(task.where === "cloud" || task.remote) && task.missionControlUrl && (
             <Button testId="failed-mission-control" onClick={() => openPage(task.missionControlUrl!)}>
               <ExternalLink className="h-3 w-3" /> Mission Control
@@ -758,7 +849,7 @@ export function InterruptedCard({ card }: { card: Extract<CardItem, { cardType: 
         ))}
       </ul>
       {waiting.length > 0 && (
-        <div className="mt-2 flex gap-1.5">
+        <div className="mt-2 flex gap-1.5 phone:gap-2">
           <Button testId="interrupted-resume" primary onClick={() => void resume()}>
             Resume {waiting.length === 1 ? "it" : "all"}
           </Button>
@@ -838,8 +929,8 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
       icon={<Sparkles className="h-4 w-4 text-accent" />}
       title={
         <span>
+          <ProjectLabel repoId={p.repoId} name={p.repoName} />
           {p.decision === "started" ? "Started" : p.decision === "dismissed" ? "Dismissed" : "ARIA proposes"}: {p.title}
-          <span className="font-normal text-muted"> · {p.repoName}</span>
           {p.where === "cloud" && (
             <span
               data-testid="proposal-cloud-badge"
@@ -911,7 +1002,7 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
             </label>
           </div>
           {p.reason && profileId === p.profileId && <div className="text-xs text-muted">Why {p.profileName}: {p.reason}</div>}
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 phone:gap-2">
             <Button
               testId="proposal-start"
               primary

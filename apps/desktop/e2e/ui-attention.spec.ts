@@ -27,7 +27,7 @@ async function launch(): Promise<Page> {
   return page;
 }
 
-/** Starts a task yourself through the New session dialog, then closes the session view it opens. */
+/** Starts a task yourself on the New session page, then closes the session view it opens. */
 async function newSession(page: Page, brief: string, options: { profile?: string; mode?: string } = {}): Promise<void> {
   await page.getByTestId("nav-new-session").click();
   const dialog = page.getByTestId("new-session");

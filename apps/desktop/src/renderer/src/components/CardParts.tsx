@@ -7,6 +7,8 @@ import { useAria } from "../store";
 export interface CardMeta {
   createdAt: number;
   updatedAt?: number;
+  /** The device you answered it on, when that wasn't the PC. */
+  answeredOn?: string;
 }
 
 export const CardMetaContext = createContext<CardMeta | null>(null);
@@ -17,7 +19,7 @@ export const useTask = (taskId: string) => useAria((s) => s.tasks.find((t) => t.
 export function ShortId({ id }: { id?: string | undefined }) {
   if (!id) return null;
   return (
-    <span className="mr-1.5 rounded bg-raised px-1 py-px font-mono text-[11px] font-normal text-muted" data-testid="short-id" title={`Write ${id} in the chat to refer to this (ARIA only approves what your own message names)`}>
+    <span className="mr-1.5 rounded bg-raised px-1 py-px font-mono phone:whitespace-nowrap text-[11px] font-normal text-muted" data-testid="short-id" title={`Write ${id} in the chat to refer to this (ARIA only approves what your own message names)`}>
       {id}
     </span>
   );
@@ -29,21 +31,29 @@ function useCardTimes(cardId: string) {
   const storeItem = useAria((s) => (ctxMeta ? undefined : s.timeline.find((i) => i.id === cardId)));
   const createdAt = ctxMeta?.createdAt ?? storeItem?.createdAt;
   const updatedAt = ctxMeta?.updatedAt ?? (storeItem && "updatedAt" in storeItem ? storeItem.updatedAt : undefined);
-  return { createdAt, updatedAt, timestamp: updatedAt ?? createdAt };
+  const answeredOn = ctxMeta?.answeredOn ?? (storeItem && "answeredOn" in storeItem ? storeItem.answeredOn : undefined);
+  return { createdAt, updatedAt, answeredOn, timestamp: updatedAt ?? createdAt };
 }
 
 function CardTime({ cardId }: { cardId: string }) {
-  const { createdAt, updatedAt, timestamp } = useCardTimes(cardId);
+  const { createdAt, updatedAt, answeredOn, timestamp } = useCardTimes(cardId);
   if (timestamp === undefined) return null;
   return (
+    <>
+    {answeredOn && (
+      <span data-testid="card-answered-on" title={`You answered this on ${answeredOn}`} className="max-w-32 shrink-0 truncate rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted phone:order-1">
+        on {answeredOn}
+      </span>
+    )}
     <time
       data-testid="card-time"
       dateTime={new Date(timestamp).toISOString()}
       title={updatedAt && createdAt && updatedAt !== createdAt ? `Updated ${fullDateTime(updatedAt)} (created ${fullDateTime(createdAt)})` : fullDateTime(timestamp)}
-      className="shrink-0 text-[11px] font-normal text-muted"
+      className="shrink-0 text-[11px] font-normal text-muted phone:order-1"
     >
       {turnTime(timestamp)}
     </time>
+    </>
   );
 }
 
@@ -56,7 +66,7 @@ function DismissButton({ cardId }: { cardId: string }) {
       aria-label="Clear card from chat"
       title="Clear card from chat"
       onClick={() => void dismissCard(cardId)}
-      className="-mr-1 shrink-0 rounded p-0.5 text-muted opacity-0 transition-opacity hover:bg-raised hover:text-fg focus-visible:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100"
+      className="-mr-1 inline-flex shrink-0 items-center justify-center rounded p-0.5 text-muted opacity-0 phone:-my-2 phone:-mr-2.5 transition-opacity hover:bg-raised hover:text-fg focus-visible:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 phone:opacity-100"
     >
       <X className="h-3.5 w-3.5" />
     </button>
@@ -66,11 +76,12 @@ function DismissButton({ cardId }: { cardId: string }) {
 /** `onCollapse`: the card was handled and you opened it from its one-line receipt; this folds it back. */
 export function Shell({ tone = "border-line", icon, title, right, children, testId, cardId, onCollapse }: { tone?: string; icon?: ReactNode; title: ReactNode; right?: ReactNode; children?: ReactNode; testId: string; cardId: string; onCollapse?: (() => void) | undefined }) {
   return (
-    <div className={`group/card rounded-lg border ${tone} bg-panel px-3.5 py-2.5 text-sm`} data-testid={testId} data-card-id={cardId}>
-      <div className="flex items-center gap-2">
+    <div className={`group/card rounded-lg border ${tone} bg-panel px-3.5 py-2.5 text-sm phone:wrap-anywhere`} data-testid={testId} data-card-id={cardId}>
+      {/* On a phone the title has the first line (up to three), and the state and the time go below it. */}
+      <div className="flex items-center gap-2 phone:flex-wrap">
         {icon}
-        <div className="min-w-0 flex-1 truncate font-medium">{title}</div>
-        {right}
+        <div className="min-w-0 flex-1 truncate font-medium phone:line-clamp-3 phone:basis-[calc(100%-5rem)] phone:whitespace-normal">{title}</div>
+        {right && <span className="contents phone:order-1 phone:flex">{right}</span>}
         <CardTime cardId={cardId} />
         {onCollapse && (
           <button
@@ -80,7 +91,7 @@ export function Shell({ tone = "border-line", icon, title, right, children, test
             aria-label="Fold back to one line"
             title="Fold back to one line"
             onClick={onCollapse}
-            className="shrink-0 rounded p-0.5 text-muted hover:bg-raised hover:text-fg"
+            className="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-muted hover:bg-raised hover:text-fg phone:-my-2"
           >
             <ChevronUp className="h-3.5 w-3.5" />
           </button>
@@ -142,7 +153,7 @@ export function Button({ onClick, children, primary, accent, testId, disabled, t
       disabled={disabled}
       title={title}
       onClick={onClick}
-      className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs disabled:opacity-40 ${look}`}
+      className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs disabled:opacity-40 phone:justify-center phone:px-3.5 phone:text-sm ${look}`}
     >
       {children}
     </button>

@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, useAria } from "../store";
 import { usePushToTalk } from "../voice";
 import { AttachmentButton, AttachmentStrip, toWireAttachments, useAttachments } from "./AttachmentStrip";
+import { ProfileOptions, useProfileRefs } from "./ProfileRefs";
+import { MarkedField, ProjectLine, ProjectOptions, useProjectRefs } from "./ProjectRefs";
 import { byAttention, StateIcon } from "./tasks";
 
 export interface SlashSpec {
@@ -122,6 +124,7 @@ export function QuickPromptBar() {
   const close = useAria((s) => s.closeQuickPrompt);
   const setView = useAria((s) => s.setView);
   const tasks = useAria((s) => s.tasks);
+  const where = useAria((s) => s.where);
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(0);
   const [pickedTask, setPickedTask] = useState<{ id: string; slug: string; questionId?: string } | null>(null);
@@ -162,11 +165,18 @@ export function QuickPromptBar() {
     () => (text === closedPopupFor ? [] : slashCandidates(text)),
     [text, closedPopupFor],
   );
-  const totalOptions = slashes.length > 0 ? slashes.length : mentions.length;
+  const slashed = !hasAttachments && text.trimStart().startsWith("/");
+  const refs = useProjectRefs({ text, setText, field: inputRef, off: slashed, closedFor: closedPopupFor });
+  const profileRefs = useProfileRefs({ text, setText, field: inputRef, off: slashed, closedFor: closedPopupFor });
+  // The tasks for an `@`, then the projects, then the profiles for a `!`: one list for the keys.
+  const listed = mentions.length + refs.options.length + profileRefs.options.length;
+  const totalOptions = slashes.length > 0 ? slashes.length : listed;
+  // Only a `!` so far: nothing is picked, so Enter sends.
+  const unpicked = profileRefs.bare && profileRefs.options.length > 0;
 
   useEffect(() => {
-    setPicked(0);
-  }, [totalOptions]);
+    setPicked(unpicked ? -1 : 0);
+  }, [totalOptions, unpicked]);
 
   if (!open) return null;
 
@@ -175,6 +185,13 @@ export function QuickPromptBar() {
     setText(`@${task.slug} `);
     setError(null);
     inputRef.current?.focus();
+  };
+
+  const pickListed = (index: number) => {
+    const at = index >= 0 && index < listed ? index : 0;
+    if (at < mentions.length) pickMention(mentions[at]!);
+    else if (at - mentions.length < refs.options.length) refs.pick(at - mentions.length);
+    else profileRefs.pick(at - mentions.length - refs.options.length);
   };
 
   const pickSlash = (spec: SlashSpec) => {
@@ -245,80 +262,95 @@ export function QuickPromptBar() {
             disabled={busy || attachments.busy}
             onClick={() => void attachments.pickFiles()}
           />
-          <input
-            ref={inputRef}
-            type="text"
-            aria-label="Quick prompt"
-            data-testid="quick-prompt-input"
-            value={text}
-            disabled={busy}
-            onPaste={attachments.onPaste}
-            placeholder="Ask ARIA, @task to message a task, or / for commands…"
-            onChange={(e) => {
-              setText(e.target.value);
-              setError(null);
-              ptt.clearPttError();
-            }}
-            onKeyUp={(e) => {
-              ptt.handleKeyUp(e);
-            }}
-            onKeyDown={(e) => {
-              if (ptt.handleKeyDown(e)) return;
-              if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === "Space") {
-                e.preventDefault();
-                e.stopPropagation();
-                close();
-                return;
-              }
-              if (slashes.length > 0) {
+          <MarkedField text={text} matches={refs.matches} profiles={profileRefs.references} field={inputRef} oneLine className="min-w-0 flex-1">
+            <input
+              ref={inputRef}
+              type="text"
+              aria-label="Quick prompt"
+              data-testid="quick-prompt-input"
+              value={text}
+              disabled={busy}
+              onPaste={attachments.onPaste}
+              placeholder="Ask ARIA, @task to message a task, # for a project, or / for commands…"
+              onSelect={(e) => {
+                refs.cursorMoved(e.currentTarget);
+                profileRefs.cursorMoved(e.currentTarget);
+              }}
+              onChange={(e) => {
+                setText(e.target.value);
+                refs.cursorMoved(e.target);
+                profileRefs.cursorMoved(e.target);
+                setError(null);
+                ptt.clearPttError();
+              }}
+              onKeyUp={(e) => {
+                ptt.handleKeyUp(e);
+              }}
+              onKeyDown={(e) => {
+                if (ptt.handleKeyDown(e)) return;
+                if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === "Space") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  close();
+                  return;
+                }
+                if (slashes.length > 0) {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setClosedPopupFor(text);
+                    return;
+                  }
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : slashes.length - 1)) % slashes.length);
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && text.trim().toLowerCase() !== (slashes[picked] ?? slashes[0])!.command)) {
+                    e.preventDefault();
+                    pickSlash(slashes[picked] ?? slashes[0]!);
+                    return;
+                  }
+                }
+                if (listed > 0) {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setClosedPopupFor(text);
+                    return;
+                  }
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPicked((i) => (e.key === "ArrowDown" ? (i + 1) % listed : i > 0 ? i - 1 : listed - 1));
+                    return;
+                  }
+                  // Nothing picked, or a whole #project or !profile typed out: Enter sends the message.
+                  const done = e.key === "Enter" && (picked < 0 || (picked === 0 && (refs.complete || profileRefs.complete)));
+                  if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !done) {
+                    e.preventDefault();
+                    pickListed(picked);
+                    return;
+                  }
+                }
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
-                  setClosedPopupFor(text);
+                  close();
                   return;
                 }
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : slashes.length - 1)) % slashes.length);
-                  return;
+                  void submit();
                 }
-                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && text.trim().toLowerCase() !== (slashes[picked] ?? slashes[0])!.command)) {
-                  e.preventDefault();
-                  pickSlash(slashes[picked] ?? slashes[0]!);
-                  return;
-                }
-              }
-              if (mentions.length > 0) {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setClosedPopupFor(text);
-                  return;
-                }
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : mentions.length - 1)) % mentions.length);
-                  return;
-                }
-                if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
-                  e.preventDefault();
-                  pickMention(mentions[picked] ?? mentions[0]!);
-                  return;
-                }
-              }
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                close();
-                return;
-              }
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-            className="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted"
-          />
+              }}
+              className="relative block w-full bg-transparent text-sm text-fg outline-none placeholder:text-muted"
+            />
+          </MarkedField>
+          {where && (
+            <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-xs text-muted" data-testid="quick-prompt-where" title="Ctrl+Tab: the next ARIA">
+              {where}
+            </span>
+          )}
           <button
             type="button"
             data-testid="quick-prompt-ptt"
@@ -421,10 +453,10 @@ export function QuickPromptBar() {
           </div>
         )}
 
-        {mentions.length > 0 && (
+        {listed > 0 && (
           <div
             role="listbox"
-            aria-label="Tasks"
+            aria-label={profileRefs.options.length > 0 ? "Profiles" : mentions.length === 0 ? "Projects" : refs.options.length === 0 ? "Tasks" : "Tasks and projects"}
             data-testid="quick-prompt-mention-list"
             className="border-b border-line bg-canvas/60 p-1 text-xs"
           >
@@ -450,6 +482,18 @@ export function QuickPromptBar() {
                 </span>
               </button>
             ))}
+            <ProjectOptions
+              refs={refs}
+              picked={picked}
+              offset={mentions.length}
+              className={(on) => `flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left ${on ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"}`}
+            />
+            <ProfileOptions
+              refs={profileRefs}
+              picked={picked}
+              offset={mentions.length + refs.options.length}
+              className={(on) => `flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left ${on ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"}`}
+            />
           </div>
         )}
 
@@ -458,6 +502,8 @@ export function QuickPromptBar() {
             {error ?? ptt.pttError}
           </div>
         )}
+
+        <ProjectLine refs={refs} profile={profileRefs.segment} className="border-b border-line px-3.5 py-1.5 text-xs text-muted" />
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[11px] text-muted">
           <span>

@@ -292,6 +292,7 @@ describe("Phase 8A: CopilotRuntime cloud & remote sessions (D71, D72)", () => {
       readonly: ["C:\\repo\\.git"],
       allowedHosts: ["registry.npmjs.org"],
       blockedHosts: ["127.0.0.1"],
+      shell: "powershell",
       initScript: "C:\\wt\\.aria\\sandbox\\aria-env.ps1",
       processFlags: ["-NoProfile"],
     };

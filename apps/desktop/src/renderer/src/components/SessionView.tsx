@@ -7,7 +7,6 @@ import {
   CircleQuestionMark,
   ClipboardList,
   Cloud,
-  Code,
   ExternalLink,
   GitBranch,
   Maximize2,
@@ -25,9 +24,14 @@ import {
 } from "lucide-react";
 import { TRANSCRIPT_PAGE, widenTo } from "@aria/protocol/transcript";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { readDraft, saveDraft } from "../drafts";
 import { diffPreviewContent, extractJsonStringField, extractToolFilePreview, parseDiff, previewKind, type DiffFile } from "../filePreview";
 import { offerFor, refusedBy, yourWordsIn } from "../flow";
-import { errorText, selectAgents, useHasTracker, useAria, useTracker } from "../store";
+import { offeredTo } from "../models";
+import { isPhone, usePhone } from "../phone";
+import { errorText, selectAgents, useHasTracker, useAria, useTracker, type SessionTab } from "../store";
+import { say } from "../pc";
+import { OpenInEditor } from "./OpenInEditor";
 import { AgentSelectOptions } from "./AgentOptions";
 import {
   AttachmentButton,
@@ -37,8 +41,9 @@ import {
   useAttachments,
   type UseAttachmentsResult,
 } from "./AttachmentStrip";
-import { OpenPrButton, PermissionActions, PlanActions, PrConfirmCard, QuestionForm, ShortId, TaskPrLink } from "./Cards";
+import { OpenPrButton, PermissionDecide, PlanActions, PrConfirmCard, QuestionForm, ShortId, TaskPrLink } from "./Cards";
 import { FilePreview } from "./FilePreview";
+import { BackButton, FullScreen, useReadFirst } from "./PhoneParts";
 import { AlwaysAllow, SaveMemory } from "./Flow";
 import { Markdown } from "./Markdown";
 import { credits, duration, elapsed, isActive, StateChip, StateIcon, useNow } from "./tasks";
@@ -55,7 +60,7 @@ function keyArg(name: string, args?: string): string | undefined {
   } catch {
     const extracted = extractJsonStringField(args, ["command", "path", "file_path", "fileName", "pattern", "description", "query"]);
     if (extracted) return extracted.value.split(/\r?\n/)[0];
-    return name === "powershell" ? args.split(/\r?\n/)[0] : undefined;
+    return name === "powershell" || name === "bash" ? args.split(/\r?\n/)[0] : undefined;
   }
 }
 
@@ -543,6 +548,58 @@ export function Transcript({ task }: { task: Task }) {
   );
 }
 
+/** The phone's diff: a list of the files, and one at a time on a screen of its own, its long lines wrapped. */
+function PhoneDiff({ files, taskId, reloadKey }: { files: DiffFile[]; taskId: string; reloadKey: string }) {
+  const [path, setPath] = useState<string | null>(null);
+  const at = files.findIndex((f) => f.path === path);
+  const file = files[at];
+  const step = (to: number, label: string, testId: string) => (
+    <button type="button" data-testid={testId} disabled={!files[to]} onClick={() => setPath(files[to]!.path)} className="rounded-lg border border-line px-4 text-sm disabled:opacity-40">
+      {label}
+    </button>
+  );
+  return (
+    <>
+      <ul className="divide-y divide-line rounded-md border border-line">
+        {files.map((f) => {
+          const cut = f.path.lastIndexOf("/") + 1;
+          return (
+            <li key={f.path}>
+              <button type="button" data-testid="diff-file-open" data-path={f.path} onClick={() => setPath(f.path)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm active:bg-raised">
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  <span className="block font-mono">{f.path.slice(cut)}</span>
+                  {cut > 0 && <span className="block font-mono text-xs text-muted">{f.path.slice(0, cut)}</span>}
+                </span>
+                <span className="shrink-0 text-xs text-ok">+{f.additions}</span>
+                <span className="shrink-0 text-xs text-bad">−{f.deletions}</span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {file && (
+        <FullScreen
+          testId="diff-screen"
+          title={<span className="font-mono text-sm">{file.path}</span>}
+          onClose={() => setPath(null)}
+          footer={
+            files.length > 1 && (
+              <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted">
+                {step(at - 1, "Previous", "diff-previous")}
+                {at + 1} of {files.length}
+                {step(at + 1, "Next", "diff-next")}
+              </div>
+            )
+          }
+        >
+          <DiffFileView key={file.path} file={file} taskId={taskId} reloadKey={reloadKey} />
+        </FullScreen>
+      )}
+    </>
+  );
+}
+
 function DiffFileView({ file, taskId, reloadKey }: { file: DiffFile; taskId: string; reloadKey: string }) {
   const kind = !file.isDeleted ? previewKind(file.path) : undefined;
   const [open, setOpen] = useState(true);
@@ -605,7 +662,7 @@ function DiffFileView({ file, taskId, reloadKey }: { file: DiffFile; taskId: str
             {lines.map((line, i) => (
               <div
                 key={i}
-                className={`whitespace-pre px-2 ${line.startsWith("+") ? "bg-ok/10 text-ok" : line.startsWith("-") ? "bg-bad/10 text-bad" : line.startsWith("@@") ? "bg-accent/10 text-accent" : "text-muted"}`}
+                className={`whitespace-pre px-2 phone:whitespace-pre-wrap phone:wrap-anywhere ${line.startsWith("+") ? "bg-ok/10 text-ok" : line.startsWith("-") ? "bg-bad/10 text-bad" : line.startsWith("@@") ? "bg-accent/10 text-accent" : "text-muted"}`}
               >
                 {line || " "}
               </div>
@@ -647,6 +704,8 @@ function Diff({ task }: { task: Task }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id, task.state, task.commits]);
   const files = useMemo(() => (diff ? parseDiff(diff.text) : []), [diff]);
+  const phone = usePhone();
+  const reloadKey = `${task.state}-${task.commits ?? 0}-${task.updatedAt}`;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="diff">
       <div className="mb-2 flex items-center gap-2 text-xs text-muted">
@@ -664,11 +723,15 @@ function Diff({ task }: { task: Task }) {
           {task.where === "cloud" ? diff.text || "Changes for cloud tasks live on Mission Control." : "No changes yet."}
         </div>
       )}
-      <div className="space-y-2">
-        {files.map((file) => (
-          <DiffFileView key={file.path} file={file} taskId={task.id} reloadKey={`${task.state}-${task.commits ?? 0}-${task.updatedAt}`} />
-        ))}
-      </div>
+      {phone && files.length > 0 ? (
+        <PhoneDiff files={files} taskId={task.id} reloadKey={reloadKey} />
+      ) : (
+        <div className="space-y-2">
+          {files.map((file) => (
+            <DiffFileView key={file.path} file={file} taskId={task.id} reloadKey={reloadKey} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -724,7 +787,7 @@ function ModelSwitcher({ task }: { task: Task }) {
       <select aria-label="Model" data-testid="task-model" className={select} value={model} onChange={(e) => setModel(e.target.value)}>
         {!models.some((m) => m.id === task.model && m.enabled) && <option value={task.model}>{models.find((m) => m.id === task.model)?.name ?? task.model}</option>}
         {models
-          .filter((m) => m.enabled)
+          .filter((m) => m.enabled && offeredTo(m, "worker"))
           .map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
@@ -814,15 +877,18 @@ function SessionComposer({
     setBusy(false);
   };
   const disabled = busy || attachments.busy || blocked || (!text.trim() && !hasAttachments);
+  const phone = usePhone();
+  // The question's own answer box is right above: a phone keeps the room.
+  if (phone && blocked) return null;
   return (
     <div
       {...attachments.dragProps}
-      className={`border-t p-2 transition-colors ${
+      className={`border-t p-2 transition-colors phone:flex phone:flex-wrap phone:items-end phone:gap-2 ${
         attachments.dragging ? "border-accent bg-accent/10" : "border-line"
       }`}
     >
       {(attachments.items.length > 0 || attachments.busy || attachments.error) && (
-        <div className="mb-1.5">
+        <div className="mb-1.5 phone:basis-full">
           <AttachmentStrip
             items={attachments.items}
             onRemove={attachments.remove}
@@ -837,7 +903,7 @@ function SessionComposer({
         ref={input}
         data-testid="session-composer"
         aria-label="Message this session"
-        rows={2}
+        rows={phone ? 1 : 2}
         value={text}
         disabled={blocked}
         onPaste={attachments.onPaste}
@@ -846,21 +912,21 @@ function SessionComposer({
           setText(() => value);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !isPhone()) {
             e.preventDefault();
             void submit(false);
           }
         }}
-        placeholder={copy.placeholder}
-        className="w-full resize-none rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-50"
+        placeholder={phone ? "Message this session…" : copy.placeholder}
+        className="w-full resize-none rounded-md border border-line bg-canvas px-2 py-1.5 text-sm outline-none focus:border-accent disabled:opacity-50 phone:max-h-[33dvh] phone:[field-sizing:content] phone:w-0 phone:flex-1 phone:py-2.5"
       />
-      <div className="mt-1 flex items-center justify-between gap-1.5 text-xs">
+      <div className="mt-1 flex items-center justify-between gap-1.5 text-xs phone:mt-0 phone:gap-2">
         <AttachmentButton
           compact
           disabled={blocked || busy || attachments.busy}
           onClick={() => void attachments.pickFiles()}
         />
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 phone:gap-2">
           {canSteer && (
             <button data-testid="session-steer" disabled={disabled} onClick={() => void submit(true)} className="rounded border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40" title="Deliver it into the current step right away">
               Steer now
@@ -884,7 +950,7 @@ function SessionComposer({
 /** The worker's question, answerable right here as well as on its card in the chat (D17). */
 function QuestionBar({ task, question }: { task: Task; question: PendingQuestion }) {
   return (
-    <div className="border-t border-bad/50 bg-bad/5 px-3 py-2 text-sm" data-testid="session-question">
+    <div className="border-t border-bad/50 bg-bad/5 px-3 py-2 text-sm phone:max-h-[60dvh] phone:shrink-0 phone:overflow-y-auto" data-testid="session-question">
       <div className="flex items-start gap-1.5">
         <CircleQuestionMark className="mt-0.5 h-3.5 w-3.5 shrink-0 text-bad" />
         <div className="min-w-0 flex-1 wrap-anywhere">
@@ -897,10 +963,19 @@ function QuestionBar({ task, question }: { task: Task; question: PendingQuestion
   );
 }
 
+function PermissionWhat({ what }: { what: string }) {
+  const readFirst = useReadFirst(what);
+  return (
+    <span className={`whitespace-pre-wrap break-words font-mono text-xs ${readFirst ? "line-clamp-6" : "block max-h-40 overflow-auto"}`} data-testid="session-permission-what">
+      {what}
+    </span>
+  );
+}
+
 /** Its permission requests, decided right here as well as on their cards in the chat. */
 function PermissionBar({ task, permissions }: { task: Task; permissions: PendingPermission[] }) {
   return (
-    <div className="max-h-72 space-y-2 overflow-y-auto border-t border-bad/50 bg-bad/5 px-3 py-2 text-sm" data-testid="session-permissions">
+    <div className="max-h-72 space-y-2 overflow-y-auto border-t border-bad/50 phone:max-h-[60dvh] bg-bad/5 px-3 py-2 text-sm" data-testid="session-permissions">
       {permissions.map((p) => (
         <div key={p.id} data-testid="session-permission">
           <div className="flex items-start gap-1.5">
@@ -908,13 +983,11 @@ function PermissionBar({ task, permissions }: { task: Task; permissions: Pending
             <span className="min-w-0">
               <ShortId id={p.shortId} />
               {/* All of it (a tool's whole arguments, D30), in a box of its own that scrolls. */}
-              <span className="block max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs" data-testid="session-permission-what">
-                {p.what}
-              </span>
+              <PermissionWhat what={p.what} />
               <span className="block text-xs text-muted">{p.reason}</span>
             </span>
           </div>
-          <PermissionActions task={task} pending={p} />
+          <PermissionDecide task={task} pending={p} ask={{ ...p, sandboxed: task.sandboxed }} />
         </div>
       ))}
     </div>
@@ -974,7 +1047,7 @@ function PlanBar({ task, plan, savedDraft }: { task: Task; plan: PendingPlan; sa
   const summaryText = plan.summary.trim();
   const hasDistinctSummary = Boolean(fullPlanText && summaryText && summaryText !== fullPlanText);
   return (
-    <div className="flex max-h-[45vh] shrink-0 flex-col border-t border-bad/50 bg-bad/5 px-3 py-2 text-sm" data-testid="session-plan">
+    <div className="flex max-h-[45vh] shrink-0 phone:max-h-[60dvh] flex-col border-t border-bad/50 bg-bad/5 px-3 py-2 text-sm" data-testid="session-plan">
       <div className="flex shrink-0 items-center gap-1.5">
         <ClipboardList className="h-3.5 w-3.5 shrink-0 text-bad" />
         <span className="min-w-0 flex-1 font-medium text-fg">
@@ -1081,21 +1154,18 @@ function BudgetBar({
 }
 
 const sessionDrafts = new Map<string, string>();
+const sessionDraft = (taskId: string) => sessionDrafts.get(taskId) ?? readDraft(taskId);
 
+/** Keyed by its task where it's drawn, so switching sessions starts from that session's own draft and files. */
 function SessionFooter({ task }: { task: Task }) {
-  const [draft, setDraftState] = useState(() => sessionDrafts.get(task.id) ?? "");
-  const attachments = useAttachments();
-  useEffect(() => {
-    setDraftState(sessionDrafts.get(task.id) ?? "");
-    attachments.clear();
-    // Reset draft and staged attachments when switching between tasks.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task.id]);
+  const [draft, setDraftState] = useState(() => sessionDraft(task.id));
+  const attachments = useAttachments(`session:${task.id}`);
   const setDraft = (update: (current: string) => string) => {
     setDraftState((current) => {
       const next = update(current);
       if (next) sessionDrafts.set(task.id, next);
       else sessionDrafts.delete(task.id);
+      saveDraft(task.id, next);
       return next;
     });
   };
@@ -1127,7 +1197,7 @@ function SessionFooter({ task }: { task: Task }) {
   return (
     <>
       {prCard && (
-        <div className="max-h-96 overflow-y-auto border-t border-accent/50 bg-accent/5 p-2" data-testid="session-pr-confirm">
+        <div className="max-h-96 overflow-y-auto border-t border-accent/50 phone:max-h-[60dvh] bg-accent/5 p-2" data-testid="session-pr-confirm">
           <PrConfirmCard card={prCard} />
         </div>
       )}
@@ -1185,7 +1255,7 @@ export function SafetyLine({ task }: { task: Task }) {
           </span>
         )}
         {task.sandboxed === false && task.sandboxProfile !== "off" && (
-          <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title="This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first">
+          <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title={say("This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first")}>
             <ShieldOff className="h-3 w-3" /> Not sandboxed
           </span>
         )}
@@ -1397,7 +1467,8 @@ export function SessionView() {
   const openTaskId = useAria((s) => s.openTaskId);
   const allTasks = useAria((s) => s.tasks);
   const task = allTasks.find((t) => t.id === openTaskId);
-  const tab = useAria((s) => s.sessionTab);
+  const phone = usePhone();
+  const chosenTab = useAria((s) => s.sessionTab);
   const full = useAria((s) => s.sessionFull);
   const setTab = useAria((s) => s.setSessionTab);
   const setFull = useAria((s) => s.setSessionFull);
@@ -1406,7 +1477,6 @@ export function SessionView() {
   const closeTask = useAria((s) => s.closeTask);
   const cancelTask = useAria((s) => s.cancelTask);
   const discardTask = useAria((s) => s.discardTask);
-  const openInEditor = useAria((s) => s.openInEditor);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const actionError = useAria((s) => s.actionError);
@@ -1438,26 +1508,14 @@ export function SessionView() {
     Boolean(latestPlanCard) ||
     wrotePlan;
   const time = elapsed(task, now);
-  const tabButton = (value: typeof tab, label: string, testId: string) => (
-    <button data-testid={testId} onClick={() => setTab(value)} className={`border-b-2 px-2 py-1.5 text-xs ${tab === value ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}>
+  const tabButton = (value: SessionTab, label: string, testId: string) => (
+    <button data-testid={testId} onClick={() => setTab(value)} className={`border-b-2 px-2 py-1.5 text-xs phone:flex-1 phone:text-sm ${tab === value ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}>
       {label}
     </button>
   );
-  return (
-    <div className="flex h-full flex-col bg-canvas" data-testid="session-view" data-task-id={task.id}>
-      <header className="shrink-0 space-y-1.5 border-b border-line px-3 py-2">
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1 truncate font-semibold" data-testid="session-title">
-            {task.title} <span className="font-normal text-muted">· {task.repoName}</span>
-          </div>
-          <StateChip state={task.state} />
-          <button aria-label={full ? "Show the chat" : "Full width"} title={full ? "Show the chat" : "Full width"} onClick={() => setFull(!full)} className="rounded p-1 text-muted hover:bg-raised hover:text-fg">
-            {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
-          <button data-testid="session-close" aria-label="Close the session view" title="Close (Esc)" onClick={closeTask} className="rounded p-1 text-muted hover:bg-raised hover:text-fg">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+  // Under the title in the window; a tab of its own on a phone, which leaves the screen to the transcript.
+  const details = (
+    <>
         <ModelSwitcher key={task.id} task={task} />
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           {task.where === "cloud" && (
@@ -1499,7 +1557,7 @@ export function SessionView() {
           <TrackerTaskBadge key={task.id} task={task} />
           {time && <span>{time}</span>}
           <span>{credits(task.costCredits)}{task.budgetCredits ? ` of ${credits(task.budgetCredits)}` : ""}</span>
-          <span className="ml-auto flex flex-wrap items-center gap-1.5">
+          <span className="ml-auto flex flex-wrap items-center gap-1.5 phone:ml-0 phone:mt-2 phone:w-full phone:gap-2">
             {(task.where === "cloud" || task.remote) && task.missionControlUrl && (
               <button
                 type="button"
@@ -1562,11 +1620,7 @@ export function SessionView() {
                 </span>
               )
             )}
-            {task.worktreePath && (
-              <button data-testid="session-editor" onClick={() => void openInEditor(task.id)} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 hover:text-fg" title={task.worktreePath}>
-                <Code className="h-3 w-3" /> Open in VS Code
-              </button>
-            )}
+            <OpenInEditor task={task} testId="session-editor" icon="h-3 w-3" className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 hover:text-fg" />
             {(isActive(task) || task.state === "queued") && (
               <button data-testid="session-stop" onClick={() => void cancelTask(task.id)} className="inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 hover:text-fg">
                 <Square className="h-3 w-3" /> Stop
@@ -1606,15 +1660,41 @@ export function SessionView() {
           </div>
         )}
         <SafetyLine key={task.id} task={task} />
+    </>
+  );
+  // The window has no Details tab (a phone's page made wider).
+  const tab = !phone && chosenTab === "details" ? "transcript" : chosenTab;
+  return (
+    <div className="flex h-full flex-col bg-canvas" data-testid="session-view" data-task-id={task.id}>
+      <header className="shrink-0 space-y-1.5 border-b border-line px-3 py-2 phone:px-4 phone:py-1.5">
+        <div className="flex items-center gap-2 phone:gap-1">
+          {phone && <BackButton label="Close the session" testId="session-back" onClick={closeTask} />}
+          <div className="min-w-0 flex-1 truncate font-semibold phone:line-clamp-2 phone:whitespace-normal" data-testid="session-title">
+            {task.title} <span className="font-normal text-muted">· {task.repoName}</span>
+          </div>
+          <StateChip state={task.state} />
+          <button aria-label={full ? "Show the chat" : "Full width"} title={full ? "Show the chat" : "Full width"} onClick={() => setFull(!full)} className="rounded p-1 text-muted hover:bg-raised hover:text-fg phone:hidden">
+            {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+          <button data-testid="session-close" aria-label="Close the session view" title="Close (Esc)" onClick={closeTask} className="rounded p-1 text-muted hover:bg-raised hover:text-fg phone:hidden">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        {!phone && details}
         {task.error && <div className="text-xs text-bad">{task.error}</div>}
       </header>
       <div className="flex shrink-0 gap-1 border-b border-line px-2">
         {tabButton("transcript", "Transcript", "session-tab-transcript")}
         {(hasPlan || tab === "plan") && tabButton("plan", "Plan", "session-tab-plan")}
         {task.kind !== "chat" && task.kind !== "folder" && tabButton("diff", "Diff", "session-tab-diff")}
+        {phone && tabButton("details", "Details", "session-tab-details")}
       </div>
       {/* Keyed by task: switching tasks starts their state (a draft, a diff on its way) afresh. */}
-      {tab === "transcript" ? (
+      {tab === "details" ? (
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4" data-testid="session-details">
+          {details}
+        </div>
+      ) : tab === "transcript" ? (
         <Transcript key={`transcript-${task.id}`} task={task} />
       ) : tab === "plan" ? (
         <PlanTab key={`plan-${task.id}`} task={task} fallbackPlan={latestPlanCard?.payload.plan} />
