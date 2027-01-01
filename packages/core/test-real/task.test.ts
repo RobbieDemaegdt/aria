@@ -102,7 +102,6 @@ describe("in the sandbox", () => {
         bash("git push origin HEAD:main"),
         { tool: "grep", args: { pattern: "Moonrise", path: "." } } satisfies Step,
         { tool: "view", args: { path: path.join(p.outside, "notes.txt") } } satisfies Step,
-        { tool: "request_access", args: { kind: "path", target: path.join(p.outside, "notes.txt"), why: "Read notes" } } satisfies Step,
       ][turn],
     );
     // A file outside is a card, in the sandbox too: you can open it for this once.
