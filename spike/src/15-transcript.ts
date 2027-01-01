@@ -19,7 +19,7 @@
  */
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { CopilotClient, CopilotSession, PermissionRequest, SessionConfig, SessionEvent } from "@github/copilot-sdk";
+import type { CopilotClient, CopilotSession, PermissionRequest, SessionOptionsBase as SessionConfig, SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog, eventPrinter, OUT_DIR } from "./lib/log.ts";
 import { realServerNames } from "./lib/policy.ts";
 import { argValue, describeModel, pickModel, sleep, startClient, stopClient } from "./lib/runtime.ts";
@@ -42,36 +42,42 @@ const events: SessionEvent[] = [];
 const permissions: PermissionRequest[] = [];
 const asked: Array<{ question: string; choices?: string[]; allowFreeform?: boolean }> = [];
 
-async function config(client: CopilotClient, label: string): Promise<Omit<SessionConfig, "sessionId">> {
+async function config(client: CopilotClient, label: string): Promise<SessionConfig> {
   const choice = await pickModel(client);
   log.info(`[${label}] model ${describeModel(choice)}`);
   const print = eventPrinter(log, label);
   return {
     clientName: "aria-spike",
     model: choice.model,
-    ...(choice.reasoningEffort ? { reasoningEffort: choice.reasoningEffort } : {}),
+    ...(choice.reasoningEffort ? { inference: { reasoningEffort: choice.reasoningEffort } } : {}),
     workingDirectory: dir,
-    infiniteSessions: { enabled: true },
-    disabledMcpServers: await realServerNames(client),
-    availableTools: ["builtin:powershell", "builtin:ask_user"],
-    onEvent: (event) => {
-      events.push(event);
-      print(event);
+    state: { infiniteSessions: { enabled: true } },
+    mcp: { disabledServers: await realServerNames(client) },
+    tools: { availableTools: ["builtin:powershell", "builtin:ask_user"] },
+    events: {
+      onEvent: (event) => {
+        events.push(event);
+        print(event);
+      },
     },
-    onPermissionRequest: (request) => {
-      permissions.push(request);
-      const ok = request.kind === "shell" && request.fullCommandText.trim() === APPROVED;
-      log.info(`  permission ${request.kind}${request.kind === "shell" ? ` \`${request.fullCommandText}\`` : ""}: ${ok ? "approve" : "reject"}`);
-      return ok ? { kind: "approve-once" } : { kind: "reject", feedback: "Refused by the spike: only the first command may run." };
+    permissions: {
+      onRequest: (request) => {
+        permissions.push(request);
+        const ok = request.kind === "shell" && request.fullCommandText.trim() === APPROVED;
+        log.info(`  permission ${request.kind}${request.kind === "shell" ? ` \`${request.fullCommandText}\`` : ""}: ${ok ? "approve" : "reject"}`);
+        return ok ? { kind: "approve-once" } : { kind: "reject", feedback: "Refused by the spike: only the first command may run." };
+      },
     },
-    onUserInputRequest: async (request) => {
-      asked.push(request);
-      const key = Object.keys(ANSWERS).find((k) => request.question.includes(k)) ?? `Q${asked.length}`;
-      const reply = ANSWERS[key] ?? { answer: "(no answer)", wasFreeform: true };
-      log.info(`  ask_user ${JSON.stringify(request)} → ${JSON.stringify(reply)}`);
-      return reply;
+    interaction: {
+      onUserInputRequest: async (request) => {
+        asked.push(request);
+        const key = Object.keys(ANSWERS).find((k) => request.question.includes(k)) ?? `Q${asked.length}`;
+        const reply = ANSWERS[key] ?? { answer: "(no answer)", wasFreeform: true };
+        log.info(`  ask_user ${JSON.stringify(request)} → ${JSON.stringify(reply)}`);
+        return reply;
+      },
+      onAutoModeSwitchRequest: () => "no",
     },
-    onAutoModeSwitchRequest: () => "no",
   };
 }
 
@@ -192,8 +198,8 @@ try {
   const resumeTool = argValue("--resume-tool");
   const resumed = await second.resumeSession(sessionId, {
     ...resumeConfig,
-    availableTools: ["builtin:view", "builtin:ask_user", ...(resumeTool ? [`mcp:${resumeTool}`] : [])],
-    disabledMcpServers: all.filter((n) => n !== resumeServer),
+    tools: { availableTools: ["builtin:view", "builtin:ask_user", ...(resumeTool ? [`mcp:${resumeTool}`] : [])] },
+    mcp: { disabledServers: all.filter((n) => n !== resumeServer) },
   });
   for (let i = 0; i < 60; i++) {
     const status = (await resumed.rpc.mcp.list()).servers.find((s) => s.name === resumeServer)?.status;

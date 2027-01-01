@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { CopilotSession, SessionEvent } from "@github/copilot-sdk";
+import type { CopilotSession, SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog, eventPrinter } from "./lib/log.ts";
 import { LOCAL_SHELL_SEGMENTS, realServerNames, scratchPolicy } from "./lib/policy.ts";
 import { argValue, describeModel, hasFlag, pickModel, sleep, startClient, stopClient } from "./lib/runtime.ts";
@@ -148,28 +148,32 @@ try {
     const session = await client.createSession({
       clientName: "aria-spike",
       model: choice.model,
-      ...(choice.reasoningEffort ? { reasoningEffort: choice.reasoningEffort } : {}),
+      ...(choice.reasoningEffort ? { inference: { reasoningEffort: choice.reasoningEffort } } : {}),
       workingDirectory: wt,
-      disabledMcpServers: realServers,
-      onEvent: (event) => {
-        events.push(event);
-        if (event.type === "session.task_complete" || event.type === "session.idle" || event.type === "session.error" || event.type === "tool.execution_start") print(event);
-        else log.record(`event:${label}`, event);
-      },
-      onPermissionRequest: scratchPolicy(wt, {
-        // Exact operations only: a bare `git` or `node` would allow pushes or arbitrary network code.
-        shellAllowSegments: [
-          ...LOCAL_SHELL_SEGMENTS,
-          /^git (status|add|commit|diff|log|show|ls-files|rev-parse)(\s|$)/i,
-          /^npm (test|run test)(\s|$)/i,
-          /^node --test(\s|$)/i,
-        ],
-        onDecision: (r, d, why) => {
-          decisions.push(`${d}: ${why}`);
-          log.info(`  [${label}] ${d} ${why}`);
+      mcp: { disabledServers: realServers },
+      events: {
+        onEvent: (event) => {
+          events.push(event);
+          if (event.type === "session.task_complete" || event.type === "session.idle" || event.type === "session.error" || event.type === "tool.execution_start") print(event);
+          else log.record(`event:${label}`, event);
         },
-      }),
-      onAutoModeSwitchRequest: () => "no",
+      },
+      permissions: {
+        onRequest: scratchPolicy(wt, {
+          // Exact operations only: a bare `git` or `node` would allow pushes or arbitrary network code.
+          shellAllowSegments: [
+            ...LOCAL_SHELL_SEGMENTS,
+            /^git (status|add|commit|diff|log|show|ls-files|rev-parse)(\s|$)/i,
+            /^npm (test|run test)(\s|$)/i,
+            /^node --test(\s|$)/i,
+          ],
+          onDecision: (r, d, why) => {
+            decisions.push(`${d}: ${why}`);
+            log.info(`  [${label}] ${d} ${why}`);
+          },
+        }),
+      },
+      interaction: { onAutoModeSwitchRequest: () => "no" },
     });
     sessions.push(session);
     await session.rpc.mode.set({ mode: "autopilot" });

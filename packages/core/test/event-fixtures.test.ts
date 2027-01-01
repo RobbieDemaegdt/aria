@@ -1,4 +1,4 @@
-import type { CopilotClient, SessionEvent } from "@github/copilot-sdk";
+import type { CopilotClient, SessionEvent } from "@microsoft/copilot-sdk";
 import { mergeEntries, type TranscriptEntry } from "@aria/protocol";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -86,7 +86,7 @@ describe("Phase 9: Recorded SDK SessionEvent[] fixture replay suite (D78)", () =
       forceStop: vi.fn(async () => {}),
       getSessionMetadata: vi.fn(async () => undefined),
       createSession: vi.fn(async (cfg: Record<string, any>) => {
-        onEventHandler = cfg.onEvent;
+        onEventHandler = cfg.events?.onEvent;
         return session;
       }),
       resumeSession: vi.fn(async () => session),
@@ -166,7 +166,7 @@ describe("Phase 9: Recorded SDK SessionEvent[] fixture replay suite (D78)", () =
       forceStop: vi.fn(async () => {}),
       getSessionMetadata: vi.fn(async () => undefined),
       createSession: vi.fn(async (cfg: Record<string, any>) => {
-        onEventHandler = cfg.onEvent;
+        onEventHandler = cfg.events?.onEvent;
         return session;
       }),
       resumeSession: vi.fn(async () => session),

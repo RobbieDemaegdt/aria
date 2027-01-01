@@ -1,6 +1,6 @@
 /**
  * The AgentRuntime adapter (PLAN.md §4.2): the rest of ARIA talks to this interface, and only `copilot.ts` imports
- * `@github/copilot-sdk` (technical preview: its API changes). `fake.ts` replays scripted turns for tests.
+ * `@microsoft/copilot-sdk` (technical preview: its API changes). `fake.ts` replays scripted turns for tests.
  */
 import type {
   CloudRepo,

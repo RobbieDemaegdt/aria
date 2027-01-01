@@ -13,7 +13,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CopilotClient } from "@github/copilot-sdk";
+import type { CopilotClient } from "@microsoft/copilot-sdk";
 import type { TranscriptEntry } from "@aria/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -79,7 +79,7 @@ function copilotStandIn(model: string) {
     const emit = (type: string, data: Record<string, unknown>) => {
       const event = { id: `ev-${++n}`, parentId: null, timestamp: new Date().toISOString(), type, data };
       session.events.push(event);
-      session.config.onEvent?.(event);
+      session.config.events?.onEvent?.(event);
     };
     const play = async (prompt: string, attachments?: RuntimeAttachment[]) => {
       emit("user.message", { content: prompt, ...(attachments ? { attachments } : {}) });
@@ -88,12 +88,12 @@ function copilotStandIn(model: string) {
       for (const call of reply.toolCalls ?? []) {
         const toolCallId = `call-${++n}`;
         emit("tool.execution_start", { toolCallId, toolName: call.name, arguments: call.args });
-        const tool = (session.config.tools ?? []).find((t: { name: string }) => t.name === call.name);
+        const tool = (session.config.tools?.definitions ?? []).find((t: { name: string }) => t.name === call.name);
         let done: Record<string, unknown>;
         if (!tool) {
           done = { success: false, error: { message: "no such tool" } };
         } else {
-          const permission = tool.skipPermission ? { kind: "approve-once" } : await session.config.onPermissionRequest({ kind: "custom-tool", toolName: call.name, toolCallId, args: call.args }, { sessionId: session.id });
+          const permission = tool.skipPermission ? { kind: "approve-once" } : await session.config.permissions.onRequest({ kind: "custom-tool", toolName: call.name, toolCallId, args: call.args }, { sessionId: session.id });
           if (permission.kind !== "approve-once") {
             done = { success: false, error: { message: permission.feedback ?? permission.kind } };
           } else {

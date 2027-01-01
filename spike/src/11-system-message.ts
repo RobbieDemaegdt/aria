@@ -7,7 +7,7 @@
  *
  *   npx tsx src/11-system-message.ts [--keep]
  */
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog } from "./lib/log.ts";
 import { realServerNames } from "./lib/policy.ts";
 import { describeModel, hasFlag, pickModel, startClient, stopClient } from "./lib/runtime.ts";

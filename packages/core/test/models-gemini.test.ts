@@ -1,16 +1,16 @@
-import type { CopilotClient } from "@github/copilot-sdk";
+import type { CopilotClient } from "@microsoft/copilot-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { CopilotRuntime, findBundledCopilotRuntime, findCopilotCli, protocolMismatch } from "../src/runtime/copilot.ts";
 import { describeRuntimeFallback } from "../src/runtime/fallback.ts";
 
-/** The SDK's handshake errors, word for word (@github/copilot-sdk 1.0.22 `verifyProtocolVersion`). */
+/** The SDK's handshake errors, word for word (@microsoft/copilot-sdk 2.0.16 `verifyProtocolVersion`). */
 const NEWER_CLI =
-  "SDK protocol version mismatch: SDK supports versions 3-3, but server reports version 4. Please update your SDK or server to ensure compatibility.";
+  "SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 5. Please update your SDK or server to ensure compatibility.";
 const UNVERSIONED_CLI =
-  "SDK protocol version mismatch: SDK supports versions 3-3, but server does not report a protocol version. Please update your server to ensure compatibility.";
+  "SDK protocol version mismatch: SDK supports versions 4-4, but server does not report a protocol version. Please update your server to ensure compatibility.";
 
 const PATH_CLI = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links\\copilot.exe";
-const BUNDLED = "C:\\Program Files\\ARIA\\resources\\app.asar.unpacked\\node_modules\\@github\\copilot-sdk-win32-x64\\prebuilds\\win32-x64\\copilot-runtime.exe";
+const BUNDLED = "C:\\Program Files\\ARIA\\resources\\app.asar.unpacked\\node_modules\\@microsoft\\copilot-sdk-win32-x64\\prebuilds\\win32-x64\\copilot-runtime.exe";
 
 /** A stand-in SDK client whose start() does what the test says; `version` is what getStatus() reports. */
 function client(start: () => Promise<void>, version?: string) {
@@ -18,7 +18,7 @@ function client(start: () => Promise<void>, version?: string) {
     start: vi.fn(start),
     stop: vi.fn(async () => []),
     forceStop: vi.fn(async () => {}),
-    ...(version ? { getStatus: vi.fn(async () => ({ version, protocolVersion: 3 })) } : {}),
+    ...(version ? { getStatus: vi.fn(async () => ({ version, protocolVersion: 4 })) } : {}),
   };
 }
 
@@ -26,7 +26,7 @@ function client(start: () => Promise<void>, version?: string) {
 function runtimeWith(pathStart: () => Promise<void>, bundledStart: () => Promise<void> = async () => {}, locate: { cli?: string; bundled?: string } = { cli: PATH_CLI, bundled: BUNDLED }) {
   const clients = new Map<string | undefined, ReturnType<typeof client>>();
   const factory = vi.fn((_env: Record<string, string>, cliPath?: string) => {
-    const made = cliPath === locate.bundled ? client(bundledStart, "1.0.98") : client(pathStart);
+    const made = cliPath === locate.bundled ? client(bundledStart, "1.0.129") : client(pathStart);
     clients.set(cliPath, made);
     return made as unknown as CopilotClient;
   });
@@ -41,7 +41,7 @@ describe("Copilot CLI with a wire protocol the SDK doesn't speak", () => {
   });
 
   it("finds the bundled runtime in a checkout's node_modules, and a packaged app's unpacked copy instead of the one in app.asar", () => {
-    const dev = "C:\\src\\ARIA\\node_modules\\@github\\copilot-sdk-win32-x64\\prebuilds\\win32-x64\\copilot-runtime.exe";
+    const dev = "C:\\src\\ARIA\\node_modules\\@microsoft\\copilot-sdk-win32-x64\\prebuilds\\win32-x64\\copilot-runtime.exe";
     const searchPaths = () => ["C:\\src\\ARIA\\packages\\core\\node_modules", "C:\\src\\ARIA\\node_modules"];
     expect(findBundledCopilotRuntime((file) => file === dev, "win32", undefined, "x64", searchPaths)).toBe(dev);
     // Electron in a checkout has a resourcesPath too: its unpacked folder isn't there, so node_modules is used.
@@ -54,12 +54,12 @@ describe("Copilot CLI with a wire protocol the SDK doesn't speak", () => {
 
   it.runIf(process.platform === "win32")("finds this checkout's own bundled runtime", () => {
     // The SDK's platform package is installed with it, in node_modules (as the SDK finds it to start its own runtime).
-    expect(findBundledCopilotRuntime()).toMatch(/[\\/]node_modules[\\/]@github[\\/]copilot-sdk-win32-[a-z0-9]+[\\/]prebuilds[\\/]win32-[a-z0-9]+[\\/]copilot-runtime\.exe$/);
+    expect(findBundledCopilotRuntime()).toMatch(/[\\/]node_modules[\\/]@microsoft[\\/]copilot-sdk-win32-[a-z0-9]+[\\/]prebuilds[\\/]win32-[a-z0-9]+[\\/]copilot-runtime\.exe$/);
   });
 
   it("reads the SDK's protocol mismatch errors, and nothing else", () => {
-    expect(protocolMismatch(new Error(NEWER_CLI))).toEqual({ sdk: { min: 3, max: 3 }, cli: 4 });
-    expect(protocolMismatch(new Error(UNVERSIONED_CLI))).toEqual({ sdk: { min: 3, max: 3 } });
+    expect(protocolMismatch(new Error(NEWER_CLI))).toEqual({ sdk: { min: 4, max: 4 }, cli: 5 });
+    expect(protocolMismatch(new Error(UNVERSIONED_CLI))).toEqual({ sdk: { min: 4, max: 4 } });
     expect(protocolMismatch(new Error("Copilot CLI isn't signed in"))).toBeUndefined();
     expect(protocolMismatch("SDK protocol version mismatch: SDK supports versions 3-4, but server reports version 2.")).toEqual({ sdk: { min: 3, max: 4 }, cli: 2 });
   });
@@ -74,7 +74,7 @@ describe("Copilot CLI with a wire protocol the SDK doesn't speak", () => {
       [temp, PATH_CLI],
       [temp, BUNDLED],
     ]);
-    expect(runtime.runtimeFallback()).toEqual({ from: PATH_CLI, to: BUNDLED, reason: NEWER_CLI, cliProtocol: 4, sdkProtocols: { min: 3, max: 3 }, version: "1.0.98" });
+    expect(runtime.runtimeFallback()).toEqual({ from: PATH_CLI, to: BUNDLED, reason: NEWER_CLI, cliProtocol: 5, sdkProtocols: { min: 4, max: 4 }, version: "1.0.129" });
     // The running client is the bundled one: stopping stops that one.
     await runtime.stop();
     expect(clients.get(BUNDLED)!.stop).toHaveBeenCalledTimes(1);
@@ -91,14 +91,14 @@ describe("Copilot CLI with a wire protocol the SDK doesn't speak", () => {
   });
 
   it("tries the CLI on PATH again on the next start", async () => {
-    let speaks = 4;
+    let speaks = 5;
     const { runtime, factory } = runtimeWith(async () => {
-      if (speaks !== 3) throw new Error(NEWER_CLI);
+      if (speaks !== 4) throw new Error(NEWER_CLI);
     });
     await runtime.start();
     expect(runtime.runtimeFallback()?.to).toBe(BUNDLED);
     await runtime.stop();
-    speaks = 3;
+    speaks = 4;
     await runtime.start();
     expect(factory.mock.calls.map(([, cliPath]) => cliPath)).toEqual([PATH_CLI, BUNDLED, PATH_CLI]);
     expect(runtime.runtimeFallback()).toBeUndefined();
@@ -144,7 +144,7 @@ describe("Copilot CLI with a wire protocol the SDK doesn't speak", () => {
         throw new Error("copilot-runtime.exe exited with code 1");
       },
     );
-    await expect(runtime.start()).rejects.toThrow(/server reports version 4.*bundled Copilot runtime .*didn't start either: copilot-runtime\.exe exited with code 1/s);
+    await expect(runtime.start()).rejects.toThrow(/server reports version 5.*bundled Copilot runtime .*didn't start either: copilot-runtime\.exe exited with code 1/s);
     expect(runtime.runtimeFallback()).toBeUndefined();
   });
 
@@ -187,17 +187,17 @@ describe("Copilot CLI with a wire protocol the SDK doesn't speak", () => {
   });
 
   it("tells you which runtime runs and why", () => {
-    const newer = describeRuntimeFallback({ from: PATH_CLI, to: BUNDLED, reason: NEWER_CLI, cliProtocol: 4, sdkProtocols: { min: 3, max: 3 }, version: "1.0.98" });
+    const newer = describeRuntimeFallback({ from: PATH_CLI, to: BUNDLED, reason: NEWER_CLI, cliProtocol: 5, sdkProtocols: { min: 4, max: 4 }, version: "1.0.129" });
     expect(newer.text).toBe(
-      `The Copilot CLI at ${PATH_CLI} speaks wire protocol 4, but ARIA's Copilot SDK only speaks protocol 3, so ARIA is running on its bundled Copilot runtime 1.0.98 instead. ` +
+      `The Copilot CLI at ${PATH_CLI} speaks wire protocol 5, but ARIA's Copilot SDK only speaks protocol 4, so ARIA is running on its bundled Copilot runtime 1.0.129 instead. ` +
         "Models and features that need the newer CLI aren't available until ARIA's SDK is updated; then ARIA uses your CLI again.",
     );
     const old = describeRuntimeFallback({ from: PATH_CLI, to: BUNDLED, reason: UNVERSIONED_CLI, sdkProtocols: { min: 3, max: 4 } });
     expect(old.text).toBe(
       `The Copilot CLI at ${PATH_CLI} is too old to report a wire protocol (ARIA's Copilot SDK speaks protocols 3–4), so ARIA is running on its bundled Copilot runtime instead. Update Copilot CLI to have ARIA use it again.`,
     );
-    expect(describeRuntimeFallback({ from: PATH_CLI, to: BUNDLED, reason: "SDK protocol version mismatch: SDK supports versions 3-3, but server reports version 2.", cliProtocol: 2, sdkProtocols: { min: 3, max: 3 } }).why).toBe(
-      "speaks wire protocol 2, older than the protocol 3 ARIA's Copilot SDK speaks",
+    expect(describeRuntimeFallback({ from: PATH_CLI, to: BUNDLED, reason: "SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 3.", cliProtocol: 3, sdkProtocols: { min: 4, max: 4 } }).why).toBe(
+      "speaks wire protocol 3, older than the protocol 4 ARIA's Copilot SDK speaks",
     );
   });
 });
@@ -215,7 +215,7 @@ describe("CopilotRuntime Gemini models support", () => {
 
   it("falls back to the unpacked Electron SDK runtime in resources/app.asar.unpacked when PATH has no copilot", () => {
     const unpackedPath =
-      "C:\\Program Files\\ARIA\\resources\\app.asar.unpacked\\node_modules\\@github/copilot-sdk-win32-x64\\prebuilds\\win32-x64\\copilot-runtime.exe";
+      "C:\\Program Files\\ARIA\\resources\\app.asar.unpacked\\node_modules\\@microsoft\\copilot-sdk-win32-x64\\prebuilds\\win32-x64\\copilot-runtime.exe";
     const cli = findCopilotCli(
       { PATH: "C:\\Windows\\System32" },
       (file) => file.replace(/\//g, "\\") === unpackedPath.replace(/\//g, "\\"),

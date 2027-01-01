@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { defineTool, type CopilotClient, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
+import { defineTool, type CopilotClient, type SessionOptionsBase as SessionConfig, type SessionEvent } from "@microsoft/copilot-sdk";
 import { z } from "zod";
 import { createRunLog, eventPrinter, OUT_DIR } from "./lib/log.ts";
 import { realServerNames, scratchPolicy } from "./lib/policy.ts";
@@ -35,35 +35,43 @@ async function config(client: CopilotClient, events: SessionEvent[]): Promise<Om
   return {
     clientName: "aria-spike",
     model: choice.model,
-    ...(choice.reasoningEffort ? { reasoningEffort: choice.reasoningEffort } : {}),
+    ...(choice.reasoningEffort ? { inference: { reasoningEffort: choice.reasoningEffort } } : {}),
     workingDirectory: dir,
-    disabledMcpServers: await realServerNames(client),
-    tools: [
-      defineTool("aria_note", {
-        description: "Stores a short note in ARIA.",
-        parameters: z.object({ text: z.string() }),
-        defer: "never",
-        handler: async ({ text }) => {
-          notes.push(text);
-          if (phase === "start" && notes.length >= BLOCK_AT) {
-            // Never resolves: guarantees a tool call is in flight when the process is killed.
-            blocked();
-            await new Promise(() => {});
-          }
-          return { stored: true, count: notes.length };
-        },
-      }),
-    ],
-    onEvent: (event) => {
-      events.push(event);
-      print(event);
+    mcp: { disabledServers: await realServerNames(client) },
+    tools: {
+      definitions: [
+        defineTool("aria_note", {
+          description: "Stores a short note in ARIA.",
+          parameters: z.object({ text: z.string() }),
+          defer: "never",
+          handler: async ({ text }) => {
+            notes.push(text);
+            if (phase === "start" && notes.length >= BLOCK_AT) {
+              // Never resolves: guarantees a tool call is in flight when the process is killed.
+              blocked();
+              await new Promise(() => {});
+            }
+            return { stored: true, count: notes.length };
+          },
+        }),
+      ],
     },
-    onPermissionRequest: scratchPolicy(dir, { onDecision: (r, d, why) => log.info(`  permission ${r.kind}: ${d} (${why})`) }),
-    onUserInputRequest: async (request) => {
-      log.info(`  ask_user: ${JSON.stringify(request)} → Otter`);
-      return { answer: "Otter", wasFreeform: false };
+    events: {
+      onEvent: (event) => {
+        events.push(event);
+        print(event);
+      },
     },
-    onAutoModeSwitchRequest: () => "no",
+    permissions: {
+      onRequest: scratchPolicy(dir, { onDecision: (r, d, why) => log.info(`  permission ${r.kind}: ${d} (${why})`) }),
+    },
+    interaction: {
+      onUserInputRequest: async (request) => {
+        log.info(`  ask_user: ${JSON.stringify(request)} → Otter`);
+        return { answer: "Otter", wasFreeform: false };
+      },
+      onAutoModeSwitchRequest: () => "no",
+    },
   };
 }
 

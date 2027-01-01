@@ -1,6 +1,6 @@
 /**
- * AgentRuntime over `@github/copilot-sdk` 1.0.22 (runtime 1.0.98). The only module that imports the SDK.
- * Behavior notes come from the Phase 0 spike (docs/spike-notes.md).
+ * AgentRuntime over `@microsoft/copilot-sdk` 2.0.16 (runtime 1.0.129, wire protocol 4). The only module that imports
+ * the SDK (with sdk-transcript.ts for event types). Behavior notes come from the Phase 0 spike (docs/spike-notes.md).
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
@@ -14,7 +14,17 @@ import type {
   MarketplaceCatalogPlugin,
   MarketplaceItem,
 } from "@aria/protocol";
-import { CopilotClient, RuntimeConnection, defineTool, type CopilotSession, type MCPServerConfig, type PermissionRequest, type PermissionRequestResult, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
+import {
+  CopilotClient,
+  RuntimeConnection,
+  defineTool,
+  type CopilotSession,
+  type CreateSessionOptions,
+  type MCPServerConfig,
+  type PermissionRequest,
+  type PermissionRequestResult,
+  type SessionEvent,
+} from "@microsoft/copilot-sdk";
 import { usualFolders } from "../util/install.ts";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
@@ -58,7 +68,7 @@ import { sanitizeSessionName } from "../util/session-name.ts";
 
 export { runtimeEnv, sanitizeSessionName };
 
-type Effort = NonNullable<SessionConfig["reasoningEffort"]>;
+type Effort = NonNullable<NonNullable<CreateSessionOptions["inference"]>["reasoningEffort"]>;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** How long a shutdown may take before the runtime process is force-stopped. */
@@ -215,9 +225,12 @@ function toSdkTool(tool: AnyAriaTool) {
  * marked read-only. `shapeResult` sees each answer whole (its `contents`, not the model's copy, which is cut when it is
  * large) and may replace what the model gets. The session's own tools go as they did.
  */
-function drafterHooks({ tools, beforeTool, shapeResult }: Pick<TrackerDrafterSessionRequest, "tools" | "beforeTool" | "shapeResult">): NonNullable<SessionConfig["hooks"]> {
+type SessionHooks = NonNullable<NonNullable<CreateSessionOptions["hooks"]>["handlers"]>;
+type LargeOutputConfig = NonNullable<NonNullable<CreateSessionOptions["tools"]>["largeOutput"]>;
+
+function drafterHooks({ tools, beforeTool, shapeResult }: Pick<TrackerDrafterSessionRequest, "tools" | "beforeTool" | "shapeResult">): SessionHooks {
   const own = new Set(tools.map((tool) => tool.name));
-  const hooks: NonNullable<SessionConfig["hooks"]> = {};
+  const hooks: SessionHooks = {};
   if (beforeTool) {
     hooks.onPreToolUse = async (input) => {
       if (own.has(input.toolName)) return undefined;
@@ -269,16 +282,16 @@ interface Starting {
  * default toolset, 19 read tools. Every session ARIA opens passes the same, so the inventory lists what the sessions
  * get; ARIA's rules decide which of them a session may use (D31, D33, D35).
  */
-const GITHUB_TOOLS = { githubMcpToolConfig: {} } as const;
+const GITHUB_TOOLS = { mcp: {} } as const;
 
 /** Sandbox features ARIA's worker policy needs: shell commands, and host filtering for the registry allowlist. */
 const NEEDED_SANDBOX_FEATURES = ["shell", "network_filtering"];
 
-/** The runtime's program in `@github/copilot-sdk-<platform>-<arch>` under the `nodeModules` folder. */
+/** The runtime's program in `@microsoft/copilot-sdk-<platform>-<arch>` under the `nodeModules` folder. */
 function bundledRuntimeIn(nodeModules: string, platform: NodeJS.Platform, arch: string): string {
   const p = platform === "win32" ? path.win32 : path.posix;
   const platArch = `${platform}-${arch}`;
-  return p.join(nodeModules, `@github/copilot-sdk-${platArch}`, "prebuilds", platArch, platform === "win32" ? "copilot-runtime.exe" : "copilot-runtime");
+  return p.join(nodeModules, `@microsoft/copilot-sdk-${platArch}`, "prebuilds", platArch, platform === "win32" ? "copilot-runtime.exe" : "copilot-runtime");
 }
 
 /**
@@ -327,7 +340,7 @@ export function runtimeSearchDirs(
 /** The folders Node looks in for packages from here (inside a packaged app, those are in app.asar). */
 function packageSearchPaths(): string[] {
   try {
-    return createRequire(import.meta.url).resolve.paths("@github/copilot-sdk") ?? [];
+    return createRequire(import.meta.url).resolve.paths("@microsoft/copilot-sdk") ?? [];
   } catch {
     // Nowhere to look: the packaged app's resources folder is still tried.
     return [];
@@ -366,7 +379,7 @@ export function findCopilotCli(
 }
 
 /**
- * The runtime bundled with ARIA's SDK (`@github/copilot-sdk-<platform>-<arch>`), whose wire protocol the SDK is
+ * The runtime bundled with ARIA's SDK (`@microsoft/copilot-sdk-<platform>-<arch>`), whose wire protocol the SDK is
  * known to speak. In a packaged app it's the copy unpacked next to app.asar (a program inside app.asar can't be
  * started); in a checkout, the one Node finds from here (node_modules).
  */
@@ -415,42 +428,11 @@ async function runtimeVersion(client: CopilotClient): Promise<string | undefined
 }
 
 /**
- * Copilot CLI's public Microsoft Entra client ID (`aebc6443-996d-45c2-90f0-388ff96faa56`).
- * Runtimes >= 1.0.105 require the SDK host to supply `entra.clientId` on the `connect` RPC handshake so Microsoft
- * Entra MCP OAuth registrations (`~/.copilot/mcp-oauth-config/`) and `session.mcp.oauth.login` share the same client
- * identity as the interactive `copilot` CLI. Older runtimes (e.g. 1.0.98) reject unknown fields on `connect`, in which
- * case we fall back to the plain `connect` payload.
+ * Copilot CLI's public Microsoft Entra client ID (`aebc6443-996d-45c2-90f0-388ff96faa56`), passed via
+ * `CopilotClientOptions.entra` on the `connect` RPC handshake so Microsoft Entra MCP OAuth registrations
+ * (`~/.copilot/mcp-oauth-config/`) and `session.mcp.oauth.login` share the same client identity as `copilot` CLI.
  */
 export const COPILOT_CLI_ENTRA_CLIENT_ID = "aebc6443-996d-45c2-90f0-388ff96faa56";
-
-export function configureEntraClient(client: CopilotClient, entraClientId: string = COPILOT_CLI_ENTRA_CLIENT_ID): CopilotClient {
-  const internalClient = client as unknown as {
-    verifyProtocolVersion?: () => Promise<void>;
-    internalRpc?: { connect?: (params: Record<string, unknown>) => Promise<unknown> };
-  };
-  if (typeof internalClient.verifyProtocolVersion === "function") {
-    const origVerify = internalClient.verifyProtocolVersion.bind(client);
-    internalClient.verifyProtocolVersion = async function (this: typeof internalClient) {
-      const rpc = this.internalRpc;
-      if (rpc && typeof rpc.connect === "function") {
-        const origConnect = rpc.connect.bind(rpc);
-        rpc.connect = async (params: Record<string, unknown>) => {
-          try {
-            return await origConnect({ ...params, entra: { clientId: entraClientId } });
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            if (/unknown field\s+`?entra`?/i.test(msg)) {
-              return await origConnect(params);
-            }
-            throw err;
-          }
-        };
-      }
-      return origVerify();
-    };
-  }
-  return client;
-}
 
 /**
  * Models the runtime's built-in catalog names that the account's models.list may leave out. Listed with their names so a
@@ -496,17 +478,18 @@ export class CopilotRuntime implements AgentRuntime {
     this.findBundled = locate.bundled ?? (createClient ? () => undefined : () => findBundledCopilotRuntime());
     const baseFactory: RuntimeClientFactory =
       createClient ??
-      ((env, cliPath) => {
-        const connection = cliPath ? RuntimeConnection.forStdio({ path: cliPath }) : undefined;
-        return new CopilotClient({
-          ...(connection ? { connection } : {}),
-          env: { ...runtimeEnv(), ...env },
-          logLevel: "warning",
-          enableRemoteSessions: true,
-          useLoggedInUser: true,
-        });
-      });
-    this.createClient = (env, cliPath) => configureEntraClient(baseFactory(env, cliPath));
+      ((env, cliPath) =>
+        new CopilotClient({
+          mode: "coding-agent",
+          runtime: RuntimeConnection.forSpawnedStdio({
+            ...(cliPath ? { path: cliPath } : {}),
+            env: { ...runtimeEnv(), ...env },
+          }),
+          observability: { logLevel: "warning" },
+          github: { useLoggedInUser: true },
+          entra: { clientId: COPILOT_CLI_ENTRA_CLIENT_ID },
+        }));
+    this.createClient = baseFactory;
   }
 
   private get c(): CopilotClient {
@@ -703,20 +686,23 @@ export class CopilotRuntime implements AgentRuntime {
     const session = await this.c.createSession({
       ...(options.sessionId ? { sessionId: options.sessionId } : {}),
       clientName: "aria",
-      remoteSession: "off",
       enableConfigDiscovery: true,
-      enableSkills: true,
-      mcpOAuthTokenStorage: "persistent",
-      ...GITHUB_TOOLS,
-      ...(options.mcpServers && Object.keys(options.mcpServers).length
-        ? { mcpServers: options.mcpServers as Record<string, MCPServerConfig> }
-        : {}),
-      ...(options.pluginDirectories?.length ? { pluginDirectories: options.pluginDirectories } : {}),
-      ...(options.skillDirectories?.length ? { skillDirectories: options.skillDirectories } : {}),
-      ...(options.agentDirectories?.length ? { agentDirectories: options.agentDirectories } : {}),
-      ...(options.disabledSkills?.length ? { disabledSkills: options.disabledSkills } : {}),
-      ...(options.disabledMcpServers?.length ? { disabledMcpServers: options.disabledMcpServers } : {}),
-      onPermissionRequest: () => ({ kind: "reject", feedback: "Inventory only." }),
+      github: GITHUB_TOOLS,
+      skills: {
+        enabled: true,
+        ...(options.skillDirectories?.length ? { directories: options.skillDirectories } : {}),
+        ...(options.disabledSkills?.length ? { disabledSkills: options.disabledSkills } : {}),
+      },
+      ...(options.agentDirectories?.length ? { agents: { directories: options.agentDirectories } } : {}),
+      ...(options.pluginDirectories?.length ? { plugins: { directories: options.pluginDirectories } } : {}),
+      mcp: {
+        oauthTokenStorage: "persistent",
+        ...(options.mcpServers && Object.keys(options.mcpServers).length
+          ? { servers: options.mcpServers as Record<string, MCPServerConfig> }
+          : {}),
+        ...(options.disabledMcpServers?.length ? { disabledServers: options.disabledMcpServers } : {}),
+      },
+      permissions: { onRequest: () => ({ kind: "reject", feedback: "Inventory only." }) },
     });
     try {
       let servers = (await session.rpc.mcp.list()).servers;
@@ -943,19 +929,22 @@ export class CopilotRuntime implements AgentRuntime {
     session = await this.c.createSession({
       sessionId,
       clientName: "aria",
-      remoteSession: "off",
       enableConfigDiscovery: true,
-      mcpOAuthTokenStorage: "persistent",
-      ...(options.disabledMcpServers?.length ? { disabledMcpServers: options.disabledMcpServers } : {}),
-      ...(mcpServers && Object.keys(mcpServers).length
-        ? { mcpServers: mcpServers as Record<string, MCPServerConfig> }
-        : {}),
-      ...(pluginDirectories?.length ? { pluginDirectories } : {}),
-      onPermissionRequest: () => ({ kind: "reject", feedback: "Sign-in only." }),
-      onEvent: (event: SessionEvent) => {
-        if (!listening || event.type !== "session.mcp_server_status_changed" || event.data.serverName !== serverName) return;
-        if (event.data.status === "connected") void finish({ status: "connected" });
-        else if (event.data.status === "failed") void finish({ status: "failed", error: event.data.error ?? "the server couldn't connect" });
+      mcp: {
+        oauthTokenStorage: "persistent",
+        ...(options.disabledMcpServers?.length ? { disabledServers: options.disabledMcpServers } : {}),
+        ...(mcpServers && Object.keys(mcpServers).length
+          ? { servers: mcpServers as Record<string, MCPServerConfig> }
+          : {}),
+      },
+      ...(pluginDirectories?.length ? { plugins: { directories: pluginDirectories } } : {}),
+      permissions: { onRequest: () => ({ kind: "reject", feedback: "Sign-in only." }) },
+      events: {
+        onEvent: (event: SessionEvent) => {
+          if (!listening || event.type !== "session.mcp_server_status_changed" || event.data.serverName !== serverName) return;
+          if (event.data.status === "connected") void finish({ status: "connected" });
+          else if (event.data.status === "failed") void finish({ status: "failed", error: event.data.error ?? "the server couldn't connect" });
+        },
       },
     });
     timer = setTimeout(() => void finish({ status: "timed_out" }), options.timeoutMs ?? 5 * 60_000);
@@ -1010,11 +999,10 @@ export class CopilotRuntime implements AgentRuntime {
     const session = await this.c.createSession({
       clientName: "aria",
       sessionId,
-      remoteSession: "off",
       enableConfigDiscovery: false,
       workingDirectory,
-      availableTools: [],
-      onPermissionRequest: () => ({ kind: "reject" as const }),
+      tools: { availableTools: [] },
+      permissions: { onRequest: () => ({ kind: "reject" as const }) },
     });
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -1055,40 +1043,51 @@ export class CopilotRuntime implements AgentRuntime {
     const live = new TranscriptMapper({ ...CONDUCTOR_MAPPER, live: true });
     const base = {
       clientName: "aria",
-      remoteSession: "off" as const,
       enableConfigDiscovery: true,
-      enableSkills: true,
       model: config.model,
-      ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort as Effort } : {}),
-      streaming: true,
+      ...(config.reasoningEffort ? { inference: { reasoningEffort: config.reasoningEffort as Effort } } : {}),
       workingDirectory: config.workingDirectory,
-      infiniteSessions: { enabled: true },
+      state: { infiniteSessions: { enabled: true } },
       systemMessage: { mode: "append" as const, content: config.systemPrompt },
-      tools: config.tools.map(toSdkTool),
-      availableTools: config.availableTools,
-      disabledMcpServers: config.disabledMcpServers,
-      ...(config.mcpServers && Object.keys(config.mcpServers).length
-        ? { mcpServers: config.mcpServers as Record<string, MCPServerConfig> }
-        : {}),
-      ...(config.pluginDirectories?.length ? { pluginDirectories: config.pluginDirectories } : {}),
-      ...(config.skillDirectories?.length ? { skillDirectories: config.skillDirectories } : {}),
-      ...(config.agentDirectories?.length ? { agentDirectories: config.agentDirectories } : {}),
-      ...(config.disabledSkills?.length ? { disabledSkills: config.disabledSkills } : {}),
-      mcpOAuthTokenStorage: "persistent" as const,
-      ...GITHUB_TOOLS,
-      onPermissionRequest: async (request: PermissionRequest) => toResult(await config.policy.decide(toAsk(request))),
-      onAutoModeSwitchRequest: () => "no" as const,
-      onEvent: (event: SessionEvent) => {
-        const mapped = mapEvent(event);
-        if (mapped) config.onEvent(mapped);
-        if (event.type === "assistant.usage") {
-          const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
-          if (typeof nano === "number" && nano > 0) {
-            config.onEvent({ type: "usage", nanoAiu: nano });
+      tools: {
+        definitions: config.tools.map(toSdkTool),
+        availableTools: config.availableTools,
+      },
+      mcp: {
+        oauthTokenStorage: "persistent" as const,
+        disabledServers: config.disabledMcpServers,
+        ...(config.mcpServers && Object.keys(config.mcpServers).length
+          ? { servers: config.mcpServers as Record<string, MCPServerConfig> }
+          : {}),
+      },
+      ...(config.pluginDirectories?.length ? { plugins: { directories: config.pluginDirectories } } : {}),
+      skills: {
+        enabled: true,
+        ...(config.skillDirectories?.length ? { directories: config.skillDirectories } : {}),
+        ...(config.disabledSkills?.length ? { disabledSkills: config.disabledSkills } : {}),
+      },
+      ...(config.agentDirectories?.length ? { agents: { directories: config.agentDirectories } } : {}),
+      github: GITHUB_TOOLS,
+      permissions: {
+        onRequest: async (request: PermissionRequest) => toResult(await config.policy.decide(toAsk(request))),
+      },
+      interaction: {
+        onAutoModeSwitchRequest: () => "no" as const,
+      },
+      events: {
+        streaming: true,
+        onEvent: (event: SessionEvent) => {
+          const mapped = mapEvent(event);
+          if (mapped) config.onEvent(mapped);
+          if (event.type === "assistant.usage") {
+            const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
+            if (typeof nano === "number" && nano > 0) {
+              config.onEvent({ type: "usage", nanoAiu: nano });
+            }
           }
-        }
-        const entries = live.apply(event);
-        if (entries.length) config.onEvent({ type: "transcript", entries });
+          const entries = live.apply(event);
+          if (entries.length) config.onEvent({ type: "transcript", entries });
+        },
       },
     };
     const resumed = await this.sessionExists(config.sessionId);
@@ -1327,16 +1326,17 @@ export class CopilotRuntime implements AgentRuntime {
       session = await this.c.createSession({
         sessionId,
         clientName: "aria",
-        remoteSession: "off",
         enableConfigDiscovery: true,
-        mcpOAuthTokenStorage: "persistent",
-        ...GITHUB_TOOLS,
-        ...(options.disabledMcpServers?.length ? { disabledMcpServers: options.disabledMcpServers } : {}),
-        ...(options.mcpServers && Object.keys(options.mcpServers).length
-          ? { mcpServers: options.mcpServers as Record<string, MCPServerConfig> }
-          : {}),
-        ...(options.pluginDirectories?.length ? { pluginDirectories: options.pluginDirectories } : {}),
-        onPermissionRequest: () => ({ kind: "reject", feedback: "Server probe only." }),
+        github: GITHUB_TOOLS,
+        mcp: {
+          oauthTokenStorage: "persistent",
+          ...(options.disabledMcpServers?.length ? { disabledServers: options.disabledMcpServers } : {}),
+          ...(options.mcpServers && Object.keys(options.mcpServers).length
+            ? { servers: options.mcpServers as Record<string, MCPServerConfig> }
+            : {}),
+        },
+        ...(options.pluginDirectories?.length ? { plugins: { directories: options.pluginDirectories } } : {}),
+        permissions: { onRequest: () => ({ kind: "reject", feedback: "Server probe only." }) },
       });
       const deadline = Date.now() + (options.timeoutMs ?? 15_000);
       let server = (await session.rpc.mcp.list()).servers.find((s) => s.name === serverName);
@@ -1489,84 +1489,93 @@ export class CopilotRuntime implements AgentRuntime {
       session = await this.c.createSession({
         sessionId,
         clientName: "aria",
-        remoteSession: "off",
         enableConfigDiscovery: true,
         ...(model ? { model } : {}),
-        ...(model && reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
-        largeOutput: { enabled: false },
-        toolSearch: { enabled: false },
-        mcpOAuthTokenStorage: "persistent",
-        ...(github ? GITHUB_TOOLS : {}),
-        disabledMcpServers,
-        ...(request.mcpServers && Object.keys(request.mcpServers).length
-          ? { mcpServers: request.mcpServers as Record<string, MCPServerConfig> }
-          : {}),
-        ...(request.pluginDirectories?.length ? { pluginDirectories: request.pluginDirectories } : {}),
-        availableTools: [`mcp:${wireName}`],
-        onAutoModeSwitchRequest: () => "no",
-        onEvent: (event: SessionEvent) => {
-          if (event.agentId) return;
-          if (event.type === "tool.execution_start" && (event.data.toolName === wireName || event.data.toolName === tool)) {
-            if (!approvedCallId || event.data.toolCallId === approvedCallId) {
-              startedCallId ??= event.data.toolCallId;
-            }
-          } else if (event.type === "tool.execution_complete") {
-            const targetId = approvedCallId ?? startedCallId;
-            if (targetId !== undefined && event.data.toolCallId === targetId) {
-              completedTool = { success: event.data.success, result: event.data.result, error: event.data.error };
-            }
-          } else if (event.type === "session.error") {
-            sessionError ??= event.data.message;
-          }
+        ...(model && reasoningEffort ? { inference: { reasoningEffort: reasoningEffort as Effort } } : {}),
+        ...(github ? { github: GITHUB_TOOLS } : {}),
+        mcp: {
+          oauthTokenStorage: "persistent",
+          disabledServers: disabledMcpServers,
+          ...(request.mcpServers && Object.keys(request.mcpServers).length
+            ? { servers: request.mcpServers as Record<string, MCPServerConfig> }
+            : {}),
         },
-        onPermissionRequest: (req: PermissionRequest): PermissionRequestResult => {
-          permAttempts++;
-          if (signal?.aborted) {
-            rejectFirstAndAbort("the action was cancelled");
-            return { kind: "reject", feedback: "Cancelled." };
-          }
-          if (permAttempts > 1 || completedTool !== undefined) {
-            // The first call was already decided; block any second call and abort the turn without erasing the first call's outcome.
-            void session?.abort().catch(ignoreCleanupFailure);
-            return { kind: "reject", feedback: "Blocked: only one tool call was approved." };
-          }
-          if (req.kind !== "mcp" || req.serverName !== server || (req.toolName !== wireName && req.toolName !== tool)) {
-            permRejected = true;
-            rejectFirstAndAbort(`only ${wireName} on ${server} was approved`);
-            return { kind: "reject", feedback: `Blocked: only ${wireName} is allowed.` };
-          }
-          const check = checkExactPayload(req.args, approvedArgs);
-          if (!check.ok) {
-            permRejected = true;
-            rejectFirstAndAbort(check.reason);
-            return { kind: "reject", feedback: `Blocked: ${check.reason}` };
-          }
-          approvedOnce = true;
-          if ("toolCallId" in req && typeof req.toolCallId === "string") approvedCallId = req.toolCallId;
-          return { kind: "approve-once" };
+        ...(request.pluginDirectories?.length ? { plugins: { directories: request.pluginDirectories } } : {}),
+        tools: {
+          largeOutput: { enabled: false },
+          search: { enabled: false },
+          availableTools: [`mcp:${wireName}`],
         },
-        hooks: {
-          onPreToolUse: (input) => {
-            preToolAttempts++;
+        interaction: { onAutoModeSwitchRequest: () => "no" },
+        events: {
+          onEvent: (event: SessionEvent) => {
+            if (event.agentId) return;
+            if (event.type === "tool.execution_start" && (event.data.toolName === wireName || event.data.toolName === tool)) {
+              if (!approvedCallId || event.data.toolCallId === approvedCallId) {
+                startedCallId ??= event.data.toolCallId;
+              }
+            } else if (event.type === "tool.execution_complete") {
+              const targetId = approvedCallId ?? startedCallId;
+              if (targetId !== undefined && event.data.toolCallId === targetId) {
+                completedTool = { success: event.data.success, result: event.data.result, error: event.data.error };
+              }
+            } else if (event.type === "session.error") {
+              sessionError ??= event.data.message;
+            }
+          },
+        },
+        permissions: {
+          onRequest: (req: PermissionRequest): PermissionRequestResult => {
+            permAttempts++;
             if (signal?.aborted) {
               rejectFirstAndAbort("the action was cancelled");
-              return { permissionDecision: "deny", permissionDecisionReason: "Cancelled." };
+              return { kind: "reject", feedback: "Cancelled." };
             }
-            if (preToolAttempts > 1) {
+            if (permAttempts > 1 || completedTool !== undefined) {
+              // The first call was already decided; block any second call and abort the turn without erasing the first call's outcome.
               void session?.abort().catch(ignoreCleanupFailure);
-              return { permissionDecision: "deny", permissionDecisionReason: "Blocked: only one tool call was approved." };
+              return { kind: "reject", feedback: "Blocked: only one tool call was approved." };
             }
-            if (input.toolName !== wireName && input.toolName !== tool) {
-              rejectFirstAndAbort(`only ${wireName} was approved`);
-              return { permissionDecision: "deny", permissionDecisionReason: `Blocked: only ${wireName} is allowed.` };
+            if (req.kind !== "mcp" || req.serverName !== server || (req.toolName !== wireName && req.toolName !== tool)) {
+              permRejected = true;
+              rejectFirstAndAbort(`only ${wireName} on ${server} was approved`);
+              return { kind: "reject", feedback: `Blocked: only ${wireName} is allowed.` };
             }
-            const check = checkExactPayload(input.toolArgs, approvedArgs);
+            const check = checkExactPayload(req.args, approvedArgs);
             if (!check.ok) {
+              permRejected = true;
               rejectFirstAndAbort(check.reason);
-              return { permissionDecision: "deny", permissionDecisionReason: `Blocked: ${check.reason}` };
+              return { kind: "reject", feedback: `Blocked: ${check.reason}` };
             }
-            preApprovedOnce = true;
-            return undefined;
+            approvedOnce = true;
+            if ("toolCallId" in req && typeof req.toolCallId === "string") approvedCallId = req.toolCallId;
+            return { kind: "approve-once" };
+          },
+        },
+        hooks: {
+          handlers: {
+            onPreToolUse: (input) => {
+              preToolAttempts++;
+              if (signal?.aborted) {
+                rejectFirstAndAbort("the action was cancelled");
+                return { permissionDecision: "deny", permissionDecisionReason: "Cancelled." };
+              }
+              if (preToolAttempts > 1) {
+                void session?.abort().catch(ignoreCleanupFailure);
+                return { permissionDecision: "deny", permissionDecisionReason: "Blocked: only one tool call was approved." };
+              }
+              if (input.toolName !== wireName && input.toolName !== tool) {
+                rejectFirstAndAbort(`only ${wireName} was approved`);
+                return { permissionDecision: "deny", permissionDecisionReason: `Blocked: only ${wireName} is allowed.` };
+              }
+              const check = checkExactPayload(input.toolArgs, approvedArgs);
+              if (!check.ok) {
+                rejectFirstAndAbort(check.reason);
+                return { permissionDecision: "deny", permissionDecisionReason: `Blocked: ${check.reason}` };
+              }
+              preApprovedOnce = true;
+              return undefined;
+            },
           },
         },
       });
@@ -1755,8 +1764,8 @@ export class CopilotRuntime implements AgentRuntime {
     options: {
       onToolResult?: (toolName: string, result: unknown) => void;
       onUsage?: (nanoAiu: number) => void;
-      hooks?: SessionConfig["hooks"];
-      largeOutput?: SessionConfig["largeOutput"];
+      hooks?: SessionHooks;
+      largeOutput?: LargeOutputConfig;
       workingDirectory?: string;
       configDiscovery?: boolean;
       timeoutMs: number;
@@ -1773,38 +1782,43 @@ export class CopilotRuntime implements AgentRuntime {
       session = await this.c.createSession({
         sessionId,
         clientName: "aria",
-        remoteSession: "off",
         enableConfigDiscovery: configDiscovery,
         ...(workingDirectory ? { workingDirectory } : {}),
         model,
-        ...(reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
+        ...(reasoningEffort ? { inference: { reasoningEffort: reasoningEffort as Effort } } : {}),
         systemMessage: { mode: "append", content: systemPrompt },
-        tools: tools.map(toSdkTool),
-        availableTools,
-        disabledMcpServers,
-        ...(request.mcpServers && Object.keys(request.mcpServers).length
-          ? { mcpServers: request.mcpServers as Record<string, MCPServerConfig> }
-          : {}),
-        ...(request.pluginDirectories?.length ? { pluginDirectories: request.pluginDirectories } : {}),
-        mcpOAuthTokenStorage: "persistent",
-        ...GITHUB_TOOLS,
-        ...(hooks ? { hooks } : {}),
-        ...(largeOutput ? { largeOutput } : {}),
-        onAutoModeSwitchRequest: () => "no",
-        onPermissionRequest: async (req: PermissionRequest) => toResult(await policy.decide(toAsk(req))),
-        onEvent: (event: SessionEvent) => {
-          if (event.agentId) return;
-          if (event.type === "tool.execution_start") {
-            callNames.set(event.data.toolCallId, event.data.toolName);
-          } else if (event.type === "tool.execution_complete") {
-            const name = callNames.get(event.data.toolCallId);
-            if (name && event.data.success && onToolResult) onToolResult(name, event.data.result);
-          } else if (event.type === "assistant.usage") {
-            const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
-            if (onUsage && typeof nano === "number" && nano > 0) onUsage(nano);
-          } else if (event.type === "session.error") {
-            sessionError ??= event.data.message;
-          }
+        tools: {
+          definitions: tools.map(toSdkTool),
+          availableTools,
+          ...(largeOutput ? { largeOutput } : {}),
+        },
+        mcp: {
+          oauthTokenStorage: "persistent",
+          disabledServers: disabledMcpServers,
+          ...(request.mcpServers && Object.keys(request.mcpServers).length
+            ? { servers: request.mcpServers as Record<string, MCPServerConfig> }
+            : {}),
+        },
+        ...(request.pluginDirectories?.length ? { plugins: { directories: request.pluginDirectories } } : {}),
+        github: GITHUB_TOOLS,
+        ...(hooks ? { hooks: { handlers: hooks } } : {}),
+        interaction: { onAutoModeSwitchRequest: () => "no" },
+        permissions: { onRequest: async (req: PermissionRequest) => toResult(await policy.decide(toAsk(req))) },
+        events: {
+          onEvent: (event: SessionEvent) => {
+            if (event.agentId) return;
+            if (event.type === "tool.execution_start") {
+              callNames.set(event.data.toolCallId, event.data.toolName);
+            } else if (event.type === "tool.execution_complete") {
+              const name = callNames.get(event.data.toolCallId);
+              if (name && event.data.success && onToolResult) onToolResult(name, event.data.result);
+            } else if (event.type === "assistant.usage") {
+              const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
+              if (onUsage && typeof nano === "number" && nano > 0) onUsage(nano);
+            } else if (event.type === "session.error") {
+              sessionError ??= event.data.message;
+            }
+          },
         },
       });
 
@@ -1847,28 +1861,31 @@ export class CopilotRuntime implements AgentRuntime {
       session = await this.c.createSession({
         sessionId,
         clientName: "aria",
-        remoteSession: "off",
         model,
-        ...(reasoningEffort ? { reasoningEffort: reasoningEffort as Effort } : {}),
-        allowedModels: [model],
+        ...(reasoningEffort ? { inference: { reasoningEffort: reasoningEffort as Effort } } : {}),
+        policy: { allowedModels: [model] },
         systemMessage: { mode: "append", content: systemPrompt },
-        availableTools: [],
-        disabledMcpServers,
-        onAutoModeSwitchRequest: () => "no",
-        onPermissionRequest: () => ({ kind: "reject", feedback: "Utility summary session: no tools are allowed." }),
+        tools: { availableTools: [] },
+        mcp: { disabledServers: disabledMcpServers },
+        interaction: { onAutoModeSwitchRequest: () => "no" },
+        permissions: { onRequest: () => ({ kind: "reject", feedback: "Utility summary session: no tools are allowed." }) },
         hooks: {
-          onPreToolUse: () => ({ permissionDecision: "deny", permissionDecisionReason: "Utility summary session: no tools are allowed." }),
+          handlers: {
+            onPreToolUse: () => ({ permissionDecision: "deny", permissionDecisionReason: "Utility summary session: no tools are allowed." }),
+          },
         },
-        onEvent: (event: SessionEvent) => {
-          if (event.agentId) return;
-          if (event.type === "assistant.message" && event.data.content.trim()) {
-            assistantText = event.data.content.trim();
-          } else if (event.type === "assistant.usage") {
-            const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
-            if (onUsage && typeof nano === "number" && nano > 0) onUsage(nano);
-          } else if (event.type === "session.error") {
-            sessionError ??= event.data.message;
-          }
+        events: {
+          onEvent: (event: SessionEvent) => {
+            if (event.agentId) return;
+            if (event.type === "assistant.message" && event.data.content.trim()) {
+              assistantText = event.data.content.trim();
+            } else if (event.type === "assistant.usage") {
+              const nano = (event.data?.copilotUsage as { totalNanoAiu?: number } | undefined)?.totalNanoAiu;
+              if (onUsage && typeof nano === "number" && nano > 0) onUsage(nano);
+            } else if (event.type === "session.error") {
+              sessionError ??= event.data.message;
+            }
+          },
         },
       });
 
@@ -2032,45 +2049,61 @@ export class CopilotRuntime implements AgentRuntime {
     const base = {
       clientName: "aria",
       enableConfigDiscovery: true,
-      enableSkills: true,
       model: config.model,
-      ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort as Effort } : {}),
+      ...(config.reasoningEffort ? { inference: { reasoningEffort: config.reasoningEffort as Effort } } : {}),
       // Pinned to its own model, so the runtime can't silently fall back to another one (PLAN.md §4.12, D15).
-      allowedModels: [config.model],
-      ...(isCloud ? { streaming: true } : {}),
+      policy: { allowedModels: [config.model] },
       ...(!isCloud && config.workingDirectory ? { workingDirectory: config.workingDirectory } : {}),
-      ...(!isCloud ? (config.remote ? { remote: true, remoteSession: "on" as const } : { remoteSession: "off" as const }) : {}),
-      infiniteSessions: { enabled: true },
-      ...(!isCloud && config.tools?.length ? { tools: config.tools.map(toSdkTool) } : {}),
-      availableTools: config.availableTools,
-      disabledMcpServers: config.disabledMcpServers,
-      ...(config.mcpServers && Object.keys(config.mcpServers).length
-        ? { mcpServers: config.mcpServers as Record<string, MCPServerConfig> }
-        : {}),
-      ...(config.pluginDirectories?.length ? { pluginDirectories: config.pluginDirectories } : {}),
-      ...(config.skillDirectories?.length ? { skillDirectories: config.skillDirectories } : {}),
-      ...(config.agentDirectories?.length ? { agentDirectories: config.agentDirectories } : {}),
-      ...(config.disabledSkills?.length ? { disabledSkills: config.disabledSkills } : {}),
-      mcpOAuthTokenStorage: "persistent" as const,
-      ...GITHUB_TOOLS,
-      onPermissionRequest: async (request: PermissionRequest) => toResult(await config.policy.decide(toAsk(request))),
-      onUserInputRequest: async (request: { question: string; choices?: string[]; allowFreeform?: boolean }) =>
-        config.onQuestion({ question: request.question, ...(request.choices?.length ? { choices: request.choices } : {}), allowFreeform: request.allowFreeform ?? true }),
-      onExitPlanModeRequest: async (request: { summary: string; planContent?: string; actions: string[]; recommendedAction: string }) => {
-        const planText = request.planContent?.trim() || (await readSessionPlan(session, config.sessionId));
-        const decision = await config.onPlan({
-          summary: request.summary,
-          ...(planText ? { plan: planText } : {}),
-          actions: request.actions,
-          ...(request.recommendedAction ? { recommended: request.recommendedAction } : {}),
-        });
-        // Phase 0: approving with an action continues the work in that mode, in the same turn.
-        return decision.approved ? { approved: true, ...(decision.mode ? { selectedAction: decision.mode } : {}) } : { approved: false, ...(decision.feedback ? { feedback: decision.feedback } : {}) };
+      state: { infiniteSessions: { enabled: true } },
+      tools: {
+        ...(!isCloud && config.tools?.length ? { definitions: config.tools.map(toSdkTool) } : {}),
+        availableTools: config.availableTools,
       },
-      onAutoModeSwitchRequest: () => "no" as const,
-      onEvent,
+      mcp: {
+        oauthTokenStorage: "persistent" as const,
+        disabledServers: config.disabledMcpServers,
+        ...(config.mcpServers && Object.keys(config.mcpServers).length
+          ? { servers: config.mcpServers as Record<string, MCPServerConfig> }
+          : {}),
+      },
+      ...(config.pluginDirectories?.length ? { plugins: { directories: config.pluginDirectories } } : {}),
+      skills: {
+        enabled: true,
+        ...(config.skillDirectories?.length ? { directories: config.skillDirectories } : {}),
+        ...(config.disabledSkills?.length ? { disabledSkills: config.disabledSkills } : {}),
+      },
+      github: GITHUB_TOOLS,
+      permissions: {
+        onRequest: async (request: PermissionRequest) => toResult(await config.policy.decide(toAsk(request))),
+      },
+      interaction: {
+        onUserInputRequest: async (request: { question: string; choices?: string[]; allowFreeform?: boolean }) =>
+          config.onQuestion({ question: request.question, ...(request.choices?.length ? { choices: request.choices } : {}), allowFreeform: request.allowFreeform ?? true }),
+        onExitPlanModeRequest: async (request: { summary: string; planContent?: string; actions: string[]; recommendedAction: string }) => {
+          const planText = request.planContent?.trim() || (await readSessionPlan(session, config.sessionId));
+          const decision = await config.onPlan({
+            summary: request.summary,
+            ...(planText ? { plan: planText } : {}),
+            actions: request.actions,
+            ...(request.recommendedAction ? { recommended: request.recommendedAction } : {}),
+          });
+          // Phase 0: approving with an action continues the work in that mode, in the same turn.
+          return decision.approved ? { approved: true, ...(decision.mode ? { selectedAction: decision.mode } : {}) } : { approved: false, ...(decision.feedback ? { feedback: decision.feedback } : {}) };
+        },
+        onAutoModeSwitchRequest: () => "no" as const,
+      },
+      events: {
+        ...(isCloud ? { streaming: true } : {}),
+        onEvent,
+      },
     };
-    const withAgent = () => ({ ...base, ...(agent ? { agent } : {}) });
+    const withAgent = () => {
+      const agents = {
+        ...(config.agentDirectories?.length ? { directories: config.agentDirectories } : {}),
+        ...(agent ? { selected: agent } : {}),
+      };
+      return Object.keys(agents).length ? { ...base, agents } : base;
+    };
     const create = () =>
       isCloud
         ? this.c.createSession({
@@ -2152,6 +2185,13 @@ export class CopilotRuntime implements AgentRuntime {
     } catch (error) {
       await live.disconnect().catch(ignoreCleanupFailure);
       throw error;
+    }
+    if (!isCloud && config.remote && typeof live.rpc?.remote?.enable === "function") {
+      const remoteRes = await live.rpc.remote.enable({ mode: "on" }).catch((error: unknown) => {
+        emit({ type: "warning", message: `Couldn't enable remote steering for this session: ${error instanceof Error ? error.message : String(error)}` });
+        return undefined;
+      });
+      if (remoteRes?.url) emitRemoteInfo(remoteRes.url, undefined);
     }
     if (isCloud || config.remote) {
       await scanExistingEvents();
@@ -2286,7 +2326,7 @@ async function readSessionPlan(session: CopilotSession | undefined, fallbackSess
  */
 async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sandbox"]): Promise<void> {
   if (!sandbox) {
-    await session.rpc.options.update({ sandboxConfig: { enabled: false }, sandboxConfigSource: "session_flag" }).catch(() => {
+    await session.rpc.options.update({ permissions: { sandbox: { enabled: false }, sandboxSource: "session_flag" } }).catch(() => {
       // If it can't be turned off, it stays on: stricter, never looser.
     });
     return;
@@ -2320,23 +2360,27 @@ async function applySandbox(session: CopilotSession, sandbox: WorkerConfig["sand
     }
   }
   const result = await session.rpc.options.update({
-    sandboxConfig: {
-      enabled: true,
-      addCurrentWorkingDirectory: true,
-      // Bypass requests are still confined by ARIA's policy handler and return approve-once for only the pending,
-      // exact request. Task and persistent scopes are ARIA-owned grants, never runtime-wide bypasses.
-      allowBypass: true,
-      // Workspace sandbox enables standard dev-tool grants; Strict keeps allowDevToolAccess off and relies on explicit read-only grants.
-      allowDevToolAccess: sandbox.allowDevToolAccess === true,
-      sandboxMcpServers: false,
-      userPolicy: {
-        filesystem: { readwritePaths, readonlyPaths: sandbox.readonly, ...(sandbox.denied ? { deniedPaths: sandbox.denied } : {}) },
-        network,
+    permissions: {
+      sandbox: {
+        enabled: true,
+        addCurrentWorkingDirectory: true,
+        // Bypass requests are still confined by ARIA's policy handler and return approve-once for only the pending,
+        // exact request. Task and persistent scopes are ARIA-owned grants, never runtime-wide bypasses.
+        allowBypass: true,
+        // Workspace sandbox enables standard dev-tool grants; Strict keeps allowDevToolAccess off and relies on explicit read-only grants.
+        allowDevToolAccess: sandbox.allowDevToolAccess === true,
+        sandboxMcpServers: false,
+        userPolicy: {
+          filesystem: { readwritePaths, readonlyPaths: sandbox.readonly, ...(sandbox.denied ? { deniedPaths: sandbox.denied } : {}) },
+          network,
+        },
       },
+      sandboxSource: "session_flag",
     },
-    sandboxConfigSource: "session_flag",
-    // Without flags of ARIA's the runtime starts its shell its own way (bash: `--norc --noprofile`).
-    shell: { ...(sandbox.processFlags.length ? { processFlags: sandbox.processFlags } : {}), initScripts: [{ path: sandbox.initScript, shell: sandbox.shell }] },
+    tools: {
+      // Without flags of ARIA's the runtime starts its shell its own way (bash: `--norc --noprofile`).
+      shell: { ...(sandbox.processFlags.length ? { processFlags: sandbox.processFlags } : {}), initScripts: [{ path: sandbox.initScript, shell: sandbox.shell }] },
+    },
   });
   if (!result.success) throw new Error("the runtime didn't accept the sandbox settings");
 }

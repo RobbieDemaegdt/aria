@@ -5,7 +5,7 @@
  *   npm run selftest
  */
 import assert from "node:assert/strict";
-import type { PermissionRequest, SessionEvent } from "@github/copilot-sdk";
+import type { PermissionRequest, SessionEvent } from "@microsoft/copilot-sdk";
 import { redact } from "./lib/log.ts";
 import { LOCAL_SHELL_SEGMENTS, scratchPolicy } from "./lib/policy.ts";
 import { waitForSettled } from "./lib/wait.ts";

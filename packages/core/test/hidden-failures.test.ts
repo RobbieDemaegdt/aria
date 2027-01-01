@@ -3,7 +3,7 @@
  * Telegram message that doesn't go out, and a workflow dispatch that can't read the runs first, are with the rest of
  * their tests (phase8b-phone-telegram.test.ts, watchers.test.ts).
  */
-import type { CopilotClient } from "@github/copilot-sdk";
+import type { CopilotClient } from "@microsoft/copilot-sdk";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -188,8 +188,8 @@ describe("the Copilot runtime", () => {
       stop: vi.fn(async () => []),
       forceStop: vi.fn(async () => {}),
       getSessionMetadata: vi.fn(async () => undefined),
-      createSession: vi.fn(async (cfg: { onEvent?: (event: unknown) => void }) => {
-        onEvent = cfg.onEvent;
+      createSession: vi.fn(async (cfg: { events?: { onEvent?: (event: unknown) => void } }) => {
+        onEvent = cfg.events?.onEvent;
         return session;
       }),
       resumeSession: vi.fn(async () => session),

@@ -167,7 +167,7 @@ export function whyBashAsks(
   const p = pathsOf(worktree);
   if (commands.length === 0) return "ARIA couldn't tell what it runs";
   if (!insideWorktree(cwd, worktree) || leadsOut(cwd, worktree)) return "it would run outside the worktree";
-  if (!ask.possiblePaths.every((file) => insideWorktree(p.resolve(cwd, file), worktree))) return "it refers to files outside the worktree";
+  if (!ask.possiblePaths.every((file) => NOWHERE.has(file) || insideWorktree(p.resolve(cwd, file), worktree))) return "it refers to files outside the worktree";
 
   /** Where the commands can be: the folder they start in, and each one a `cd` goes to. (Whether it got there isn't known here.) */
   const folders = [cwd];

@@ -11,7 +11,7 @@
  *
  *   npx tsx src/14-oauth-expiry.ts
  */
-import type { CopilotSession, SessionEvent } from "@github/copilot-sdk";
+import type { CopilotSession, SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog, eventPrinter } from "./lib/log.ts";
 import { startMockOAuthServer } from "./lib/mock-oauth-mcp.ts";
 import { realServerNames } from "./lib/policy.ts";
@@ -30,14 +30,18 @@ async function open(label: string, events: SessionEvent[]): Promise<CopilotSessi
   const print = eventPrinter(log, label);
   const session = await client.createSession({
     clientName: "aria-spike",
-    mcpOAuthTokenStorage: "in-memory",
-    disabledMcpServers: await realServerNames(client),
-    mcpServers: { [SERVER]: { type: "http", url: mock.url, tools: ["*"] } },
-    onPermissionRequest: () => ({ kind: "reject", feedback: "Inspection only." }),
-    onEvent: (e) => {
-      events.push(e);
-      if (QUIET.has(e.type)) print(e);
-      else log.record(`event:${label}`, e);
+    mcp: {
+      oauthTokenStorage: "in-memory",
+      disabledServers: await realServerNames(client),
+      servers: { [SERVER]: { type: "http", url: mock.url, tools: ["*"] } },
+    },
+    permissions: { onRequest: () => ({ kind: "reject", feedback: "Inspection only." }) },
+    events: {
+      onEvent: (e) => {
+        events.push(e);
+        if (QUIET.has(e.type)) print(e);
+        else log.record(`event:${label}`, e);
+      },
     },
   });
   sessions.push(session.sessionId);
