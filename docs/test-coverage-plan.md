@@ -57,7 +57,7 @@ new SDK version does is only as well tested as the fakes are true to it.
 - **The app is as it ships** when coverage is off. With it on, the specs ask each page for its counts; no page may send anything.
 - **A workflow of its own** (`.github/workflows/coverage.yml`): unit tests on Linux and Windows, UI specs on Linux, then one report. The
   jobs in `ci.yml` stay as they were.
-- **The gate** (D131): a pull request fails when a file has more lines, functions or branches that nothing runs than on `main`, or when a
+- **The gate** (D133): a pull request fails when a file has more lines, functions or branches that nothing runs than on `main`, or when a
   new file has any. Unit tests are repeatable, so what they see getting worse fails at once. What only UI specs run varies a little from run
   to run, so that may differ by up to 5 in a file.
 - **Screen tests can click:** `jsdom` and `@testing-library/react`, as in `apps/desktop/test/first-start.test.tsx`.

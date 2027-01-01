@@ -36,7 +36,7 @@ import type { ThreadMail } from "../proactive/drafter.ts";
 import type { UtilitySummaryRequest, UtilitySummaryResult } from "../runtime/types.ts";
 import type { Store } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
-import { cleanUntrustedText } from "../util/clean-text.ts";
+import { cleanUntrustedText, normalizeUntrustedText, truncateText } from "../util/clean-text.ts";
 import { extractJsonPayloads } from "../util/mcp-payloads.ts";
 
 export const DEFAULT_OUTLOOK_POLL_MINUTES = 5;
@@ -226,6 +226,112 @@ function extractAddressList(raw: unknown): string[] {
   return out;
 }
 
+export interface EmailBannerRule {
+  readonly id: string;
+  readonly pattern: RegExp;
+}
+
+const LEAD_ALERT_PREFIX =
+  "(?:(?:caution|warning|attention|notice|external(?:\\s+(?:e-?mail|message|sender))?)\\s*[:\\-—|]\\s*)?";
+
+/**
+ * Ordered, start-anchored patterns for common external-sender warning banners and security boilerplate prefixes.
+ * Append new rules here to support additional gateway/tenant templates without changing caller logic.
+ */
+export const EXTERNAL_EMAIL_BANNER_RULES: readonly EmailBannerRule[] = [
+  {
+    id: "external-tag-prefix",
+    pattern:
+      /^(?:\[\s*external(?:\s+(?:e-?mail|message|sender|source|warning|notice))?\s*\]|\*{1,3}\s*external(?:\s+(?:e-?mail|message|sender))?\s*\*{1,3}|external\s+(?:e-?mail|message|sender|warning|notice)\s*[:\-—|])\s*/i,
+  },
+  {
+    id: "caution-external-label",
+    pattern: /^(?:caution|warning|attention|notice)\s*:\s*external(?:\s+(?:e-?mail|message|sender|source))?(?=\s*(?:[:.\-—|]|$))\s*/i,
+  },
+  {
+    id: "microsoft-first-contact-safety-tip-addr",
+    pattern:
+      /^(?:some\s+people\s+who\s+received\s+this\s+(?:message|e-?mail)\s+)?(?:you\s+)?don['’]t\s+often\s+get\s+(?:e-?mail|messages?)\s+from\s+(?:[^.<>\n]{0,80}<[^>\s]{1,120}@[^>\s]{1,120}>|[^\s]{1,120}@[^\s]{1,120})\.?(?:\s*learn\s+why\s+this\s+is\s+important\.?(?:\s*\[https?:\/\/aka\.ms\/[^\]]{1,120}\])?)?\s*/i,
+  },
+  {
+    id: "microsoft-first-contact-safety-tip-learn",
+    pattern:
+      /^(?:some\s+people\s+who\s+received\s+this\s+(?:message|e-?mail)\s+)?(?:you\s+)?don['’]t\s+often\s+get\s+(?:e-?mail|messages?)\s+from\s+[^.!?\n]{1,120}\.?\s*learn\s+why\s+this\s+is\s+important\.?(?:\s*\[https?:\/\/aka\.ms\/[^\]]{1,120}\])?\s*/i,
+  },
+  {
+    id: "outside-organization-origin",
+    pattern: new RegExp(
+      `^${LEAD_ALERT_PREFIX}(?:` +
+        `this\\s+(?:e-?mail|message)\\s+(?:was\\s+sent|originated|came|comes|is)\\s+from\\s+outside\\b[^.!?]{0,140}` +
+        `|this\\s+(?:e-?mail|message)\\s+(?:was\\s+sent|originated|came|comes|is)\\s+(?:from\\s+)?an\\s+external\\s+(?:sender|source|domain|party)\\b[^.!?]{0,140}` +
+        `|you\\s+(?:have\\s+)?received\\s+this\\s+(?:e-?mail|message)\\s+from\\s+(?:(?:someone\\s+)?outside\\b|an\\s+external\\s+(?:sender|source|party))[^.!?]{0,140}` +
+        `|this\\s+is\\s+an\\s+external\\s+(?:e-?mail|message)(?=[^.!?]{0,120}(?:do\\s+not|don['’]t|please|caution|care|links|attachments|unless|unknown|safe|verify|sender))[^.!?]{0,140}` +
+      `)(?:[.!?…]+|$)\\s*`,
+      "i",
+    ),
+  },
+  {
+    id: "external-links-attachments-advice",
+    pattern: new RegExp(
+      `^${LEAD_ALERT_PREFIX}(?:` +
+        `(?:please\\s+)?(?:do\\s+not|don['’]t)\\s+click\\s+(?:any\\s+)?links\\s+or\\s+open\\s+(?:any\\s+)?attachments\\b[^.!?]{0,220}` +
+        `|(?:please\\s+)?(?:do\\s+not|don['’]t)\\s+(?:open\\s+(?:any\\s+)?attachments|click\\s+(?:any\\s+)?links)\\b[^.!?]{0,220}(?:safe|sender|source|recogni[sz]e|trust|expect)` +
+        `|(?:please\\s+)?(?:be\\s+careful|exercise\\s+caution|take\\s+care|think\\s+before\\s+(?:you\\s+)?click)\\b[^.!?]{0,220}(?:links|attachments|external|sender|source|safe)` +
+        `|(?:please\\s+)?verify\\s+the\\s+sender\\b[^.!?]{0,180}(?:links|attachments|safe|before)` +
+      `)(?:[.!?…]+|$)\\s*`,
+      "i",
+    ),
+  },
+];
+
+const EXTERNAL_BANNER_TRAILING_RE =
+  /^(?:learn\s+why\s+this\s+is\s+important\.?(?:\s*\[https?:\/\/aka\.ms\/[^\]]{1,120}\])?|why\s+is\s+this\s+important\??|report\s+(?:phishing|suspicious(?:\s+e-?mail)?)\.?)\s*/i;
+
+const MAX_BANNER_STRIP_PASSES = 6;
+
+/**
+ * Strips leading external-sender warning banners and boilerplate security prefixes from normalized email preview text.
+ * Only strips from the start of the preview so quoted text or ordinary content inside the email body is preserved.
+ */
+export function stripExternalEmailBanners(
+  text: string,
+  rules: readonly EmailBannerRule[] = EXTERNAL_EMAIL_BANNER_RULES,
+): string {
+  let current = text.replace(/\s+/g, " ").trim();
+  if (!current) return "";
+
+  let strippedAny = false;
+  for (let pass = 0; pass < MAX_BANNER_STRIP_PASSES && current.length > 0; pass++) {
+    let matched = false;
+    for (const rule of rules) {
+      const m = rule.pattern.exec(current);
+      if (m && m[0].length > 0) {
+        current = current.slice(m[0].length).replace(/^(?:[:|\-–—•·]+)\s*/, "").trimStart();
+        matched = true;
+        strippedAny = true;
+        break;
+      }
+    }
+    if (!matched && strippedAny) {
+      const trailing = EXTERNAL_BANNER_TRAILING_RE.exec(current);
+      if (trailing && trailing[0].length > 0) {
+        current = current.slice(trailing[0].length).replace(/^(?:[:|\-–—•·]+)\s*/, "").trimStart();
+        matched = true;
+      }
+    }
+    if (!matched) break;
+  }
+
+  return current.trim();
+}
+
+function cleanEmailPreview(raw: unknown, maxLen = 600): string | undefined {
+  const normalized = normalizeUntrustedText(raw);
+  if (!normalized) return undefined;
+  const stripped = stripExternalEmailBanners(normalized);
+  return truncateText(stripped, maxLen) || undefined;
+}
+
 function parseSingleMailObject(tracker: TaskTracker, obj: Record<string, unknown>, fallbackNow: number): ParsedOutlookMessage | undefined {
   const rawId = obj.id ?? obj.ID ?? obj.messageId ?? obj.MessageId ?? obj.internetMessageId;
   const messageId = typeof rawId === "string" ? cleanUntrustedText(rawId, 240) : typeof rawId === "number" ? String(rawId) : "";
@@ -260,7 +366,7 @@ function parseSingleMailObject(tracker: TaskTracker, obj: Record<string, unknown
 
   const bodyObj = obj.body && typeof obj.body === "object" && !Array.isArray(obj.body) ? (obj.body as Record<string, unknown>) : undefined;
   const rawPreview = obj.bodyPreview ?? obj.BodyPreview ?? obj.preview ?? obj.snippet ?? bodyObj?.content;
-  const preview = cleanUntrustedText(rawPreview, 600) || undefined;
+  const preview = cleanEmailPreview(rawPreview, 600);
   const trackerTaskId = tracker.extractTaskRef(subject, preview);
   const webLink = validateOutlookWebLink(obj.webLink ?? obj.WebLink);
   const conversationId = typeof obj.conversationId === "string" ? cleanUntrustedText(obj.conversationId, 200) || undefined : undefined;

@@ -38,7 +38,7 @@ them only when you mean to.
 ## Coverage
 
 CI fails a pull request that leaves a file with more lines, functions or branches that no test runs than `main` has, and wants a new file
-tested all the way ([D131](PLAN.md#03-decisions-log)). What only a UI spec runs may differ by up to 5 in a file, since two runs do. To see
+tested all the way ([D133](PLAN.md#03-decisions-log)). What only a UI spec runs may differ by up to 5 in a file, since two runs do. To see
 it on your computer:
 
 ```powershell

@@ -72,8 +72,9 @@ something, to remember a fact, or to look something up in your tracker or on Git
 | Start a new line without sending | **Shift+Enter** |
 | Message a running task | Type **@** and the task's name, then your message |
 | Say which project you mean | Type **#** and pick the project. See [chapter 3](03-background-tasks.md). |
+| Say which profile a task starts with | Type **!** and pick the profile. See [chapter 3](03-background-tasks.md#say-which-profile-you-want). |
 | See all the chat commands | Type **/** |
-| Close the list of @, # or / suggestions | **Esc** |
+| Close the list of @, #, ! or / suggestions | **Esc** |
 | Attach a file or an image | Paste it with **Ctrl+V**, drop it on the window, or click the paperclip |
 | Dictate instead of typing | Hold the **microphone** button, or hold **Ctrl+Shift+Space** (see [chapter 9](09-notifications-and-voice.md)) |
 | Open the quick prompt bar | **Ctrl+Space** |
@@ -155,7 +156,7 @@ A search box at the top finds a setting by any word in its name (Ctrl+F while th
 | **Ctrl+Alt+Space** | Open the quick prompt bar from any program. This is on by default, and you can turn it off in **Customize › General**. |
 | **Ctrl+Shift+Space** | Push-to-talk. Hold it, or click the microphone button. |
 | **Enter** / **Shift+Enter** | Send / new line (in the chat and in forms) |
-| **Esc** | Close the @, # or / suggestions, a menu, or the view you opened (a task's session, My work, Time and so on). Nothing you are typing is thrown away. |
+| **Esc** | Close the @, #, ! or / suggestions, a menu, or the view you opened (a task's session, My work, Time and so on). Nothing you are typing is thrown away. |
 
 ## Chat commands
 
@@ -178,11 +179,13 @@ without asking a model, so they cost no AI credits.
 | `/tour` | Starts a one-minute guided tour of the window. |
 | `/whats-new` | Shows the new features and fixes of this version. |
 
-Two other forms work in the chat:
+These forms work in the chat too:
 
 - **@task** (for example `@add-dark-mode`) sends your message to a running task, so you can steer it.
 - **#project** (for example `#billing`) says which project your message is about. A task for that message starts in that
   project and in no other.
+- **!profile** (for example `!deep`) says which [profile](10-models-and-budget.md#background-tasks-profiles) a task for your
+  message starts with.
 - **B-n**, **W-n**, **Q-n** and **P-n** are short numbers ARIA gives to a budget, a watch, a question and a permission. You can
   use them in a command, or in a Telegram message ([chapter 9](09-notifications-and-voice.md)).
 
@@ -191,7 +194,7 @@ Two other forms work in the chat:
 The quick prompt bar is a small box for one-off requests. Open it with **Ctrl+Space** inside ARIA, or with **Ctrl+Alt+Space**
 from any program. You can also open it from the tray menu.
 
-Type a question, a message to a task (`@`), or a command (`/`). Press **Enter**. The bar sends it and closes. What you asked
+Type a question, a message to a task (`@`), or a command (`/`). `#` and `!` work there too. Press **Enter**. The bar sends it and closes. What you asked
 appears in the chat, where ARIA's answer follows. You can also dictate into it with the microphone button.
 
 ## The tray icon

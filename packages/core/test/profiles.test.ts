@@ -1,6 +1,7 @@
+import { mentions } from "@aria/protocol";
 import { describe, expect, it } from "vitest";
 import { FakeRuntime } from "../src/runtime/fake.ts";
-import { matchProfile, mentions, Profiles } from "../src/tasks/profiles.ts";
+import { Profiles } from "../src/tasks/profiles.ts";
 import { Store } from "../src/store/store.ts";
 
 function setup() {
@@ -90,6 +91,45 @@ describe("Profiles", () => {
     expect(profiles.forTask({ requested: "deep", startedBy: "aria", reason: "A refactor across many files." })).toMatchObject({ profile: { name: "Deep" }, note: "A refactor across many files." });
     expect(() => profiles.forTask({ requested: "Turbo", startedBy: "aria" })).toThrow(/no profile called Turbo.*Default, Quick, Deep/);
   });
+
+  it.each(["me", "aria", "ask"] as const)("holds a !profile in your message against what ARIA passes (D132, policy %s)", (policy) => {
+    const { profiles } = setup();
+    profiles.seedIfEmpty();
+    profiles.setPolicy(policy);
+    const chose = (requested: string | undefined, message: string) => profiles.forTask({ ...(requested ? { requested } : {}), startedBy: "aria", lastUserMessage: message, reason: "Why." });
+    for (const requested of [undefined, "Default", "Quick", "Deep"]) {
+      expect(chose(requested, "!deep fix the dates")).toMatchObject({ profile: { name: "Deep" }, note: "You asked for Deep." });
+    }
+    // Your ! also wins over your own words, and "!default" keeps the default.
+    expect(chose("Quick", "!deep fix it, use quick")).toMatchObject({ profile: { name: "Deep" } });
+    expect(chose("Deep", "!default use deep")).toMatchObject({ profile: { name: "Default" }, note: "You asked for Default." });
+    // Two in one message: one of the two, and ARIA says which.
+    expect(chose("Quick", "!quick the docs, !deep the refactor")).toMatchObject({ profile: { name: "Quick" }, note: "You asked for Quick." });
+    expect(() => chose("CI fix", "!quick the docs, !deep the refactor")).toThrow("The user chose Quick or Deep for this message: pass one of them as profile.");
+    expect(() => chose(undefined, "!quick the docs, !deep the refactor")).toThrow(/pass one of them/);
+  });
+
+  it("doesn't switch the profile for a word that only sounds like one (D131)", () => {
+    const { profiles } = setup();
+    profiles.seedIfEmpty();
+    const message = "the deep copy in #billing loses the dates, fix it";
+    expect(profiles.forTask({ requested: "Deep", startedBy: "aria", lastUserMessage: message })).toEqual({
+      profile: expect.objectContaining({ name: "Default" }),
+      note: "Default: you didn't name a profile, so ARIA didn't use Deep.",
+    });
+    expect(profiles.forTask({ startedBy: "aria", lastUserMessage: message })).toEqual({ profile: expect.objectContaining({ name: "Default" }) });
+    // Said as well: the word that was said counts.
+    expect(profiles.forTask({ startedBy: "aria", lastUserMessage: `${message}, use Quick` }).profile.name).toBe("Quick");
+  });
+
+  it("takes the one ARIA passes when your words ask for both", () => {
+    const { profiles } = setup();
+    profiles.seedIfEmpty();
+    const message = "use Deep for the refactor and use Quick for the docs";
+    expect(profiles.forTask({ requested: "Quick", startedBy: "aria", lastUserMessage: message }).profile.name).toBe("Quick");
+    expect(profiles.forTask({ requested: "Deep", startedBy: "aria", lastUserMessage: message }).profile.name).toBe("Deep");
+    expect(profiles.forTask({ startedBy: "aria", lastUserMessage: message }).profile.name).toBe("Default");
+  });
 });
 
 describe("mentions", () => {
@@ -104,33 +144,45 @@ describe("mentions", () => {
   });
 });
 
-describe("smart profile matching", () => {
+const names = (profiles: Array<{ name: string }>) => profiles.map((p) => p.name);
+
+describe("a profile you say", () => {
   it.each([
     // Typos and normalized names
     ["use deeep for this refactor", "Deep"],
     ["deeep: refactor the auth module", "Deep"],
     ["run with depp profile", "Deep"],
     ["use depe for this", "Deep"],
-    ["do a quik fix on the readme", "Quick"],
     ["use quikc profile", "Quick"],
     ["with qiuck", "Quick"],
     ["run with cifix", "CI fix"],
     ["use ci-fix on this branch", "CI fix"],
     ["profile: ci_fix", "CI fix"],
-    // Semantic intent & aliases
+    // Said in other words
     ["use fast profile to rename the variable", "Quick"],
-    ["do this fast", "Quick"],
     ["with a lightweight model", "Quick"],
     ["use low effort for this", "Quick"],
     ["with deep reasoning, audit the parser", "Deep"],
     ["use high reasoning on this task", "Deep"],
-    ["do a thorough investigation of the memory leak", "Deep"],
     ["use the bugfix profile", "CI fix"],
-    ["fix the failing ci on main", "CI fix"],
+    ["refactor auth in #billing, use the strongest model", "Deep"],
+    ["I want the Deep profile for this", "Deep"],
+    ["Please use the CI fix profile.", "CI fix"],
+    ["Choose Deep for this one", "Deep"],
+    ["run it on Quick please", "Quick"],
+    ["don't use Deep for this, use Quick", "Quick"],
     // Prefix and suffix syntax
     ["profile: deep — refactor the store", "Deep"],
     ["[Quick] update the changelog", "Quick"],
     ["investigate the race condition (deep)", "Deep"],
+    ["rework the date picker, deep", "Deep"],
+    ["fix the dates in #billing. Deep.", "Deep"],
+    ["deep please", "Deep"],
+    // The whole message, as when ARIA asked which profile
+    ["Deep", "Deep"],
+    ["the deep one", "Deep"],
+    ["ok, quick please", "Quick"],
+    ["CI fix.", "CI fix"],
     ["rename the helper — use quick", "Quick"],
     ["fix the lint error /quick", "Quick"],
     // Model mentions (catalog & well-known model families)
@@ -140,10 +192,10 @@ describe("smart profile matching", () => {
     ["with claude opus", "Deep"],
     ["use claude for this", "Deep"],
     ["use haiku for this small tweak", "Quick"],
-  ])("matches %s → %s", (prompt, expectedName) => {
+  ])("is applied: %s → %s", (prompt, expectedName) => {
     const { profiles } = setup();
     profiles.seedIfEmpty();
-    expect(profiles.match(prompt)?.name).toBe(expectedName);
+    expect(names(profiles.read(prompt).said)).toEqual([expectedName]);
     expect(profiles.forTask({ startedBy: "aria", lastUserMessage: prompt })).toMatchObject({
       profile: { name: expectedName },
       note: `You asked for ${expectedName}.`,
@@ -182,6 +234,30 @@ describe("smart profile matching", () => {
       note: "You asked for Nightly.",
     });
   });
+});
+
+describe("a word that only sounds like a profile", () => {
+  it.each([
+    ["the deep copy in #billing loses the dates, fix it", "Deep"],
+    ["fix the quick start guide of #billing", "Quick"],
+    ["make it fast", "Quick"],
+    ["add a deep link to the settings page", "Deep"],
+    ["the Deep Sea theme looks washed out", "Deep"],
+    ["explain the CI fix button", "CI fix"],
+    ["do a quik fix on the readme", "Quick"],
+    ["do this fast", "Quick"],
+    ["do a thorough investigation of the memory leak", "Deep"],
+    ["fix the failing ci on main", "CI fix"],
+  ])("is offered, never applied: %s → %s", (prompt, expectedName) => {
+    const { profiles } = setup();
+    profiles.seedIfEmpty();
+    expect(profiles.read(prompt)).toMatchObject({ said: [], references: [], guess: { name: expectedName } });
+    expect(profiles.forTask({ startedBy: "aria", lastUserMessage: prompt }).profile.name).toBe("Default");
+    expect(profiles.forTask({ requested: expectedName, startedBy: "aria", lastUserMessage: prompt })).toMatchObject({
+      profile: { name: "Default" },
+      note: `Default: you didn't name a profile, so ARIA didn't use ${expectedName}.`,
+    });
+  });
 
   it.each([
     "go deeper",
@@ -192,11 +268,30 @@ describe("smart profile matching", () => {
     "does this quirk happen on Windows?",
     "use Quick or Deep for this",
     "fast and thorough check",
-  ])("falls back to Default for non-matching or ambiguous prompt: %s", (prompt) => {
-    const { profiles, runtime } = setup();
+    "don't use the deep profile",
+    "Done! That's !important",
+  ])("or nothing at all, for one that doesn't or is two things: %s", (prompt) => {
+    const { profiles } = setup();
     profiles.seedIfEmpty();
-    expect(matchProfile(prompt, profiles.list(), runtime.models)).toBeUndefined();
+    expect(profiles.read(prompt)).toEqual({ references: [], said: [] });
     expect(profiles.forTask({ startedBy: "aria", lastUserMessage: prompt }).profile.name).toBe("Default");
     expect(profiles.forTask({ requested: "Deep", startedBy: "aria", lastUserMessage: prompt }).profile.name).toBe("Default");
+  });
+
+  it.each([
+    "add a deep learning example, and use deep links for the share button",
+    "make the app use a fast model for summaries",
+    "use the cheapest model to tag the photos in the gallery",
+    "add a quick profile view for the user",
+    "the Deep profile is what the old screen was called",
+    "when I switch to dark mode the quick actions vanish",
+    "support two search levels: shallow, deep",
+    "deep?",
+    "not deep",
+    "the deep end",
+  ])("isn't taken for one you said: %s", (prompt) => {
+    const { profiles } = setup();
+    profiles.seedIfEmpty();
+    expect(profiles.read(prompt).said).toEqual([]);
   });
 });

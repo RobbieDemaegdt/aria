@@ -1,4 +1,4 @@
-# What the unit tests and the UI specs run between them, and the line a pull request mustn't drop under (D131,
+# What the unit tests and the UI specs run between them, and the line a pull request mustn't drop under (D133,
 # docs/test-coverage-plan.md). A push to main makes the figures; a pull request is compared with them. ci.yml's jobs stay as they are: the
 # app here is built instrumented, and theirs is the one that ships.
 name: Coverage

@@ -62,6 +62,33 @@ recognised name into a label. The line there also says in words which project it
   project" or "the docs repo".
 - `#123` stays an issue or task number.
 
+### Say which profile you want
+
+A task runs with a [profile](10-models-and-budget.md#background-tasks-profiles). Type **!** anywhere in your message to ARIA to
+pick one from a list, for example `!deep`. It gets the same filled label as a project: you chose it, for that one message, and
+ARIA can't change it.
+
+Once your message names a project, or has a `!` label, the line below the text field also says which profile a task for it
+starts with:
+
+| The line shows | It means |
+| --- | --- |
+| The profile you asked for, for example **Deep** | You asked for it, with `!deep` or in your words. |
+| **Default**, then buttons such as `!quick` and `!deep` | Nothing in your message asks for another profile. Click a button to use one. |
+| **Sounds like Deep:** and the button `!deep` | A word sounds like that profile. Nothing changes unless you click. |
+| **ARIA picks** it, or **proposes** it | You let ARIA choose the profile. A button still makes your own choice. |
+
+When you pick the profiles yourself (**Me**, the default, in [chapter 10](10-models-and-budget.md#who-picks-the-profile)), you
+can also say it in words: "use Deep", "with the Deep profile", "(deep)" or ", deep" at the end, or just "Deep" when ARIA asks
+which one. A word somewhere in a sentence doesn't switch: "the deep copy loses the dates" and "make it fast" stay on the
+default profile. A few things to know:
+
+- A space in a profile's name becomes a dash: `!ci-fix`.
+- Only the name of a profile you have becomes a label, so "Done!" and "!important" stay text, and so does code such as
+  `if !quick`.
+- A `!` on its own picks nothing, so **Enter** still sends a message such as "Merci !".
+- Two labels in one message allow both: "`!quick` for the footer in `#shop`, `!deep` for the search in `#blog`".
+
 ### See where it started, and move it
 
 When ARIA starts a task for your message, a line under the message says so: "New session in billing · Fix the invoice test". Click

@@ -378,7 +378,7 @@ export {
 export { findGh } from "./github/access.ts";
 export { howToInstall } from "./util/install.ts";
 export { aesCipher, newKey, type SecretCipher } from "./util/cipher.ts";
-export { cleanUntrustedText } from "./util/clean-text.ts";
+export { cleanUntrustedText, normalizeUntrustedText, truncateText } from "./util/clean-text.ts";
 export { extractJsonPayloads, resolveJsonRefs } from "./util/mcp-payloads.ts";
 export {
   cacheEntryToMyWorkTask,
@@ -410,6 +410,7 @@ export { assertRuleGrounded, proposalProblem, ruleFromFeedback } from "./proacti
 export { isYou, Proactive } from "./proactive/proactive.ts";
 export {
   DEFAULT_OUTLOOK_POLL_MINUTES,
+  EXTERNAL_EMAIL_BANNER_RULES,
   formatOutlookDigestLine,
   formatOutlookToastTitle,
   isWorkIqMailServer,
@@ -426,7 +427,9 @@ export {
   parseUtilityTriageResponse,
   readStoredOutlookWatcherState,
   SETTING_OUTLOOK_WATCHER,
+  stripExternalEmailBanners,
   validateOutlookWebLink,
+  type EmailBannerRule,
   type KnownOutlookMail,
   type OutlookWatcherDeps,
   type ParsedOutlookMessage,
