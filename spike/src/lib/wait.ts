@@ -1,4 +1,4 @@
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 import { sleep } from "./runtime.ts";
 
 export type SettleOutcome = "idle" | "task_complete" | "autopilot_idle_without_task_complete";

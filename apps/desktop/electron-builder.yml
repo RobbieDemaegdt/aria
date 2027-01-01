@@ -26,7 +26,7 @@ files:
   - "!**/node_modules/koffi/vendor/**"
   - "!**/node_modules/koffi/build/**"
 asarUnpack:
-  - "**/node_modules/@github/copilot-sdk*/**"
+  - "**/node_modules/@microsoft/copilot-sdk*/**"
   - "**/node_modules/koffi/**"
   - "**/node_modules/@koromix/**"
   # The window's icon: Windows reads it from a real file (src/main/image-files.ts). The tray's PNGs are read from inside the archive.

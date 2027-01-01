@@ -31,11 +31,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { type CopilotClient, type CopilotSession, type PermissionRequest, RuntimeConnection } from "@github/copilot-sdk";
+import { type CopilotClient, type CopilotSession, type PermissionRequest, RuntimeConnection } from "@microsoft/copilot-sdk";
 // (--runtime: installed = as ARIA starts it; bundled = the SDK package's copilot-runtime.exe; sdk = the SDK's default.)
 import { createRunLog, OUT_DIR, truncate } from "./lib/log.ts";
 import { realServerNames } from "./lib/policy.ts";
-import { argValue, hasFlag, startClient, stopClient } from "./lib/runtime.ts";
+import { argValue, hasFlag, runtimeEnv, startClient, stopClient } from "./lib/runtime.ts";
 import { DEFAULT_ALLOWED_HOSTS } from "../../packages/core/src/policy/defaults.ts";
 import { type AriaDirs, prepareAriaDirs, type SandboxSpec, sandboxSpec } from "../../packages/core/src/policy/sandbox.ts";
 import { findBundledCopilotRuntime, findCopilotCli, protocolMismatch, runtimeSearchDirs } from "../../packages/core/src/runtime/copilot.ts";
@@ -55,6 +55,7 @@ const dirs: AriaDirs = {
   base: path.join(base, ".aria"),
   cache: path.join(base, ".aria", "cache"),
   tmp: path.join(base, ".aria", "tmp"),
+  attachments: path.join(base, ".aria", "attachments"),
   sandbox: path.join(base, ".aria", "sandbox"),
   initScript: path.join(base, ".aria", "sandbox", "aria-env.ps1"),
   ghConfig: path.join(base, ".aria", "sandbox", "gh"),
@@ -167,24 +168,28 @@ interface NetworkRules {
 }
 function sandboxOptions(spec: SandboxSpec, network: NetworkRules = { allowLocalNetwork: true, blockedHosts: spec.blockedHosts }, extraReadonly: string[] = []) {
   return {
-    sandboxConfig: {
-      enabled: true,
-      addCurrentWorkingDirectory: true,
-      allowBypass: true,
-      allowDevToolAccess: false,
-      sandboxMcpServers: false,
-      userPolicy: {
-        filesystem: { readwritePaths: spec.readwrite, readonlyPaths: [...spec.readonly, ...extraReadonly] },
-        network: {
-          allowOutbound: true,
-          allowLocalNetwork: network.allowLocalNetwork,
-          ...(network.noHostFilter ? {} : { allowedHosts: spec.allowedHosts }),
-          blockedHosts: network.blockedHosts,
+    permissions: {
+      sandbox: {
+        enabled: true,
+        addCurrentWorkingDirectory: true,
+        allowBypass: true,
+        allowDevToolAccess: false,
+        sandboxMcpServers: false,
+        userPolicy: {
+          filesystem: { readwritePaths: spec.readwrite, readonlyPaths: [...spec.readonly, ...extraReadonly] },
+          network: {
+            allowOutbound: true,
+            allowLocalNetwork: network.allowLocalNetwork,
+            ...(network.noHostFilter ? {} : { allowedHosts: spec.allowedHosts }),
+            blockedHosts: network.blockedHosts,
+          },
         },
       },
+      sandboxSource: "session_flag",
     },
-    sandboxConfigSource: "session_flag",
-    shell: { processFlags: spec.processFlags, initScripts: [{ path: spec.initScript, shell: "powershell" }] },
+    tools: {
+      shell: { processFlags: spec.processFlags, initScripts: [{ path: spec.initScript, shell: "powershell" }] },
+    },
   };
 }
 
@@ -236,28 +241,28 @@ const ownTemp = dirs.tmp;
 mkdirSync(ownTemp, { recursive: true });
 /** As CopilotRuntime.start (copilot.ts): the CLI on PATH, else (or when it speaks a newer protocol) the bundled one. */
 async function startAsAria(): Promise<{ client: CopilotClient; cliPath?: string; fellBack?: string }> {
-  const env = { extraEnv: { TEMP: ownTemp, TMP: ownTemp, ...(hasFlag("--force-tgrep") ? { USE_TGREP: "true", TGREP_FILE_COUNT_THRESHOLD: "0" } : {}) } };
-  if (runtimeKind === "sdk") return { client: await startClient(env) };
+  const extraEnv = { TEMP: ownTemp, TMP: ownTemp, ...(hasFlag("--force-tgrep") ? { USE_TGREP: "true", TGREP_FILE_COUNT_THRESHOLD: "0" } : {}) };
+  if (runtimeKind === "sdk") return { client: await startClient({ extraEnv }) };
   const cli = runtimeKind === "installed" ? findCopilotCli() : undefined;
   if (cli) {
     try {
-      return { client: await startClient({ ...env, connection: RuntimeConnection.forStdio({ path: cli }) }), cliPath: cli };
+      return { client: await startClient({ runtime: RuntimeConnection.forSpawnedStdio({ path: cli, env: runtimeEnv(extraEnv) }) }), cliPath: cli };
     } catch (error) {
       if (!protocolMismatch(error)) throw error;
       const bundled = findBundledCopilotRuntime();
       if (!bundled) throw error;
-      return { client: await startClient({ ...env, connection: RuntimeConnection.forStdio({ path: bundled }) }), cliPath: bundled, fellBack: `${cli}: ${String(error)}` };
+      return { client: await startClient({ runtime: RuntimeConnection.forSpawnedStdio({ path: bundled, env: runtimeEnv(extraEnv) }) }), cliPath: bundled, fellBack: `${cli}: ${String(error)}` };
     }
   }
   const bundled = findBundledCopilotRuntime();
-  return { client: await startClient({ ...env, ...(bundled ? { connection: RuntimeConnection.forStdio({ path: bundled }) } : {}) }), ...(bundled ? { cliPath: bundled } : {}) };
+  return { client: await startClient({ ...(bundled ? { runtime: RuntimeConnection.forSpawnedStdio({ path: bundled, env: runtimeEnv(extraEnv) }) } : { extraEnv }) }), ...(bundled ? { cliPath: bundled } : {}) };
 }
 const started = await startAsAria();
 const client = started.client;
 const cliPath = started.cliPath;
 out.cliPath = cliPath ?? "(the SDK's own runtime)";
 if (started.fellBack) out.fellBack = started.fellBack;
-/** The runtime's package folder (`@github/copilot-sdk-<platform>`): its programs sit in prebuilds/<platform>. */
+/** The runtime's package folder (`@microsoft/copilot-sdk-<platform>`): its programs sit in prebuilds/<platform>. */
 const runtimeRoot = cliPath && /copilot-runtime(\.exe)?$/i.test(cliPath) ? path.resolve(path.dirname(cliPath), "..", "..") : undefined;
 out.runtimeRoot = runtimeRoot;
 try {
@@ -277,10 +282,10 @@ try {
     const config = {
       clientName: "aria-spike",
       workingDirectory: wt,
-      disabledMcpServers: realServers,
-      availableTools: ["builtin:powershell", "builtin:read_powershell", "builtin:glob", "builtin:grep", "builtin:view"],
-      onPermissionRequest,
-      onAutoModeSwitchRequest: () => "no" as const,
+      mcp: { disabledServers: realServers },
+      tools: { availableTools: ["builtin:powershell", "builtin:read_powershell", "builtin:glob", "builtin:grep", "builtin:view"] },
+      permissions: { onRequest: onPermissionRequest },
+      interaction: { onAutoModeSwitchRequest: () => "no" as const },
     };
     const session = sessionId ? await on.resumeSession(sessionId, config) : await on.createSession({ ...config, name: "aria-spike sandbox access" });
     // options undefined: resumed as is, without sandbox settings (ARIA always sends them; this shows what's kept).
@@ -448,7 +453,7 @@ try {
       ["resumedWithoutSettings", undefined],
       ["resumedLooser", sandboxOptions(spec, { allowLocalNetwork: true, blockedHosts: [] }, ripgrep ? [ripgrep] : [])],
       ["resumedStrictAgain", sandboxOptions(spec)],
-      ["resumedSandboxOff", { sandboxConfig: { enabled: false }, sandboxConfigSource: "session_flag" }],
+      ["resumedSandboxOff", { permissions: { sandbox: { enabled: false }, sandboxSource: "session_flag" } }],
     ];
     const resume: Record<string, unknown> = {};
     const first = await open(sandboxOptions(spec));

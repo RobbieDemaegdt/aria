@@ -17,7 +17,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import type { CopilotClient, CopilotSession, SessionEvent } from "@github/copilot-sdk";
+import type { CopilotClient, CopilotSession, SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog } from "./lib/log.ts";
 import { argValue, hasFlag, sleep, startClient, stopClient } from "./lib/runtime.ts";
 
@@ -29,11 +29,13 @@ async function open(client: CopilotClient, label: string, events: SessionEvent[]
   const session = await client.createSession({
     ...(sessionId ? { sessionId } : {}),
     clientName: "aria-spike",
-    mcpOAuthTokenStorage: "persistent",
-    onPermissionRequest: () => ({ kind: "reject", feedback: "Sign-in check only." }),
-    onEvent: (e) => {
-      events.push(e);
-      if (e.type.startsWith("session.mcp") || e.type.startsWith("mcp.")) log.record(`event:${label}`, e);
+    mcp: { oauthTokenStorage: "persistent" },
+    permissions: { onRequest: () => ({ kind: "reject", feedback: "Sign-in check only." }) },
+    events: {
+      onEvent: (e) => {
+        events.push(e);
+        if (e.type.startsWith("session.mcp") || e.type.startsWith("mcp.")) log.record(`event:${label}`, e);
+      },
     },
   });
   opened.push({ client, id: session.sessionId });

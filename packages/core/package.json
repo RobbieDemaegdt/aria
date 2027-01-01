@@ -12,7 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@github/copilot-sdk": "1.0.22",
+    "@microsoft/copilot-sdk": "2.0.16",
     "@aria/protocol": "0.1.0",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@octokit/core": "7.0.8",

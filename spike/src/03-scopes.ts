@@ -10,7 +10,7 @@
  *
  * Checks E and F name the task tracker's MCP server: set SPIKE_TRACKER_SERVER to it (the default, `Acme`, is made up).
  */
-import { ToolSet, type CopilotClient, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
+import { ToolSet, type CopilotClient, type CreateSessionOptions as SessionConfig, type SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog } from "./lib/log.ts";
 import { argValue, sleep, startClient, stopClient } from "./lib/runtime.ts";
 
@@ -33,8 +33,8 @@ async function inspect(client: CopilotClient, label: string, config: Partial<Ses
   const events: SessionEvent[] = [];
   const session = await client.createSession({
     clientName: "aria-spike",
-    onPermissionRequest: () => ({ kind: "reject", feedback: "inspection only" }),
-    onEvent: (e) => events.push(e),
+    permissions: { onRequest: () => ({ kind: "reject", feedback: "inspection only" }) },
+    events: { onEvent: (e) => events.push(e) },
     ...config,
   });
   try {
@@ -97,20 +97,20 @@ try {
   const baseline = await inspect(client, "A baseline (defaults)", {});
   if (want("A")) report(baseline);
 
-  if (want("B")) report(await inspect(client, "B mcpOAuthTokenStorage=persistent", { mcpOAuthTokenStorage: "persistent" }));
+  if (want("B")) report(await inspect(client, "B mcpOAuthTokenStorage=persistent", { mcp: { oauthTokenStorage: "persistent" } }));
 
   if (want("C")) {
     report(
       await inspect(client, "C Conductor scope (read-only built-ins + MCP + custom)", {
-        availableTools: new ToolSet().addBuiltIn(["view", "glob", "grep", "web_fetch", "skill"]).addMcp("*").addCustom("*"),
-        disabledMcpServers: ["example-server"],
+        tools: { availableTools: new ToolSet().addBuiltIn(["view", "glob", "grep", "web_fetch", "skill"]).addMcp("*").addCustom("*") },
+        mcp: { disabledServers: ["example-server"] },
       }),
     );
   }
 
   if (want("D")) {
     const workerServers = baseline.servers.map((s) => s.name).filter((n) => n !== "github-mcp-server");
-    report(await inspect(client, "D Worker scope (all non-GitHub MCP servers disabled)", { disabledMcpServers: workerServers }));
+    report(await inspect(client, "D Worker scope (all non-GitHub MCP servers disabled)", { mcp: { disabledServers: workerServers } }));
   }
 
   if (want("E")) {
@@ -119,13 +119,13 @@ try {
     const mine = baseline.tools.find((t) => t.name === `${TRACKER_SERVER}-list_my_issues`);
     const timekeeperPatterns = [...(mine ? [`mcp:${mine.name}`] : []), `mcp:${TRACKER_SERVER}-get_*`, `mcp:${TRACKER_SERVER}-*`, "builtin:view"];
     log.info(`timekeeper availableTools patterns: ${JSON.stringify(timekeeperPatterns)}`);
-    report(await inspect(client, "E Timekeeper allowlist (exact + wildcard patterns)", { availableTools: timekeeperPatterns }));
+    report(await inspect(client, "E Timekeeper allowlist (exact + wildcard patterns)", { tools: { availableTools: timekeeperPatterns } }));
   }
 
   if (want("F")) {
     report(
       await inspect(client, `F excludedTools (builtin:powershell, mcp:${TRACKER_SERVER}-create_*)`, {
-        excludedTools: ["builtin:powershell", `mcp:${TRACKER_SERVER}-create_*`, `mcp:${TRACKER_SERVER}-create_issue`],
+        tools: { excludedTools: ["builtin:powershell", `mcp:${TRACKER_SERVER}-create_*`, `mcp:${TRACKER_SERVER}-create_issue`] },
       }),
     );
   }
