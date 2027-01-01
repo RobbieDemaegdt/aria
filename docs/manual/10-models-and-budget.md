@@ -68,10 +68,14 @@ the last profile.
 
 The section **Who picks the profile for a task ARIA starts?** decides what happens when ARIA starts a task for you:
 
-- **Me** (the default): ARIA uses the default profile, unless your message names another one. You can write "use Deep for this".
+- **Me** (the default): ARIA uses the default profile, unless your message asks for another one, with `!deep` or in words such
+  as "use Deep for this". A word that only sounds like a profile ("deep copy", "make it fast") doesn't switch it.
 - **ARIA, within my profiles**: ARIA picks one of your profiles and tells you which one, and why. It never uses a model outside
   your profiles.
 - **Ask me**: ARIA proposes the task and a profile on a card. The task starts only when you press **Start** there.
+
+Whichever you choose, you can pick the profile for one message by typing **!**, and ARIA can't change it. See
+[Say which profile you want](03-background-tasks.md#say-which-profile-you-want).
 
 ### Fix it uses
 
@@ -147,7 +151,7 @@ two models by their output price, because writing costs more than reading.
 
 ## Spending wisely
 
-- **Use the Quick profile** for renames, documentation and tiny fixes.
+- **Use the Quick profile** for renames, documentation and tiny fixes: add `!quick` to your message.
 - **Give long tasks a budget.** A **Pause a task at** limit stops a task that goes wrong before it spends too much.
 - **Set a daily budget** if you share an account, or if you are testing new profiles.
 - **Start with Interactive mode** for a new kind of work. A task that stops after each reply spends less when it is heading the wrong way.

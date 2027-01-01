@@ -1,6 +1,7 @@
 # Plan: make it easy to choose a session's profile from the chat
 
-> Status: **proposal, nothing is built** · 2026-12-31
+> Status: **the fix and A are built** (D131, D132) · 2027-01-01 · B and C are not built. [What was built](#what-was-built) is at the end,
+> with where it differs from the plan. "The problem" below is how it was before.
 
 ## The problem
 
@@ -134,3 +135,15 @@ Each is a pull request of its own, with a decision row in [PLAN.md](../PLAN.md) 
 1. Which ideas to build.
 2. Is `!` the right marker?
 3. Should the header menu stop changing ARIA's chat model when you pick a task profile?
+
+## What was built
+
+- **The fix** (D131): `readProfiles` in [profile-match.ts](../packages/protocol/src/profile-match.ts) returns what you referred to, what you
+  said and what a word sounds like. Only the first two are applied, by `forTask` in [profiles.ts](../packages/core/src/tasks/profiles.ts).
+- **A** (D132): `!` lists the profiles, `!deep` is a label, and the line says what runs and offers the others. The engine holds a `!`
+  choice for the message ARIA is answering. See [Say which profile you want](manual/03-background-tasks.md#say-which-profile-you-want).
+- **Different from the plan:** the list and the line's profile part are in
+  [ProfileRefs.tsx](../apps/desktop/src/renderer/src/components/ProfileRefs.tsx), next to ProjectRefs.tsx, which draws them. A button writes
+  `!deep` in front of your message. A `!` on its own picks nothing, so Enter still sends "Merci !".
+- **Still open:** the third point under "To decide". Picking a profile in the chat header still changes ARIA's chat model too.
+
