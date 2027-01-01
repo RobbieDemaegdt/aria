@@ -80,7 +80,7 @@ test("a project's name is underlined, and one click makes it the reference", asy
   await expect(composer).toBeFocused();
   await expect(page.getByTestId("project-ref")).toHaveText("#billing");
   await expect(page.getByTestId("project-option")).toHaveCount(0);
-  await expect(line).toHaveText("If this starts a session, it starts in billing");
+  await expect(line).toContainText("If this starts a session, it starts in billing with Default");
   await expectAligned("composer");
   await page.screenshot({ path: path.join(shots, "project-reference.png") });
 });
@@ -164,7 +164,7 @@ test("the quick prompt bar shows them too, on its one line", async () => {
   await field.pressSequentially("fix the header in #bil");
   await page.getByTestId("project-option").first().click();
   await expect(field).toHaveValue("fix the header in #billing ");
-  await expect(page.getByTestId("quick-prompt").getByTestId("project-line")).toHaveText("If this starts a session, it starts in billing");
+  await expect(page.getByTestId("quick-prompt").getByTestId("project-line")).toContainText("If this starts a session, it starts in billing with Default");
   await expectAligned("quick-prompt-input");
   await page.screenshot({ path: path.join(shots, "project-quick-prompt.png") });
   await field.pressSequentially("and make sure that the whole of this long line scrolls to the left, as far as castle defense");

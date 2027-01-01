@@ -18,6 +18,7 @@ import { SaveMemory } from "./Flow";
 import { Markdown } from "./Markdown";
 import { WatchIcon } from "./MyWork";
 import { FullScreen } from "./PhoneParts";
+import { ProfileOptions, useProfileRefs } from "./ProfileRefs";
 import { MarkedField, ProjectLine, ProjectOptions, useProjectRefs, WithReferences } from "./ProjectRefs";
 import { CopilotErrorTroubleshooter, WelcomeSetupBanner } from "./Onboarding";
 import { mentionCandidates, slashCandidates, type SlashSpec } from "./QuickPromptBar";
@@ -363,7 +364,7 @@ const Item = memo(function Item({ item }: { item: TimelineItem; day: string }) {
           )}
           {(item.content || !hasAtt) && (
             <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-br-sm border border-accent/30 bg-accent/15 px-3.5 py-2" data-testid="msg-user">
-              {routed ? item.content : <WithReferences text={item.content} />}
+              {routed ? item.content : <WithReferences text={item.content} routine={Boolean(item.routineId)} />}
             </div>
           )}
           <div className="flex items-center gap-1.5 px-1 text-[11px] text-muted">
@@ -678,8 +679,13 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const slashes = useMemo(() => (replyTo || text === mentionsClosedFor ? [] : slashCandidates(text)), [text, replyTo, mentionsClosedFor]);
 
   const refs = useProjectRefs({ text, setText, field: input, off: Boolean(replyTo) || isSlash, closedFor: mentionsClosedFor });
-  // The tasks for an `@`, then the projects: one list for the keys.
-  const listed = mentions.length + refs.options.length;
+  const profileRefs = useProfileRefs({ text, setText, field: input, off: Boolean(replyTo) || isSlash, closedFor: mentionsClosedFor });
+  // The tasks for an `@`, then the projects, then the profiles for a `!`: one list for the keys.
+  const listed = mentions.length + refs.options.length + profileRefs.options.length;
+  // Only a `!` so far: nothing is picked, so Enter sends.
+  const unpicked = profileRefs.bare && profileRefs.options.length > 0;
+  // The line under the field: about a project, or about the profile you referred to.
+  const line = refs.matches.length > 0 || profileRefs.references.length > 0;
 
   useEffect(() => {
     if (prefill === null) return;
@@ -693,8 +699,8 @@ function Composer({ onSent }: { onSent?: () => void }) {
   }, [composerFocus]);
 
   useEffect(() => {
-    setPicked(0);
-  }, [listed, slashes.length]);
+    setPicked(unpicked ? -1 : 0);
+  }, [listed, slashes.length, unpicked]);
 
   useEffect(() => {
     // Not on a phone, where the focus brings the keyboard up.
@@ -731,9 +737,10 @@ function Composer({ onSent }: { onSent?: () => void }) {
   };
 
   const pickListed = (index: number) => {
-    const at = index < listed ? index : 0;
+    const at = index >= 0 && index < listed ? index : 0;
     if (at < mentions.length) pick(mentions[at]!);
-    else refs.pick(at - mentions.length);
+    else if (at - mentions.length < refs.options.length) refs.pick(at - mentions.length);
+    else profileRefs.pick(at - mentions.length - refs.options.length);
   };
 
   const pickSlash = (spec: SlashSpec) => {
@@ -794,7 +801,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
           </div>
         )}
         {listed > 0 && (
-          <div className="mb-1.5 overflow-hidden rounded-md border border-line bg-panel text-xs" role="listbox" aria-label={mentions.length === 0 ? "Projects" : refs.options.length === 0 ? "Tasks" : "Tasks and projects"} data-testid="mention-list">
+          <div className="mb-1.5 overflow-hidden rounded-md border border-line bg-panel text-xs" role="listbox" aria-label={profileRefs.options.length > 0 ? "Profiles" : mentions.length === 0 ? "Projects" : refs.options.length === 0 ? "Tasks" : "Tasks and projects"} data-testid="mention-list">
             {mentions.map((t, i) => (
               <button
                 key={t.id}
@@ -815,6 +822,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
               </button>
             ))}
             <ProjectOptions refs={refs} picked={picked} offset={mentions.length} className={(on) => `flex w-full items-center gap-2 px-2 py-1 text-left ${on ? "bg-raised text-fg" : "text-muted"}`} />
+            <ProfileOptions refs={profileRefs} picked={picked} offset={mentions.length + refs.options.length} className={(on) => `flex w-full items-center gap-2 px-2 py-1 text-left ${on ? "bg-raised text-fg" : "text-muted"}`} />
           </div>
         )}
         {attachments.items.length > 0 || attachments.busy || attachments.error ? (
@@ -843,7 +851,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
             disabled={disabled || busy || attachments.busy}
             onClick={() => void attachments.pickFiles()}
           />
-          <MarkedField text={text} matches={refs.matches} field={input} className="min-w-0 flex-1">
+          <MarkedField text={text} matches={refs.matches} profiles={profileRefs.references} field={input} className="min-w-0 flex-1">
             <textarea
               ref={input}
               data-testid="composer"
@@ -864,10 +872,14 @@ function Composer({ onSent }: { onSent?: () => void }) {
                       ? "Message ARIA…"
                       : "Ask ARIA anything, @task to message a task, # for a project, or / for commands…"
               }
-              onSelect={(e) => refs.cursorMoved(e.currentTarget)}
+              onSelect={(e) => {
+                refs.cursorMoved(e.currentTarget);
+                profileRefs.cursorMoved(e.currentTarget);
+              }}
               onChange={(e) => {
                 setText(e.target.value);
                 refs.cursorMoved(e.target);
+                profileRefs.cursorMoved(e.target);
                 ptt.clearPttError();
               }}
               onKeyUp={(e) => {
@@ -901,11 +913,11 @@ function Composer({ onSent }: { onSent?: () => void }) {
                   }
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
-                    setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : listed - 1)) % listed);
+                    setPicked((i) => (e.key === "ArrowDown" ? (i + 1) % listed : i > 0 ? i - 1 : listed - 1));
                     return;
                   }
-                  // A whole #project typed out is done: Enter sends the message.
-                  const done = e.key === "Enter" && refs.complete && picked === 0;
+                  // Nothing picked, or a whole #project or !profile typed out: Enter sends the message.
+                  const done = e.key === "Enter" && (picked < 0 || (picked === 0 && (refs.complete || profileRefs.complete)));
                   if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !done) {
                     e.preventDefault();
                     pickListed(picked);
@@ -980,8 +992,8 @@ function Composer({ onSent }: { onSent?: () => void }) {
         </div>
         {/* In one place: the tips keep their room while the projects' line is there instead, so the field doesn't move. A phone has no tips. */}
         <div className="mt-1.5 grid text-[11px] text-muted phone:has-[>:only-child]:mt-0">
-          {refs.matches.length > 0 && <ProjectLine refs={refs} className="min-h-[1.375rem] self-start [grid-area:1/1]" />}
-          <div className={`flex min-h-[1.375rem] items-center [grid-area:1/1] phone:hidden ${refs.matches.length > 0 ? "invisible" : ""}`}>
+          {line && <ProjectLine refs={refs} profile={profileRefs.segment} className="min-h-[1.375rem] self-start [grid-area:1/1]" />}
+          <div className={`flex min-h-[1.375rem] items-center [grid-area:1/1] phone:hidden ${line ? "invisible" : ""}`}>
             {replyTo
               ? "Enter to send it to the task · Shift+Enter for a new line · Esc to stop replying"
               : "Enter to send · Shift+Enter for a new line · @ task · # project · / command · Ctrl+Space quick prompt · Ctrl+Shift+Space voice"}

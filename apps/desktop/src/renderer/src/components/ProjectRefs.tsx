@@ -1,9 +1,10 @@
 /**
  * The projects in a message to ARIA, shown while you type it (docs/chat-project-target-plan.md, D128): a dotted underline under a
  * project's name in plain words, a filled label for a `#project` reference, the list that `#` opens, and a line that says it
- * in words. Used by the chat's composer and the quick prompt bar.
+ * in words. Used by the chat's composer and the quick prompt bar. The labels and the line also show the worker profile
+ * (ProfileRefs.tsx, D132).
  */
-import { matchedProjects, matchProjects, projectCandidates, projectReference, referenceAt, type Project, type ProjectMatch, type Task } from "@aria/protocol";
+import { matchedProjects, matchProjects, profileReferences, projectCandidates, projectReference, referenceAt, withoutProfileReferences, type Project, type ProjectMatch, type Task } from "@aria/protocol";
 import { FolderGit2 } from "lucide-react";
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useAria } from "../store";
@@ -49,10 +50,23 @@ export interface ProjectRefs {
   cursorMoved: (field: Field) => void;
 }
 
+/** The part of the line that says which worker profile a session starts with (ProfileRefs.tsx). */
+export interface ProfileSegment {
+  /** There's a `!` in the message: the line shows, also without a project. */
+  referred: boolean;
+  /** "with Deep", ending the sentence about the project. */
+  sentence: ReactNode;
+  /** "Profile: Deep", where there's no such sentence. */
+  label: ReactNode;
+  /** The profiles to take instead, as buttons. */
+  offers: ReactNode;
+}
+
 /** `off`: what's typed isn't for ARIA (a reply to a task, a `/command`). `closedFor`: the text the list was closed for with Esc. */
 export function useProjectRefs(options: { text: string; setText: (text: string) => void; field: RefObject<Field | null>; off: boolean; closedFor: string | null }): ProjectRefs {
   const { text, setText, field } = options;
   const projects = useAria((s) => s.projects);
+  const profiles = useAria((s) => s.profiles);
   const tasks = useAria((s) => s.tasks);
   const off = options.off || goesToTask(text, tasks);
   const [cursor, setCursor] = useState(text.length);
@@ -67,7 +81,8 @@ export function useProjectRefs(options: { text: string; setText: (text: string) 
     next.current = null;
   }, [text, field]);
 
-  const matches = useMemo(() => (off ? [] : matchProjects(text, projects)), [off, text, projects]);
+  // A `!quick` isn't a word about a project of that name.
+  const matches = useMemo(() => (off ? [] : matchProjects(withoutProfileReferences(text, profiles), projects)), [off, text, profiles, projects]);
   const open = useMemo(() => (off || text === options.closedFor || text === used ? undefined : projectOptions(text, Math.min(cursor, text.length), projects)), [off, text, options.closedFor, used, cursor, projects]);
   const shown = (open?.projects ?? []).map((project) => ({ project, reference: projectReference(project, projects)! }));
   const write = (start: number, end: number, reference: string, space: boolean) => {
@@ -98,30 +113,49 @@ export function useProjectRefs(options: { text: string; setText: (text: string) 
 const REFERENCE = "rounded bg-accent/25 ring-1 ring-accent/70";
 const WORDS = "underline decoration-accent decoration-dotted decoration-2 underline-offset-4";
 
-/** The text in pieces, the matches in a `mark`. Neither look may change a letter's width: the layer lies behind the field's own text. */
-function marked(text: string, matches: readonly ProjectMatch<Project>[]): ReactNode {
+interface Mark {
+  start: number;
+  end: number;
+  testid: string;
+  look: string;
+}
+
+/** The text in pieces, the marked parts in a `mark`. Neither look may change a letter's width: the layer lies behind the field's own text. */
+function marked(text: string, marks: readonly Mark[]): ReactNode {
   let at = 0;
-  return matches.map((match) => {
-    const before = text.slice(at, match.start);
-    at = match.end;
+  return marks.map((mark) => {
+    const before = text.slice(at, mark.start);
+    at = mark.end;
     return (
-      <Fragment key={match.start}>
+      <Fragment key={mark.start}>
         {before}
-        <mark data-testid={match.kind === "reference" ? "project-ref" : "project-words"} className={`text-transparent ${match.kind === "reference" ? REFERENCE : `bg-transparent ${WORDS}`}`}>
-          {text.slice(match.start, match.end)}
+        <mark data-testid={mark.testid} className={`text-transparent ${mark.look}`}>
+          {text.slice(mark.start, mark.end)}
         </mark>
       </Fragment>
     );
   });
 }
 
+type Span = { start: number; end: number };
+
+/** Both kinds of reference as marks, in the order of the text. */
+const inOrder = (projects: readonly ProjectMatch<Project>[], profiles: readonly Span[]): Mark[] =>
+  [
+    ...projects.map(({ start, end, kind }) => ({ start, end, testid: kind === "reference" ? "project-ref" : "project-words", look: kind === "reference" ? REFERENCE : `bg-transparent ${WORDS}` })),
+    ...profiles.map(({ start, end }) => ({ start, end, testid: "profile-ref", look: REFERENCE })),
+  ].sort((a, b) => a.start - b.start);
+
+const NONE: readonly Span[] = [];
+
 /**
  * A text field can't colour a part of its text, so the marks are on a layer behind it, with the same text in the same place. The
  * field's font and spacing are copied from it, so they fit whatever the page's size makes of them. `children` is the field.
  */
-export function MarkedField({ text, matches, field, oneLine = false, className = "", children }: { text: string; matches: readonly ProjectMatch<Project>[]; field: RefObject<Field | null>; oneLine?: boolean; className?: string; children: ReactNode }) {
+export function MarkedField({ text, matches, profiles = NONE, field, oneLine = false, className = "", children }: { text: string; matches: readonly ProjectMatch<Project>[]; profiles?: readonly Span[]; field: RefObject<Field | null>; oneLine?: boolean; className?: string; children: ReactNode }) {
   const layer = useRef<HTMLDivElement>(null);
-  const shown = matches.length > 0;
+  const marks = inOrder(matches, profiles);
+  const shown = marks.length > 0;
   useLayoutEffect(() => {
     const el = field.current;
     const back = layer.current;
@@ -148,12 +182,12 @@ export function MarkedField({ text, matches, field, oneLine = false, className =
       for (const name of events) el.removeEventListener(name, scroll);
     };
   }, [shown, text, field]);
-  const last = matches.at(-1);
+  const last = marks.at(-1);
   return (
     <div className={`relative ${className}`}>
       {last && (
         <div ref={layer} aria-hidden="true" data-testid="project-marks" className={`pointer-events-none absolute inset-0 overflow-hidden text-transparent ${oneLine ? "whitespace-pre" : "whitespace-pre-wrap wrap-break-word"}`}>
-          {marked(text, matches)}
+          {marked(text, marks)}
           {text.slice(last.end)}
           {/* A last empty line has a height in the field, and here only with something on it. */}
           {oneLine ? null : "\n"}
@@ -164,21 +198,25 @@ export function MarkedField({ text, matches, field, oneLine = false, className =
   );
 }
 
-/** Your sent message, with the projects you referred to as labels. */
-export function WithReferences({ text }: { text: string }) {
+/** Your sent message, with the projects and the profile you referred to as labels. `routine`: nothing holds its `!`. */
+export function WithReferences({ text, routine = false }: { text: string; routine?: boolean }) {
   const projects = useAria((s) => s.projects);
-  const references = useMemo(() => matchProjects(text, projects).filter((m) => m.kind === "reference"), [text, projects]);
+  const profiles = useAria((s) => s.profiles);
+  const marks = useMemo(
+    () => inOrder(matchProjects(withoutProfileReferences(text, profiles), projects).filter((m) => m.kind === "reference"), routine ? [] : profileReferences(text, profiles)),
+    [text, routine, projects, profiles],
+  );
   let at = 0;
   return (
     <>
-      {references.map((match) => {
-        const before = text.slice(at, match.start);
-        at = match.end;
+      {marks.map((mark) => {
+        const before = text.slice(at, mark.start);
+        at = mark.end;
         return (
-          <Fragment key={match.start}>
+          <Fragment key={mark.start}>
             {before}
-            <span data-testid="msg-project" className={REFERENCE}>
-              {text.slice(match.start, match.end)}
+            <span data-testid={mark.testid === "profile-ref" ? "msg-profile" : "msg-project"} className={REFERENCE}>
+              {text.slice(mark.start, mark.end)}
             </span>
           </Fragment>
         );
@@ -212,16 +250,21 @@ export function ProjectOptions({ refs, picked, offset = 0, className }: { refs: 
 
 const listed = (names: ReactNode[]): ReactNode[] => names.flatMap((name, i) => (i === 0 ? [name] : [i === names.length - 1 ? " or " : ", ", name]));
 
-/** What the marks say, in words: which project a session would start in, or which one your words look like. Nothing without a match. */
-export function ProjectLine({ refs, className = "" }: { refs: ProjectRefs; className?: string }) {
+/**
+ * What the marks say, in words: which project a session would start in, or which one your words look like, and on which
+ * worker profile. Nothing without a project or a `!`.
+ */
+export function ProjectLine({ refs, profile, className = "" }: { refs: ProjectRefs; profile?: ProfileSegment | undefined; className?: string }) {
   const projects = useAria((s) => s.projects);
-  if (refs.matches.length === 0) return null;
+  if (refs.matches.length === 0 && !profile?.referred) return null;
   const only = matchedProjects(refs.matches, "reference");
   // Each project your words fit and you haven't referred to, with the first words that do.
   const offers = matchedProjects(refs.matches, "words")
     .filter((p) => !only.includes(p) && projectReference(p, projects))
     .map((project) => ({ project, match: refs.matches.find((m) => m.kind === "words" && m.projects.includes(project))! }));
   const shown = offers.slice(0, 4);
+  // One sentence with the profile, unless the projects are still a guess or a question.
+  const sentence = only.length > 0 || refs.matches.length === 0;
   const name = (p: Project) => (
     <span key={p.id} className="font-medium text-fg">
       {p.name}
@@ -229,7 +272,16 @@ export function ProjectLine({ refs, className = "" }: { refs: ProjectRefs; class
   );
   return (
     <div role="status" data-testid="project-line" className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 ${className}`}>
-      {only.length > 0 ? <span>If this starts a session, it starts in {listed(only.map(name))}</span> : offers.length === 1 ? <span>Looks like project {name(offers[0]!.project)}</span> : <span>Which project?</span>}
+      {sentence ? (
+        <span>
+          If this starts a session, it starts{only.length > 0 && <> in {listed(only.map(name))}</>}
+          {profile && <> {profile.sentence}</>}
+        </span>
+      ) : offers.length === 1 ? (
+        <span>Looks like project {name(offers[0]!.project)}</span>
+      ) : (
+        <span>Which project?</span>
+      )}
       {shown.map(({ project, match }) => (
         <button
           key={project.id}
@@ -245,6 +297,8 @@ export function ProjectLine({ refs, className = "" }: { refs: ProjectRefs; class
         </button>
       ))}
       {offers.length > shown.length && <span>and {offers.length - shown.length} more: type # to pick one</span>}
+      {!sentence && profile && <span>· {profile.label}</span>}
+      {profile?.offers}
     </div>
   );
 }

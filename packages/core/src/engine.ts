@@ -105,7 +105,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { editionForVersion, encodingDamageText, forHost, MAX_NATIVE_CREDITS_PER_USD, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
+import { editionForVersion, encodingDamageText, forHost, MAX_NATIVE_CREDITS_PER_USD, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, withoutProfileReferences, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -123,6 +123,7 @@ import { ConductorPolicy } from "./conductor/policy.ts";
 import { insideDir } from "./util/places.ts";
 import { isTimeZone, liveIn, timeZoneNow } from "./util/time-zone.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
+import { profileNote } from "./conductor/profile-refs.ts";
 import { elsewhereRefusal, messageProjects } from "./conductor/project-refs.ts";
 import { conductorPrompt } from "./conductor/prompt.ts";
 import { conductorSettingsFrom, patchedTimekeeperSettings, patchedUtilitySettings, timekeeperSettingsFrom, utilitySettingsFrom } from "./conductor/model-settings.ts";
@@ -1815,8 +1816,11 @@ export class AriaEngine {
       grantablePaths(cleanAttachments.map((a) => a.path), [this.options.dataDir]).map((p) => this.normalizeAttachmentKey(p)),
     );
     // A `/command` isn't read for projects, as the window doesn't show any in it.
-    const about = text.trim().startsWith("/") && cleanAttachments.length === 0 ? { only: [] } : messageProjects(conductorText, this.db.listRepos());
-    const digest = this.nextDigest(about.note);
+    const profiles = this.profiles.list();
+    // A `!quick` isn't a word about a project of that name.
+    const about = text.trim().startsWith("/") && cleanAttachments.length === 0 ? { only: [] } : messageProjects(withoutProfileReferences(conductorText, profiles), this.db.listRepos());
+    const blocks = [about.note, profileNote(text, profiles)].filter(Boolean).join("\n");
+    const digest = this.nextDigest(blocks);
     const baseText = conductorText.trim() ? conductorText : EMPTY_ATTACHMENT_PROMPT;
     const wireText = cleanAttachments.length > 0
       ? `${baseText}\n\n<attached_files>\n${cleanAttachments.map((a) => `- ${a.name}: ${a.path}`).join("\n")}\n</attached_files>`
@@ -1843,7 +1847,7 @@ export class AriaEngine {
     this.inspector.promptSent(sent);
     // Before it's sent: the session can report its answer before send returns.
     if (this.modelOnTrial) this.modelOnTrial.sent = { ...sent, sessionId: conductor.sessionId };
-    this.messageSent({ id: messageId, prompt, only: about.only });
+    this.messageSent({ id: messageId, prompt, only: about.only, text });
     this.setStatus({ ...this.status, state: "busy" });
     try {
       await conductor.send(prompt, runtimeAttachments.length ? runtimeAttachments : undefined);
@@ -3203,7 +3207,7 @@ export class AriaEngine {
   // message is noted by sendMessage, reply, messageTask and answerQuestion; a routine's turn is set by runPromptRoutine
   // and ends on the session's idle or error, or when the runtime is lost. The grounding rules: memory/ and scheduler/.
 
-  /** Your latest chat message: under the "me" profile policy, ARIA may only use a profile you named in it. */
+  /** Your latest chat message, wherever it went: ARIA's approvals are checked against it. */
   private lastUserMessage = "";
   /** Your latest message sent to ARIA (the Conductor), used to ground `remember`, `forget`, `remind_me`, and `schedule_routine` calls (D63, D65). */
   private lastConductorUserMessage = "";
@@ -3246,15 +3250,15 @@ export class AriaEngine {
   }
 
   /**
-   * The message of yours that ARIA is answering: the sessions it starts are for this one (the line under it says so), and only in
-   * the projects it refers to with `#` (`only`, D128).
+   * The message of yours that ARIA is answering: the sessions it starts are for this one (the line under it says so), only in
+   * the projects it refers to with `#` (`only`, D128), and on the worker profile it asks for (`text`, D131, D132).
    */
-  private answering: { id?: string; only: Project[] } = { only: [] };
+  private answering: { id?: string; only: Project[]; text: string } = { only: [], text: "" };
   /** Messages you sent while ARIA was still answering, with the prompt each will be recorded as. */
-  private waitingMessages: Array<{ id: string; prompt: string; only: Project[] }> = [];
+  private waitingMessages: Array<{ id: string; prompt: string; only: Project[]; text: string }> = [];
 
   /** A message goes to ARIA. While it's still answering, that's about the one before, until this one's turn starts. */
-  private messageSent(sent: { id: string; prompt: string; only: Project[] }): void {
+  private messageSent(sent: { id: string; prompt: string; only: Project[]; text: string }): void {
     if (this.status.state === "busy") {
       this.waitingMessages.push(sent);
       return;
@@ -4166,7 +4170,8 @@ export class AriaEngine {
         const { profile, note } = this.profiles.forTask({
           ...(input.profile ? { requested: input.profile } : {}),
           startedBy: "aria",
-          lastUserMessage: this.lastUserMessage,
+          // A routine has no message of yours.
+          ...(this.inAutomatedTurn ? {} : { lastUserMessage: this.answering.text }),
           ...(input.reason ? { reason: input.reason } : {}),
         });
         const allowedPaths = this.groundedPaths([...(input.allowedPaths ?? []), ...extractBriefPaths(input.brief)]);
