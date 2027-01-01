@@ -101,6 +101,7 @@ deb:
     - bubblewrap
     - slirp4netns
     - iptables
+    - iproute2
     - util-linux
     - curl
     - ca-certificates
@@ -131,6 +132,7 @@ rpm:
     - slirp4netns
     # Not `iptables` alone: on Fedora that can be the older kind, which the sandbox's network can't use.
     - "(iptables-nft or iptables-backend-nft)"
+    - iproute
     - util-linux
     - curl
     - ca-certificates

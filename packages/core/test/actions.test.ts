@@ -687,7 +687,7 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
                 throw new Error("JSON-RPC -32601: Method not found: session.tools.execute");
               }
               const sentArgs = executeMode === "write_tampered" ? { entityUrls: ["/me/other"] } : args;
-              const pre = cfg.hooks?.onPreToolUse?.({ toolName: name, toolArgs: sentArgs });
+              const pre = cfg.hooks?.handlers?.onPreToolUse?.({ toolName: name, toolArgs: sentArgs });
               if (pre?.permissionDecision === "deny") {
                 return { resultType: "denied", error: pre.permissionDecisionReason, textResultForLlm: "" };
               }
@@ -710,9 +710,9 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
         disconnect: async () => {},
         sendAndWait: async () => {
           sendAndWaitCalls++;
-          cfg.hooks?.onPreToolUse?.({ toolName: "workiq-fetch", toolArgs: { entityUrls: ["/me/messages"] } });
-          cfg.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-fb", toolName: "workiq-fetch" } });
-          cfg.onEvent({
+          cfg.hooks?.handlers?.onPreToolUse?.({ toolName: "workiq-fetch", toolArgs: { entityUrls: ["/me/messages"] } });
+          cfg.events.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-fb", toolName: "workiq-fetch" } });
+          cfg.events.onEvent({
             type: "tool.execution_complete",
             data: { toolCallId: "call-fb", success: true, result: { content: '{"results":[{"statusCode":200,"data":{"value":[]}}]}' } },
           });

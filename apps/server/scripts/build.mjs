@@ -48,13 +48,26 @@ const bundle = await rolldown({
 await bundle.write({ dir: path.join(out, "app"), format: "esm", entryFileNames: "[name].mjs", chunkFileNames: "[name]-[hash].mjs" });
 writeFileSync(path.join(out, "app/package.json"), `${JSON.stringify({ name: "aria-server", version, private: true, type: "module" }, null, 2)}\n`);
 
-const modules = ["@microsoft/copilot-sdk", `@microsoft/copilot-sdk-linux-${process.arch}`, "vscode-jsonrpc", "zod", "koffi", `@koromix/koffi-linux-${process.arch}`];
+const modules = ["@microsoft/copilot-sdk", `@microsoft/copilot-sdk-linux-${process.arch}`, "vscode-jsonrpc", "zod", "lossless-json", "koffi", `@koromix/koffi-linux-${process.arch}`];
+const resolveModule = (module) => {
+  for (const base of [path.join(repo, "node_modules"), path.join(repo, "node_modules/@microsoft/copilot-sdk/node_modules")]) {
+    const candidate = path.join(base, module);
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
+};
 for (const module of modules) {
-  const from = path.join(repo, "node_modules", module);
-  if (!existsSync(from)) fail(`${module} isn't installed: npm ci`);
-  // koffi's sources and the programs for other systems are most of it.
-  const skip = (file) => module === "koffi" && /^(?:src|vendor|doc|build)(?:\/|$)/.test(path.relative(realpathSync(from), file));
-  cpSync(realpathSync(from), path.join(out, "app/node_modules", module), { recursive: true, dereference: true, filter: (file) => !skip(file) });
+  const from = resolveModule(module);
+  if (!from) fail(`${module} isn't installed: npm ci`);
+  // koffi's sources and the programs for other systems are most of it; @microsoft/copilot-sdk's nested node_modules are copied above.
+  const root = realpathSync(from);
+  const skip = (file) => {
+    const rel = path.relative(root, file);
+    if (module === "koffi" && /^(?:src|vendor|doc|build)(?:\/|$)/.test(rel)) return true;
+    if (module === "@microsoft/copilot-sdk" && /^node_modules(?:\/|$)/.test(rel)) return true;
+    return false;
+  };
+  cpSync(root, path.join(out, "app/node_modules", module), { recursive: true, dereference: true, filter: (file) => !skip(file) });
 }
 
 cpSync(realpathSync(process.execPath), path.join(out, "bin/node"));

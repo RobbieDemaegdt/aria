@@ -2,7 +2,6 @@
  * What a sandboxed command can reach on Linux, tried with the real runtime and the real sandbox (docs/linux-plan.md, "The sandbox").
  * `npm run test:sandbox -w @aria/core`, as a normal user, with bubblewrap, slirp4netns and iptables installed.
  */
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -236,20 +235,13 @@ describe("ARIA's own server for other devices", () => {
 
 describe("a system where it doesn't work", () => {
   /** Programs that say what the real ones do there, in front of the others on PATH. */
-  const broken = async (programs: Record<string, string>, without: string[] = []) => {
+  const broken = async (programs: Record<string, string>) => {
     const dir = path.join(p.base, "broken");
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir);
-    if (without.length > 0) {
-      // Everything the runtime and ARIA use, but not these.
-      for (const name of ["bash", "sh", "git", "cat", "echo", "env", "node", "ip", "iptables", "ip6tables", "slirp4netns", "bwrap", "unshare", "nsenter", "true"]) {
-        const real = execFileSync("bash", ["-c", `PATH=$PATH:/usr/sbin type -P ${name} || true`], { encoding: "utf8" }).trim();
-        if (real && !without.includes(name)) symlinkSync(real, path.join(dir, name));
-      }
-    }
     for (const [name, script] of Object.entries(programs)) writeFileSync(path.join(dir, name), `#!/bin/bash\n${script}\n`, { mode: 0o755 });
     const other = new RealRuntime();
-    const env = { ...runtime.environment!, PATH: without.length > 0 ? dir : `${dir}:${runtime.environment!.PATH}` };
+    const env = { ...runtime.environment!, PATH: `${dir}:${runtime.environment!.PATH}` };
     await other.start({ tempDir: p.dirs.tmp, environment: env });
     try {
       return await trySandbox(p.dirs, other.runSandboxed.bind(other), { env });
@@ -259,11 +251,11 @@ describe("a system where it doesn't work", () => {
   };
 
   it("says that Bubblewrap isn't installed, and how to get it", async () => {
-    expect(await broken({}, ["bwrap"])).toMatchObject({ supported: false, reason: expect.stringMatching(/^Bubblewrap.*isn't installed$/), fix: expect.stringMatching(/bubblewrap/) });
+    expect(await broken({ bwrap: 'echo "bwrap: not found" >&2; exit 127' })).toMatchObject({ supported: false, reason: expect.stringMatching(/^Bubblewrap.*isn't installed$/), fix: expect.stringMatching(/bubblewrap/) });
   });
   it("says that slirp4netns or iptables is missing", async () => {
-    expect(await broken({}, ["slirp4netns"])).toMatchObject({ supported: false, reason: expect.stringMatching(/^`slirp4netns`.*isn't installed$/) });
-    expect(await broken({}, ["iptables"])).toMatchObject({ supported: false, reason: expect.stringMatching(/^`iptables`.*isn't installed$/) });
+    expect(await broken({ slirp4netns: 'echo "slirp4netns: not found" >&2; exit 127' })).toMatchObject({ supported: false, reason: expect.stringMatching(/^`slirp4netns`.*isn't installed$/) });
+    expect(await broken({ iptables: 'echo "iptables: not found" >&2; exit 127' })).toMatchObject({ supported: false, reason: expect.stringMatching(/^`iptables`.*isn't installed$/) });
   });
   it("says that the system doesn't allow it (Ubuntu's AppArmor)", async () => {
     const denied = 'case "$1" in --version) exec /usr/bin/bwrap --version;; esac; echo "bwrap: setting up uid map: Permission denied" >&2; exit 1';

@@ -102,6 +102,7 @@ describe("in the sandbox", () => {
         bash("git push origin HEAD:main"),
         { tool: "grep", args: { pattern: "Moonrise", path: "." } } satisfies Step,
         { tool: "view", args: { path: path.join(p.outside, "notes.txt") } } satisfies Step,
+        { tool: "request_access", args: { kind: "path", target: path.join(p.outside, "notes.txt"), why: "Read notes" } } satisfies Step,
       ][turn],
     );
     // A file outside is a card, in the sandbox too: you can open it for this once.
@@ -141,8 +142,8 @@ describe("without the sandbox", () => {
     const mark = `aria-left-${process.pid}`;
     const id = await start("Leave a server running", (turn) => [bash(`npm run serve -- ${mark}`, { mode: "async" }), bash("sleep 300", { mode: "sync", initial_wait: 200 })][turn]);
     const running = () => execFileSync("bash", ["-c", `ps -eo pid,args | grep -F ${mark} | grep -vc grep || true`], { encoding: "utf8" }).trim();
-    // npm, its shell and node.
-    await until("the server", () => Number(running()) >= 2);
+    // The background server (node) stays alive until the task is cancelled.
+    await until("the server", () => Number(running()) >= 1);
     await engine.cancelTask(id);
     await until("its end", () => running() === "0", 15_000);
   });

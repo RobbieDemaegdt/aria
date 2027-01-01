@@ -313,7 +313,7 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     // Which shell reads the command, as the runtime says it. Without that ARIA goes by the task's folder.
     expect(asks[0]).not.toHaveProperty("shell");
     for (const [shellType, kind] of [["bash", "bash"], ["powershell", "powershell"], ["pwsh", "powershell"], ["zsh", "unknown"]]) {
-      await config().onPermissionRequest({ ...shell, shellType });
+      await config().permissions.onRequest({ ...shell, shellType });
       expect(asks.at(-1)).toMatchObject({ kind: "shell", shell: kind });
     }
   });
@@ -605,10 +605,10 @@ describe("CopilotRuntime read sessions: the Timekeeper's and the tracker drafter
     const runtime = await started(client);
     await runtime.runTimekeeper(request());
     expect(config().hooks).toBeUndefined();
-    expect(config().largeOutput).toEqual({ maxSizeBytes: 204_800 });
+    expect(config().tools?.largeOutput).toEqual({ maxSizeBytes: 204_800 });
     await runtime.runTrackerDrafter(request({ beforeTool: () => ({ approve: true }), shapeResult: () => undefined }));
-    expect(Object.keys(config().hooks)).toEqual(["onPreToolUse", "onPostToolUse", "onPostToolUseFailure"]);
-    expect(config().largeOutput).toBeUndefined();
+    expect(Object.keys(config().hooks.handlers)).toEqual(["onPreToolUse", "onPostToolUse", "onPostToolUseFailure"]);
+    expect(config().tools?.largeOutput).toBeUndefined();
     expect(session.sendAndWait.mock.calls.map((call) => call[1])).toEqual([180_000, 600_000]);
   });
 
@@ -621,7 +621,7 @@ describe("CopilotRuntime read sessions: the Timekeeper's and the tracker drafter
       return { approve: true };
     });
     await runtime.runTrackerDrafter(request({ beforeTool }));
-    const pre = (toolName: string, toolArgs: unknown = {}) => config().hooks.onPreToolUse({ toolName, toolArgs }, {});
+    const pre = (toolName: string, toolArgs: unknown = {}) => config().hooks.handlers.onPreToolUse({ toolName, toolArgs }, {});
     expect(await pre("propose_tracker_config")).toBeUndefined();
     expect(beforeTool).not.toHaveBeenCalled();
     expect(await pre("Acme-Cloud-list_my_issues", { limit: 5 })).toEqual({ permissionDecision: "allow" });
@@ -636,12 +636,12 @@ describe("CopilotRuntime read sessions: the Timekeeper's and the tracker drafter
     const shapeResult = vi.fn(({ texts }: { tool: string; texts: readonly string[]; failed?: boolean }) => (texts[0] === "a long answer" ? "shortened" : undefined));
     await runtime.runTrackerDrafter(request({ shapeResult }));
     const result = (text: string) => ({ textResultForLlm: "Output too large to read at once", resultType: "success", contents: [{ type: "text", text }] });
-    const post = (toolName: string, toolResult: unknown) => config().hooks.onPostToolUse({ toolName, toolArgs: {}, toolResult }, {});
+    const post = (toolName: string, toolResult: unknown) => config().hooks.handlers.onPostToolUse({ toolName, toolArgs: {}, toolResult }, {});
     expect(await post("Acme-Cloud-list_my_issues", result("a long answer"))).toEqual({ modifiedResult: { ...result("a long answer"), textResultForLlm: "shortened" } });
     expect(shapeResult).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-list_my_issues", texts: ["a long answer"] });
     expect(await post("Acme-Cloud-list_my_issues", result("a short one"))).toBeUndefined();
     expect(await post("propose_tracker_config", result("a long answer"))).toBeUndefined();
-    await config().hooks.onPostToolUseFailure({ toolName: "Acme-Cloud-get_issues", toolArgs: {}, error: "Server error" }, {});
+    await config().hooks.handlers.onPostToolUseFailure({ toolName: "Acme-Cloud-get_issues", toolArgs: {}, error: "Server error" }, {});
     expect(shapeResult).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-get_issues", texts: [], failed: true });
     expect(shapeResult).toHaveBeenCalledTimes(3);
   });

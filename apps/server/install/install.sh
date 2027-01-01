@@ -85,6 +85,7 @@ need gh gh
 need bwrap bubblewrap
 need slirp4netns slirp4netns
 need iptables iptables
+need ip iproute2
 need curl curl
 # With systemd's own name service, as on Ubuntu, a task in the sandbox finds no name server. This has programs ask that service another way.
 if grep -q '^nameserver 127\.0\.0\.53' /etc/resolv.conf 2>/dev/null && command -v dpkg >/dev/null && ! dpkg -s libnss-resolve >/dev/null 2>&1; then
@@ -92,7 +93,9 @@ if grep -q '^nameserver 127\.0\.0\.53' /etc/resolv.conf 2>/dev/null && command -
 fi
 if ((${#missing[@]})); then
   if command -v apt-get >/dev/null; then how="sudo apt-get install ${missing[*]}"
-  elif command -v dnf >/dev/null; then how="sudo dnf install ${missing[*]/#iptables/iptables-nft}"
+  elif command -v dnf >/dev/null; then
+    dnf_missing=("${missing[@]/#iptables/iptables-nft}")
+    how="sudo dnf install ${dnf_missing[*]/#iproute2/iproute}"
   else how="Install them with your system's package manager."; fi
   stop "Missing, and needed: ${missing[*]}
   $how
