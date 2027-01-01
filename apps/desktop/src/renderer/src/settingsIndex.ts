@@ -140,8 +140,9 @@ export const CUSTOMIZE_PAGES: readonly SettingsPageInfo[] = [
   {
     page: "data",
     label: "Data",
-    description: "ARIA's database, and how long finished tasks keep everything they did.",
+    description: "Your settings to another computer, ARIA's database, and how long finished tasks keep everything they did.",
     sections: [
+      { id: "move-settings", title: "Move your settings" },
       { id: "database", title: "Database" },
       { id: "transcripts", title: "Task transcripts" },
     ],
@@ -232,6 +233,7 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Let ARIA prepare things by itself", keywords: ["proactive", "automatic", "suggestions", "limit", "credits", "working hours", "quiet hours"], target: at("proactive", "proactive-overview") },
   { title: "Task plans", keywords: ["plan", "tracker", "tickets", "automatic", "statuses", "prepare"], target: at("proactive", "task-plans") },
   { title: "Outlook email alerts", keywords: ["email", "mail", "outlook", "inbox", "work iq", "triage"], target: at("proactive", "outlook") },
+  { title: "Open emails in a window of their own", keywords: ["outlook", "email", "mail", "edge", "browser", "tab", "open in outlook"], target: at("proactive", "outlook"), platform: "win32", desktop: true },
   { title: "My email addresses", keywords: ["address", "alias", "email", "me"], target: at("proactive", "mail-addresses") },
   { title: "Email rules", keywords: ["filter", "hide", "vip", "ignore", "sender", "distribution list", "cc", "hard rules"], target: at("proactive", "mail-rules") },
   { title: "Email AI rules", keywords: ["filter", "ai", "own words", "utility model", "triage"], target: at("proactive", "mail-ai-rules") },
@@ -256,6 +258,11 @@ export const SETTINGS: readonly SettingEntry[] = [
   { title: "Prompts", keywords: ["brief template", "system prompt", "instructions", "template", "versions"], target: at("prompts") },
   { title: "Memory notes", keywords: ["memory", "remember", "forget", "notes", "context"], target: at("memory", "notes") },
   { title: "Add a memory note", keywords: ["memory", "remember", "note"], target: at("memory", "add-note") },
+  {
+    title: "Export or import your settings",
+    keywords: ["backup", "back up", "move", "transfer", "copy", "restore", "undo", "new computer", "another computer", "other pc", "keys", "passphrase", "file", "save"],
+    target: at("data", "move-settings"),
+  },
   { title: "Database size", keywords: ["database", "storage", "disk", "sqlite", "space", "size"], target: at("data", "database") },
   { title: "Keep task transcripts", keywords: ["transcripts", "retention", "clean up", "delete old", "history", "days"], target: at("data", "transcripts") },
   // Settings that live in other views

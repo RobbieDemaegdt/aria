@@ -163,6 +163,7 @@ See [chapter 9](09-notifications-and-voice.md).
 | Watch my unread Outlook emails | Reads your mail through Work IQ, to tell you which emails are for you | On |
 | Who decides | **Hard rules first, then the AI**, or **Hard rules only (no AI credits)** | Hard rules first, then the AI |
 | Check every (minutes) | How often ARIA reads your mail, from 1 to 60 minutes | 5 |
+| Open emails in (Windows) | Where **Open in Outlook** opens an email: **The browser**, or **A window of its own (Microsoft Edge)** | The browser |
 | My addresses | Your email addresses, so ARIA knows which mail is for you | Found from Microsoft 365 |
 | Email: hard rules | Your rules for email, in order | None |
 | Email: AI rules | Your rules for email, in your own words | None |
@@ -186,6 +187,7 @@ See [chapter 9](09-notifications-and-voice.md).
 | Keep in sync | Reads the MCP servers of the Copilot CLI again on start and on Refresh | Off |
 | MCP servers: Test, Enable, Disable, Edit, Remove | Management of each server | Per server |
 | Bearer token | A token a server needs, kept in the keychain | Not set |
+| Environment variables, Other headers | Values a server needs, in its form. A name that says it is a key is kept encrypted. | None |
 | ARIA's own sign-in | An app registration for a server, for advanced use | Not set |
 | Tool rule, ARIA | How ARIA may use each tool in the chat: **Runs on its own**, **Ask (action card)** or **Never** | Read tools run on their own. Changes ask. |
 | Tool rule, Tasks | How a background task may use each tool: **Runs on its own**, **Asks you**, **Asks you every time** or **Never** | GitHub's read tools run on their own. Others are Never. |
@@ -224,10 +226,15 @@ See [chapter 9](09-notifications-and-voice.md).
 
 ## Data
 
-**Customize › Data**. ARIA's database, and how long finished tasks keep everything they did. See [chapter 15](15-data-updates-and-troubleshooting.md).
+**Customize › Data**. Your settings to another computer, ARIA's database, and how long finished tasks keep everything they did. See
+[chapter 15](15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer).
 
 | Setting | What it does | Default |
 | --- | --- | --- |
+| Export… | Saves your settings to a file. You choose which parts, and whether your keys go along, locked with a passphrase. | Everything but your keys |
+| Import… | Reads such a file, and shows what it would change. Then **Add to them** or **Overwrite them**. | Add to them |
+| Will you keep using the other ARIA too? | **Yes, both** leaves off here what would otherwise happen twice | Yes, both |
+| Undo the last import | Puts back the settings from before the last import. Offered for 30 days. | Shown after an import |
 | Database | Shows the size of ARIA's database, and when it gives back free space | Shown, not a setting |
 | Clean up once a day | Removes the details of old finished tasks once a day | On |
 | Keep everything for (days after a task finished) | How long a finished task keeps its whole transcript, from 1 to 3650 days | 30 days |

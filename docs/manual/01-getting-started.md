@@ -111,6 +111,10 @@ After that, the chat shows a **Welcome to ARIA — Getting Started** panel. It l
 a GitHub sign-in or a project folder. Work through it from top to bottom. Most items have a button that takes you to the right place.
 You can dismiss the panel at any time. You can bring it back with the chat command `/setup`.
 
+**Do you already use ARIA on another computer?** Export your settings there, and click **Import settings…** in this panel. That brings your
+project folders, models, rules, servers and notes along, so you do not have to set them again.
+[Chapter 15](15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer) shows how.
+
 ### Check that everything works: the doctor
 
 ARIA has a built-in check called the **doctor**. In the chat, type `/doctor`. It checks the things a task needs and tells you
@@ -177,4 +181,4 @@ This walkthrough takes about ten minutes. It starts a real background task in on
 | Use ARIA from a phone or another computer | [12. Phone and other computers](12-phone-and-other-computers.md) |
 | Run ARIA on a Linux server | [13. Linux server](13-linux-server.md) |
 | Find any setting quickly | [14. Settings reference](14-settings-reference.md) |
-| Back up, update, or fix a problem | [15. Data, updates and troubleshooting](15-data-updates-and-troubleshooting.md) |
+| Move your settings to another computer, back up, update, or fix a problem | [15. Data, updates and troubleshooting](15-data-updates-and-troubleshooting.md) |

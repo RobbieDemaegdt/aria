@@ -222,6 +222,14 @@ export class Proactive {
     return this.state();
   }
 
+  /** What's stored changed under it (undoing an import of settings). */
+  reload(): void {
+    this.cached = undefined;
+    this.sorter.clearProblems();
+    this.aiChanged();
+    this.suggestions.pump();
+  }
+
   /** The AI switch or the triage mode changed. */
   aiChanged(): void {
     this.changed();

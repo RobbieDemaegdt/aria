@@ -71,8 +71,9 @@ something, to remember a fact, or to look something up in your tracker or on Git
 | Send your message | **Enter** |
 | Start a new line without sending | **Shift+Enter** |
 | Message a running task | Type **@** and the task's name, then your message |
+| Say which project you mean | Type **#** and pick the project. See [chapter 3](03-background-tasks.md). |
 | See all the chat commands | Type **/** |
-| Close the list of @ or / suggestions | **Esc** |
+| Close the list of @, # or / suggestions | **Esc** |
 | Attach a file or an image | Paste it with **Ctrl+V**, drop it on the window, or click the paperclip |
 | Dictate instead of typing | Hold the **microphone** button, or hold **Ctrl+Shift+Space** (see [chapter 9](09-notifications-and-voice.md)) |
 | Open the quick prompt bar | **Ctrl+Space** |
@@ -86,7 +87,7 @@ cards where they are. You do not have to open anything else, although every card
 
 | Card | When it appears | What you do |
 | --- | --- | --- |
-| **Task card** | A task started, is running, or is done | **Open** to see its session. **Stop** to cancel it. When it's done: **Continue**, **Rerun with…**, **Discard**. |
+| **Task card** | A task started, is running, or is done | **Open** to see its session. **Stop** to cancel it. When it's done: **Continue**, **Rerun with…**, **Discard**. Click the project in front of its title to find it in the sidebar, or to move the task when ARIA picked the wrong project. |
 | **Question card** | A task needs an answer to go on | Choose one of the offered answers, or type your own and send it. |
 | **Approval card** | A task wants to run a command or use a resource that needs your OK | **Approve once**, **Approve for this task**, **Always allow…**, or **Reject…**. See [chapter 11](11-safety-and-permissions.md). |
 | **Plan card** | A task planned its work and waits for your approval | **Approve**, **Approve, step by step**, **Revise…**, or **Stop**. |
@@ -154,7 +155,7 @@ A search box at the top finds a setting by any word in its name (Ctrl+F while th
 | **Ctrl+Alt+Space** | Open the quick prompt bar from any program. This is on by default, and you can turn it off in **Customize › General**. |
 | **Ctrl+Shift+Space** | Push-to-talk. Hold it, or click the microphone button. |
 | **Enter** / **Shift+Enter** | Send / new line (in the chat and in forms) |
-| **Esc** | Close the @ or / suggestions, a menu, or the view you opened (a task's session, My work, Time and so on). Nothing you are typing is thrown away. |
+| **Esc** | Close the @, # or / suggestions, a menu, or the view you opened (a task's session, My work, Time and so on). Nothing you are typing is thrown away. |
 
 ## Chat commands
 
@@ -180,6 +181,8 @@ without asking a model, so they cost no AI credits.
 Two other forms work in the chat:
 
 - **@task** (for example `@add-dark-mode`) sends your message to a running task, so you can steer it.
+- **#project** (for example `#billing`) says which project your message is about. A task for that message starts in that
+  project and in no other.
 - **B-n**, **W-n**, **Q-n** and **P-n** are short numbers ARIA gives to a budget, a watch, a question and a permission. You can
   use them in a command, or in a Telegram message ([chapter 9](09-notifications-and-voice.md)).
 

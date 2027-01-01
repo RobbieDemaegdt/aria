@@ -23,6 +23,7 @@ import { IMAGE_FILES } from "./image-files.ts";
 import { createImages } from "./images.ts";
 import { linuxDesktop, QUICK_PROMPT_SWITCH, type LinuxDesktop } from "./linux/index.ts";
 import { runAsAdministrator, runProgram } from "./linux/programs.ts";
+import { goesInMailWindow, openMailWindow } from "./mail-window.ts";
 import { pcShell } from "./pc-shell.ts";
 import { runElevated, runPowerShell } from "./powershell.ts";
 import { ShellSync } from "./shell-sync.ts";
@@ -68,10 +69,16 @@ interface E2EHooks {
   opened: string[];
   /** Pages the window asked to open (a card's Open on GitHub): recorded, never opened under the hooks. */
   external: string[];
+  /** Emails that would have opened in a window of their own (mail-window.ts): recorded too. */
+  mailWindows: string[];
+  /** Opens emails as on this system, wherever the test runs. */
+  mailPlatform?: NodeJS.Platform;
   /** The task tracker config file Import config… picks, instead of a file dialog (none set: the import is canceled). */
   trackerImportFile?: string;
   /** What the question "replace the config that is there?" is answered, instead of a message box (default: yes). */
   trackerReplace?: boolean;
+  /** The settings file Export… saves and Import… picks, instead of a file dialog (none set: canceled). */
+  settingsFile?: string;
   /** From link…'s answers by URL, instead of the network (a URL not here answers 404). */
   trackerLinks: Record<string, { status?: number; body?: string; contentType?: string; location?: string }>;
   /** The fetch ARIA's GitHub code goes through (Chromium's), for the spec's canary. */
@@ -118,6 +125,7 @@ const hooks: E2EHooks | undefined =
         spoken: [],
         opened: [],
         external: [],
+        mailWindows: [],
         editor: [],
         trackerLinks: {},
         window: { exists: true, visible: !launchedHidden, minimized: false, focused: !launchedHidden },
@@ -461,6 +469,7 @@ function desktopNow(): AppDesktop {
     quickPromptHotkey: settings.quickPromptHotkey !== false,
     closeWithoutTray: settings.closeWithoutTray ?? null,
     autoUpdateCheck: settings.autoUpdateCheck !== false,
+    outlookOpenIn: settings.outlookOpenIn ?? "browser",
   };
 }
 
@@ -608,9 +617,12 @@ function openExternal(raw: string): void {
   try {
     const url = new URL(raw);
     if (url.protocol !== "https:" && url.protocol !== "http:") return;
+    const page = url.toString();
+    const inWindow = goesInMailWindow(page, hooks?.mailPlatform ?? process.platform, () => desktopNow().outlookOpenIn);
     // A spec never starts a browser (at github.com or anywhere): the page is recorded.
-    if (hooks) hooks.external.push(url.toString());
-    else void shell.openExternal(url.toString());
+    if (hooks) (inWindow ? hooks.mailWindows : hooks.external).push(page);
+    else if (inWindow) void openMailWindow(page).then((opened) => (opened ? undefined : shell.openExternal(page)));
+    else void shell.openExternal(page);
   } catch {
     // Not an address: there's nothing to open.
   }

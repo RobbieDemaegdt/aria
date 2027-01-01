@@ -35,6 +35,8 @@ export interface EngineOptions {
   storeBackup?: BackupHooks;
   /** Where projects are scanned. Default: ~/Documents/GitHub, and on Linux ~/projects, ~/src, ~/code and ~/repos, those that exist. */
   projectRoots?: string[];
+  /** Your home folder (tests: another one), for the folders a settings file names by `~`. */
+  homeDir?: string;
   /** Folders never registered as projects (ARIA's own repo). */
   excludePaths?: string[];
   /** Overrides the stored Conductor session id (tests). */

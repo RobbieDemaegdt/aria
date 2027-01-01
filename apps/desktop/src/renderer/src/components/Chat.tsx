@@ -1,4 +1,4 @@
-import type { Task, TimelineItem, Watch } from "@aria/protocol";
+import type { StartedSession, Task, TimelineItem, Watch } from "@aria/protocol";
 import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Command, CornerDownRight, Info, Layers, LoaderCircle, Mic, MicOff, MoreVertical, Pencil, Reply, ScanSearch, SendHorizontal, Settings, Star, Terminal, Trash, TriangleAlert, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { readDraft, saveDraft } from "../drafts";
@@ -18,6 +18,7 @@ import { SaveMemory } from "./Flow";
 import { Markdown } from "./Markdown";
 import { WatchIcon } from "./MyWork";
 import { FullScreen } from "./PhoneParts";
+import { MarkedField, ProjectLine, ProjectOptions, useProjectRefs, WithReferences } from "./ProjectRefs";
 import { CopilotErrorTroubleshooter, WelcomeSetupBanner } from "./Onboarding";
 import { mentionCandidates, slashCandidates, type SlashSpec } from "./QuickPromptBar";
 import { byAttention, isActive, needsYou, StateIcon } from "./tasks";
@@ -317,6 +318,28 @@ function StatusPill() {
   );
 }
 
+/** Under your message: a session ARIA started for it, and in which project. A click opens it. */
+function StartedLine({ session }: { session: StartedSession }) {
+  const task = useAria((s) => s.tasks.find((t) => t.id === session.taskId));
+  const openTask = useAria((s) => s.openTask);
+  const where = session.repoId === 0 ? "New chat session, no project" : <>New session in <span className="font-medium text-fg">{session.repoName}</span></>;
+  const title = task?.title ?? session.title;
+  return (
+    <div className="flex max-w-[80%] items-start gap-1 text-[11px] text-muted" data-testid="msg-started" data-task={session.taskId}>
+      <CornerDownRight className="mt-px h-3 w-3 shrink-0" />
+      {task ? (
+        <button type="button" title={`Open session "${title}"`} onClick={() => openTask(task.id)} className="min-w-0 text-left wrap-anywhere hover:underline">
+          {where} · {title}
+        </button>
+      ) : (
+        <span className="min-w-0 wrap-anywhere">
+          {where} · {title} (discarded)
+        </span>
+      )}
+    </div>
+  );
+}
+
 /**
  * One message, notice or card. Memoized: the store keeps an unchanged item as the same object, so a chunk of a reply or
  * an update of some task redraws only what it changed, not every message's Markdown. `day` is today's date: the time
@@ -340,7 +363,7 @@ const Item = memo(function Item({ item }: { item: TimelineItem; day: string }) {
           )}
           {(item.content || !hasAtt) && (
             <div className="max-w-[80%] whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-br-sm border border-accent/30 bg-accent/15 px-3.5 py-2" data-testid="msg-user">
-              {item.content}
+              {routed ? item.content : <WithReferences text={item.content} />}
             </div>
           )}
           <div className="flex items-center gap-1.5 px-1 text-[11px] text-muted">
@@ -368,6 +391,7 @@ const Item = memo(function Item({ item }: { item: TimelineItem; day: string }) {
               </span>
             </div>
           )}
+          {item.started?.map((session) => <StartedLine key={session.taskId} session={session} />)}
           {/* Your own words to a task (not a picked choice) can become a note for its briefs. */}
           {routed && !routed.choice && <SaveMemory text={item.content} from={{ chatItemId: item.id }} taskId={routed.taskId} />}
         </div>
@@ -653,6 +677,10 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const mentions = useMemo(() => (replyTo || text === mentionsClosedFor ? [] : mentionCandidates(tasks, text)), [tasks, text, replyTo, mentionsClosedFor]);
   const slashes = useMemo(() => (replyTo || text === mentionsClosedFor ? [] : slashCandidates(text)), [text, replyTo, mentionsClosedFor]);
 
+  const refs = useProjectRefs({ text, setText, field: input, off: Boolean(replyTo) || isSlash, closedFor: mentionsClosedFor });
+  // The tasks for an `@`, then the projects: one list for the keys.
+  const listed = mentions.length + refs.options.length;
+
   useEffect(() => {
     if (prefill === null) return;
     setText((current) => prefilledText(tracker, current, prefill));
@@ -666,7 +694,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
 
   useEffect(() => {
     setPicked(0);
-  }, [mentions.length, slashes.length]);
+  }, [listed, slashes.length]);
 
   useEffect(() => {
     // Not on a phone, where the focus brings the keyboard up.
@@ -700,6 +728,12 @@ function Composer({ onSent }: { onSent?: () => void }) {
       setText(`@${task.slug} `);
     }
     input.current?.focus();
+  };
+
+  const pickListed = (index: number) => {
+    const at = index < listed ? index : 0;
+    if (at < mentions.length) pick(mentions[at]!);
+    else refs.pick(at - mentions.length);
   };
 
   const pickSlash = (spec: SlashSpec) => {
@@ -759,8 +793,8 @@ function Composer({ onSent }: { onSent?: () => void }) {
             ))}
           </div>
         )}
-        {mentions.length > 0 && (
-          <div className="mb-1.5 overflow-hidden rounded-md border border-line bg-panel text-xs" role="listbox" aria-label="Tasks" data-testid="mention-list">
+        {listed > 0 && (
+          <div className="mb-1.5 overflow-hidden rounded-md border border-line bg-panel text-xs" role="listbox" aria-label={mentions.length === 0 ? "Projects" : refs.options.length === 0 ? "Tasks" : "Tasks and projects"} data-testid="mention-list">
             {mentions.map((t, i) => (
               <button
                 key={t.id}
@@ -780,6 +814,7 @@ function Composer({ onSent }: { onSent?: () => void }) {
                 </span>
               </button>
             ))}
+            <ProjectOptions refs={refs} picked={picked} offset={mentions.length} className={(on) => `flex w-full items-center gap-2 px-2 py-1 text-left ${on ? "bg-raised text-fg" : "text-muted"}`} />
           </div>
         )}
         {attachments.items.length > 0 || attachments.busy || attachments.error ? (
@@ -808,84 +843,90 @@ function Composer({ onSent }: { onSent?: () => void }) {
             disabled={disabled || busy || attachments.busy}
             onClick={() => void attachments.pickFiles()}
           />
-          <textarea
-            ref={input}
-            data-testid="composer"
-            rows={1}
-            value={text}
-            disabled={disabled}
-            onPaste={attachments.onPaste}
-            placeholder={
-              replyTo
-                ? replyTo.question
-                  ? `Answer ${replyTo.question.shortId} for ${replyTo.title}…`
-                  : `Message ${replyTo.title}…`
-                : disabled
-                  ? status.state === "error"
-                    ? "ARIA isn't connected"
-                    : "ARIA is starting…"
-                  : phone
-                    ? "Message ARIA…"
-                    : "Ask ARIA anything, @task to message a task, or / for commands…"
-            }
-            onChange={(e) => {
-              setText(e.target.value);
-              ptt.clearPttError();
-            }}
-            onKeyUp={(e) => {
-              ptt.handleKeyUp(e);
-            }}
-            onKeyDown={(e) => {
-              if (ptt.handleKeyDown(e)) return;
-              if (slashes.length > 0) {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  setMentionsClosedFor(text);
-                  return;
-                }
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : slashes.length - 1)) % slashes.length);
-                  return;
-                }
-                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && text.trim().toLowerCase() !== (slashes[picked] ?? slashes[0])!.command)) {
-                  e.preventDefault();
-                  pickSlash(slashes[picked] ?? slashes[0]!);
-                  return;
-                }
+          <MarkedField text={text} matches={refs.matches} field={input} className="min-w-0 flex-1">
+            <textarea
+              ref={input}
+              data-testid="composer"
+              rows={1}
+              value={text}
+              disabled={disabled}
+              onPaste={attachments.onPaste}
+              placeholder={
+                replyTo
+                  ? replyTo.question
+                    ? `Answer ${replyTo.question.shortId} for ${replyTo.title}…`
+                    : `Message ${replyTo.title}…`
+                  : disabled
+                    ? status.state === "error"
+                      ? "ARIA isn't connected"
+                      : "ARIA is starting…"
+                    : phone
+                      ? "Message ARIA…"
+                      : "Ask ARIA anything, @task to message a task, # for a project, or / for commands…"
               }
-              if (mentions.length > 0) {
-                if (e.key === "Escape") {
-                  // Closes the list, and doesn't close the session view as well.
+              onSelect={(e) => refs.cursorMoved(e.currentTarget)}
+              onChange={(e) => {
+                setText(e.target.value);
+                refs.cursorMoved(e.target);
+                ptt.clearPttError();
+              }}
+              onKeyUp={(e) => {
+                ptt.handleKeyUp(e);
+              }}
+              onKeyDown={(e) => {
+                if (ptt.handleKeyDown(e)) return;
+                if (slashes.length > 0) {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setMentionsClosedFor(text);
+                    return;
+                  }
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : slashes.length - 1)) % slashes.length);
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && text.trim().toLowerCase() !== (slashes[picked] ?? slashes[0])!.command)) {
+                    e.preventDefault();
+                    pickSlash(slashes[picked] ?? slashes[0]!);
+                    return;
+                  }
+                }
+                if (listed > 0) {
+                  if (e.key === "Escape") {
+                    // Closes the list, and doesn't close the session view as well.
+                    e.preventDefault();
+                    setMentionsClosedFor(text);
+                    return;
+                  }
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : listed - 1)) % listed);
+                    return;
+                  }
+                  // A whole #project typed out is done: Enter sends the message.
+                  const done = e.key === "Enter" && refs.complete && picked === 0;
+                  if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !done) {
+                    e.preventDefault();
+                    pickListed(picked);
+                    return;
+                  }
+                }
+                if (e.key === "Escape" && replyTo) {
+                  // Clears the reply target, and doesn't close the session view as well.
                   e.preventDefault();
-                  setMentionsClosedFor(text);
+                  setReplyTo(null);
                   return;
                 }
-                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                // A phone's Enter starts a new line: its keyboard has no Shift+Enter.
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !phone) {
                   e.preventDefault();
-                  setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : mentions.length - 1)) % mentions.length);
-                  return;
+                  void submit();
                 }
-                if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
-                  e.preventDefault();
-                  pick(mentions[picked] ?? mentions[0]!);
-                  return;
-                }
-              }
-              if (e.key === "Escape" && replyTo) {
-                // Clears the reply target, and doesn't close the session view as well.
-                e.preventDefault();
-                setReplyTo(null);
-                return;
-              }
-              // A phone's Enter starts a new line: its keyboard has no Shift+Enter.
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !phone) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-            className="field-sizing-content max-h-48 min-w-0 flex-1 resize-none bg-transparent py-1 outline-none phone:max-h-[33dvh] phone:py-2.5 placeholder:text-muted disabled:opacity-60"
-          />
+              }}
+              className="relative field-sizing-content block max-h-48 w-full resize-none bg-transparent py-1 outline-none phone:max-h-[33dvh] phone:py-2.5 placeholder:text-muted disabled:opacity-60"
+            />
+          </MarkedField>
           <button
             type="button"
             data-testid="composer-ptt"
@@ -937,10 +978,14 @@ function Composer({ onSent }: { onSent?: () => void }) {
             <SendHorizontal className="h-4 w-4 shrink-0" />
           </button>
         </div>
-        <div className="mt-1.5 text-[11px] text-muted phone:hidden">
-          {replyTo
-            ? "Enter to send it to the task · Shift+Enter for a new line · Esc to stop replying"
-            : "Enter to send · Shift+Enter for a new line · @ to message a task · / for commands · Ctrl+Space quick prompt · Ctrl+Shift+Space voice"}
+        {/* In one place: the tips keep their room while the projects' line is there instead, so the field doesn't move. A phone has no tips. */}
+        <div className="mt-1.5 grid text-[11px] text-muted phone:has-[>:only-child]:mt-0">
+          {refs.matches.length > 0 && <ProjectLine refs={refs} className="min-h-[1.375rem] self-start [grid-area:1/1]" />}
+          <div className={`flex min-h-[1.375rem] items-center [grid-area:1/1] phone:hidden ${refs.matches.length > 0 ? "invisible" : ""}`}>
+            {replyTo
+              ? "Enter to send it to the task · Shift+Enter for a new line · Esc to stop replying"
+              : "Enter to send · Shift+Enter for a new line · @ task · # project · / command · Ctrl+Space quick prompt · Ctrl+Shift+Space voice"}
+          </div>
         </div>
       </div>
     </div>

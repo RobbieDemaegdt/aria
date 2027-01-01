@@ -42,6 +42,7 @@ All five come from the [scripted demo](#try-it-without-a-copilot-subscription), 
 - **Proactive.** Rules you can read say which emails and notifications matter; ARIA plans tracker tasks and drafts replies when you
   ask (or by itself, if you turn that on), and waits for your click before anything is sent or changed.
 - **Everyday helpers.** Memory and search, routines, reminders and a morning brief.
+- **On more than one computer.** Export your settings to a file and import them in another ARIA: you see what changes first, and can undo it.
 - **From your phone.** Optional: [use ARIA in a phone's browser](#use-it-from-your-phone) on your own network, the same chat and cards.
 - **Optional extras.** Push to your phone (ntfy, Pushover or Telegram) and voice input (`whisper.cpp`).
 

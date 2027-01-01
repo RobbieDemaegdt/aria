@@ -187,7 +187,8 @@ test("working from the phone: the window follows, and keeps its own screen", asy
   // A file from the phone goes to the PC, and into the message.
   await phone.getByTestId("composer").fill("What projects do I have?");
   const chooser = phone.waitForEvent("filechooser");
-  await phone.getByTestId("composer").locator("..").getByTestId("attach-button").tap();
+  // The row the field is in, with its buttons (the field itself is in a layer of its own, for the projects' marks).
+  await phone.getByTestId("composer").locator("../..").getByTestId("attach-button").tap();
   await (await chooser).setFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("from the phone") });
   await expect(phone.getByText("note.txt")).toBeVisible();
   await phone.getByTestId("send").tap();
@@ -256,7 +257,8 @@ test("every action, asked from the phone: it works, wants the PIN, or says why n
   // What a PC's dialog does there has something in its place on the phone, or says why it can't.
   expect(Object.keys(says).filter((name) => says[name] === "pc").sort()).toEqual([
     "addProjectFolder", "allowDevicePin", "allowLanFirewall", "checkLanAccess", "closePairing", "decidePairing", "importTrackerConfig", "openCliTerminal",
-    "openExternal", "openPairing", "pickFiles", "pickProjectRoot", "readClipboardFiles", "saveLanCertificate", "setDeviceAccess", "setKeyStore", "setLanAccess", "setLanPin",
+    "openExternal", "openPairing", "openSettingsFile", "pickFiles", "pickProjectRoot", "readClipboardFiles", "saveLanCertificate", "saveSettingsFile", "setDeviceAccess", "setKeyStore",
+    "setLanAccess", "setLanPin",
   ]);
   await expect(phone.getByTestId("status")).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
 });

@@ -1,8 +1,9 @@
 /** `window.aria` for a page on another device: the same calls as in the window, and the device's own way for what needs a screen. */
-import type { AriaApi, UiState } from "@aria/protocol";
+import { MAX_SETTINGS_BYTES, type AriaApi, type UiState } from "@aria/protocol";
 import { ariaClient } from "@aria/protocol/client";
 import { isServer, onServer } from "../pc";
 import type { PcConnection } from "./connection";
+import { inApp } from "./in-app";
 
 const UI_KEY = "aria.ui";
 const FIRST_UI: UiState = { sidebarCollapsed: false, view: "chat" };
@@ -84,6 +85,25 @@ export function webApi(connection: PcConnection, storage: Storage, asks: Asks): 
         result = await api.importTrackerText({ text, replace: true });
       }
       return result.status === "exists" ? { status: "failed", error: `${result.file} is in the trackers folder already.` } : result;
+    },
+    /** A download, where the browser keeps those. */
+    saveSettingsFile: async ({ name, text }) => {
+      if (inApp()) throw new Error("ARIA's app can't save a file from an ARIA on another computer. Open that ARIA in a browser, and export there.");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      link.download = name;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      // Not at once: the browser may still be taking the file from it.
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      return {};
+    },
+    openSettingsFile: async () => {
+      const [file] = await pickOnDevice({ accept: ".json,application/json" });
+      if (!file) return null;
+      if (file.size > MAX_SETTINGS_BYTES) throw new Error(`${file.name} is larger than ${MAX_SETTINGS_BYTES / 1024 / 1024} MB, so it isn't a settings file.`);
+      return { name: file.name, text: await file.text() };
     },
     openCliTerminal: async () => ({ launched: false, error: isServer() ? `Run ${onServer("sign-in")} on the server, then tap Reconnect.` : "This needs the PC's own keyboard: sign in there, then tap Reconnect." }),
   };

@@ -28,7 +28,9 @@ import type {
   DataState,
   DoctorReport,
   EngineEvent,
+  ExportedSettings,
   GitHubState,
+  ImportSettingsRequest,
   InstalledPluginItem,
   IntegrationScope,
   IntegrationsState,
@@ -68,6 +70,11 @@ import type {
   SaveMcpServerInput,
   SearchResults,
   SearchScope,
+  SettingsCheck,
+  SettingsGroup,
+  SettingsImportResult,
+  SettingsSummary,
+  SettingsUndoResult,
   SetPhonePushSecretsInput,
   Task,
   TaskDiff,
@@ -116,6 +123,7 @@ import { ConductorPolicy } from "./conductor/policy.ts";
 import { insideDir } from "./util/places.ts";
 import { isTimeZone, liveIn, timeZoneNow } from "./util/time-zone.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
+import { elsewhereRefusal, messageProjects } from "./conductor/project-refs.ts";
 import { conductorPrompt } from "./conductor/prompt.ts";
 import { conductorSettingsFrom, patchedTimekeeperSettings, patchedUtilitySettings, timekeeperSettingsFrom, utilitySettingsFrom } from "./conductor/model-settings.ts";
 import { executeSlashCommand, type SlashCommandDeps } from "./conductor/slash.ts";
@@ -226,6 +234,7 @@ import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
 import { createReadingCopy, currentBranch, removeWorktree, resolveWorktreeRoot, slugify } from "./tasks/worktrees.ts";
 import { taskInAnswer } from "./proactive/planner.ts";
+import { SettingsTransfer } from "./transfer/transfer.ts";
 import { FileLogger, parseLogLevel, type Logger } from "./util/logger.ts";
 import { redactText } from "./util/redact.ts";
 import { runDoctor } from "./doctor/doctor.ts";
@@ -287,7 +296,7 @@ const builtinActivity = (trackerLabel: string): Record<string, string> => ({
   list_repos: "Checking your projects",
   register_repo: "Adding a project",
   set_project_account: "Setting a project's GitHub account",
-  start_task: "Starting a task",
+  start_task: "Starting a session",
   list_tasks: "Checking your tasks",
   get_task: "Checking a task",
   message_task: "Messaging a task",
@@ -469,6 +478,8 @@ export class AriaEngine {
   private scheduler: Scheduler | undefined;
   /** D1: trims finished tasks' transcripts once a day (Customize › Data). */
   private retention: TranscriptRetentionRunner | undefined;
+  /** Customize › Data's Export and Import (docs/settings-transfer-plan.md). */
+  private readonly transfer: SettingsTransfer;
   private readonly voice: VoiceService;
   private readonly phone: PhoneNotifier;
   private readonly telegram: TelegramRelay;
@@ -542,6 +553,7 @@ export class AriaEngine {
       holdsSecrets: (target) => reachesSecrets(target, [this.options.dataDir]),
       sanitizeAttachments: (items) => this.sanitizeAttachments(items),
       chatProject: () => this.chatProject(),
+      startedFor: (messageId, task, instead) => this.startedFor(messageId, task, instead),
       rollout: () => this.policyStore.rollout(),
     });
     this.integrations = new Integrations({
@@ -669,6 +681,57 @@ export class AriaEngine {
       resolveProject: (ref) => this.resolveProject(ref),
       saveRepo: (info, addedVia) => this.saveRepo(info, addedVia),
     });
+    this.transfer = new SettingsTransfer({
+      engine: this,
+      db: () => this.db,
+      integrations: this.integrations,
+      profiles: () => this.profiles,
+      policy: this.policyStore,
+      prompts: this.prompts,
+      dataDir: options.dataDir,
+      host: options.host ?? "desktop",
+      ...(options.homeDir ? { home: options.homeDir } : {}),
+      excludePaths: options.excludePaths ?? [],
+      tracker: () => this.chosenTracker(),
+      modelsFor: (kind) => this.modelsFor(kind),
+      modelHere: (kind, model) => {
+        const runtime = this.options.runtime.nameFor?.(kind);
+        return runtime ? sameModelOn(model, runtime, this.models) : undefined;
+      },
+      githubLogins: () => this.github.githubPool?.availableLogins() ?? [],
+      keyStores: {
+        ...(options.voiceSecretStore ? { voice: options.voiceSecretStore } : {}),
+        ...(options.phoneSecretStore ? { phone: options.phoneSecretStore } : {}),
+        ...(options.telegramSecretStore ? { telegram: options.telegramSecretStore } : {}),
+        ...(options.anthropicKeyStore ? { anthropic: options.anthropicKeyStore } : {}),
+        ...(options.openaiKeyStore ? { openai: options.openaiKeyStore } : {}),
+      },
+      keyTrouble: () => {
+        const state = this.pc.keys?.state;
+        if (state === undefined || state === "keyring" || state === "file") return undefined;
+        return state === "none"
+          ? "This computer has no keyring, so ARIA has nowhere to keep your keys. Customize › General › Your keys says what you can do."
+          : "Your keyring is locked, so ARIA can't get to your keys. Unlock it in Customize › General › Your keys first.";
+      },
+      settingsPutBack: (groups) => this.settingsPutBack(groups),
+      setProjectRoots: (roots) => this.replaceProjectRoots(roots),
+      profilesChanged: async () => {
+        this.emitProfiles();
+        await this.refreshConductorTools();
+      },
+      timeRulesChanged: () => this.emit({ type: "time_rules", timeRules: this.db.listTimeRules(this.tracker.id) }),
+      setInbox: async (on) => {
+        // Without GitHub in this run there's nothing to watch yet: the choice counts from when there is.
+        if (this.options.github) await this.github.setInboxWatch(on);
+        else this.db.setSetting("github.inbox", on ? "on" : "off");
+      },
+      keepChatModel: (chat) => {
+        this.db.setSetting("conductor.settings", chat);
+        this.emit({ type: "settings", conductor: this.conductorSettings() });
+      },
+      newId: () => randomUUID(),
+      log: () => this.logger("settings"),
+    });
     this.voice = new VoiceService({
       settings: () => this.attentionSettings(),
       ...(options.voiceSecretStore ? { secretStore: options.voiceSecretStore } : {}),
@@ -687,9 +750,10 @@ export class AriaEngine {
     this.telegram = new TelegramRelay({
       settings: () => this.attentionSettings(),
       ...(options.telegramSecretStore ? { secretStore: options.telegramSecretStore } : {}),
-      getLastUpdateId: () => (this.store ? this.db.getSetting<number>("telegram.lastUpdateId") : undefined),
+      // Null: another bot's token was saved, and its messages are counted anew.
+      getLastUpdateId: () => (this.store ? (this.db.getSetting<number | null>("telegram.lastUpdateId") ?? undefined) : undefined),
       setLastUpdateId: (id) => {
-        if (this.store) this.db.setSetting("telegram.lastUpdateId", id);
+        if (this.store) this.db.setSetting("telegram.lastUpdateId", id ?? null);
       },
       onInboundMessage: (text) => this.sendMessage(text, { via: "telegram" }),
       findWaitingForCard: (cardId) => this.findTelegramWaitingForCard(cardId),
@@ -843,6 +907,7 @@ export class AriaEngine {
     const compact = this.db.compactedAtOpen;
     if (compact?.error) this.fileLogger.warn("store", "Couldn't compact the database", { error: compact.error });
     else if (compact) this.fileLogger.info("store", "Compacted the database", { beforeBytes: compact.beforeBytes, afterBytes: compact.afterBytes, ms: compact.ms });
+    this.transfer.open();
     // The task tracker is chosen as soon as the store is open, before anything reads it.
     this.chooseTrackerAtStart();
     this.retention = new TranscriptRetentionRunner({
@@ -1465,6 +1530,7 @@ export class AriaEngine {
     if (this.stopped) return;
     switch (event.type) {
       case "transcript":
+        for (const entry of event.entries) if (entry.kind === "user") this.messageReached(entry.text);
         this.inspector.onTranscript(event.entries, sessionId);
         break;
       case "usage":
@@ -1497,6 +1563,8 @@ export class AriaEngine {
         this.activeTools.clear();
         this.emit({ type: "activity", label: null });
         this.activeRoutineTurn = undefined;
+        // The runtime recorded a waiting message differently from how it was sent, so its turn wasn't recognized: it's next.
+        if (this.waitingMessages.length > 0) this.answering = this.waitingMessages.shift()!;
         if (this.status.state === "busy") this.setStatus({ ...this.status, state: "ready" });
         break;
       case "error":
@@ -1585,6 +1653,14 @@ export class AriaEngine {
       this.notice("error", `ARIA couldn't send your message again: ${message(error)}`, "send_failed");
       this.turnNotSent();
     }
+  }
+
+  /** Says more about the tool that's running than its name does, once it knows (which project a session starts in). */
+  private nameActivity(label: string): void {
+    const running = [...this.activeTools].findLast(([, shown]) => shown === this.activityLabel("start_task"));
+    if (!running) return;
+    this.activeTools.set(running[0], label);
+    this.emit({ type: "activity", label });
   }
 
   private activityLabel(toolName: string): string {
@@ -1738,16 +1814,19 @@ export class AriaEngine {
     this.lastConductorAttachedPaths = new Set(
       grantablePaths(cleanAttachments.map((a) => a.path), [this.options.dataDir]).map((p) => this.normalizeAttachmentKey(p)),
     );
-    const digest = this.nextDigest();
+    // A `/command` isn't read for projects, as the window doesn't show any in it.
+    const about = text.trim().startsWith("/") && cleanAttachments.length === 0 ? { only: [] } : messageProjects(conductorText, this.db.listRepos());
+    const digest = this.nextDigest(about.note);
     const baseText = conductorText.trim() ? conductorText : EMPTY_ATTACHMENT_PROMPT;
     const wireText = cleanAttachments.length > 0
       ? `${baseText}\n\n<attached_files>\n${cleanAttachments.map((a) => `- ${a.name}: ${a.path}`).join("\n")}\n</attached_files>`
       : baseText;
     const prompt = withDigest(wireText, digest.text);
     const runtimeAttachments = toRuntimeAttachments(cleanAttachments);
+    const messageId = randomUUID();
     this.addToTimeline({
       kind: "chat",
-      id: randomUUID(),
+      id: messageId,
       role: "user",
       content: text,
       createdAt: Date.now(),
@@ -1764,6 +1843,7 @@ export class AriaEngine {
     this.inspector.promptSent(sent);
     // Before it's sent: the session can report its answer before send returns.
     if (this.modelOnTrial) this.modelOnTrial.sent = { ...sent, sessionId: conductor.sessionId };
+    this.messageSent({ id: messageId, prompt, only: about.only });
     this.setStatus({ ...this.status, state: "busy" });
     try {
       await conductor.send(prompt, runtimeAttachments.length ? runtimeAttachments : undefined);
@@ -1771,6 +1851,7 @@ export class AriaEngine {
     } catch (error) {
       // It never reached the session, so no entry will match it (a retry is a message of its own).
       this.inspector.promptNotSent(sent);
+      this.waitingMessages = this.waitingMessages.filter((m) => m.id !== messageId);
       if (this.modelOnTrial?.sent?.prompt === prompt) delete this.modelOnTrial.sent;
       this.notice("error", `ARIA couldn't send that: ${message(error)}`, "send_failed");
       this.turnNotSent();
@@ -1779,13 +1860,16 @@ export class AriaEngine {
     }
   }
 
-  /** The digest for the Conductor's next message: the note of a fresh conversation (`freshNote`) first, while one is due. */
-  private nextDigest(): ReturnType<Digest["build"]> & { note?: string } {
+  /**
+   * The digest for the Conductor's next message: the note of a fresh conversation (`freshNote`) first, while one is due, and
+   * the projects your message names (`projects`) last, next to your words.
+   */
+  private nextDigest(projects?: string): ReturnType<Digest["build"]> & { note?: string } {
     const digest = this.digest.build();
     const note = this.freshNote;
-    return note ? { ...digest, text: digest.text ? `${note}
-
-${digest.text}` : note, note } : digest;
+    const body = [digest.text, projects].filter(Boolean).join("\n");
+    const text = [note, body].filter(Boolean).join("\n\n");
+    return { ...digest, ...(text ? { text } : {}), ...(note ? { note } : {}) };
   }
 
   /** A message carried this digest: its lines are told, and its note too (a send that failed keeps both for the next one). */
@@ -2459,7 +2543,8 @@ ${digest.text}` : note, note } : digest;
   }
 
   dataState(): DataState {
-    return this.retentionRunner.state();
+    const undoImport = this.transfer.undoable();
+    return { ...this.retentionRunner.state(), ...(undoImport ? { undoImport } : {}) };
   }
 
   setTranscriptRetention(patch: { enabled?: boolean | undefined; keepDays?: number | undefined }): DataState {
@@ -2924,6 +3009,13 @@ ${digest.text}` : note, note } : digest;
     return next;
   }
 
+  /** The project folders all at once, from a settings file; null: the ones ARIA looks in by itself again. */
+  private async replaceProjectRoots(roots: string[] | null): Promise<void> {
+    this.db.setSetting("projects.roots", roots);
+    this.emit({ type: "project_roots", projectRoots: this.projectRoots });
+    await this.rescanProjects();
+  }
+
   private folderPlaces(): FolderPlaces {
     return { roots: this.projectRoots, protectedDirs: [this.options.dataDir] };
   }
@@ -3044,6 +3136,59 @@ ${digest.text}` : note, note } : digest;
     return project;
   }
 
+  // ── settings to another ARIA (docs/settings-transfer-plan.md; the work is in transfer/) ──────────────────────
+
+  settingsSummary(): SettingsSummary {
+    return this.transfer.summary();
+  }
+
+  /** Your settings as a file's name and text; without `groups`, all of them. Your keys only with a passphrase, sealed with it. */
+  exportSettings(input: { groups?: readonly SettingsGroup[] | undefined; passphrase?: string | undefined } = {}): Promise<ExportedSettings> {
+    return this.transfer.export(input);
+  }
+
+  /** What a settings file would do here, with a token for `importSettings`. Nothing changes. The passphrase opens its keys. */
+  checkSettings(input: { text: string; passphrase?: string | undefined }): Promise<SettingsCheck> {
+    return this.transfer.check(input.text, input.passphrase);
+  }
+
+  importSettings(input: ImportSettingsRequest): Promise<SettingsImportResult> {
+    return this.transfer.import(input);
+  }
+
+  /** Undo the last import: `dataState().undoImport` says which, while there is one. */
+  undoSettingsImport(): Promise<SettingsUndoResult> {
+    return this.transfer.undo();
+  }
+
+  /** Undoing an import put the rows of these groups back: what's kept in memory is read again, and the window hears of it. */
+  private async settingsPutBack(groups: readonly SettingsGroup[]): Promise<void> {
+    const has = (group: SettingsGroup) => groups.includes(group);
+    if (has("models")) {
+      this.emit({ type: "timekeeper", timekeeper: this.timekeeperSettings() });
+      this.emit({ type: "utility", utility: this.utilitySettings() });
+      this.emit({ type: "budget", budget: this.dailyBudgetState() });
+      this.emit({ type: "settings", conductor: this.conductorSettings() });
+      this.emitNativeRuntime();
+    }
+    if (has("models") || has("prompts")) this.emitProfiles();
+    if (has("permissions")) this.emitPolicy();
+    if (has("proactive") || has("models")) this.proactive.reload();
+    if (has("notes") || has("prompts")) this.emitMemories();
+    if (has("time")) {
+      this.emit({ type: "time_rules", timeRules: this.db.listTimeRules(this.tracker.id) });
+      this.scheduler?.reload();
+    }
+    // The keys were put back too: what needs one starts, and the window hears which there are.
+    this.emit({ type: "attention", settings: this.attentionSettings() });
+    this.keysReadable();
+    await this.refreshConductorTools();
+    const { model, reasoningEffort } = this.conductorSettings();
+    if (has("models") && this.conductor && model && (this.status.model !== model || this.status.reasoningEffort !== reasoningEffort)) {
+      await this.setConductorModel({ model, ...(reasoningEffort ? { reasoningEffort } : {}) }).catch(this.logFailure("Going back to the chat's model"));
+    }
+  }
+
   // ── UI state ────────────────────────────────────────────────────────────────────────────────────────────────
 
   setUiState(patch: Partial<UiState>): UiState {
@@ -3098,6 +3243,45 @@ ${digest.text}` : note, note } : digest;
   /** The paths in your own words that a task gets to read (never your credentials or ARIA's own data). */
   private yourPaths(text: string): string[] {
     return grantablePaths(extractBriefPaths(text), [this.options.dataDir]);
+  }
+
+  /**
+   * The message of yours that ARIA is answering: the sessions it starts are for this one (the line under it says so), and only in
+   * the projects it refers to with `#` (`only`, D128).
+   */
+  private answering: { id?: string; only: Project[] } = { only: [] };
+  /** Messages you sent while ARIA was still answering, with the prompt each will be recorded as. */
+  private waitingMessages: Array<{ id: string; prompt: string; only: Project[] }> = [];
+
+  /** A message goes to ARIA. While it's still answering, that's about the one before, until this one's turn starts. */
+  private messageSent(sent: { id: string; prompt: string; only: Project[] }): void {
+    if (this.status.state === "busy") {
+      this.waitingMessages.push(sent);
+      return;
+    }
+    this.answering = sent;
+    this.waitingMessages = [];
+  }
+
+  private messageReached(prompt: string): void {
+    const at = this.waitingMessages.findIndex((m) => m.prompt === prompt);
+    if (at >= 0) this.answering = this.waitingMessages.splice(0, at + 1).at(-1)!;
+  }
+
+  /** The line under your message: a session started for it. */
+  private startedFor(messageId: string, task: Task, instead?: string): void {
+    const item = this.db.getTimelineItem(messageId);
+    if (item?.kind !== "chat" || item.role !== "user") return;
+    const entry = { taskId: task.id, repoId: task.repoId, repoName: task.repoName, title: task.title };
+    const before = item.started ?? [];
+    const started = instead !== undefined && before.some((s) => s.taskId === instead) ? before.map((s) => (s.taskId === instead ? entry : s)) : [...before, entry];
+    this.addToTimeline({ ...item, started });
+  }
+
+  /** A `#project` in your message is a choice: ARIA can't start its session somewhere else. A routine has no message of yours. */
+  private assertInReferredProject(project: Project): void {
+    const refusal = this.inAutomatedTurn ? undefined : elsewhereRefusal(project, this.answering.only);
+    if (refusal) throw new Error(refusal);
   }
 
   /**
@@ -3504,6 +3688,13 @@ ${digest.text}` : note, note } : digest;
     if (isNoTracker(this.tracker)) return;
     const choice = readTrackerChoice(this.db);
     if (choice.dataId !== this.tracker.id) writeTrackerChoice(this.db, { ...choice, dataId: this.tracker.id });
+  }
+
+  /** The tracker in use as a choice, for a settings file: also one whose config doesn't load now. Undefined for one a test gave. */
+  private chosenTracker(): { config: string | null; servers?: string[] } | undefined {
+    const { config, servers } = readTrackerChoice(this.db);
+    const id = config !== undefined ? config : this.activeTracker.source === "config" ? this.tracker.id : this.activeTracker.source === "none" ? null : undefined;
+    return id === undefined ? undefined : { config: id, ...(id !== null && servers?.length ? { servers } : {}) };
   }
 
   /**
@@ -3964,10 +4155,14 @@ ${digest.text}` : note, note } : digest;
       },
       startTask: async (input) => {
         const project = this.resolveProject(input.repo);
+        this.assertInReferredProject(project);
         // Chats is an empty folder: a brief about a repository's code starts in its project (docs/sandbox-access-plan.md, A3).
         const rollout = this.policyStore.rollout();
         const elsewhere = project.id === 0 && rollout.codeLinks ? chatsRefusal(input.brief, this.db.listRepos(), "aria", { fetches: rollout.fetchForTasks }) : undefined;
         if (elsewhere) throw new Error(elsewhere);
+        this.nameActivity(`${this.profiles.policy() === "ask" ? "Proposing" : "Starting"} a session in ${project.name}`);
+        // A routine's sessions are for no message of yours.
+        const messageId = this.inAutomatedTurn ? undefined : this.answering.id;
         const { profile, note } = this.profiles.forTask({
           ...(input.profile ? { requested: input.profile } : {}),
           startedBy: "aria",
@@ -3979,7 +4174,7 @@ ${digest.text}` : note, note } : digest;
         const refused = (input.allowedPaths ?? []).filter((p) => !allowedPaths.some((allowed) => samePath(allowed, p) || samePath(allowed, realPath(p))));
         const notAllowed = refused.length ? { pathsNotAllowed: refused } : {};
         // Profile policy "ask" (§4.12): a proposal card, and nothing runs until you press Start.
-        if (this.profiles.policy() === "ask") return { proposal: this.taskStarts.propose(project, { ...input, allowedPaths }, profile), ...notAllowed };
+        if (this.profiles.policy() === "ask") return { proposal: this.taskStarts.propose(project, { ...input, allowedPaths, messageId }, profile), ...notAllowed };
         const task = await this.tasks.start({
           project,
           brief: input.brief,
@@ -3995,8 +4190,10 @@ ${digest.text}` : note, note } : digest;
           ...(allowedPaths.length ? { allowedPaths } : {}),
           ...(input.extraContext ? { extraContext: input.extraContext } : {}),
           ...(input.files?.length ? { files: input.files } : {}),
+          ...(messageId ? { messageId } : {}),
           startedBy: "aria",
         });
+        if (messageId) this.startedFor(messageId, task);
         return { task, ...notAllowed };
       },
       listTasks: () => this.tasks.list(),
@@ -4133,15 +4330,20 @@ ${digest.text}` : note, note } : digest;
     }
   }
 
-  /** A project by name (any letter case), folder, or a unique part of its name. */
+  /** A project by name (any letter case), folder, `owner/repo`, or a unique part of its name. */
   private resolveProject(ref: string): Project {
     const query = ref.trim().toLowerCase();
     if (query === "chats" || query === "chat" || query === "general" || query === "general chat") {
       return this.chatProject();
     }
     const projects = this.db.listRepos().filter((p) => !p.hidden);
-    const exact = projects.find((p) => p.name.toLowerCase() === query || (path.isAbsolute(ref) && samePath(p.path, ref)));
-    if (exact) return exact;
+    const folder = path.isAbsolute(ref) ? projects.find((p) => samePath(p.path, ref)) : undefined;
+    if (folder) return folder;
+    // Only folders are unique: two projects can have one name, or be clones of one repository.
+    const named = projects.filter((p) => p.name.toLowerCase() === query);
+    const exact = named.length > 0 ? named : projects.filter((p) => p.owner && p.repo && `${p.owner}/${p.repo}`.toLowerCase() === query);
+    if (exact.length === 1) return exact[0]!;
+    if (exact.length > 1) throw new Error(`"${ref}" is more than one project: ${exact.map((p) => p.path).join(", ")}. Which one? Give its folder path.`);
     const partial = projects.filter((p) => p.name.toLowerCase().includes(query));
     if (partial.length === 1) return partial[0]!;
     if (partial.length > 1) throw new Error(`"${ref}" matches several projects: ${partial.map((p) => p.name).join(", ")}. Which one?`);
@@ -4466,6 +4668,11 @@ ${digest.text}` : note, note } : digest;
     const task = this.tasks.get(taskId);
     await this.tasks.cancel(taskId);
     if (task && !["done", "failed", "cancelled"].includes(task.state)) this.digest.add(`You stopped "${task.title}".`);
+  }
+
+  /** "Wrong project?" on a session's card. */
+  moveTask(taskId: string, repoId: number): Promise<Task> {
+    return this.taskStarts.move(taskId, repoId);
   }
 
   async discardTask(taskId: string): Promise<void> {

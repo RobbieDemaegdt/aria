@@ -9,7 +9,7 @@ import type { TaskTracker } from "../trackers/types.ts";
 import { ignoreCleanupFailure } from "../util/ignore.ts";
 import { answerIn, comesBackTo, handOn, type ComesBack } from "./sign-in-back.ts";
 import { AriaSignIns, memoryAriaSignInStore, type AriaSignInApp } from "./aria-sign-in.ts";
-import { EMPTY_MCP_CONFIG, isLoopbackHost, McpConfigStore, redactedServerMetadata, type McpConfigState, type McpSecretStore, type McpServerSecrets } from "./config.ts";
+import { EMPTY_MCP_CONFIG, isLoopbackHost, McpConfigStore, redactedServerMetadata, type ImportedMcpServer, type McpConfigState, type McpSecretStore, type McpServerSecrets } from "./config.ts";
 import { buildMcpRequestHeaders, NativeMcpClient, type McpDirectClient } from "./mcp-client.ts";
 import {
   computeScopes,
@@ -372,6 +372,20 @@ export class Integrations {
     this.emitIntegrations();
   }
 
+  /** What's stored changed under it (undoing an import of settings): read again, and your setup is checked. `gone`: servers that aren't in it any more. */
+  reload(gone: readonly string[]): void {
+    this.loadIntegrations();
+    if (gone.length > 0) {
+      const { servers, tools } = this.catalog;
+      this.catalog = { ...this.catalog, servers: servers.filter((s) => !gone.includes(s.name)), tools: tools.filter((t) => !gone.includes(t.server)) };
+      this.deps.db().setSetting("integrations.catalog", this.catalog);
+      this.applyScopes();
+    }
+    this.deps.wakeTracker();
+    this.emitIntegrations();
+    if (this.deps.runtimeStarted()) void this.checkIntegrations().catch(this.deps.logFailure("Checking integrations"));
+  }
+
   private loadIntegrations(): void {
     this.catalog = loadCatalog(this.deps.db().getSetting<unknown>("integrations.catalog"));
     this.toolRules = loadRules(this.deps.db().getSetting<unknown>("integrations.rules"));
@@ -635,6 +649,33 @@ export class Integrations {
     this.saveIntegrations();
     this.deps.wakeTracker();
     return this.emitIntegrations();
+  }
+
+  /**
+   * What a settings file brings (docs/settings-transfer-plan.md), all at once: your setup is checked once, after it. A rule for a tool ARIA
+   * hasn't seen here yet is kept: until you sign in to its server, that's all of them. One its class doesn't allow has no effect
+   * (`viewTools`). Returns the servers that couldn't be saved.
+   */
+  importSetup(setup: {
+    servers: readonly ImportedMcpServer[];
+    folders: { plugins: readonly string[]; skills: readonly string[]; agents: readonly string[] };
+    skillsOff: readonly string[];
+    toolRules: readonly StoredRule[];
+    keepInSync: boolean;
+  }): Array<{ name: string; problem: string }> {
+    if (!this.mcpConfigStore) throw new Error("ARIA engine isn't started");
+    const now = Date.now();
+    const problems = this.mcpConfigStore.importServers(setup.servers, now);
+    this.mcpConfigStore.setDirectories(setup.folders);
+    this.mcpConfigStore.setDisabledSkills(setup.skillsOff);
+    if (this.mcpConfigStore.getState().keepInSync !== setup.keepInSync) this.mcpConfigStore.setKeepInSync(setup.keepInSync);
+    this.catalog = mergeMcpConfigIntoCatalog(this.catalog, this.mcpConfigStore.getState(), now);
+    this.toolRules = loadRules(setup.toolRules);
+    this.saveIntegrations();
+    this.deps.wakeTracker();
+    this.emitIntegrations();
+    if (this.deps.runtimeStarted()) void this.checkIntegrations().catch(this.deps.logFailure("Checking integrations"));
+    return problems;
   }
 
   /**

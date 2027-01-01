@@ -6,6 +6,19 @@ import { z } from "zod";
 import type { DecidePairingInput, DeviceIdInput, ImportTrackerTextInput, LanCheckItem, LanState, ListPcFoldersInput, OpenPairingInput, PcFolderInput, PcFolders, SetDeviceAccessInput, SetLanAccessInput, SetLanPinInput, SetTimeZoneInput } from "./lan.ts";
 import type { EncodingDamage } from "./encoding.ts";
 import type {
+  CheckSettingsInput,
+  ExportedSettings,
+  ExportSettingsInput,
+  ImportSettingsRequest,
+  SaveSettingsFileInput,
+  SettingsCheck,
+  SettingsImportResult,
+  SettingsSummary,
+  SettingsText,
+  SettingsUndoResult,
+  UndoableImport,
+} from "./settings-transfer.ts";
+import type {
   FilterDecider,
   FilterLogEntry,
   FilterLogInput,
@@ -71,6 +84,8 @@ export interface ChatItem {
   model?: string;
   /** Your message went straight to a task (reply-to or @mention), not to ARIA (PLAN.md §4.5). `choice`: it answered by picking one of the choices. */
   routedTo?: { taskId: string; title: string; shortId?: string; action: RouteAction; note?: string; noteTone?: "warning"; choice?: boolean };
+  /** The sessions ARIA started for this message (docs/chat-project-target-plan.md, solution A). A moved one is where it went. */
+  started?: StartedSession[];
   /** The `<updates>`/`<pending>` block ARIA got with this message (shown in the inspector, not in the chat). */
   digest?: string;
   /** Set when a user message arrived through the two-way Telegram relay (Phase 8B). */
@@ -79,6 +94,15 @@ export interface ChatItem {
   device?: string;
   /** Routine ID when this message was triggered by a scheduled or manual prompt routine. */
   routineId?: string;
+}
+
+/** A session ARIA started for a message of yours, as it was then: the line under the message also says so once the session is gone. */
+export interface StartedSession {
+  taskId: string;
+  /** 0: Chats, no project. */
+  repoId: number;
+  repoName: string;
+  title: string;
 }
 
 /** What a message sent straight to a task did. */
@@ -395,6 +419,8 @@ export interface WhatsNewCardPayload {
 export type TrackerUpdateEvent = "assigned" | "status_changed" | "priority_changed" | "comment_added";
 export type OutlookMailUrgency = "urgent" | "action_needed";
 export type OutlookMailTriageMode = "rules_and_utility" | "rules_only";
+/** Where an email opens on Windows: in the browser, or in an Edge window of its own (D127). */
+export type OutlookOpenIn = "browser" | "window";
 
 /**
  * An important unread Outlook email that requires your attention or reply.
@@ -857,6 +883,8 @@ export interface DataState {
   /** The next start compacts the file. */
   compactPending: boolean;
   lastCompact?: DatabaseCompact;
+  /** Undo the last import of settings (docs/settings-transfer-plan.md): the import, while it can be undone. */
+  undoImport?: UndoableImport;
 }
 
 export interface TelegramRelayStatus {
@@ -942,6 +970,8 @@ export interface AttentionSettings {
   outlookPollMinutes?: number;
   /** How candidate emails are triaged: "rules_and_utility" (default, uses Utility model when enabled) or "rules_only" (deterministic plain-code signals only). */
   outlookTriageMode?: OutlookMailTriageMode;
+  /** Where Open in Outlook opens an email, on Windows (D127, default "browser"). */
+  outlookOpenIn?: OutlookOpenIn;
 
   /** Read GitHub's latest release at start, every 6 hours and after a sleep (D80, default true). Off: only Check now. */
   autoUpdateCheck?: boolean;
@@ -1104,6 +1134,8 @@ export interface ProposalCardPayload {
   decision?: "started" | "dismissed";
   /** The task it became. */
   taskId?: string;
+  /** Your message ARIA proposed it for. */
+  messageId?: string;
 }
 
 export type CardType = CardItem["cardType"];
@@ -1716,6 +1748,8 @@ export interface Task {
   adoptedFrom?: string;
   /** A task adopted its branch: this one can't continue on it anymore, and @mentions go to the other. */
   adoptedBy?: string;
+  /** You moved it to another project (`moveTask`): the session with the same brief there. */
+  movedTo?: { taskId: string; repoName: string };
   /** ID of the root task this task was rerun from ("Rerun with…", Phase 6C, PLAN.md §5.3). */
   rerunOf?: string;
   /** Where the task runs (Phase 8A, PLAN.md §4.4): "local" (default, in a git worktree) or "cloud" (Mission Control). */
@@ -1891,6 +1925,11 @@ export interface IntegrationServer {
   headerKeys?: string[];
   /** True when an encrypted bearer token or secret header is saved for this server. */
   hasAuthToken?: boolean;
+  /**
+   * What you still have to enter, since the settings file it came with had no value for it: the names of its variables or headers, `token`,
+   * and `arguments`.
+   */
+  needs?: string[];
   /** Timeout in ms configured for this server. */
   timeout?: number;
   /** Latest result of clicking the "Test" button in Customize › Integrations. */
@@ -2283,6 +2322,8 @@ export interface TranscriptPage {
 }
 
 export * from "./proactive.ts";
+export { canMoveTask } from "./move.ts";
+export { matchedProjects, matchProjects, projectCandidates, projectReference, referenceAt, type MatchedProject, type ProjectMatch } from "./project-match.ts";
 export { CONDUCTOR_TRANSCRIPT_MAX_TURNS, lastTurns, mergeEntries, pageStart, startsTurn, TRANSCRIPT_PAGE, transcriptPage, widenTo, writesPlan } from "./transcript.ts";
 export { ENCODING_DAMAGE_MAX_PATHS, encodingDamageText, type EncodingDamage } from "./encoding.ts";
 export {
@@ -2868,6 +2909,7 @@ export const StartTaskInput = z
     attachments: z.array(AttachmentItemSchema).max(25).optional(),
   })
   .refine((v) => v.brief.length > 0 || (v.attachments?.length ?? 0) > 0, "Task brief or attachment is required");
+export const MoveTaskInput = z.object({ taskId, repoId: z.number().int().positive() });
 export const MessageTaskInput = z
   .object({
     taskId,
@@ -2969,6 +3011,7 @@ export const SetAttentionInput = z.object({
   outlookWatchEnabled: z.boolean().optional(),
   outlookPollMinutes: z.number().int().min(1).max(60).optional(),
   outlookTriageMode: z.enum(["rules_and_utility", "rules_only"]).optional(),
+  outlookOpenIn: z.enum(["browser", "window"]).optional(),
   autoUpdateCheck: z.boolean().optional(),
   nativeRuntimeKinds: z.array(z.enum(NATIVE_RUNTIME_KINDS)).max(NATIVE_RUNTIME_KINDS.length).optional(),
 });
@@ -3158,6 +3201,9 @@ export const SaveMcpServerInput = z.object({
   headers: z.record(envOrHeaderKey, z.string().max(2_000)).optional(),
   timeout: z.number().int().min(1_000).max(300_000).optional(),
   bearerToken: z.string().max(4_000).nullable().optional(),
+  /** Of a server that's here, whose values ARIA never shows: these change (null: gone), and the others stay. */
+  envChanges: z.record(envOrHeaderKey, z.string().max(2_000).nullable()).optional(),
+  headerChanges: z.record(envOrHeaderKey, z.string().max(2_000).nullable()).optional(),
 });
 
 export const RemoveMcpServerInput = z.object({
@@ -3741,6 +3787,8 @@ export interface AriaApi {
    * them, in its own words from the task's record: not your words, no memory offer, no paths granted.
    */
   repairEncoding(taskId: string): Promise<void>;
+  /** Wrong project: the same brief starts in this one, and the session here stops. */
+  moveTask(input: z.infer<typeof MoveTaskInput>): Promise<Task>;
   /** Removes the worktree, the branch and the session (the UI confirms first). */
   discardTask(taskId: string): Promise<void>;
   /** Continues a failed or interrupted task in its session. */
@@ -4003,6 +4051,18 @@ export interface AriaApi {
   setTranscriptRetention(input: z.infer<typeof SetTranscriptRetentionInput>): Promise<DataState>;
   /** Trims finished tasks' transcripts now, with the days set (also when it's off). */
   cleanUpTranscripts(): Promise<DataState>;
+  // Move your settings (docs/settings-transfer-plan.md): `dataState.undoImport` says whether there's an import to undo.
+  getSettingsSummary(): Promise<SettingsSummary>;
+  /** Your settings as a file's text. Nothing is saved: `saveSettingsFile` does that. */
+  exportSettings(input?: z.infer<typeof ExportSettingsInput>): Promise<ExportedSettings>;
+  /** Asks where to save it. `file`: where it is, at the PC; another device downloads it. Null: canceled. */
+  saveSettingsFile(input: z.infer<typeof SaveSettingsFileInput>): Promise<{ file?: string } | null>;
+  /** Asks for a file and reads it. Null: canceled. */
+  openSettingsFile(): Promise<SettingsText | null>;
+  /** What a file would do here. Nothing changes. */
+  checkSettings(input: z.infer<typeof CheckSettingsInput>): Promise<SettingsCheck>;
+  importSettings(input: ImportSettingsRequest): Promise<SettingsImportResult>;
+  undoSettingsImport(): Promise<SettingsUndoResult>;
 
   // Onboarding, Copilot CLI Doctor & Release Notes
   runDoctor(): Promise<DoctorReport>;
@@ -4070,6 +4130,7 @@ export const SetKeyStoreInput = z.object({ to: z.enum(["unlock", "file", "keyrin
 // ── other devices on the network (D109) ─────────────────────────────────────────────────────────────────────────
 
 export * from "./lan.ts";
-export { forHost, systemWords, type SystemWords } from "./words.ts";
+export { forHost, systemName, systemWords, type SystemWords } from "./words.ts";
 export * from "./in-app.ts";
 export * from "./app-shell.ts";
+export * from "./settings-transfer.ts";

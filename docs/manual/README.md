@@ -42,7 +42,7 @@ projects and names on them are made up.*
 | [12. Phone and other computers](12-phone-and-other-computers.md) | Using ARIA from a phone or another PC, managing devices, ARIA on other computers, VS Code over SSH, and VPN access |
 | [13. Linux server](13-linux-server.md) | Running ARIA as a service on a server: the install, the first start, every command, updates and rollback |
 | [14. Settings reference](14-settings-reference.md) | Every setting, page by page, with its default and where to find it |
-| [15. Data, updates and troubleshooting](15-data-updates-and-troubleshooting.md) | Where ARIA keeps its data, backups, updates and going back, the doctor's checks, common problems |
+| [15. Data, updates and troubleshooting](15-data-updates-and-troubleshooting.md) | Where ARIA keeps its data, backups, moving your settings to another computer, updates and going back, the doctor's checks, common problems |
 | [16. Glossary](16-glossary.md) | Every term the manual uses, in plain language |
 | [17. For developers](17-for-developers.md) | Building ARIA from source, the demo without a subscription, development switches and the tests |
 
@@ -70,6 +70,9 @@ The preview line adds these features to ARIA 0.6.0. Each one has its own chapter
   [chapter 12](12-phone-and-other-computers.md).
 - **Start a task from a branch or a pull request.** The **Base branch** box on the New session page lists branches, and accepts a
   link or `pr:` and a number. See [chapter 3](03-background-tasks.md) and [chapter 4](04-github.md).
+- **Your settings on another computer (new in 0.8.0).** Export your settings to a file, and import them in ARIA on another computer.
+  You see what changes before it does, and you can undo it. See
+  [chapter 15](15-data-updates-and-troubleshooting.md#moving-your-settings-to-another-computer).
 - **ARIA's own runtime (Preview only).** Some kinds of work can run on Anthropic's or OpenAI's models, or on local models from Ollama,
   instead of GitHub Copilot's. See [chapter 10](10-models-and-budget.md).
 

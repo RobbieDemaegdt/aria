@@ -14,6 +14,7 @@ import {
   BrowseMarketplaceInput,
   CardIdInput,
   CheckRuleInput,
+  CheckSettingsInput,
   CheckTrackerLinkInput,
   CiFixProfileInput,
   CloneProjectInput,
@@ -37,12 +38,14 @@ import {
   DismissPrInput,
   DraftReplyInput,
   DraftTrackerInput,
+  ExportSettingsInput,
   FilterFeedbackInput,
   FilterLogInput,
   FinishDraftInput,
   FixInput,
   GetAttachmentPreviewInput,
   ImportCliMcpInput,
+  ImportSettingsInput,
   ImportTrackerDraftInput,
   ImportTrackerLinkInput,
   ImportTrackerTextInput,
@@ -55,6 +58,7 @@ import {
   MarkInboxBatchInput,
   MemoryIdInput,
   MessageTaskInput,
+  MoveTaskInput,
   MoveIntegrationRulesInput,
   MyWorkInput,
   OpenCliTerminalInput,
@@ -86,6 +90,7 @@ import {
   SaveProfileInput,
   SavePromptInput,
   SaveRoutineInput,
+  SaveSettingsFileInput,
   SaveTimeRuleInput,
   SearchQueryInput,
   SendMessageInput,
@@ -161,6 +166,7 @@ import {
   type LanState,
   type OpenedFolder,
   type ResolvedAttachment,
+  type SettingsText,
   type TrackerImportResult,
 } from "@aria/protocol";
 import type { z } from "zod";
@@ -214,6 +220,10 @@ export interface Shell {
   setKeyStore(to: z.infer<typeof SetKeyStoreInput>["to"]): Promise<void>;
   /** Picks a tracker config's file, asks before it replaces one, and has the engine import it. */
   importTrackerConfig(): Promise<TrackerImportResult>;
+  /** Asks where your settings go, and saves them there. Null when it's canceled. */
+  saveSettings(file: SettingsText): Promise<{ file: string } | null>;
+  /** Asks for a settings file, and reads it. Null when it's canceled. */
+  openSettings(): Promise<SettingsText | null>;
   /** Saves the certificate for other devices in the Downloads folder, and shows it there. */
   saveCertificate(certificate: string): Promise<{ file: string }>;
 }
@@ -287,6 +297,7 @@ const EVERYDAY_ATTENTION: ReadonlySet<string> = new Set<keyof z.output<typeof Se
   "outlookWatchEnabled",
   "outlookPollMinutes",
   "outlookTriageMode",
+  "outlookOpenIn",
   "autoUpdateCheck",
 ]);
 
@@ -369,6 +380,7 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     answerQuestion: decides("act", AnswerQuestionInput, (input) => ({ item: input.questionId }), (input) => engine.answerQuestion(input.taskId, input.questionId, input.answer, input.wasFreeform, input.attachments)),
     cancelTask: take("act", TaskIdInput, ({ taskId }) => engine.cancelTask(taskId)),
     repairEncoding: take("act", TaskIdInput, ({ taskId }) => engine.repairEncoding(taskId)),
+    moveTask: take("act", MoveTaskInput, ({ taskId, repoId }) => engine.moveTask(taskId, repoId)),
     discardTask: take("act", TaskIdInput, ({ taskId }) => engine.discardTask(taskId)),
     retryTask: take("act", TaskIdInput, ({ taskId }) => engine.retryTask(taskId)),
     resumeInterrupted: call("act", () => engine.resumeInterrupted()),
@@ -545,6 +557,15 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
     getDataState: call("look", () => engine.dataState()),
     setTranscriptRetention: takeOptional("act", SetTranscriptRetentionInput, (input) => engine.setTranscriptRetention(input)),
     cleanUpTranscripts: call("act", () => engine.cleanUpTranscripts()),
+    // Your settings to another ARIA (docs/settings-transfer-plan.md). A file has your prompts, notes and rules, and can hold your keys; one that
+    // comes in decides what runs here. So all of it but the numbers is sensitive.
+    getSettingsSummary: call("look", () => engine.settingsSummary()),
+    exportSettings: takeOptional("sensitive", ExportSettingsInput, (input) => engine.exportSettings(input)),
+    checkSettings: take("sensitive", CheckSettingsInput, (input) => engine.checkSettings(input)),
+    importSettings: take("sensitive", ImportSettingsInput, (input) => engine.importSettings(input)),
+    undoSettingsImport: call("sensitive", () => engine.undoSettingsImport()),
+    saveSettingsFile: take("pc", SaveSettingsFileInput, (input) => shell.saveSettings(input)),
+    openSettingsFile: call("pc", () => shell.openSettings()),
     saveRoutine: take("act", SaveRoutineInput, (input) => engine.saveRoutine(input)),
     toggleRoutine: take("act", ToggleRoutineInput, (input) => engine.toggleRoutine(input)),
     runRoutine: take("act", RoutineIdInput, (input) => engine.runRoutine(input.id)),
