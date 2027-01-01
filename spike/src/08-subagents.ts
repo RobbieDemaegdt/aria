@@ -9,7 +9,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog, eventPrinter, OUT_DIR } from "./lib/log.ts";
 import { realServerNames, scratchPolicy } from "./lib/policy.ts";
 import { argValue, describeModel, pickModel, startClient, stopClient } from "./lib/runtime.ts";
@@ -31,26 +31,32 @@ try {
   const session = await client.createSession({
     clientName: "aria-spike",
     model: main.model,
-    ...(main.reasoningEffort ? { reasoningEffort: main.reasoningEffort } : {}),
+    ...(main.reasoningEffort ? { inference: { reasoningEffort: main.reasoningEffort } } : {}),
     workingDirectory: dir,
-    disabledMcpServers: await realServerNames(client),
-    customAgents: [
-      {
-        name: "letter-counter",
-        displayName: "Letter counter",
-        description: "Counts the letters in a word. Use it whenever a letter count is needed.",
-        prompt: "You count the letters in the word you are given. Reply with only the number.",
-        tools: [],
-        model: sub,
-        reasoningEffort: "low",
-      },
-    ],
-    onEvent: (event) => {
-      events.push(event);
-      eventPrinter(log, "s")(event);
+    mcp: { disabledServers: await realServerNames(client) },
+    agents: {
+      definitions: [
+        {
+          name: "letter-counter",
+          displayName: "Letter counter",
+          description: "Counts the letters in a word. Use it whenever a letter count is needed.",
+          prompt: "You count the letters in the word you are given. Reply with only the number.",
+          tools: [],
+          model: sub,
+          reasoningEffort: "low",
+        },
+      ],
     },
-    onPermissionRequest: scratchPolicy(dir, { onDecision: (r, d, why) => log.info(`  permission ${r.kind}: ${d} (${why})`) }),
-    onAutoModeSwitchRequest: () => "no",
+    events: {
+      onEvent: (event) => {
+        events.push(event);
+        eventPrinter(log, "s")(event);
+      },
+    },
+    permissions: {
+      onRequest: scratchPolicy(dir, { onDecision: (r, d, why) => log.info(`  permission ${r.kind}: ${d} (${why})`) }),
+    },
+    interaction: { onAutoModeSwitchRequest: () => "no" },
   });
   sessionId = session.sessionId;
 

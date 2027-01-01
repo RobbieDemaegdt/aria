@@ -20,7 +20,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CopilotClient, CopilotSession, SessionConfig, SessionEvent } from "@github/copilot-sdk";
+import type { CopilotClient, CopilotSession, CreateSessionOptions as SessionConfig, SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog, OUT_DIR } from "./lib/log.ts";
 import { argValue, describeModel, hasFlag, pickModel, sleep, startClient, stopClient } from "./lib/runtime.ts";
 
@@ -173,10 +173,10 @@ const sessions: string[] = [];
 async function open(client: CopilotClient, config: Partial<SessionConfig>, events: SessionEvent[] = []): Promise<CopilotSession> {
   const session = await client.createSession({
     clientName: "aria-spike",
-    mcpOAuthTokenStorage: "persistent",
-    onPermissionRequest: () => ({ kind: "reject", feedback: "Inspection only." }),
-    onEvent: (e) => events.push(e),
+    permissions: { onRequest: () => ({ kind: "reject", feedback: "Inspection only." }) },
+    events: { onEvent: (e) => events.push(e) },
     ...config,
+    mcp: { oauthTokenStorage: "persistent", ...config.mcp },
   });
   sessions.push(session.sessionId);
   return session;
@@ -219,19 +219,19 @@ try {
     const clone = existsSync(repo) ? { workingDirectory: repo } : {};
     const variants: Array<{ label: string; config: Partial<SessionConfig> }> = [
       { label: "B1 the inventory's config", config: {} },
-      { label: "B2 in-memory tokens (the SDK default)", config: { mcpOAuthTokenStorage: "in-memory" } },
+      { label: "B2 in-memory tokens (the SDK default)", config: { mcp: { oauthTokenStorage: "in-memory" } } },
       { label: `B3 model ${model} set (no message sent)`, config: model ? { model } : {} },
       { label: `B4 workingDirectory = ${path.basename(repo)} (a GitHub clone)`, config: clone },
-      { label: "B5 githubMcpToolConfig.enableAllTools", config: { githubMcpToolConfig: { enableAllTools: true } } },
-      { label: "B6 all of B3–B5", config: { ...(model ? { model } : {}), ...clone, githubMcpToolConfig: { enableAllTools: true } } },
-      { label: "B7 githubMcpToolConfig: {} (the default toolsets?)", config: { githubMcpToolConfig: {} } },
-      { label: "B8 githubMcpToolConfig.enableAllTools: false", config: { githubMcpToolConfig: { enableAllTools: false } } },
+      { label: "B5 githubMcpToolConfig.enableAllTools", config: { github: { mcp: { enableAllTools: true } } } },
+      { label: "B6 all of B3–B5", config: { ...(model ? { model } : {}), ...clone, github: { mcp: { enableAllTools: true } } } },
+      { label: "B7 githubMcpToolConfig: {} (the default toolsets?)", config: { github: { mcp: {} } } },
+      { label: "B8 githubMcpToolConfig.enableAllTools: false", config: { github: { mcp: { enableAllTools: false } } } },
     ];
     const names: Record<string, string[]> = {};
     for (const v of variants) {
       const started = Date.now();
       const events: SessionEvent[] = [];
-      const session = await open(client, { disabledMcpServers: serverNames, ...v.config }, events);
+      const session = await open(client, { ...v.config, mcp: { disabledServers: serverNames, ...v.config.mcp } }, events);
       const checks = await checksUntilSettled(session, started, 15_000);
       const tools = (await metadata(session)).filter((t) => /github/i.test(t.mcpServerName ?? "") || /^github/i.test(t.name));
       await sleep(1000);
@@ -324,8 +324,10 @@ try {
   if (want("D")) {
     const started = Date.now();
     const session = await open(client, {
-      disabledMcpServers: serverNames,
-      mcpServers: { "aria-spike-dead": { type: "http", url: "http://127.0.0.1:9/mcp", tools: ["*"] } },
+      mcp: {
+        disabledServers: serverNames,
+        servers: { "aria-spike-dead": { type: "http", url: "http://127.0.0.1:9/mcp", tools: ["*"] } },
+      },
     });
     const checks = await checksUntilSettled(session, started);
     await close(client, session);

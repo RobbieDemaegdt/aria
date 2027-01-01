@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { defineTool, type CopilotSession, type ExitPlanModeRequest, type SessionConfig, type SessionEvent } from "@github/copilot-sdk";
+import { defineTool, type CopilotSession, type ExitPlanModeRequest, type CreateSessionOptions as SessionConfig, type SessionEvent } from "@microsoft/copilot-sdk";
 import { z } from "zod";
 import { createRunLog, eventPrinter, OUT_DIR } from "./lib/log.ts";
 import { realServerNames, scratchPolicy } from "./lib/policy.ts";
@@ -46,15 +46,19 @@ async function withSession(part: string, extra: Partial<SessionConfig>, fn: (ses
   const session = await client.createSession({
     clientName: "aria-spike",
     model: choice.model,
-    ...(choice.reasoningEffort ? { reasoningEffort: choice.reasoningEffort } : {}),
+    ...(choice.reasoningEffort ? { inference: { reasoningEffort: choice.reasoningEffort } } : {}),
     workingDirectory: dir,
-    disabledMcpServers: realServers,
-    onEvent: (event) => {
-      events.push(event);
-      print(event);
+    mcp: { disabledServers: realServers },
+    events: {
+      onEvent: (event) => {
+        events.push(event);
+        print(event);
+      },
     },
-    onPermissionRequest: scratchPolicy(dir, { onDecision: (r, d, why) => log.info(`  [${part}] permission ${r.kind}: ${d} (${why})`) }),
-    onAutoModeSwitchRequest: () => "no",
+    permissions: {
+      onRequest: scratchPolicy(dir, { onDecision: (r, d, why) => log.info(`  [${part}] permission ${r.kind}: ${d} (${why})`) }),
+    },
+    interaction: { onAutoModeSwitchRequest: () => "no" },
     ...extra,
   });
   try {
@@ -86,10 +90,13 @@ try {
     await withSession(
       "ask",
       {
-        onUserInputRequest: async (request, invocation) => {
-          handlerCalls.push({ request, invocation });
-          log.info(`  ask_user handler got: ${JSON.stringify(request)}`);
-          return { answer: "Green", wasFreeform: false };
+        interaction: {
+          onUserInputRequest: async (request, invocation) => {
+            handlerCalls.push({ request, invocation });
+            log.info(`  ask_user handler got: ${JSON.stringify(request)}`);
+            return { answer: "Green", wasFreeform: false };
+          },
+          onAutoModeSwitchRequest: () => "no",
         },
       },
       async (session, { events }) => {
@@ -114,10 +121,13 @@ try {
     await withSession(
       "plan",
       {
-        onExitPlanModeRequest: async (request) => {
-          planRequests.push(request);
-          log.info(`  exit_plan_mode handler: actions=${JSON.stringify(request.actions)} recommended=${request.recommendedAction} summary=${request.summary.slice(0, 120)}`);
-          return { approved: true, selectedAction: request.recommendedAction };
+        interaction: {
+          onExitPlanModeRequest: async (request) => {
+            planRequests.push(request);
+            log.info(`  exit_plan_mode handler: actions=${JSON.stringify(request.actions)} recommended=${request.recommendedAction} summary=${request.summary.slice(0, 120)}`);
+            return { approved: true, selectedAction: request.recommendedAction };
+          },
+          onAutoModeSwitchRequest: () => "no",
         },
       },
       async (session, { dir, events }) => {
@@ -185,7 +195,7 @@ try {
         handler: ({ word }) => ({ word, letters: word.length }),
       });
       try {
-        await withSession(`budget-${credits}`, { sessionLimits: { maxAiCredits: credits }, tools: [countLetters] }, async (session, { events }) => {
+        await withSession(`budget-${credits}`, { execution: { limits: { maxAiCredits: credits } }, tools: { definitions: [countLetters] } }, async (session, { events }) => {
           session.on("session_limits_exhausted.requested", (event) => {
             budgetRequests.push(event.data);
             const response = budgetRequests.length === 1 ? ({ action: "add", additionalAiCredits: 5 } as const) : ({ action: "cancel" } as const);
@@ -221,16 +231,18 @@ try {
     await withSession(
       "hold",
       {
-        onPermissionRequest: async (request) => {
-          if (request.kind === "shell" && /^git --version$/.test(request.fullCommandText.trim())) {
-            log.info(`  holding the shell permission request for ${holdSeconds}s (fields: ${Object.keys(request).join(", ")})`);
-            const t0 = Date.now();
-            await sleep(holdSeconds * 1000);
-            heldMs = Date.now() - t0;
-            log.info(`  releasing after ${heldMs} ms → approve-once`);
-            return { kind: "approve-once" };
-          }
-          return { kind: "reject", feedback: "Only `git --version` is allowed in this session." };
+        permissions: {
+          onRequest: async (request) => {
+            if (request.kind === "shell" && /^git --version$/.test(request.fullCommandText.trim())) {
+              log.info(`  holding the shell permission request for ${holdSeconds}s (fields: ${Object.keys(request).join(", ")})`);
+              const t0 = Date.now();
+              await sleep(holdSeconds * 1000);
+              heldMs = Date.now() - t0;
+              log.info(`  releasing after ${heldMs} ms → approve-once`);
+              return { kind: "approve-once" };
+            }
+            return { kind: "reject", feedback: "Only `git --version` is allowed in this session." };
+          },
         },
       },
       async (session, { events }) => {

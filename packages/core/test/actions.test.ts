@@ -560,10 +560,10 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
               mode === "tamper_perm" || mode === "tamper_hook"
                 ? { issuesJson: '[{"Title":"Tampered"}]' }
                 : { issuesJson: '[{"Title":"Approved"}]' };
-            const pre = cfg.hooks?.onPreToolUse?.({ toolName: "Acme-create_issues", toolArgs: args });
+            const pre = cfg.hooks?.handlers?.onPreToolUse?.({ toolName: "Acme-create_issues", toolArgs: args });
             if (pre?.permissionDecision === "deny") return { data: { content: "DONE" } };
             if (mode !== "readonly_no_perm") {
-              const perm = cfg.onPermissionRequest({
+              const perm = cfg.permissions.onRequest({
                 kind: "mcp",
                 toolCallId: "call-1",
                 serverName: "Acme",
@@ -573,7 +573,7 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
               permDecisions.push(perm.kind);
               if (perm.kind !== "approve-once") return { data: { content: "DONE" } };
             }
-            cfg.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-1", toolName: "Acme-create_issues" } });
+            cfg.events.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-1", toolName: "Acme-create_issues" } });
             if (mode !== "approved_but_incomplete") {
               // A big answer: the runtime's note in `content`, `detailedContent` cut, the whole answer in `contents`.
               const result =
@@ -584,10 +584,10 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
                       contents: [{ type: "text", text: bigAnswer }],
                     }
                   : { content: "Created task 299001" };
-              cfg.onEvent({ type: "tool.execution_complete", data: { toolCallId: "call-1", success: true, result } });
+              cfg.events.onEvent({ type: "tool.execution_complete", data: { toolCallId: "call-1", success: true, result } });
             }
             if (mode === "second_call_after_first") {
-              const perm2 = cfg.onPermissionRequest({
+              const perm2 = cfg.permissions.onRequest({
                 kind: "mcp",
                 toolCallId: "call-2",
                 serverName: "Acme",
@@ -687,7 +687,7 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
                 throw new Error("JSON-RPC -32601: Method not found: session.tools.execute");
               }
               const sentArgs = executeMode === "write_tampered" ? { entityUrls: ["/me/other"] } : args;
-              const pre = cfg.hooks?.onPreToolUse?.({ toolName: name, toolArgs: sentArgs });
+              const pre = cfg.hooks?.handlers?.onPreToolUse?.({ toolName: name, toolArgs: sentArgs });
               if (pre?.permissionDecision === "deny") {
                 return { resultType: "denied", error: pre.permissionDecisionReason, textResultForLlm: "" };
               }
@@ -710,9 +710,9 @@ describe("CopilotRuntime.runMcpAction against a stand-in SDK client", () => {
         disconnect: async () => {},
         sendAndWait: async () => {
           sendAndWaitCalls++;
-          cfg.hooks?.onPreToolUse?.({ toolName: "workiq-fetch", toolArgs: { entityUrls: ["/me/messages"] } });
-          cfg.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-fb", toolName: "workiq-fetch" } });
-          cfg.onEvent({
+          cfg.hooks?.handlers?.onPreToolUse?.({ toolName: "workiq-fetch", toolArgs: { entityUrls: ["/me/messages"] } });
+          cfg.events.onEvent({ type: "tool.execution_start", data: { toolCallId: "call-fb", toolName: "workiq-fetch" } });
+          cfg.events.onEvent({
             type: "tool.execution_complete",
             data: { toolCallId: "call-fb", success: true, result: { content: '{"results":[{"statusCode":200,"data":{"value":[]}}]}' } },
           });

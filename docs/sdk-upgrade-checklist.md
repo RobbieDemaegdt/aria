@@ -2,7 +2,7 @@
 
 **Scope:** `PLAN.md` (§4.2, §10 Phase 9, §12) and `docs/spike-notes.md` (Spikes 01–16)  
 **Owner:** ARIA Maintainers  
-**Isolation Boundary:** Only `packages/core/src/runtime/copilot.ts` and `packages/core/src/runtime/sdk-transcript.ts` may import `@github/copilot-sdk`.
+**Isolation Boundary:** Only `packages/core/src/runtime/copilot.ts` and `packages/core/src/runtime/sdk-transcript.ts` may import `@microsoft/copilot-sdk`.
 
 ---
 
@@ -10,9 +10,9 @@
 
 | Artifact | Pinned Version | Where Defined | Notes |
 |---|---|---|---|
-| `@github/copilot-sdk` | `1.0.22` (exact) | `packages/core/package.json`, `apps/desktop/package.json`, `spike/package.json` | Technical preview; **never** use `^` or `~` ranges. |
-| `@github/copilot-sdk-win32-x64` | `1.0.98` | `package-lock.json` (`node_modules/@github/copilot-sdk-win32-x64`) | Bundled native CLI runtime (`copilot-runtime.exe`). |
-| Wire protocol | JSON-RPC v3 | `@github/copilot-sdk` internal client handshake | Verified during `client.start()`. |
+| `@microsoft/copilot-sdk` | `2.0.16` (exact) | `packages/core/package.json`, `apps/desktop/package.json`, `spike/package.json` | Technical preview; **never** use `^` or `~` ranges. |
+| `@microsoft/copilot-sdk-win32-x64` | `1.0.129` | `package-lock.json` (`node_modules/@microsoft/copilot-sdk-win32-x64`) | Bundled native CLI runtime (`copilot-runtime.exe`). |
+| Wire protocol | JSON-RPC v4 | `@microsoft/copilot-sdk` internal client handshake | Verified during `client.start()` (`MIN_PROTOCOL_VERSION = 4`, `SDK_PROTOCOL_VERSION = 4`). |
 
 **When the CLI on PATH gets ahead of the SDK.** `findCopilotCli()` prefers `COPILOT_CLI_PATH`, then the Copilot CLI on PATH, which updates itself (winget). When that CLI speaks a wire protocol the pinned SDK doesn't, `client.start()` throws `SDK protocol version mismatch: …` and the CLI can't be used at all. `CopilotRuntime.start()` then starts the bundled runtime instead (`findBundledCopilotRuntime()`: `app.asar.unpacked` in the packaged app, `node_modules` in a checkout). The chat shows a `runtime_fallback` notice that names both programs and both protocols, and Doctor's "Copilot CLI binary" check turns to a warning. Every start tries the CLI on PATH first, so the fallback ends once the SDK is bumped to one that speaks the CLI's protocol. First seen on 2026-11-17: CLI 1.0.113 (protocol 4) against SDK 1.0.22 (protocol 3). The bundled 1.0.98 resumed the `aria-conductor` session that CLI 1.0.111 had last written, so the conversation carried on (if it can't, `openConductor` starts a fresh one with a `resume_failed` notice).
 
@@ -20,16 +20,16 @@
 
 ## 2. SDK Surface Inventory Used by ARIA
 
-Before upgrading `@github/copilot-sdk`, verify that every class, method, RPC namespace, callback, hook, and event listed below still exists and preserves its semantics.
+Before upgrading `@microsoft/copilot-sdk`, verify that every class, method, RPC namespace, callback, hook, and event listed below still exists and preserves its semantics.
 
 ### 2.1 Client Lifecycle (`CopilotClient` & `RuntimeConnection`)
-- `RuntimeConnection.forStdio({ path })` — launches a specific `copilot.exe` or unpacked `copilot-runtime.exe`.
-- `new CopilotClient({ connection, env, logLevel: "warning", enableRemoteSessions: true, useLoggedInUser: true })`
+- `RuntimeConnection.forSpawnedStdio({ path, env })` — launches a specific `copilot.exe` or unpacked `copilot-runtime.exe` with stripped `runtimeEnv()`.
+- `new CopilotClient({ mode: "coding-agent", runtime, observability: { logLevel: "warning" }, github: { useLoggedInUser: true }, entra: { clientId } })`
 - `client.start()`, `client.stop()`, `client.forceStop()`
 - `client.listModels()`
 - `client.getSessionMetadata(sessionId)` — used by `sessionExists(sessionId)` without opening the session.
 - `client.deleteSession(sessionId)` — deletes helper and discarded worker sessions.
-- `client.createSession(config)` and `client.resumeSession(sessionId, config)`.
+- `client.createSession(options)` (`CreateSessionOptions`) and `client.resumeSession(sessionId, options)` (`ResumeSessionOptions`).
 
 ### 2.2 Client RPC Endpoints (`client.rpc.*`)
 - `client.rpc.sandbox.getHostSupport()` → `{ supported: boolean; reason?: string; capabilities: Array<{ name: "shell" | "network_filtering"; supported: boolean; reason?: string }> }`
@@ -52,17 +52,18 @@ Before upgrading `@github/copilot-sdk`, verify that every class, method, RPC nam
 - `session.rpc.tools.initializeAndValidate()` and `session.rpc.tools.getCurrentMetadata()`
 - `session.rpc.mcp.list()` and `session.rpc.mcp.listTools({ serverName })`
 - `session.rpc.mcp.oauth.prepareLogin(...)`, `session.rpc.mcp.oauth.login(...)`, `session.rpc.mcp.oauth.cancelLogin(...)`
-- `session.rpc.options.update({ sandboxConfig, sandboxConfigSource: "session_flag", shell })`
+- `session.rpc.options.update({ permissions: { sandbox, sandboxSource: "session_flag" }, tools: { shell } })`
+- `session.rpc.remote.enable({ mode: "on" })` — enables Mission Control export & remote steering on local remote-enabled workers.
 - `session.rpc.ui.handlePendingSessionLimitsExhausted({ requestId, response: { action: "add", additionalAiCredits } | { action: "cancel" } })`
 
 ### 2.5 Session Callbacks, Hooks & Events
-- **Callbacks**: `onPermissionRequest`, `onUserInputRequest`, `onExitPlanModeRequest`, `onAutoModeSwitchRequest`, `onEvent`.
+- **Callbacks**: `permissions.onRequest`, `interaction.onUserInputRequest`, `interaction.onExitPlanModeRequest`, `interaction.onAutoModeSwitchRequest`, `events.onEvent`.
   A shell request also has `shellType` (`bash` or `powershell`), which isn't in the SDK's types. ARIA picks its reader by it
   ([linux-plan.md](linux-plan.md#reading-bash)). For bash it has no paths and no addresses, and leaves out redirections: ARIA reads those itself.
   On Linux the job *Tasks in the real sandbox* (`npm run test:sandbox -w @aria/core`) tries a new version's sandbox: it also notices when
   `COPILOT_DISABLE_LOGIN_SHELL_ENV`, an undocumented switch that keeps your profile's variables from every command, stops working.
   Each bash command starts in a new shell in the task's folder. If a new version keeps the shell open, `cd` and variables of an earlier command count.
-- **Hooks**: `hooks.onPreToolUse` (enforces exact-payload and single-call invariants in `runMcpAction` and tool-free execution in `runUtilitySummary`).
+- **Hooks**: `hooks.handlers.onPreToolUse` (enforces exact-payload and single-call invariants in `runMcpAction` and tool-free execution in `runUtilitySummary`).
 - **Events (`SessionEvent["type"]`)**:
   - `session.start`, `session.resume`, `session.idle`, `session.error`, `session.warning`, `session.info`, `session.model_change`, `session.task_complete`, `session.compaction_complete`, `session.mcp_server_status_changed`
   - `user.message`, `assistant.turn_start`, `assistant.intent`, `assistant.reasoning`, `assistant.message_delta`, `assistant.message`, `assistant.usage`
@@ -102,13 +103,13 @@ When testing a candidate SDK upgrade, check each of these 14 areas explicitly:
 13. **Sandbox `allowedHosts: []` semantics**:
     - Passing an empty `allowedHosts: []` with `allowOutbound: true` allows *all* hosts in the runtime; when `allowedHosts` is empty, ARIA must pass `{ allowOutbound: false }`.
 14. **Packaged native binaries (`app.asar.unpacked`)**:
-    - Verify that the upgraded `@github/copilot-sdk-win32-x64` binary layout (`prebuilds/win32-x64/copilot-runtime.exe`, `dpapi.node`, `msal-node-runtime.node`, `runtime.node`, `msalruntime.dll`, `koffi.node`) matches `apps/desktop/electron-builder.yml` `asarUnpack` globs and `findCopilotCli()`.
+    - Verify that the upgraded `@microsoft/copilot-sdk-win32-x64` binary layout (`prebuilds/win32-x64/copilot-runtime.exe`, `copilot-launcher.exe`, `MicrosoftAuthClientCore.dll`, `runtime.node`, `ripgrep/bin/win32-x64/rg.exe`, `koffi.node`) matches `apps/desktop/electron-builder.yml` `asarUnpack` globs (`**/node_modules/@microsoft/copilot-sdk*/**`) and `findCopilotCli()`.
 
 ---
 
 ## 4. 5-Stage Verification Protocol
 
-Run all 5 stages in order before merging any `@github/copilot-sdk` version bump:
+Run all 5 stages in order before merging any `@microsoft/copilot-sdk` version bump:
 
 ### Stage 1 — Lockfile Sync & Typecheck
 1. Update the exact version string in `packages/core/package.json`, `apps/desktop/package.json`, and `spike/package.json`.

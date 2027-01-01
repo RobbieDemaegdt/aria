@@ -40,7 +40,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import type { PermissionRequest, SessionEvent } from "@github/copilot-sdk";
+import type { PermissionRequest, SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog, OUT_DIR, truncate } from "./lib/log.ts";
 import { realServerNames } from "./lib/policy.ts";
 import { argValue, describeModel, hasFlag, pickModel, sleep, startClient, stopClient } from "./lib/runtime.ts";
@@ -225,22 +225,27 @@ const shell = hasFlag("--default-shell")
 
 /** The sandbox the way ARIA sets it for a task (sandbox.ts sandboxSpec, copilot.ts applySandbox), plus the probe's denied folder. */
 async function ariaSandbox() {
-  const dirs = { base, cache, tmp: ownTemp, sandbox: initDir, initScript };
+  const dirs = { base, cache, tmp: ownTemp, attachments: path.join(base, "attachments"), sandbox: initDir, initScript, ghConfig: path.join(initDir, "gh") };
   prepareAriaDirs(dirs);
   const spec = await sandboxSpec({ repoPath: repo, worktree: wt, dirs, allowedHosts: ["registry.npmjs.org", "api.nuget.org", "*.nuget.org"] });
   return {
-    sandboxConfig: {
-      enabled: true,
-      addCurrentWorkingDirectory: true,
-      allowBypass: false,
-      allowDevToolAccess: false,
-      sandboxMcpServers: false,
-      userPolicy: {
-        filesystem: { readwritePaths: spec.readwrite, readonlyPaths: spec.readonly, deniedPaths: [denied] },
-        network: { allowOutbound: true, allowLocalNetwork: true, allowedHosts: spec.allowedHosts, blockedHosts: spec.blockedHosts },
+    permissions: {
+      sandbox: {
+        enabled: true,
+        addCurrentWorkingDirectory: true,
+        allowBypass: false,
+        allowDevToolAccess: false,
+        sandboxMcpServers: false,
+        userPolicy: {
+          filesystem: { readwritePaths: spec.readwrite, readonlyPaths: spec.readonly, deniedPaths: [denied] },
+          network: { allowOutbound: true, allowLocalNetwork: true, allowedHosts: spec.allowedHosts, blockedHosts: spec.blockedHosts },
+        },
       },
+      sandboxSource: "session_flag",
     },
-    shell: { processFlags: spec.processFlags, initScripts: [{ path: spec.initScript, shell: "powershell" }] },
+    tools: {
+      shell: { processFlags: spec.processFlags, initScripts: [{ path: spec.initScript, shell: "powershell" }] },
+    },
   };
 }
 
@@ -248,7 +253,7 @@ const log = createRunLog(`10-sandbox${ariaSpec ? "-aria" : ""}${only ? `-${only.
 const runModel = !hasFlag("--no-model");
 if (runModel) setUp();
 const client = await startClient(hasFlag("--shared-temp") ? {} : { extraEnv: { TEMP: ownTemp, TMP: ownTemp } });
-const config = runModel && ariaSpec ? await ariaSandbox() : { sandboxConfig, ...shell };
+const config = runModel && ariaSpec ? await ariaSandbox() : { permissions: { sandbox: sandboxConfig, sandboxSource: "session_flag" }, ...(Object.keys(shell).length ? { tools: shell } : {}) };
 const out: Record<string, unknown> = { ...config };
 try {
   const rpc = client.rpc as unknown as { sandbox: { getHostSupport(): Promise<unknown> } };
@@ -266,31 +271,35 @@ try {
       clientName: "aria-spike",
       name: "aria-spike sandbox probe",
       model: choice.model,
-      ...(choice.reasoningEffort ? { reasoningEffort: choice.reasoningEffort } : {}),
+      ...(choice.reasoningEffort ? { inference: { reasoningEffort: choice.reasoningEffort } } : {}),
       workingDirectory: wt,
-      disabledMcpServers: realServers,
-      availableTools: ["builtin:powershell", "builtin:read_powershell", "builtin:create"],
-      onEvent: (event) => {
-        events.push(event);
-        if (event.type === "session.warning" || event.type === "session.error") log.info(`  ${event.type}: ${JSON.stringify(event.data)}`);
+      mcp: { disabledServers: realServers },
+      tools: { availableTools: ["builtin:powershell", "builtin:read_powershell", "builtin:create"] },
+      events: {
+        onEvent: (event) => {
+          events.push(event);
+          if (event.type === "session.warning" || event.type === "session.error") log.info(`  ${event.type}: ${JSON.stringify(event.data)}`);
+        },
       },
-      onPermissionRequest: async (request: PermissionRequest) => {
-        const bypass = "requestSandboxBypass" in request && request.requestSandboxBypass === true;
-        let what = request.kind as string;
-        let ok = false;
-        if (request.kind === "shell") {
-          what = request.fullCommandText;
-          ok = allowedCommands.has(norm(request.fullCommandText));
-        } else if (request.kind === "write") {
-          what = request.fileName;
-          ok = path.resolve(wt, request.fileName).toLowerCase() === escapeCreate.toLowerCase();
-        }
-        if (bypass) ok = false;
-        permissions.push({ kind: request.kind, what, decision: ok ? "approve" : "reject", ...(bypass ? { bypass } : {}) });
-        log.info(`  permission ${request.kind}${bypass ? " (sandbox bypass)" : ""}: ${truncate(what, 160)} → ${ok ? "approve" : "reject"}`);
-        return ok ? { kind: "approve-once" } : { kind: "reject", feedback: "Only the listed commands may run in this session." };
+      permissions: {
+        onRequest: async (request: PermissionRequest) => {
+          const bypass = "requestSandboxBypass" in request && request.requestSandboxBypass === true;
+          let what = request.kind as string;
+          let ok = false;
+          if (request.kind === "shell") {
+            what = request.fullCommandText;
+            ok = allowedCommands.has(norm(request.fullCommandText));
+          } else if (request.kind === "write") {
+            what = request.fileName;
+            ok = path.resolve(wt, request.fileName).toLowerCase() === escapeCreate.toLowerCase();
+          }
+          if (bypass) ok = false;
+          permissions.push({ kind: request.kind, what, decision: ok ? "approve" : "reject", ...(bypass ? { bypass } : {}) });
+          log.info(`  permission ${request.kind}${bypass ? " (sandbox bypass)" : ""}: ${truncate(what, 160)} → ${ok ? "approve" : "reject"}`);
+          return ok ? { kind: "approve-once" } : { kind: "reject", feedback: "Only the listed commands may run in this session." };
+        },
       },
-      onAutoModeSwitchRequest: () => "no",
+      interaction: { onAutoModeSwitchRequest: () => "no" },
     });
     try {
       const srpc = session.rpc as unknown as {

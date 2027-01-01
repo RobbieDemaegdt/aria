@@ -5,7 +5,7 @@
  */
 import path from "node:path";
 import type { TranscriptAttachment, TranscriptEntry } from "@aria/protocol";
-import type { PermissionRequest, SessionEvent } from "@github/copilot-sdk";
+import type { PermissionRequest, SessionEvent } from "@microsoft/copilot-sdk";
 import { inferAttachmentKind, inferMimeType, isImageMime } from "../attachments.ts";
 
 const MAX_TEXT = 4_000;

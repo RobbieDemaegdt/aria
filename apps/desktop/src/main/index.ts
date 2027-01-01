@@ -1136,8 +1136,10 @@ app.whenReady().then(() => {
 
 /** What runs from the start: ARIA here, or only the window onto those elsewhere, or nothing until you chose. */
 function begin(): void {
-  if (runsHere()) startEngine();
-  else if (!first) startWithoutAria();
+  if (!started && !ownUpdates) {
+    if (runsHere()) startEngine();
+    else if (!first) startWithoutAria();
+  }
   if (process.argv.includes(QUICK_PROMPT_SWITCH)) openQuickPrompt();
 }
 
@@ -1153,6 +1155,7 @@ async function findPrograms(): Promise<void> {
 
 /** `desktop`: what the app did by itself until now, for ARIA to go on with. */
 function startEngine(desktop?: AppDesktop): void {
+  if (started) return;
   started = true;
   const starting = host.start();
   // Its first step opens the database, which the rest of the start can take a while after (the runtime, projects, models).

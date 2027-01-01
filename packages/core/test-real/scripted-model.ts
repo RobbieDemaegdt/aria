@@ -29,7 +29,11 @@ export async function scriptedModel(next: (request: ModelRequest, turn: number) 
       const asked = (body ? JSON.parse(body) : {}) as { model?: string; stream?: boolean; tools?: Array<{ name?: string; function?: { name: string } }>; messages?: ModelRequest["messages"] };
       const request: ModelRequest = { tools: (asked.tools ?? []).map((tool) => tool.function?.name ?? tool.name ?? ""), messages: asked.messages ?? [] };
       requests.push(request);
-      const key = JSON.stringify(request.messages.find((m) => m.role === "user")?.content ?? "");
+      const firstAssistant = request.messages.findIndex((m) => m.role === "assistant");
+      const initialUsers = (firstAssistant < 0 ? request.messages : request.messages.slice(0, firstAssistant))
+        .filter((m) => m.role === "user")
+        .filter((m) => !(typeof m.content === "string" && m.content.startsWith("<system_reminder>")));
+      const key = JSON.stringify(initialUsers.map((m) => m.content));
       const turn = turns.get(key) ?? 0;
       turns.set(key, turn + 1);
       const step = next(request, turn) ?? { say: "done" };

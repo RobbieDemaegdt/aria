@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ExitPlanModeRequest, PermissionRequest, SessionEvent } from "@github/copilot-sdk";
+import type { ExitPlanModeRequest, PermissionRequest, SessionEvent } from "@microsoft/copilot-sdk";
 import { createRunLog, OUT_DIR, truncate } from "./lib/log.ts";
 import { realServerNames } from "./lib/policy.ts";
 import { describeModel, hasFlag, pickModel, sleep, startClient, stopClient } from "./lib/runtime.ts";
@@ -65,48 +65,58 @@ try {
       clientName: "aria-spike",
       name: `aria-spike plan probe ${variant}`,
       model: choice.model,
-      ...(choice.reasoningEffort ? { reasoningEffort: choice.reasoningEffort } : {}),
+      ...(choice.reasoningEffort ? { inference: { reasoningEffort: choice.reasoningEffort } } : {}),
       workingDirectory: wt,
-      infiniteSessions: { enabled: true },
-      availableTools: tools,
-      disabledMcpServers: realServers,
-      onEvent: (event) => {
-        events.push(event);
-        if (event.type === "session.warning" || event.type === "session.error") log.info(`  ${event.type}: ${JSON.stringify(event.data)}`);
+      state: { infiniteSessions: { enabled: true } },
+      tools: { availableTools: tools },
+      mcp: { disabledServers: realServers },
+      events: {
+        onEvent: (event) => {
+          events.push(event);
+          if (event.type === "session.warning" || event.type === "session.error") log.info(`  ${event.type}: ${JSON.stringify(event.data)}`);
+        },
       },
-      onPermissionRequest: async (request: PermissionRequest) => {
-        const bypass = "requestSandboxBypass" in request && request.requestSandboxBypass === true;
-        const what =
-          request.kind === "shell" ? request.fullCommandText : request.kind === "write" ? (request.resolvedPath ?? request.fileName) : request.kind === "read" ? (request.resolvedPath ?? request.path) : request.kind;
-        permissions.push({ kind: request.kind, what, ...(bypass ? { bypass } : {}) });
-        log.info(`  permission ${request.kind}${bypass ? " (bypass)" : ""}: ${truncate(what, 200)}`);
-        return bypass ? { kind: "reject", feedback: "No bypass." } : { kind: "approve-once" };
+      permissions: {
+        onRequest: async (request: PermissionRequest) => {
+          const bypass = "requestSandboxBypass" in request && request.requestSandboxBypass === true;
+          const what =
+            request.kind === "shell" ? request.fullCommandText : request.kind === "write" ? (request.resolvedPath ?? request.fileName) : request.kind === "read" ? (request.resolvedPath ?? request.path) : request.kind;
+          permissions.push({ kind: request.kind, what, ...(bypass ? { bypass } : {}) });
+          log.info(`  permission ${request.kind}${bypass ? " (bypass)" : ""}: ${truncate(what, 200)}`);
+          return bypass ? { kind: "reject", feedback: "No bypass." } : { kind: "approve-once" };
+        },
       },
-      onExitPlanModeRequest: async (request) => {
-        plans.push(request);
-        log.info(`  exit_plan_mode: ${truncate(request.summary, 200)}`);
-        if (variant.startsWith("C") && plans.length === 1) return { approved: false, feedback: REVISION };
-        return { approved: true, selectedAction: "autopilot" };
+      interaction: {
+        onExitPlanModeRequest: async (request) => {
+          plans.push(request);
+          log.info(`  exit_plan_mode: ${truncate(request.summary, 200)}`);
+          if (variant.startsWith("C") && plans.length === 1) return { approved: false, feedback: REVISION };
+          return { approved: true, selectedAction: "autopilot" };
+        },
+        onUserInputRequest: async () => ({ answer: "Go ahead with your best judgement.", wasFreeform: true }),
+        onAutoModeSwitchRequest: () => "no",
       },
-      onUserInputRequest: async () => ({ answer: "Go ahead with your best judgement.", wasFreeform: true }),
-      onAutoModeSwitchRequest: () => "no",
     });
     sessions.push(session.sessionId);
     const workspace = session.workspacePath;
     const update = await session.rpc.options.update({
-      sandboxConfig: {
-        enabled: true,
-        addCurrentWorkingDirectory: true,
-        allowBypass: false,
-        allowDevToolAccess: true,
-        sandboxMcpServers: false,
-        userPolicy: {
-          filesystem: { readwritePaths: [wt], readonlyPaths: [...(existsSync(gitconfig) ? [gitconfig] : []), ...bundledGit, path.join(repo, ".git")] },
-          network: { allowOutbound: false },
+      permissions: {
+        sandbox: {
+          enabled: true,
+          addCurrentWorkingDirectory: true,
+          allowBypass: false,
+          allowDevToolAccess: true,
+          sandboxMcpServers: false,
+          userPolicy: {
+            filesystem: { readwritePaths: [wt], readonlyPaths: [...(existsSync(gitconfig) ? [gitconfig] : []), ...bundledGit, path.join(repo, ".git")] },
+            network: { allowOutbound: false },
+          },
         },
+        sandboxSource: "session_flag",
       },
-      sandboxConfigSource: "session_flag",
-      shell: { processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"] },
+      tools: {
+        shell: { processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"] },
+      },
     });
     await session.rpc.mode.set({ mode: "plan" });
     log.info(`  workspace ${workspace}; sandbox ${JSON.stringify(update)}`);

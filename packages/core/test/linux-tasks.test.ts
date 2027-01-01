@@ -284,8 +284,10 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
   const policy = (why: string) => `Error executing shell command: GenericFailure, Sandboxing is enabled but this policy is not supported on this host: Bubblewrap cannot start sandboxed commands or services with this policy because its private network is unavailable. (${why}) Resolve the reported host requirement before retrying.`;
   const apt = (file: string) => file === "/usr/bin/apt";
   it.each([
-    [policy("Bubblewrap: sandbox networking requires 'slirp4netns' on PATH: No such file or directory (os error 2). Install slirp4netns."), /^`slirp4netns`.*isn't installed$/, /sudo apt install bubblewrap slirp4netns iptables/],
+    [policy("Bubblewrap: sandbox networking requires 'slirp4netns' on PATH: No such file or directory (os error 2). Install slirp4netns."), /^`slirp4netns`.*isn't installed$/, /sudo apt install bubblewrap slirp4netns iptables iproute2/],
+    [policy("Bubblewrap: slirp4netns startup and network rule installation exited during startup (exit status: 127)"), /^`slirp4netns`.*isn't installed$/, /slirp4netns/],
     [policy("Bubblewrap: sandbox networking requires 'iptables' on PATH to enforce proxy-only egress: No such file or directory (os error 2)."), /^`iptables`.*isn't installed$/, /sudo apt install/],
+    [policy("Bubblewrap: sandbox networking requires 'ip', which was not found on PATH or in /usr/local/sbin:/usr/sbin:/sbin"), /^`ip`.*isn't installed$/, /iproute2/],
     [policy("Bubblewrap: sandbox networking requires util-linux 'unshare' on PATH: No such file or directory (os error 2)"), /^`unshare`.*isn't installed$/, /util-linux/],
     // As Fedora 45 said it, with the package `iptables` alone (CI, 2026-12-29). It speaks of user namespaces, and isn't about AppArmor.
     [
@@ -306,7 +308,7 @@ describe("a sandbox that doesn't work (what the runtime and Bubblewrap say there
     const fix = (file: string) => explainSandbox("requires 'bwrap' on PATH", { exists: (f) => f === file }).fix;
     expect(fix("/usr/bin/dnf")).toContain("sudo dnf install bubblewrap slirp4netns iptables-nft");
     expect(fix("/usr/bin/pacman")).toContain("sudo pacman -S");
-    expect(fix("none")).toMatch(/^Install Bubblewrap, slirp4netns and iptables/);
+    expect(fix("none")).toMatch(/^Install Bubblewrap, slirp4netns, iptables and iproute2/);
   });
 
   it("sends an AppImage's user to the .deb: a line for its folder wouldn't hold until the next start", () => {

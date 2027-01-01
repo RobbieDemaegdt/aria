@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { CopilotClient, PermissionHandler, PermissionRequest } from "@github/copilot-sdk";
+import type { CopilotClient, PermissionHandler, PermissionRequest } from "@microsoft/copilot-sdk";
 
 export function insideDir(target: string | undefined, root: string): boolean {
   if (!target) return false;

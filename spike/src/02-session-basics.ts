@@ -7,7 +7,7 @@
  */
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { defineTool, type PermissionRequest, type SessionEvent } from "@github/copilot-sdk";
+import { defineTool, type PermissionRequest, type SessionEvent } from "@microsoft/copilot-sdk";
 import { z } from "zod";
 import { createRunLog, eventPrinter, OUT_DIR } from "./lib/log.ts";
 import { describeModel, hasFlag, pickModel, startClient, stopClient } from "./lib/runtime.ts";
@@ -47,24 +47,30 @@ try {
   const session = await client.createSession({
     clientName: "aria-spike",
     model: first.model,
-    ...(first.reasoningEffort ? { reasoningEffort: first.reasoningEffort } : {}),
-    allowedModels: [first.model, second.model],
-    streaming: true,
+    ...(first.reasoningEffort ? { inference: { reasoningEffort: first.reasoningEffort } } : {}),
+    policy: { allowedModels: [first.model, second.model] },
     workingDirectory: scratch,
-    tools: [clock],
-    onEvent: (event) => {
-      events.push(event);
-      print(event);
+    tools: { definitions: [clock] },
+    events: {
+      streaming: true,
+      onEvent: (event) => {
+        events.push(event);
+        print(event);
+      },
     },
-    onPermissionRequest: (request) => {
-      permissionRequests.push(request);
-      if (request.kind === "custom-tool") return { kind: "approve-once" };
-      return { kind: "reject", feedback: "Not allowed in this test. Only use the aria_clock tool." };
+    permissions: {
+      onRequest: (request) => {
+        permissionRequests.push(request);
+        if (request.kind === "custom-tool") return { kind: "approve-once" };
+        return { kind: "reject", feedback: "Not allowed in this test. Only use the aria_clock tool." };
+      },
     },
-    onAutoModeSwitchRequest: (request) => {
-      autoSwitchRequests.push(request);
-      log.info(`!! auto-mode-switch request: ${JSON.stringify(request)} → answering "no"`);
-      return "no";
+    interaction: {
+      onAutoModeSwitchRequest: (request) => {
+        autoSwitchRequests.push(request);
+        log.info(`!! auto-mode-switch request: ${JSON.stringify(request)} → answering "no"`);
+        return "no";
+      },
     },
   });
   sessionId = session.sessionId;
@@ -97,7 +103,7 @@ try {
 
   log.section("effort only (rpc.model.setReasoningEffort)");
   const efforts = second.info?.supportedReasoningEfforts ?? [];
-  const otherEffort = efforts.find((e) => e !== second.reasoningEffort && (e as string) !== "none");
+  const otherEffort = efforts.find((e: string) => e !== second.reasoningEffort && e !== "none");
   if (otherEffort) {
     const res = await session.rpc.model.setReasoningEffort({ reasoningEffort: otherEffort });
     log.info(`setReasoningEffort(${otherEffort}) → ${JSON.stringify(res)}; current: ${JSON.stringify(await session.rpc.model.getCurrent())}`);

@@ -20,9 +20,9 @@ export interface SandboxSupport {
   detail?: string;
 }
 
-const SANDBOX_PACKAGES = "bubblewrap slirp4netns iptables util-linux";
+const SANDBOX_PACKAGES = "bubblewrap slirp4netns iptables iproute2 util-linux";
 /** Where `iptables` alone can be the older kind, which the sandbox's network can't use. */
-const NEWER_IPTABLES = { "/usr/bin/dnf": "bubblewrap slirp4netns iptables-nft util-linux", "/usr/bin/zypper": "bubblewrap slirp4netns iptables-backend-nft util-linux" };
+const NEWER_IPTABLES = { "/usr/bin/dnf": "bubblewrap slirp4netns iptables-nft iproute util-linux", "/usr/bin/zypper": "bubblewrap slirp4netns iptables-backend-nft iproute2 util-linux" };
 
 const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
@@ -53,7 +53,9 @@ export function allowOnUbuntu(program: string): string {
 
 /** The program the runtime says it can't find: "sandbox networking requires 'slirp4netns' on PATH: No such file". It names one at a time. */
 const missingProgram = (said: string): string | undefined =>
-  /requires (?:[\w-]+ )?'([\w.-]+)' on PATH/i.exec(said)?.[1] ?? (/(?:bwrap|bubblewrap)[^.]*(?:not found|not installed|isn't installed|could not be found)|install bubblewrap/i.test(said) ? "bwrap" : undefined);
+  /requires (?:[\w-]+ )?'([\w.-]+)'(?: on PATH|, which was not found on PATH)/i.exec(said)?.[1] ??
+  /(?:^|[\s:'"`])(slirp4netns|iptables|ip|unshare)(?:['"`]?\s*:\s*(?:command\s+)?not found|\b[^\n]*(?:command\s+not\s+found|not\s+found|exit(?:ed)?(?: with)? (?:status|code):?\s*127))/i.exec(said)?.[1] ??
+  (/(?:bwrap|bubblewrap)[^.]*(?:not found|not installed|isn't installed|could not be found)|install bubblewrap/i.test(said) ? "bwrap" : undefined);
 
 /** What a sandbox that doesn't work here means, from what the runtime or Bubblewrap said. */
 export function explainSandbox(said: string, { exists, program }: { exists?: (file: string) => boolean; program?: string | undefined } = {}): SandboxSupport {
@@ -64,7 +66,7 @@ export function explainSandbox(said: string, { exists, program }: { exists?: (fi
   const missing = missingProgram(said);
   if (missing) {
     const name = missing === "bwrap" ? "Bubblewrap, which makes the sandbox," : `\`${missing}\`, which the sandbox needs for its network,`;
-    return no(`${name} isn't installed`, install ? `Run \`${install}\`, ${again}.` : `Install ${missing === "bwrap" ? "Bubblewrap, slirp4netns and iptables" : missing}, ${again}.`);
+    return no(`${name} isn't installed`, install ? `Run \`${install}\`, ${again}.` : `Install ${missing === "bwrap" ? "Bubblewrap, slirp4netns, iptables and iproute2" : missing}, ${again}.`);
   }
   if (/\/dev\/net\/tun/.test(said)) {
     return no("The sandbox has no network: `/dev/net/tun` is closed to you, which is usual in a container", `Open it to the user ARIA runs as, ${again}.`);

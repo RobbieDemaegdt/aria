@@ -16,7 +16,7 @@ if [ "$kind" = deb ]; then
 elif [ "$kind" = appimage ]; then
   export DEBIAN_FRONTEND=noninteractive
   quietly apt-get update
-  quietly apt-get install -y xvfb xauth dbus gnome-keyring ca-certificates fuse3 git bubblewrap slirp4netns iptables \
+  quietly apt-get install -y xvfb xauth dbus gnome-keyring ca-certificates fuse3 git bubblewrap slirp4netns iptables iproute2 \
     libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libcups2t64 libnotify4 libsecret-1-0
 else
   quietly dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon gnome-keyring polkit procps-ng
@@ -37,7 +37,7 @@ echo "== what's installed"
 ldd "$program" "$(find '/opt/ARIA Preview' -name copilot-runtime -type f)" | grep "not found" && { echo "A library is missing."; exit 1; }
 open=$(find '/opt/ARIA Preview' /usr/share/polkit-1/actions/dev.aria.* /usr/share/applications/dev.aria.* -perm /022 ! -type l)
 [ -z "$open" ] || { echo "Others can change:"; echo "$open"; exit 1; }
-for needed in git bwrap slirp4netns iptables curl pkexec aria-preview-desktop; do command -v $needed > /dev/null || { echo "$needed is missing."; exit 1; }; done
+for needed in git bwrap slirp4netns iptables ip curl pkexec aria-preview-desktop; do PATH=$PATH:/usr/sbin:/sbin command -v $needed > /dev/null || { echo "$needed is missing."; exit 1; }; done
 
 # The system's bus and its password questions. Nobody can type a password here: at first there's nobody to ask, then a rule says yes.
 # (A whole machine has both already.)

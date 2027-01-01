@@ -152,6 +152,11 @@ describe("what runs by itself outside the sandbox", () => {
     expect(both(command)).toEqual(["auto", "auto"]);
   });
 
+  it("ignores /dev/null and friends when the runtime lists them in possiblePaths", () => {
+    const ask = bash("git status --short && npm test > /dev/null; echo ran; npm run environment", { possiblePaths: ["/dev/null"] });
+    expect(decideWorker(ask, ctx())).toMatchObject({ effect: "auto" });
+  });
+
   it.each([
     // Outside the worktree, by any way of writing it.
     "cat ../x", "cat ~/.ssh/id_rsa", "cat ~me/x", "cat $HOME/x", 'cat "/etc/passwd"', "cat $'\\x2fetc/passwd'", "cat {a,/etc/passwd}", "cat .git/config", "cat a /etc/passwd", "cat <(cat /etc/passwd)", "echo $(cat /etc/passwd)", "echo `cat /etc/passwd`",

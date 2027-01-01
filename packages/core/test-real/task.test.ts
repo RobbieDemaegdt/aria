@@ -141,8 +141,8 @@ describe("without the sandbox", () => {
     const mark = `aria-left-${process.pid}`;
     const id = await start("Leave a server running", (turn) => [bash(`npm run serve -- ${mark}`, { mode: "async" }), bash("sleep 300", { mode: "sync", initial_wait: 200 })][turn]);
     const running = () => execFileSync("bash", ["-c", `ps -eo pid,args | grep -F ${mark} | grep -vc grep || true`], { encoding: "utf8" }).trim();
-    // npm, its shell and node.
-    await until("the server", () => Number(running()) >= 2);
+    // The background server (node) stays alive until the task is cancelled.
+    await until("the server", () => Number(running()) >= 1);
     await engine.cancelTask(id);
     await until("its end", () => running() === "0", 15_000);
   });

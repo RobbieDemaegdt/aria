@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CopilotClient } from "@github/copilot-sdk";
+import { CopilotClient, RuntimeConnection } from "@microsoft/copilot-sdk";
 import { ariaDirs, prepareAriaDirs, sandboxSpec, type AriaDirs } from "../src/policy/sandbox.ts";
 import { CopilotRuntime, findBundledCopilotRuntime } from "../src/runtime/copilot.ts";
 import { loginEnvironment, runtimeEnv } from "../src/runtime/environment.ts";
@@ -17,10 +17,28 @@ export class RealRuntime extends CopilotRuntime {
   constructor(modelUrl?: string) {
     super(
       (env) => {
-      const client = new CopilotClient({ env: { ...runtimeEnv(), ...env }, logLevel: "warning", useLoggedInUser: false });
+      const client = new CopilotClient({
+        mode: "coding-agent",
+        runtime: RuntimeConnection.forSpawnedStdio({ env: { ...runtimeEnv(), ...env } }),
+        observability: { logLevel: "warning" },
+        github: { useLoggedInUser: false },
+      });
       if (!modelUrl) return client;
       const create = client.createSession.bind(client);
-      client.createSession = ((config: object) => create({ ...config, provider: { type: "openai", baseUrl: modelUrl, apiKey: "none" } } as never)) as never;
+      client.createSession = ((config: { model?: string; inference?: Record<string, unknown>; policy?: { allowedModels?: readonly string[] } }) => {
+        const modelId = config.model ?? "fake-light";
+        const qualified = `scripted/${modelId}`;
+        return create({
+          ...config,
+          model: qualified,
+          ...(config.policy?.allowedModels ? { policy: { ...config.policy, allowedModels: [qualified] } } : {}),
+          inference: {
+            ...config.inference,
+            providers: [{ name: "scripted", type: "openai", baseUrl: modelUrl, apiKey: "none" }],
+            models: [{ id: modelId, provider: "scripted", wireModel: modelId }],
+          },
+        } as never);
+      }) as never;
       return client;
       },
       { bundled: () => findBundledCopilotRuntime() },

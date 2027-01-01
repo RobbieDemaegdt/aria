@@ -1,4 +1,4 @@
-import type { CopilotClient } from "@github/copilot-sdk";
+import type { CopilotClient } from "@microsoft/copilot-sdk";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -146,7 +146,7 @@ describe("Phase 9: Per-task 80% budget warnings, daily budget caps, session_limi
       forceStop: vi.fn(async () => {}),
       getSessionMetadata: vi.fn(async () => undefined),
       createSession: vi.fn(async (cfg: Record<string, any>) => {
-        onEventHandler = cfg.onEvent;
+        onEventHandler = cfg.events?.onEvent;
         return session;
       }),
       resumeSession: vi.fn(async () => session),
