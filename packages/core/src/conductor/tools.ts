@@ -220,7 +220,7 @@ export interface TaskToolDeps {
 }
 
 const PROFILE_RULES: Record<ProfilePolicy, string> = {
-  me: "Profile rule: if the user's message indicates or names a profile (e.g. \"use Deep for this\", or mentions a profile name, model, or speed/effort preference), pass the matching profile name. Otherwise leave profile out (the default profile is used).",
+  me: "Profile rule: pass a profile only when the user's message asks for one (\"use Deep for this\", \"!deep\", \"the Quick profile\"). A word that only sounds like one (\"deep copy\", \"make it fast\") doesn't ask for it. Otherwise leave profile out (the default profile is used).",
   aria: "Profile rule: pick the profile from list_profiles that fits the task best, pass its name, and give the reason in `reason` (one short sentence).",
   ask:
     "Profile rule: pick the profile from list_profiles that fits the task best, pass its name, and give the reason in `reason` (one short sentence). " +
