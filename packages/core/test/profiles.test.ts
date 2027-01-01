@@ -178,6 +178,11 @@ describe("a profile you say", () => {
     ["rework the date picker, deep", "Deep"],
     ["fix the dates in #billing. Deep.", "Deep"],
     ["deep please", "Deep"],
+    // The whole message, as when ARIA asked which profile
+    ["Deep", "Deep"],
+    ["the deep one", "Deep"],
+    ["ok, quick please", "Quick"],
+    ["CI fix.", "CI fix"],
     ["rename the helper — use quick", "Quick"],
     ["fix the lint error /quick", "Quick"],
     // Model mentions (catalog & well-known model families)
@@ -281,6 +286,9 @@ describe("a word that only sounds like a profile", () => {
     "the Deep profile is what the old screen was called",
     "when I switch to dark mode the quick actions vanish",
     "support two search levels: shallow, deep",
+    "deep?",
+    "not deep",
+    "the deep end",
   ])("isn't taken for one you said: %s", (prompt) => {
     const { profiles } = setup();
     profiles.seedIfEmpty();

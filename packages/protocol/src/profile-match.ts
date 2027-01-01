@@ -389,9 +389,12 @@ function saidProfiles<P extends MatchedProfile>(text: string, profiles: readonly
   }
   // "Fix the dates. Deep." and "Deep please": a sentence that is only a profile's name.
   const alone = new RegExp(String.raw`(?:(?:^|[.!?]\s+)(${SHORTEST_NAME})\s+please|[.!?]\s+(${NAME}))[\s.!]*$`, "iu").exec(words);
-  if (alone) {
-    const name = (alone[1] ?? alone[2]!).toLowerCase();
-    take(profiles.find((p) => p.name.trim().toLowerCase() === name), alone.index);
+  // The whole message is the name, as when you answer which profile: "Deep", "the deep one", "ok, quick please".
+  const answer = new RegExp(String.raw`^\s*(?:(?:yes|yeah|ok|okay|sure)(?:[,.!]\s*|\s+))?(?:the\s+)?(${SHORTEST_NAME})(?:\s+(?:one|profile|please|pls|thanks))*[\s.!]*$`, "iu").exec(words);
+  for (const found of [alone, answer]) {
+    if (!found) continue;
+    const name = (found[1] ?? found[2]!).toLowerCase();
+    take(profiles.find((p) => p.name.trim().toLowerCase() === name), found.index);
   }
 
   return { said: [...said.values()], negated };

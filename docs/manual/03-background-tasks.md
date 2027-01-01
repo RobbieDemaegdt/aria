@@ -79,8 +79,9 @@ starts with:
 | **ARIA picks** it, or **proposes** it | You let ARIA choose the profile. A button still makes your own choice. |
 
 When you pick the profiles yourself (**Me**, the default, in [chapter 10](10-models-and-budget.md#who-picks-the-profile)), you
-can also say it in words: "use Deep", "with the Deep profile", or "(deep)" or ", deep" at the end. A word on its own doesn't
-switch: "the deep copy loses the dates" and "make it fast" stay on the default profile. A few things to know:
+can also say it in words: "use Deep", "with the Deep profile", "(deep)" or ", deep" at the end, or just "Deep" when ARIA asks
+which one. A word somewhere in a sentence doesn't switch: "the deep copy loses the dates" and "make it fast" stay on the
+default profile. A few things to know:
 
 - A space in a profile's name becomes a dash: `!ci-fix`.
 - Only the name of a profile you have becomes a label, so "Done!" and "!important" stay text, and so does code such as
