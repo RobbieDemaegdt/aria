@@ -35,6 +35,24 @@ CI does it on Ubuntu, Debian and Fedora.
 Copilot runtime, so every run is billed to your Copilot account. CI doesn't run them, and a pull request doesn't need them. Run
 them only when you mean to.
 
+## Coverage
+
+CI fails a pull request that leaves a file with more lines, functions or branches that no test runs than `main` has, and wants a new file
+tested all the way ([D133](PLAN.md#03-decisions-log)). What only a UI spec runs may differ by up to 5 in a file, since two runs do. To see
+it on your computer:
+
+```powershell
+npm run coverage         # the unit tests, then coverage/html
+npm run coverage:ui      # the UI specs, built instrumented: then `npm run coverage:report` adds both up
+```
+
+On Linux run the second from the repository's root, in `apps/desktop/scripts/in-linux-desktop.sh`. It leaves an instrumented build in
+`apps/desktop/out`, so `npm run build` again before you use that.
+
+Where code can't be tested, say why: `/* istanbul ignore next -- why */`. A test asserts what the code does, not only that it ran. A test
+of a screen that clicks or waits for an effect runs in a DOM, as `apps/desktop/test/first-start.test.tsx` does; the older ones render to
+text.
+
 ## What is unusual here
 
 - **Tests never reach the network.** `packages/core/test/no-network.ts` runs before every test file and refuses outside

@@ -6,6 +6,7 @@ out/
 .env.*
 test-results/
 playwright-report/
+/coverage/
 apps/desktop/e2e/.artifacts/
 
 # Phase 0 raw run output can contain personal work data (mail, calendar, task tracker). Never commit it.

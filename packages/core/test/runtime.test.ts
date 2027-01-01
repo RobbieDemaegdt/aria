@@ -1,4 +1,7 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { mergeEntries, type TranscriptEntry } from "@aria/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -219,6 +222,19 @@ describe("CopilotRuntime workers (Phase 3)", () => {
       permissions: { sandbox: { userPolicy: { filesystem: { deniedPaths?: string[] } } } };
     };
     expect(sent.permissions.sandbox.userPolicy.filesystem.deniedPaths).toEqual(["/run/systemd/resolve/io.systemd.Resolve"]);
+  });
+
+  it("makes a folder the sandbox may write to when only its last part is missing, and no more", async () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "aria-sandbox-folders-"));
+    const missing = path.join(base, "cache");
+    const deeper = path.join(base, "not-there", "cache");
+    const { client } = workerClient();
+    const runtime = new CopilotRuntime(() => client as unknown as CopilotClient);
+    await runtime.start();
+    await runtime.openWorker(workerConfig({ sandbox: { ...sandbox, readwrite: [missing, deeper] } }));
+    expect(existsSync(missing)).toBe(true);
+    expect(existsSync(path.dirname(deeper))).toBe(false);
+    rmSync(base, { recursive: true, force: true });
   });
 
   it("includes the SDK session workspacePath in the sandbox readwritePaths when reported", async () => {

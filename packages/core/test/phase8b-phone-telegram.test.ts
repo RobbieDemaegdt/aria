@@ -610,6 +610,30 @@ describe("Phase 8B: TelegramRelay long polling, authorization, and two-way engin
     expect(relay.getStatus().state).toBe("off");
   });
 
+  it("stops while it waits for messages, without calling that an error", async () => {
+    const logged: string[] = [];
+    let waiting = false;
+    const relay = new TelegramRelay({
+      settings: () => ({ ...DEFAULT_ATTENTION, telegramEnabled: true, telegramChatId: "777888" }),
+      secretStore: createMemoryTelegramSecretStore("12345:bot_tok"),
+      getLastUpdateId: () => 7,
+      setLastUpdateId: () => {},
+      onInboundMessage: async () => {},
+      log: (line) => logged.push(line),
+      // The long poll answers only by being cut off.
+      fetch: async (input, init) => {
+        if (String(input).includes("/getMe")) return Response.json({ ok: true, result: { username: "aria_test_bot" } });
+        waiting = true;
+        return new Promise<Response>((_, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+      },
+    });
+    relay.sync();
+    await until(() => waiting);
+    await relay.stop();
+    expect(relay.getStatus()).toEqual({ state: "off" });
+    expect(logged.filter((line) => line.includes("poll error"))).toEqual([]);
+  });
+
   it("recovers from a bot token it can't read, and says so meanwhile", async () => {
     const { url } = await startLoopbackServer((req, _body, res) => {
       res.writeHead(200, { "content-type": "application/json" });

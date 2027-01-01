@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
+import { coverage } from "../../tools/coverage/instrument.mjs";
 
 const here = import.meta.dirname;
 
@@ -11,6 +12,7 @@ const bundleWorkspace = { exclude: ["@aria/core", "@aria/host", "@aria/protocol"
 
 export default defineConfig({
   main: {
+    plugins: [coverage("main")],
     build: {
       externalizeDeps: bundleWorkspace,
       rollupOptions: { input: { index: resolve(here, "src/main/index.ts") } },
@@ -31,6 +33,6 @@ export default defineConfig({
     root: resolve(here, "src/renderer"),
     // The window's page, and the one other devices get from ARIA's own server (D109).
     build: { rollupOptions: { input: { index: resolve(here, "src/renderer/index.html"), web: resolve(here, "src/renderer/web.html") } } },
-    plugins: [react(), tailwindcss()],
+    plugins: [coverage("page"), react(), tailwindcss()],
   },
 });

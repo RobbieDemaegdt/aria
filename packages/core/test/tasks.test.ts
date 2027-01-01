@@ -181,6 +181,21 @@ describe("background tasks", () => {
     expect((await engine.getTranscript(task.id)).find((e) => e.kind === "question")).toMatchObject({ answer: "Header" });
   });
 
+  it("stays cancelled when its session goes idle while the cancel is under way", async () => {
+    const { make, runtime } = setup();
+    const engine = make();
+    await engine.start();
+    runtime.workerScripts.push({ steps: [{ wait: 3000 }, { complete: "too late" }] });
+    const task = await engine.startTask({ repoId: engine.getState().projects[0]!.id, brief: "A long job" });
+    await until(() => runtime.workers.get(`aria-task-${task.id}`)?.prompts.length === 1);
+    const cancelling = engine.cancelTask(task.id);
+    runtime.workers.get(`aria-task-${task.id}`)!.inject({ type: "idle", autopilot: false });
+    await cancelling;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(only(engine).state).toBe("cancelled");
+    expect(cards(engine, "task_done")).toHaveLength(0);
+  });
+
   it("pauses a task at its budget, frees its slot, and continues when you raise the budget", async () => {
     const { make, runtime } = setup({ maxConcurrentTasks: 1 });
     const engine = make();
