@@ -49,9 +49,15 @@ function referenceKeys<P extends MatchedProfile>(profiles: readonly P[]): Array<
   return [...keys].flatMap(([key, profile]) => (profile ? [{ key, profile }] : [])).sort((a, b) => b.key.length - a.key.length);
 }
 
-/** How you refer to a profile: `!Deep`, `!CI-fix`. */
+/** How you refer to a profile: `!deep`, `!ci-fix`. */
 export function profileReference(profile: MatchedProfile, profiles: readonly MatchedProfile[]): string | undefined {
-  return referenceKeys(profiles).some((k) => k.profile.id === profile.id) ? `!${token(profile.name)}` : undefined;
+  const own = referenceKeys(profiles).find((k) => k.profile.id === profile.id);
+  return own && `!${own.key}`;
+}
+
+/** The text with its references blanked out, for what else reads it: `!quick` isn't a word about a project called quick. */
+export function withoutProfileReferences(text: string, profiles: readonly MatchedProfile[]): string {
+  return profileReferences(text, profiles).reduce((t, r) => t.slice(0, r.start) + " ".repeat(r.end - r.start) + t.slice(r.end), text);
 }
 
 /** Inline code and code blocks. */
@@ -101,11 +107,17 @@ export function profileReferenceAt(text: string, cursor: number): { start: numbe
   return { start: at, end, query };
 }
 
-/** The profiles to offer for what's typed after `!`: those that start with it first, else in your own order. */
+/**
+ * The profiles to offer for what's typed after `!`, in your own order: the one it names whole first, then those that start
+ * with it. The default comes after the others once you type: you'd rarely ask for what you get anyway.
+ */
 export function profileCandidates<P extends MatchedProfile>(profiles: readonly P[], query: string): P[] {
   const asked = query.toLowerCase();
   const keys = new Map(referenceKeys(profiles).map((k) => [k.profile.id, k.key]));
-  const later = (p: P) => Number(!keys.get(p.id)!.startsWith(asked));
+  const later = (p: P) => {
+    const key = keys.get(p.id)!;
+    return (key === asked ? 0 : key.startsWith(asked) ? 2 : 4) + Number(asked !== "" && p.isDefault);
+  };
   return profiles.filter((p) => keys.get(p.id)?.includes(asked)).sort((a, b) => later(a) - later(b));
 }
 
@@ -228,8 +240,8 @@ const NOT_IN_WORD = String.raw`(?<![\p{L}\p{N}_])`;
 
 /** The words that pick: "use Deep", "run it with quick", "with the Deep profile". */
 const PICKS = String.raw`(use|using|with|via|run(?: (?:it|this|that|them))? (?:with|on|in|as)|start(?: (?:it|this|that|the session))? (?:with|on|in|as))`;
-/** These also tell what someone did ("when I select Deep"), so they count only as an order. */
-const ORDERS = String.raw`(?<=(?:^|[,.;:!?(\n]|${NOT_IN_WORD}(?:please|pls|and|then|also))\s*)(pick|choose|select|switch to)`;
+/** These also tell what someone did ("when I select Deep"), so they count only as an order. The space before is bounded: this runs while you type. */
+const ORDERS = String.raw`(?<=(?:^|[,.;:!?(\n]|${NOT_IN_WORD}(?:please|pls|and|then|also))\s{0,3})(pick|choose|select|switch to)`;
 /** "on Deep" and "in Deep" say a profile only with "profile" or the like after it. */
 const PLACES = String.raw`(on|in)`;
 const DETERMINER = String.raw`\s+(?:(?:the|a|an|my)\s+)?(?:profile\s+(?=\S))?`;
@@ -336,16 +348,18 @@ function saidProfiles<P extends MatchedProfile>(text: string, profiles: readonly
     }
   }
   // "Deep profile: rework it", "I want the CI fix profile for this." The name is the longest one before the word.
-  for (const match of words.matchAll(/[ \t]+(?:profile|worker|preset)(?![\p{L}\p{N}_])/giu)) {
+  for (const match of words.matchAll(/(?<=[ \t])(?:profile|worker|preset)(?![\p{L}\p{N}_])/giu)) {
     if (!THEN.test(words.slice(match.index + match[0].length))) continue;
-    const before = new RegExp(`${NOT_IN_WORD}(?:${WORD}[ \\t]+){0,3}${WORD}$`, "u").exec(words.slice(Math.max(0, match.index - 80), match.index))?.[0];
+    const ahead = words.slice(Math.max(0, match.index - 80), match.index).trimEnd();
+    const end = match.index - 80 > 0 ? match.index - 80 + ahead.length : ahead.length;
+    const before = new RegExp(`${NOT_IN_WORD}(?:${WORD}[ \\t]+){0,3}${WORD}$`, "u").exec(ahead)?.[0];
     const parts = before?.split(/[ \t]+/) ?? [];
     for (let from = 0; from < parts.length; from++) {
       if (FILLER.test(parts[from]!)) continue;
       const name = parts.slice(from).join(" ");
       const profile = resolveName(name, "profile", profiles, models);
       if (!profile) continue;
-      take(profile, match.index - name.length);
+      take(profile, end - name.length);
       break;
     }
   }
@@ -363,7 +377,7 @@ function saidProfiles<P extends MatchedProfile>(text: string, profiles: readonly
     take(resolveName(match[1]!, "effort", profiles, models), match.index);
   }
   // A tag in front ("[Quick] …", "deep: …") or behind ("… (deep)", "…, deep", "… — use quick", "… /quick").
-  const inBrackets = String.raw`[[(]\s*(?:(?:use|with)\s+|profile\s*[:=-]?\s*)?(${NAME})(?:\s+profile)?\s*[\])]`;
+  const inBrackets = String.raw`[[(]\s*(?:(?:use|with)\s+|profile(?:\s*[:=-])?\s*)?(${NAME})(?:\s+profile)?\s*[\])]`;
   const leading = new RegExp(String.raw`^\s*(?:${inBrackets}|(${SHORTEST_NAME})(?:\s+profile)?(?:\s*[:—–]|\s+-(?=\s)))(?=[\s\S]*\S)`, "iu").exec(words);
   const trailing = new RegExp(String.raw`(?:${inBrackets}|(?:\s[-—–]|[,;]|\s/(?!\s))\s*(?:(?:use|with|on)\s+)?(?:the\s+)?(${NAME})(?:\s+profile)?(?:\s+please)?)[\s.!?;]*$`, "iu").exec(words);
   // "levels: shallow, deep" is a list, not a tag.
@@ -407,10 +421,10 @@ function extractExplicitPhrases(text: string): Set<string> {
   )) {
     add(m[1]);
   }
-  const leading = /^\s*(?:[[(]\s*(?:profile\s*[:=-]?\s*)?([a-z0-9][a-z0-9 _.-]{0,24}?)\s*(?:profile)?\s*[\])]\s*[:—–-]?|([a-z0-9][a-z0-9 _-]{0,18}?)\s*(?:profile)?\s*[:—–-])\s+\S/i.exec(text);
+  const leading = /^\s*(?:[[(]\s*(?:profile(?:\s*[:=-])?\s*)?([a-z0-9][a-z0-9 _.-]{0,24}?)(?:\s*profile)?\s*[\])]\s*[:—–-]?|([a-z0-9][a-z0-9 _-]{0,18}?)(?:\s*profile)?\s*[:—–-])\s+\S/i.exec(text);
   if (leading) add(leading[1] ?? leading[2]);
 
-  const trailing = /\S\s+(?:[[(]\s*(?:use\s+|with\s+|profile\s*[:=-]?\s*)?([a-z0-9][a-z0-9 _.-]{0,24}?)\s*(?:profile)?\s*[\])]|[—–-]\s*(?:use\s+|with\s+|profile\s*[:=-]?\s*)?([a-z0-9][a-z0-9 _.-]{0,20}?)(?:\s+profile)?|\/([a-z0-9_-]{2,20}))\s*[.!?;]*\s*$/i.exec(
+  const trailing = /\S\s+(?:[[(]\s*(?:use\s+|with\s+|profile(?:\s*[:=-])?\s*)?([a-z0-9][a-z0-9 _.-]{0,24}?)(?:\s*profile)?\s*[\])]|[—–-]\s*(?:use\s+|with\s+|profile(?:\s*[:=-])?\s*)?([a-z0-9][a-z0-9 _.-]{0,20}?)(?:\s+profile)?|\/([a-z0-9_-]{2,20}))(?:\s*[.!?;]+)?\s*$/i.exec(
     text,
   );
   if (trailing) add(trailing[1] ?? trailing[2] ?? trailing[3]);
@@ -467,15 +481,15 @@ function guessProfile<P extends MatchedProfile>(text: string, profiles: readonly
     if (
       /\b(?:fast|quick|speedy|rapid|lightweight|brief|cheap)\s+(?:profile|mode|model|worker|session|preset)\b/i.test(text) ||
       /\blight\s+(?:profile|model|worker|session|preset)\b/i.test(text) ||
-      /\bprofile\s*[:=-]?\s*(?:fast|quick|speedy|rapid|lightweight|light|speed|low)\b/i.test(text) ||
+      /\bprofile(?:\s*[:=-])?\s*(?:fast|quick|speedy|rapid|lightweight|light|speed|low)\b/i.test(text) ||
       /\b(?:use|using|with|in|on)\s+(?:a\s+|the\s+)?(?:fast|speedy|rapid|lightweight)\b/i.test(text) ||
       /\b(?:low|minimal)\s+(?:effort|reasoning|thinking)\b/i.test(text) ||
-      /\b(?:effort|reasoning)\s*[:=-]?\s*low\b/i.test(text) ||
+      /\b(?:effort|reasoning)(?:\s*[:=-])?\s*low\b/i.test(text) ||
       ["fast", "speed", "speedy", "rapid", "lightweight", "low effort", "low reasoning"].some((k) => explicitPhrases.has(k))
     ) {
       bump(quickProfile, 82);
     } else if (
-      /\b(?:fast|speedy|lightweight|rapid)\b(?!\s*[-–]?\s*forward\b)/i.test(text) ||
+      /\b(?:fast|speedy|lightweight|rapid)\b(?!(?:\s*[-–])?\s*forward\b)/i.test(text) ||
       /\b(?:for\s+speed|with\s+speed|prioritize\s+speed)\b/i.test(text)
     ) {
       bump(quickProfile, 68);
@@ -486,8 +500,8 @@ function guessProfile<P extends MatchedProfile>(text: string, profiles: readonly
     if (
       /\b(?:deep|thorough|heavy|complex|intensive|exhaustive|rigorous|careful|powerful|strong|hard)\s+(?:profile|mode|model|worker|session|preset)\b/i.test(text) ||
       /\b(?:deep|high|xhigh|max|maximum|extra|extended|thorough|heavy|strong|intensive)\s+(?:reasoning|effort|thinking|thought|analysis)\b/i.test(text) ||
-      /\b(?:reasoning|effort)\s*[:=-]?\s*(?:high|xhigh|max|deep)\b/i.test(text) ||
-      /\bprofile\s*[:=-]?\s*(?:deep|thorough|heavy|complex|strong|powerful|high|xhigh|max)\b/i.test(text) ||
+      /\b(?:reasoning|effort)(?:\s*[:=-])?\s*(?:high|xhigh|max|deep)\b/i.test(text) ||
+      /\bprofile(?:\s*[:=-])?\s*(?:deep|thorough|heavy|complex|strong|powerful|high|xhigh|max)\b/i.test(text) ||
       /\b(?:use|using|with|in|on)\s+(?:a\s+|the\s+)?(?:thorough|heavy|powerful|strong|intensive|rigorous|exhaustive|in-depth|indepth)\b/i.test(text) ||
       /\b(?:think\s+hard|think\s+deeply|be\s+thorough|in-depth|indepth)\b/i.test(text) ||
       ["thorough", "heavy", "complex", "powerful", "strong", "intensive", "rigorous", "exhaustive", "high reasoning", "deep reasoning", "high effort"].some((k) =>
@@ -506,7 +520,7 @@ function guessProfile<P extends MatchedProfile>(text: string, profiles: readonly
   if (ciProfile) {
     if (
       /\b(?:ci|ci\s*fix|cifix|bug\s*fix|bugfix|hotfix)\s+(?:profile|mode|worker|session|preset)\b/i.test(text) ||
-      /\bprofile\s*[:=-]?\s*(?:ci|ci\s*fix|cifix|bugfix|bug\s*fix|hotfix)\b/i.test(text) ||
+      /\bprofile(?:\s*[:=-])?\s*(?:ci|ci\s*fix|cifix|bugfix|bug\s*fix|hotfix)\b/i.test(text) ||
       /\b(?:use|using|with|in|on)\s+(?:the\s+|a\s+)?(?:ci|ci\s*fix|cifix|bugfix|hotfix)\b/i.test(text) ||
       ["ci", "ci fix", "cifix", "ci-fix", "bugfix", "bug fix", "hotfix"].some((k) => explicitPhrases.has(k))
     ) {
@@ -612,7 +626,7 @@ export function readProfiles<P extends MatchedProfile>(text: string, profiles: r
   if (!text.trim() || profiles.length === 0) return { references: [], said: [] };
   const references = profileReferences(text, profiles);
   // What's in a reference isn't a word of yours as well.
-  const words = references.reduce((t, r) => t.slice(0, r.start) + " ".repeat(r.end - r.start) + t.slice(r.end), text);
+  const words = references.length > 0 ? withoutProfileReferences(text, profiles) : text;
   const { said, negated } = saidProfiles(words, profiles, models);
   if (references.length > 0 || said.length > 0) return { references, said };
   const guess = guessProfile(words.slice(0, WORDS_SCANNED), profiles, models);

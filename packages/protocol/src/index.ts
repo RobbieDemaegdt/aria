@@ -2331,6 +2331,7 @@ export {
   profileReferenceAt,
   profileReferences,
   readProfiles,
+  withoutProfileReferences,
   type MatchedModel,
   type MatchedProfile,
   type ProfileReading,

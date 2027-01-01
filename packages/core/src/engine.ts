@@ -105,7 +105,7 @@ import type {
   Watch,
   YourWords,
 } from "@aria/protocol";
-import { editionForVersion, encodingDamageText, forHost, MAX_NATIVE_CREDITS_PER_USD, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
+import { editionForVersion, encodingDamageText, forHost, MAX_NATIVE_CREDITS_PER_USD, NATIVE_RUNTIME_KINDS, SANDBOX_PROFILE_LABELS, SANDBOX_PROFILE_OPENS, SANDBOX_PROFILES, SANDBOX_ROLLOUT_LABELS, transcriptPage, withoutProfileReferences, type SandboxProfile, type SandboxRollout } from "@aria/protocol";
 import type { z } from "zod";
 import { Attention, DEFAULT_ATTENTION } from "./attention/attention.ts";
 import { realClock } from "./attention/clock.ts";
@@ -1816,8 +1816,10 @@ export class AriaEngine {
       grantablePaths(cleanAttachments.map((a) => a.path), [this.options.dataDir]).map((p) => this.normalizeAttachmentKey(p)),
     );
     // A `/command` isn't read for projects, as the window doesn't show any in it.
-    const about = text.trim().startsWith("/") && cleanAttachments.length === 0 ? { only: [] } : messageProjects(conductorText, this.db.listRepos());
-    const blocks = [about.note, profileNote(text, this.profiles.list())].filter(Boolean).join("\n");
+    const profiles = this.profiles.list();
+    // A `!quick` isn't a word about a project of that name.
+    const about = text.trim().startsWith("/") && cleanAttachments.length === 0 ? { only: [] } : messageProjects(withoutProfileReferences(conductorText, profiles), this.db.listRepos());
+    const blocks = [about.note, profileNote(text, profiles)].filter(Boolean).join("\n");
     const digest = this.nextDigest(blocks);
     const baseText = conductorText.trim() ? conductorText : EMPTY_ATTACHMENT_PROMPT;
     const wireText = cleanAttachments.length > 0

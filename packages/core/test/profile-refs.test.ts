@@ -57,7 +57,7 @@ describe("a !profile in your message", () => {
     expect(await say(engine, "!deep Fix the date picker")).toBe("started");
     expect(sessions(engine)).toEqual([["Session 1", "Deep", "You asked for Deep."]]);
     const prompt = prompts(runtime).at(-1)!;
-    expect(prompt).toContain('<profile>\n- The user chose the worker profile "Deep" (!Deep) with !: pass it as profile to start_task for a session for this message.\n</profile>');
+    expect(prompt).toContain('<profile>\n- The user chose the worker profile "Deep" (!deep) with !: pass it as profile to start_task for a session for this message.\n</profile>');
     // Your message in the chat is your words alone.
     expect(engine.getState().timeline.find((i) => i.kind === "chat" && i.role === "user")).toMatchObject({ content: "!deep Fix the date picker" });
   });

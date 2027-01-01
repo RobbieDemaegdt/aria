@@ -1,4 +1,4 @@
-import { profileCandidates, profileReference, profileReferenceAt, profileReferences, readProfiles, type Profile } from "@aria/protocol";
+import { profileCandidates, profileReference, profileReferenceAt, profileReferences, readProfiles, withoutProfileReferences, type Profile } from "@aria/protocol";
 import { describe, expect, it } from "vitest";
 
 const profile = (name: string, more: Partial<Profile> = {}): Profile => ({ id: name, name, model: "fake-light", mode: "autopilot", isDefault: false, ...more });
@@ -44,7 +44,7 @@ describe("a !profile reference", () => {
     const clash = [profile("Bug fix"), profile("bug-fix")];
     expect(found("!bug-fix", clash)).toEqual([]);
     expect(profileReference(clash[0]!, clash)).toBeUndefined();
-    expect(profileReference(all[3]!, all)).toBe("!CI-fix");
+    expect(profileReference(all[3]!, all)).toBe("!ci-fix");
   });
 
   it("is what's being typed at the cursor, for the list", () => {
@@ -57,17 +57,21 @@ describe("a !profile reference", () => {
     expect(profileReferenceAt("if !de", 6)).toBeUndefined();
   });
 
-  it("offers the profiles that start with what's typed first", () => {
+  it("offers the one typed whole first, then those that start with it, the default after the others", () => {
     expect(profileCandidates(all, "").map((p) => p.name)).toEqual(["Default", "Quick", "Deep", "CI fix"]);
-    expect(profileCandidates(all, "de").map((p) => p.name)).toEqual(["Default", "Deep"]);
+    expect(profileCandidates(all, "de").map((p) => p.name)).toEqual(["Deep", "Default"]);
     expect(profileCandidates(all, "ee").map((p) => p.name)).toEqual(["Deep"]);
-    expect(profileCandidates([profile("Code deep"), ...all], "deep").map((p) => p.name)).toEqual(["Deep", "Code deep"]);
+    expect(profileCandidates([profile("Code deep"), profile("Deep dive"), ...all], "deep").map((p) => p.name)).toEqual(["Deep", "Deep dive", "Code deep"]);
     expect(profileCandidates(all, "fix").map((p) => p.name)).toEqual(["CI fix"]);
     expect(profileCandidates(all, "turbo")).toEqual([]);
   });
 });
 
 describe("a message's reading", () => {
+  it("can blank the references for what else reads the text, in place", () => {
+    expect(withoutProfileReferences("!quick fix quick and !deep", all)).toBe("       fix quick and      ");
+  });
+
   it("doesn't read a reference as a word as well", () => {
     expect(readProfiles("!deep use quick", all)).toMatchObject({ references: [{ profile: { name: "Deep" } }], said: [{ name: "Quick" }] });
     expect(readProfiles("!deep", all)).toMatchObject({ references: [{ profile: { name: "Deep" } }], said: [] });
@@ -77,6 +81,13 @@ describe("a message's reading", () => {
     expect(readProfiles("make it fast", all).guess?.name).toBe("Quick");
     expect(readProfiles("make it fast, use deep", all).guess).toBeUndefined();
     expect(readProfiles("!deep make it fast", all).guess).toBeUndefined();
+  });
+
+  // The composer reads the message on every keystroke, and a pattern that backtracks would hang it on pasted text.
+  it("reads long runs of spaces quickly", () => {
+    const from = performance.now();
+    for (const head of ["use", "fast", "profile", "deep,", "pick", "(", "[profile", "Quick"]) readProfiles(`${head}${" ".repeat(20_000)}x`, all);
+    expect(performance.now() - from).toBeLessThan(2_000);
   });
 
   it("is empty with no profiles or no text", () => {

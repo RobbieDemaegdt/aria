@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, useAria } from "../store";
 import { usePushToTalk } from "../voice";
 import { AttachmentButton, AttachmentStrip, toWireAttachments, useAttachments } from "./AttachmentStrip";
+import { ProfileOptions, useProfileRefs } from "./ProfileRefs";
 import { MarkedField, ProjectLine, ProjectOptions, useProjectRefs } from "./ProjectRefs";
 import { byAttention, StateIcon } from "./tasks";
 
@@ -164,14 +165,18 @@ export function QuickPromptBar() {
     () => (text === closedPopupFor ? [] : slashCandidates(text)),
     [text, closedPopupFor],
   );
-  const refs = useProjectRefs({ text, setText, field: inputRef, off: !hasAttachments && text.trimStart().startsWith("/"), closedFor: closedPopupFor });
-  // The tasks for an `@`, then the projects: one list for the keys.
-  const listed = mentions.length + refs.options.length;
+  const slashed = !hasAttachments && text.trimStart().startsWith("/");
+  const refs = useProjectRefs({ text, setText, field: inputRef, off: slashed, closedFor: closedPopupFor });
+  const profileRefs = useProfileRefs({ text, setText, field: inputRef, off: slashed, closedFor: closedPopupFor });
+  // The tasks for an `@`, then the projects, then the profiles for a `!`: one list for the keys.
+  const listed = mentions.length + refs.options.length + profileRefs.options.length;
   const totalOptions = slashes.length > 0 ? slashes.length : listed;
+  // Only a `!` so far: nothing is picked, so Enter sends.
+  const unpicked = profileRefs.bare && profileRefs.options.length > 0;
 
   useEffect(() => {
-    setPicked(0);
-  }, [totalOptions]);
+    setPicked(unpicked ? -1 : 0);
+  }, [totalOptions, unpicked]);
 
   if (!open) return null;
 
@@ -183,9 +188,10 @@ export function QuickPromptBar() {
   };
 
   const pickListed = (index: number) => {
-    const at = index < listed ? index : 0;
+    const at = index >= 0 && index < listed ? index : 0;
     if (at < mentions.length) pickMention(mentions[at]!);
-    else refs.pick(at - mentions.length);
+    else if (at - mentions.length < refs.options.length) refs.pick(at - mentions.length);
+    else profileRefs.pick(at - mentions.length - refs.options.length);
   };
 
   const pickSlash = (spec: SlashSpec) => {
@@ -256,7 +262,7 @@ export function QuickPromptBar() {
             disabled={busy || attachments.busy}
             onClick={() => void attachments.pickFiles()}
           />
-          <MarkedField text={text} matches={refs.matches} field={inputRef} oneLine className="min-w-0 flex-1">
+          <MarkedField text={text} matches={refs.matches} profiles={profileRefs.references} field={inputRef} oneLine className="min-w-0 flex-1">
             <input
               ref={inputRef}
               type="text"
@@ -266,10 +272,14 @@ export function QuickPromptBar() {
               disabled={busy}
               onPaste={attachments.onPaste}
               placeholder="Ask ARIA, @task to message a task, # for a project, or / for commands…"
-              onSelect={(e) => refs.cursorMoved(e.currentTarget)}
+              onSelect={(e) => {
+                refs.cursorMoved(e.currentTarget);
+                profileRefs.cursorMoved(e.currentTarget);
+              }}
               onChange={(e) => {
                 setText(e.target.value);
                 refs.cursorMoved(e.target);
+                profileRefs.cursorMoved(e.target);
                 setError(null);
                 ptt.clearPttError();
               }}
@@ -311,11 +321,11 @@ export function QuickPromptBar() {
                   }
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
-                    setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : listed - 1)) % listed);
+                    setPicked((i) => (e.key === "ArrowDown" ? (i + 1) % listed : i > 0 ? i - 1 : listed - 1));
                     return;
                   }
-                  // A whole #project typed out is done: Enter sends the message.
-                  const done = e.key === "Enter" && refs.complete && picked === 0;
+                  // Nothing picked, or a whole #project or !profile typed out: Enter sends the message.
+                  const done = e.key === "Enter" && (picked < 0 || (picked === 0 && (refs.complete || profileRefs.complete)));
                   if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !done) {
                     e.preventDefault();
                     pickListed(picked);
@@ -446,7 +456,7 @@ export function QuickPromptBar() {
         {listed > 0 && (
           <div
             role="listbox"
-            aria-label={mentions.length === 0 ? "Projects" : refs.options.length === 0 ? "Tasks" : "Tasks and projects"}
+            aria-label={profileRefs.options.length > 0 ? "Profiles" : mentions.length === 0 ? "Projects" : refs.options.length === 0 ? "Tasks" : "Tasks and projects"}
             data-testid="quick-prompt-mention-list"
             className="border-b border-line bg-canvas/60 p-1 text-xs"
           >
@@ -478,6 +488,12 @@ export function QuickPromptBar() {
               offset={mentions.length}
               className={(on) => `flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left ${on ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"}`}
             />
+            <ProfileOptions
+              refs={profileRefs}
+              picked={picked}
+              offset={mentions.length + refs.options.length}
+              className={(on) => `flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left ${on ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"}`}
+            />
           </div>
         )}
 
@@ -487,7 +503,7 @@ export function QuickPromptBar() {
           </div>
         )}
 
-        <ProjectLine refs={refs} className="border-b border-line px-3.5 py-1.5 text-xs text-muted" />
+        <ProjectLine refs={refs} profile={profileRefs.segment} className="border-b border-line px-3.5 py-1.5 text-xs text-muted" />
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[11px] text-muted">
           <span>
