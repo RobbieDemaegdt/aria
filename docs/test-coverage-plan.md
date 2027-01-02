@@ -1,6 +1,6 @@
 # Plan: 100% test coverage
 
-Status: Phase 0 is built. Phases 1 to 6 are proposed.
+Status: Phases 0 and 1 are built. Phases 2 to 6 are proposed.
 
 ## Goal
 
@@ -14,6 +14,7 @@ stored, sent or refused), not only that it didn't throw.
 
 Measured by Phase 0's own command on Linux, with its tests in. 4,136 unit tests passed (7 skipped), and all 121 UI specs passed. "All" is
 a line run by a unit test or by a UI spec.
+These are the figures as Phase 0 left them, before Phase 1.
 
 | Part | Files | Lines: unit | Lines: all | Uncovered lines | Functions | Branches |
 | --- | --: | --: | --: | --: | --: | --: |
@@ -74,19 +75,15 @@ once this workflow has run on `main`, so it first holds on the pull request afte
 
 The tables give lines as measured. "none" under branches means the file has none, or the tool saw none.
 
-## Phase 1: files at 0%
+## Phase 1: files at 0% (built)
 
-7 files, 61 uncovered lines.
+The 7 files and their 61 lines are all run by unit tests now.
 
-| File | Lines: unit | Lines: all | Uncovered | Branches | How |
-| --- | --: | --: | --: | --: | --- |
-| `apps/desktop/src/preload/index.ts` | 0% | 0% | 24 | 0% | Only unit tests are counted for it. Add one with a fake `electron`. |
-| `apps/desktop/src/renderer/src/lineDiff.ts` | 0% | 0% | 19 | 0% | Pure function: a table of before/after cases. |
-| `apps/desktop/src/preload/elsewhere.ts` | 0% | 0% | 9 | none | Only unit tests are counted for it. Add one with a fake `electron`. |
-| `apps/server/src/systemd.ts` | 0% | 0% | 5 | 0% | Fake `systemd-notify` on the PATH. |
-| `packages/core/src/runtime/native/model.ts` | 0% | 0% | 2 | 0% | Mostly types. One test of its two runtime lines. |
-| `apps/server/src/cli-main.ts` | 0% | 0% | 1 | none | Entry point: exclude with a reason, or start it as a child process. |
-| `apps/server/src/service-main.ts` | 0% | 0% | 1 | none | Entry point: exclude with a reason, or start it as a child process. |
+- **The preload scripts** have tests with a fake `electron`: what each puts on the page, what it sends, and that a listener stops.
+- **`lineDiff.ts`** has a table of texts before and after.
+- **`systemd.ts`** is tested with a fake `execFile`, so the tests run on Windows too.
+- **The server's two entry points** are imported with what they start faked.
+- **`native/model.ts`** had one function that nothing used. It's removed, and only types are left.
 
 ## Phase 2: 1% to 49%
 

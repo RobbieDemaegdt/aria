@@ -151,7 +151,3 @@ export interface LocalModelSource {
   /** What it found the last time it looked: how many models it offers, or why none. Nothing before it looked. */
   found(): { models: number; problem?: string } | undefined;
 }
-
-/** The text of a message's text parts. */
-export const textOf = (message: ModelMessage): string =>
-  message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
