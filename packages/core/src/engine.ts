@@ -21,6 +21,7 @@ import type {
   BudgetSettings,
   CardItem,
   ChatItem,
+  ConductorPermissionDecision,
   ConductorSettings,
   ConductorStatus,
   ConductorTranscript,
@@ -120,6 +121,7 @@ import {
   type TelegramWaitingContext,
 } from "./relay/telegram.ts";
 import { ConductorPolicy } from "./conductor/policy.ts";
+import { ConductorPermissions } from "./conductor/permissions.ts";
 import { insideDir } from "./util/places.ts";
 import { isTimeZone, liveIn, timeZoneNow } from "./util/time-zone.ts";
 import { ConductorInspector, type SentPrompt } from "./conductor/inspector.ts";
@@ -211,6 +213,7 @@ import {
   savePastedAttachmentFile,
   toRuntimeAttachments,
 } from "./attachments.ts";
+import { aliasesFor } from "./policy/shell-aliases.ts";
 import { copilotExtensionReadonlyPaths, extractBriefPaths, grantablePaths, ariaDirs, namesPath, prepareAriaDirs, reachesSecrets, realPath, sandboxSpec, type AriaDirs } from "./policy/sandbox.ts";
 import { loginEnvironment, runtimeEnv } from "./runtime/environment.ts";
 import { nameTrouble, type NameTrouble } from "./policy/sandbox-names.ts";
@@ -220,7 +223,7 @@ import { PromptLibrary } from "./prompts/library.ts";
 import { describeRuntimeFallback } from "./runtime/fallback.ts";
 import { HelperSessions } from "./runtime/helper-sessions.ts";
 import { modelRuntime, runsKind, sameModelOn, SESSION_KINDS, type RuntimeName, type SessionKind } from "./runtime/routing.ts";
-import type { AnyAriaTool, ConductorHandle, McpActionOutcome, RuntimeEvent, RuntimeModel, SkillRef, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
+import type { AnyAriaTool, ConductorHandle, McpActionOutcome, PolicyDecider, RuntimeEvent, RuntimeModel, SkillRef, UtilitySummaryRequest, UtilitySummaryResult, WorkerSandbox } from "./runtime/types.ts";
 import { CONTEXT_SUMMARY_PROMPT, SUMMARIZE_ACTIVITY } from "./runtime/native/context.ts";
 import type { LocalModelSource } from "./runtime/native/model.ts";
 import { TranscriptRetentionRunner } from "./store/retention.ts";
@@ -294,6 +297,14 @@ const builtinActivity = (trackerLabel: string): Record<string, string> => ({
   glob: "Looking for files",
   grep: "Searching files",
   skill: "Reading a skill",
+  powershell: "Running a command",
+  read_powershell: "Reading command output",
+  stop_powershell: "Stopping a command",
+  list_powershell: "Checking running commands",
+  bash: "Running a command",
+  read_bash: "Reading command output",
+  stop_bash: "Stopping a command",
+  list_bash: "Checking running commands",
   list_repos: "Checking your projects",
   register_repo: "Adding a project",
   set_project_account: "Setting a project's GitHub account",
@@ -469,6 +480,7 @@ export class AriaEngine {
   /** Toasts and the "while you were away" card (PLAN.md §4.5, §5.5); it lives before start(), so the shell can report
    * whether you're there at any time. */
   private readonly attention: Attention;
+  private conductorPermissions: ConductorPermissions | undefined;
   private actions: ActionRunner | undefined;
   private collector: ActivityCollector | undefined;
   private timekeeper: TimekeeperRunner | undefined;
@@ -997,6 +1009,26 @@ export class AriaEngine {
     });
     // Tasks that were working when ARIA closed are interrupted (one card offers to resume them).
     this.tasks.markInterrupted();
+    this.conductorPermissions = new ConductorPermissions({
+      saveCard: (card) => this.addToTimeline(card),
+      cards: (...types) => this.db.listCards(...types),
+      card: (cardId) => {
+        const item = this.db.getTimelineItem(cardId);
+        return item?.kind === "card" ? item : undefined;
+      },
+      emit: (event) => this.emit(event),
+      attention: (event) => this.attention.event(event),
+      policyRules: () => this.policyStore.rules(),
+      savePolicyRules: (rules) => this.savePolicyRules(rules),
+      readableRoots: () => this.conductorReadableRoots(),
+      defaultCwd: () => this.projectRoots[0] ?? this.options.dataDir,
+      protectedDirs: () => [this.options.dataDir],
+      aliasesFor: (ask, fallbackCwd) => aliasesFor(ask, fallbackCwd),
+      abortConductor: async () => {
+        await this.conductor?.abort().catch(ignoreCleanupFailure);
+      },
+    });
+    this.conductorPermissions.markInterrupted();
     this.hydrateKnownAttachments();
     // ARIA's own MCP configuration and client, and what Customize › Integrations showed last time (Phase 7A).
     this.integrations.open();
@@ -1299,6 +1331,7 @@ export class AriaEngine {
   /** The conversation's session is no use anymore: nothing it still reports counts. Returns it, to let go of it. */
   private dropConductor(): ConductorHandle | undefined {
     if (this.conductorGate) this.conductorGate.open = false;
+    this.conductorPermissions?.releasePending("abort");
     const conductor = this.conductor;
     this.conductor = undefined;
     this.activeTools.clear();
@@ -1360,6 +1393,7 @@ export class AriaEngine {
     this.fixes?.stop();
     await this.dispatches?.stop().catch(this.logFailure("Stopping workflow dispatches"));
     await this.actions?.stop().catch(this.logFailure("Stopping actions"));
+    this.conductorPermissions?.releasePending("shutdown");
     await this.timekeeper?.stop().catch(this.logFailure("Stopping the timekeeper"));
     await this.drafter?.stop().catch(this.logFailure("Stopping the tracker drafter"));
     await this.mcpClient?.stop().catch(this.logFailure("Stopping the MCP client"));
@@ -1383,8 +1417,18 @@ export class AriaEngine {
     this.fileLogger = undefined;
   }
 
+  private conductorReadableRoots(): string[] {
+    return [
+      ...this.db.listRepos().filter((p) => !p.hidden).map((p) => p.path),
+      ...this.extensionReadableRoots(),
+      ...(this.dirs?.attachments ? [this.dirs.attachments] : []),
+      ...this.conductorAttachedPaths,
+    ];
+  }
+
   /** `fresh`: a new session instead of resuming the saved one (the model you switched to can't continue that one). */
   private async openConductor(options: { fresh?: boolean } = {}): Promise<void> {
+    if (options.fresh) this.conductorPermissions?.clearGrants();
     // It stopped answering since this was asked for: Reconnect opens the conversation.
     if (!this.runtimeReady) throw new Error("The Copilot runtime isn't running.");
     // Its session id is still being let go of: opening it now would let that late detach close the new conversation.
@@ -1424,6 +1468,16 @@ export class AriaEngine {
       disabledMcpServers: this.scopes.aria.disabledMcpServers,
       allowedWireTools: this.scopes.aria.availableTools,
     });
+    const basePolicy = new ConductorPolicy({
+      mcp: (server, wireName) => this.scopes.lookup("aria", server, wireName),
+      readableRoots: () => this.conductorReadableRoots(),
+    });
+    const policy: PolicyDecider = {
+      decide: (ask) =>
+        ask.kind === "shell" && this.conductorPermissions
+          ? this.conductorPermissions.evaluateAndRequest(ask)
+          : basePolicy.decide(ask),
+    };
     const config = {
       name: "ARIA",
       model,
@@ -1442,15 +1496,7 @@ export class AriaEngine {
       skills: () => this.conductorSkills(),
       summarize: (conversation: string, signal: AbortSignal) => this.summarizeConversation(conversation, signal),
       // Your rules are read on every request: a tool you turn off is refused at once, also before the reopen.
-      policy: new ConductorPolicy({
-        mcp: (server, wireName) => this.scopes.lookup("aria", server, wireName),
-        readableRoots: () => [
-          ...this.db.listRepos().filter((p) => !p.hidden).map((p) => p.path),
-          ...this.extensionReadableRoots(),
-          ...(this.dirs?.attachments ? [this.dirs.attachments] : []),
-          ...this.conductorAttachedPaths,
-        ],
-      }),
+      policy,
     };
     // Each attempt starts from a status without a model and gets its own event gate, so nothing a failed attempt
     // reported (or reports later) ends up on the session that replaces it.
@@ -1555,8 +1601,13 @@ export class AriaEngine {
       case "tool_start":
         this.activeTools.set(event.toolCallId, this.activityLabel(event.toolName));
         this.emit({ type: "activity", label: this.activeTools.get(event.toolCallId)! });
+        this.conductorPermissions?.onToolStart(event.toolCallId, event.toolName, event.args);
+        break;
+      case "tool_output":
+        this.conductorPermissions?.onToolOutput(event.toolCallId, event.chunk);
         break;
       case "tool_end":
+        this.conductorPermissions?.onToolEnd(event.toolCallId, event.success, event.result, event.error);
         this.activeTools.delete(event.toolCallId);
         this.emit({ type: "activity", label: [...this.activeTools.values()].at(-1) ?? null });
         break;
@@ -2141,6 +2192,7 @@ export class AriaEngine {
       profilePolicy: this.store ? this.profiles.policy() : "me",
       ...(this.store && this.profiles.ciFixId() ? { ciFixProfileId: this.profiles.ciFixId()! } : {}),
       policy: this.store ? this.policySettings() : { rules: [], sandbox: { ...this.sandboxSupport, enabled: true, allowedHosts: [], allowedPaths: [] } },
+      conductorGrants: this.store && this.conductorPermissions ? this.conductorPermissions.grants() : [],
       attention: this.attentionSettings(),
       memory: this.store ? this.memoryState() : { memories: [], templateUsesMemory: true, leftOut: [] },
       integrations: this.integrationsState(),
@@ -4633,6 +4685,28 @@ export class AriaEngine {
       this.digest.add(`You ${verb} ${pending.shortId} from "${task.title}" (${quote(pending.what)})${note?.trim() ? `, saying ${quote(note)}` : ""}${suffix}.`);
     }
     return result;
+  }
+
+  decideConductorPermission(input: {
+    cardId: string;
+    permissionId: string;
+    decision: ConductorPermissionDecision;
+    note?: string;
+    rules?: Array<{ match: string; exact: boolean }>;
+    confirmOverride?: boolean;
+  }): void {
+    if (!this.conductorPermissions) throw new Error("ARIA engine isn't started");
+    this.conductorPermissions.decide(input);
+  }
+
+  revokeConductorGrant(grantId: string): void {
+    if (!this.conductorPermissions) throw new Error("ARIA engine isn't started");
+    this.conductorPermissions.revokeGrant(grantId);
+  }
+
+  async stopConductorCommand(cardId?: string): Promise<void> {
+    if (!this.conductorPermissions) throw new Error("ARIA engine isn't started");
+    await this.conductorPermissions.stopCommand(cardId);
   }
 
   async reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string, attachments?: AttachmentItem[]): Promise<void> {

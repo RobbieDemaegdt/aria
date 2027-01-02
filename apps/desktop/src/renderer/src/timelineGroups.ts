@@ -83,7 +83,7 @@ export function sessionColorIndex(timeline: readonly TimelineItem[]): Map<string
 }
 
 /** Cards that wait for your decision but belong to no waiting task: they count on top of the tasks that need you. */
-const DECISION_CARDS = new Set<CardItem["cardType"]>(["profile_proposal", "action_request", "pr_confirm", "fix_proposal", "workflow_dispatch"]);
+const DECISION_CARDS = new Set<CardItem["cardType"]>(["profile_proposal", "action_request", "pr_confirm", "fix_proposal", "workflow_dispatch", "conductor_permission"]);
 
 /**
  * The cards in the timeline that still wait for you, oldest first: a task's open question, permission, plan or budget
@@ -116,6 +116,8 @@ export function pendingCards(timeline: readonly TimelineItem[], tasks: readonly 
           return item.payload.taskIds.some((id) => taskById.get(id)?.state === "interrupted" && newestInterrupted.get(id) === item.id);
         case "profile_proposal":
           return !item.payload.decision;
+        case "conductor_permission":
+          return item.payload.decision === undefined;
         case "action_request":
         case "pr_confirm":
         case "fix_proposal":

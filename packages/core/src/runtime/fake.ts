@@ -50,7 +50,16 @@ export interface FakeReply {
    * `server`: an MCP tool of that server (its wire name in `name`): the call needs the tool in the session's
    * `availableTools` and the policy's approval, like the runtime's, and returns `mcpResults[name]`.
    */
-  toolCalls?: Array<{ name: string; args: unknown | ((prompt: string) => unknown); server?: string }>;
+  toolCalls?: Array<{
+    name: string;
+    args: unknown | ((prompt: string) => unknown);
+    server?: string;
+    /** Optional scripted shell ask override and output for `powershell` / `bash` tool calls. */
+    ask?: Partial<Extract<import("./types.ts").PermissionAsk, { kind: "shell" }>>;
+    chunks?: string[];
+    result?: string;
+    error?: string;
+  }>;
   text: string | ((prompt: string, toolResults: unknown[]) => string);
   /** Emit a session error instead of answering. */
   error?: string;
@@ -1085,7 +1094,7 @@ export class FakeRuntime implements AgentRuntime {
         const args = typeof call.args === "function" ? (call.args as (prompt: string) => unknown)(prompt) : call.args;
         const step: TranscriptEntry = { kind: "tool", id, at, name: call.name, args: JSON.stringify(args, null, 1) };
         record(step);
-        emit({ type: "tool_start", toolCallId: id, toolName: call.name });
+        emit({ type: "tool_start", toolCallId: id, toolName: call.name, ...(args !== undefined ? { args } : {}) });
         if (call.server !== undefined) {
           // An MCP tool: only one in the session's scope can be called at all, and the policy decides each call.
           const offered = session.config.availableTools.includes(`mcp:${call.name}`);
@@ -1094,6 +1103,58 @@ export class FakeRuntime implements AgentRuntime {
           results.push(outcome);
           record({ ...step, success: decided.approve, ms: Date.now() - at, ...(decided.approve ? { result: JSON.stringify(outcome, null, 1) } : { error: (outcome as { error: string }).error }) });
           emit({ type: "tool_end", toolCallId: id, success: decided.approve });
+          continue;
+        }
+        if (call.name === "powershell" || call.name === "bash") {
+          const offered = session.config.availableTools.includes(`builtin:${call.name}`);
+          const argObj = (args && typeof args === "object" && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+          const command = typeof argObj.command === "string" ? argObj.command : call.ask?.command ?? "";
+          const cwd =
+            typeof argObj.workingDirectory === "string"
+              ? argObj.workingDirectory
+              : typeof argObj.cwd === "string"
+                ? argObj.cwd
+                : call.ask?.cwd;
+          const intention = typeof argObj.description === "string" ? argObj.description : call.ask?.intention;
+          const ask: import("./types.ts").PermissionAsk = {
+            kind: "shell",
+            shell: call.ask?.shell ?? (call.name === "bash" ? "bash" : "powershell"),
+            command,
+            segments: call.ask?.segments ?? [command],
+            shellType: call.ask?.shellType ?? call.name,
+            ...(cwd ? { cwd } : {}),
+            possiblePaths: call.ask?.possiblePaths ?? [],
+            possibleUrls: call.ask?.possibleUrls ?? [],
+            ...(intention ? { intention } : {}),
+            toolCallId: id,
+          };
+          const verdict: PermissionVerdict = offered ? await session.config.policy.decide(ask) : { approve: false, reason: "no such tool" };
+          if (!verdict.approve) {
+            const err = verdict.reason;
+            results.push({ error: err });
+            record({ ...step, success: false, ms: Date.now() - at, error: err });
+            emit({ type: "tool_end", toolCallId: id, success: false, error: err });
+            continue;
+          }
+          for (const chunk of call.chunks ?? []) {
+            emit({ type: "tool_output", toolCallId: id, chunk });
+          }
+          const ok = !call.error;
+          const shellOut = call.result ?? (call.chunks?.length ? call.chunks.join("") : "");
+          results.push(ok ? shellOut : { error: call.error });
+          record({
+            ...step,
+            success: ok,
+            ms: Date.now() - at,
+            ...(ok ? (shellOut ? { result: shellOut } : {}) : { error: call.error! }),
+          });
+          emit({
+            type: "tool_end",
+            toolCallId: id,
+            success: ok,
+            ...(ok && shellOut ? { result: shellOut } : {}),
+            ...(!ok && call.error ? { error: call.error } : {}),
+          });
           continue;
         }
         const verdict: PermissionVerdict = !tool ? { approve: false, reason: "no such tool" } : tool.readOnly ? { approve: true } : await session.config.policy.decide({ kind: "custom-tool", tool: call.name });

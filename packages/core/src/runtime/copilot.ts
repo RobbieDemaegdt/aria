@@ -141,14 +141,16 @@ function toAsk(request: PermissionRequest): PermissionAsk {
       return { kind: "read", path: request.resolvedPath ?? request.path, ...intention, ...sandboxBlock };
     case "write":
       return { kind: "write", path: request.resolvedPath ?? request.fileName, ...intention, ...sandboxBlock };
-    case "shell":
+    case "shell": {
       // Phase 0: for PowerShell, commands[] holds the whole line unparsed; commandSegments[] is the parsed view.
+      const shellType = "shellType" in request && typeof request.shellType === "string" ? request.shellType : undefined;
       return {
         kind: "shell",
         // Sent, but not in the SDK's types.
         ...("shellType" in request && typeof request.shellType === "string" ? { shell: shellKind(request.shellType) } : {}),
         command: request.fullCommandText,
         segments: request.commandSegments?.length ? request.commandSegments.map((s) => s.fullCommandText) : request.commands.map((c) => c.identifier),
+        ...(shellType ? { shellType } : {}),
         ...(request.resolvedWorkingDirectory ? { cwd: request.resolvedWorkingDirectory } : {}),
         possiblePaths: request.possiblePaths ?? [],
         possibleUrls: (request.possibleUrls ?? []).map((u) => (typeof u === "string" ? u : (u as { url: string }).url)),
@@ -157,6 +159,7 @@ function toAsk(request: PermissionRequest): PermissionAsk {
         ...("toolCallId" in request && typeof request.toolCallId === "string" ? { toolCallId: request.toolCallId } : {}),
         ...sandboxBlock,
       };
+    }
     case "mcp":
       // toolName is the runtime wire name `<server>-<tool>` (Phase 0).
       return { kind: "mcp", server: request.serverName, tool: request.toolName, args: request.args, ...sandboxBlock };
@@ -175,6 +178,14 @@ const toResult = (verdict: PermissionVerdict): PermissionRequestResult =>
 /** Root-agent events only (sub-agent events carry an agentId). */
 function mapEvent(event: SessionEvent): RuntimeEvent | undefined {
   if (event.agentId) return undefined;
+  const rawType = (event as { type: string }).type;
+  if (rawType === "tool.execution_partial_result") {
+    const data = (event as { data?: { toolCallId?: unknown; partialOutput?: unknown } }).data;
+    if (typeof data?.toolCallId === "string" && typeof data?.partialOutput === "string" && data.partialOutput) {
+      return { type: "tool_output", toolCallId: data.toolCallId, chunk: data.partialOutput };
+    }
+    return undefined;
+  }
   switch (event.type) {
     case "assistant.turn_start":
       return { type: "turn_start" };
@@ -183,9 +194,23 @@ function mapEvent(event: SessionEvent): RuntimeEvent | undefined {
     case "assistant.message":
       return { type: "message", messageId: event.data.messageId, text: event.data.content, ...(event.data.model ? { model: event.data.model } : {}) };
     case "tool.execution_start":
-      return { type: "tool_start", toolCallId: event.data.toolCallId, toolName: event.data.toolName };
-    case "tool.execution_complete":
-      return { type: "tool_end", toolCallId: event.data.toolCallId, success: event.data.success };
+      return {
+        type: "tool_start",
+        toolCallId: event.data.toolCallId,
+        toolName: event.data.toolName,
+        ...(event.data.arguments !== undefined ? { args: event.data.arguments } : {}),
+      };
+    case "tool.execution_complete": {
+      const result = event.data.result?.content;
+      const errMsg = event.data.error?.message;
+      return {
+        type: "tool_end",
+        toolCallId: event.data.toolCallId,
+        success: event.data.success,
+        ...(typeof result === "string" && result ? { result } : {}),
+        ...(typeof errMsg === "string" && errMsg ? { error: errMsg } : {}),
+      };
+    }
     case "session.idle":
       return { type: "idle" };
     case "session.error":

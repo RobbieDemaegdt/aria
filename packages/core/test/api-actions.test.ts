@@ -146,14 +146,17 @@ describe("the action table", () => {
     expect(levels.pc!.sort()).toEqual(PC);
     expect(levels.sensitive!.sort()).toEqual(SENSITIVE);
     expect(levels.look!.sort()).toEqual(LOOK);
-    expect(levels.byInput!.sort()).toEqual(["decidePermission", "saveProfile", "sendMessage", "setAttention"]);
+    expect(levels.byInput!.sort()).toEqual(["decideConductorPermission", "decidePermission", "saveProfile", "sendMessage", "setAttention"]);
   });
 
   it("Always allow on a permission card is sensitive; the card's other answers aren't", () => {
-    const { decidePermission } = table().actions;
+    const { decidePermission, decideConductorPermission } = table().actions;
     const input = { taskId: "t", permissionId: "p" };
     expect(decidePermission.level({ ...input, decision: "always" })).toBe("sensitive");
     for (const decision of ["once", "task", "reject"]) expect(decidePermission.level({ ...input, decision })).toBe("act");
+    const condInput = { cardId: "c", permissionId: "p" };
+    for (const decision of ["always", "session"]) expect(decideConductorPermission.level({ ...condInput, decision })).toBe("sensitive");
+    for (const decision of ["once", "reject"]) expect(decideConductorPermission.level({ ...condInput, decision })).toBe("act");
   });
 
   it("a setting that names a program or where messages go is sensitive, also next to an everyday one", () => {

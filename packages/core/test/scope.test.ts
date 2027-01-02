@@ -65,10 +65,12 @@ describe("conductorScope", () => {
 
   const scope = conductorScope(tools, servers);
 
-  it("keeps only read tools, by exact wire name", () => {
+  it("keeps only read tools and shell builtins, by exact wire name", () => {
     expect(scope.readTools.sort()).toEqual(["Acme-list_my_issues", "Work-IQ-Calendar-ListCalendarView"]);
-    expect(scope.availableTools).toEqual(expect.arrayContaining(["builtin:view", "builtin:glob", "builtin:grep", "custom:*", "mcp:Acme-list_my_issues"]));
-    expect(scope.availableTools.some((t) => /powershell|edit|create|delete|api_post|Accept|TurnOn/.test(t))).toBe(false);
+    expect(scope.availableTools).toEqual(
+      expect.arrayContaining(["builtin:view", "builtin:glob", "builtin:grep", "builtin:powershell", "builtin:bash", "custom:*", "mcp:Acme-list_my_issues"]),
+    );
+    expect(scope.availableTools.some((t) => /edit|create|delete|api_post|Accept|TurnOn/.test(t))).toBe(false);
   });
 
   it("drops a server that has the same URL as a bigger one", () => {

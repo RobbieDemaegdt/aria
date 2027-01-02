@@ -64,6 +64,8 @@ export type PermissionAsk =
       command: string;
       /** The runtime's parsed segments ("git status --short", "Select-String foo"); every one is checked. */
       segments: readonly string[];
+      /** Shell type reported by the runtime (e.g. "powershell" or "bash"). */
+      shellType?: string;
       /** Where the command runs (the runtime's resolved working directory). */
       cwd?: string;
       possiblePaths: readonly string[];
@@ -128,8 +130,9 @@ export type RuntimeEvent =
   | { type: "turn_start" }
   | { type: "delta"; messageId: string; text: string }
   | { type: "message"; messageId: string; text: string; model?: string }
-  | { type: "tool_start"; toolCallId: string; toolName: string }
-  | { type: "tool_end"; toolCallId: string; success: boolean }
+  | { type: "tool_start"; toolCallId: string; toolName: string; args?: unknown }
+  | { type: "tool_output"; toolCallId: string; chunk: string }
+  | { type: "tool_end"; toolCallId: string; success: boolean; result?: string; error?: string }
   | { type: "idle" }
   | { type: "error"; message: string }
   | { type: "model_change"; model: string; previousModel?: string; reasoningEffort?: string; cause?: string }

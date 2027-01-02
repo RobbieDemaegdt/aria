@@ -27,6 +27,7 @@ import {
   ContinueBudgetInput,
   CreateProjectInput,
   CreateReminderInput,
+  DecideConductorPermissionInput,
   DecideFilterRuleInput,
   DecidePairingInput,
   DecidePermissionInput,
@@ -79,6 +80,7 @@ import {
   ReplyInput,
   ResolveFilePathsInput,
   ReviewPlanInput,
+  RevokeConductorGrantInput,
   RevokeGrantInput,
   RewriteDraftInput,
   RollbackPromptInput,
@@ -137,6 +139,7 @@ import {
   StartFixProposalInput,
   StartSuggestionInput,
   StartTaskInput,
+  StopConductorCommandInput,
   SubmitTimesheetInput,
   SuggestionIdInput,
   SuggestionProjectInput,
@@ -414,6 +417,16 @@ export function ariaActions(engine: AriaEngine, shell: Shell, lan: LanControl): 
           : undefined;
       return engine.decidePermission(input.taskId, input.permissionId, input.decision, input.note, options);
     }),
+    decideConductorPermission: decides(
+      ({ decision }) => (decision === "always" || decision === "session" ? "sensitive" : "act"),
+      DecideConductorPermissionInput,
+      (input) => ({ item: input.permissionId }),
+      (input) => engine.decideConductorPermission(input),
+    ),
+    revokeConductorGrant: take("act", RevokeConductorGrantInput, (input) => {
+      engine.revokeConductorGrant(input.grantId);
+    }),
+    stopConductorCommand: takeOptional("act", StopConductorCommandInput, (input) => engine.stopConductorCommand(input.cardId)),
     reviewPlan: decides("act", ReviewPlanInput, (input) => ({ item: input.planId }), (input) => engine.reviewPlan(input.taskId, input.planId, input.decision, input.feedback, input.attachments)),
     reply: take("act", ReplyInput, (input, asker) => engine.reply({ ...input, ...(asker ? { device: asker.device } : {}) })),
     revokeGrant: take("act", RevokeGrantInput, (input) => {

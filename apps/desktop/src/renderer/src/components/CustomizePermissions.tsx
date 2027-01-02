@@ -24,6 +24,8 @@ const GITHUB_HOSTS = ["api.github.com", "github.com"];
 export function CustomizePermissions() {
   const words = useWords();
   const policy = useAria((s) => s.policy);
+  const conductorGrants = useAria((s) => s.conductorGrants);
+  const revokeConductorGrant = useAria((s) => s.revokeConductorGrant);
   const projectRoots = useAria((s) => s.projectRoots);
   const addProjectRoot = useAria((s) => s.addProjectRoot);
   const removeProjectRoot = useAria((s) => s.removeProjectRoot);
@@ -420,6 +422,36 @@ export function CustomizePermissions() {
           </SettingsSection>
 
           <SandboxRolloutSettings busy={busy} run={run} />
+
+          {conductorGrants.length > 0 && (
+            <SettingsSection id="conductor-grants" testId="conductor-grants-settings" className="space-y-2">
+              <div>
+                <div className="font-medium">Approved commands for this chat session</div>
+                <div className="text-xs text-muted">
+                  Commands approved with &ldquo;Approve for this session&rdquo; in the main ARIA chat. Revoking removes them immediately.
+                </div>
+              </div>
+              <div className="space-y-1">
+                {conductorGrants.map((grant) => (
+                  <div
+                    key={grant.id}
+                    data-testid="conductor-grant-row"
+                    className="flex items-center gap-2 rounded-md border border-line bg-canvas px-3 py-1.5 text-xs"
+                  >
+                    <span className="min-w-0 flex-1 truncate font-mono">{grant.label}</span>
+                    <button
+                      type="button"
+                      data-testid="conductor-grant-revoke"
+                      onClick={() => void revokeConductorGrant(grant.id)}
+                      className="shrink-0 rounded border border-line px-2 py-0.5 text-[11px] text-muted hover:border-bad hover:text-bad"
+                    >
+                      Revoke
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </SettingsSection>
+          )}
         </SettingsStatus>
       </div>
     </div>

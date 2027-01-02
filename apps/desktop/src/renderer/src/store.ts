@@ -8,6 +8,8 @@ import type {
   AttachmentItem,
   AttentionSettings,
   AvailableUpdateInfo,
+  ConductorGrant,
+  ConductorPermissionDecision,
   ConductorSettings,
   ConductorStatus,
   CreateProjectInput,
@@ -272,6 +274,8 @@ interface AriaStore {
   ciFixProfileId?: string | undefined;
   /** Permission rules and the sandbox (Customize › Permissions). */
   policy: PolicySettings;
+  /** Active session-level command grants for ARIA's main chat. */
+  conductorGrants: ConductorGrant[];
   /** The PC ARIA runs on, and what only it knows. Not there: Windows, as far as words go. */
   pc?: PcState | undefined;
   /** Focus mode and the away card's threshold (PLAN.md §4.5, §5.5). */
@@ -499,6 +503,16 @@ interface AriaStore {
   sendReply(text: string, attachments?: AttachmentItem[]): Promise<boolean>;
   /** `project`: with "always", save the sandbox exception for the task's project only (C2). */
   decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string, project?: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
+  decideConductorPermission(input: {
+    cardId: string;
+    permissionId: string;
+    decision: ConductorPermissionDecision;
+    note?: string;
+    rules?: Array<{ match: string; exact: boolean }>;
+    confirmOverride?: boolean;
+  }): Promise<string | null>;
+  revokeConductorGrant(grantId: string): Promise<boolean>;
+  stopConductorCommand(cardId?: string): Promise<boolean>;
   reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string, attachments?: AttachmentItem[]): Promise<boolean>;
   revokeGrant(taskId: string, grantId: string): Promise<boolean>;
   startProposal(cardId: string, profileId?: string, agent?: string | null): Promise<boolean>;
@@ -971,6 +985,7 @@ export const useAria = create<AriaStore>((set, get) => {
     profiles: [],
     profilePolicy: "me",
     policy: { rules: [], sandbox: { supported: false, enabled: true, allowedHosts: [], allowedPaths: [] } },
+    conductorGrants: [],
     attention: { focusMode: false, awayMinutes: 15 },
     memory: { memories: [], templateUsesMemory: true, leftOut: [] },
     integrations: { servers: [], tools: [], runtimeUp: false, refreshing: false },
@@ -1053,6 +1068,7 @@ export const useAria = create<AriaStore>((set, get) => {
       flushChunks();
       set({
         ...state,
+        conductorGrants: state.conductorGrants ?? [],
         availableUpdate: state.availableUpdate ?? null,
         updateStatus: state.updateStatus ?? { phase: "idle" },
         canInstallUpdates: state.canInstallUpdates ?? false,
@@ -1157,6 +1173,9 @@ export const useAria = create<AriaStore>((set, get) => {
           break;
         case "policy":
           set({ policy: event.policy });
+          break;
+        case "conductor_grants":
+          set({ conductorGrants: event.grants });
           break;
         case "transcript": {
           transcriptLoads.get(event.taskId)?.live.push(...event.entries);
@@ -1841,6 +1860,15 @@ export const useAria = create<AriaStore>((set, get) => {
           ...(attachments?.length ? { attachments } : {}),
         }),
       );
+    },
+    async decideConductorPermission(input) {
+      return failure(() => window.aria.decideConductorPermission(input));
+    },
+    async revokeConductorGrant(grantId) {
+      return ok(() => window.aria.revokeConductorGrant({ grantId }));
+    },
+    async stopConductorCommand(cardId) {
+      return ok(() => window.aria.stopConductorCommand(cardId ? { cardId } : {}));
     },
     async reviewPlan(taskId, planId, decision, feedback, attachments) {
       return ok(() =>
