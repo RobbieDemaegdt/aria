@@ -40,8 +40,12 @@ interface PendingConductorPermission {
 
 interface ActiveRun {
   toolCallId: string;
-  cardId: string;
-  cardType: "conductor_permission" | "conductor_command";
+  toolName: string;
+  command: string;
+  cwd?: string;
+  description?: string;
+  cardId?: string;
+  cardType?: "conductor_permission" | "conductor_command";
   startedAt: number;
   output: string;
   outputCut: number;
@@ -191,8 +195,19 @@ export class ConductorPermissions {
       ...aliases,
     });
 
-    if (decision.effect === "auto") return { approve: true };
-    if (decision.effect === "never") return { approve: false, reason: decision.reason };
+    if (decision.effect === "auto") {
+      const run = this.findRun(ask.toolCallId, ask.command);
+      if (run && !run.cardId) this.bindCommandCard(run);
+      return { approve: true };
+    }
+    if (decision.effect === "never") {
+      const run = this.findRun(ask.toolCallId, ask.command);
+      if (run) {
+        if (run.timer) clearTimeout(run.timer);
+        this.activeRuns.delete(run.toolCallId);
+      }
+      return { approve: false, reason: decision.reason };
+    }
 
     return new Promise<PermissionVerdict>((resolve) => {
       const permissionId = randomUUID();
@@ -200,6 +215,12 @@ export class ConductorPermissions {
       const cardId = `conductor-perm-${permissionId}`;
       const now = Date.now();
       const req = decision.request;
+
+      const run = this.findRun(ask.toolCallId, ask.command);
+      if (run) {
+        run.cardId = cardId;
+        run.cardType = "conductor_permission";
+      }
 
       const card: ConductorPermissionCard = {
         kind: "card",
@@ -295,6 +316,13 @@ export class ConductorPermissions {
     }
 
     const approved = input.decision !== "reject";
+    if (!approved) {
+      const run = this.findRun(open.toolCallId, open.what, open.cardId);
+      if (run) {
+        if (run.timer) clearTimeout(run.timer);
+        this.activeRuns.delete(run.toolCallId);
+      }
+    }
     const note = input.note?.trim() || undefined;
     const now = Date.now();
     this.deps.saveCard({
@@ -363,12 +391,51 @@ export class ConductorPermissions {
     }
   }
 
+  private findRun(toolCallId: string | undefined, command: string, cardId?: string): ActiveRun | undefined {
+    if (toolCallId) {
+      const byId = this.activeRuns.get(toolCallId);
+      if (byId) return byId;
+    }
+    if (cardId) {
+      for (const run of this.activeRuns.values()) {
+        if (run.cardId === cardId) return run;
+      }
+    }
+    const trimmed = command.trim();
+    for (const run of this.activeRuns.values()) {
+      if (!run.cardId && run.command.trim() === trimmed) return run;
+    }
+    return undefined;
+  }
+
+  private bindCommandCard(run: ActiveRun): void {
+    const cardId = `conductor-cmd-${run.toolCallId}`;
+    const card: ConductorCommandCard = {
+      kind: "card",
+      id: cardId,
+      cardType: "conductor_command",
+      payload: {
+        toolCallId: run.toolCallId,
+        toolName: run.toolName,
+        command: run.command,
+        ...(run.cwd ? { cwd: run.cwd } : {}),
+        ...(run.description ? { description: run.description } : {}),
+        status: "running",
+        startedAt: run.startedAt,
+      },
+      createdAt: run.startedAt,
+    };
+    run.cardId = cardId;
+    run.cardType = "conductor_command";
+    this.deps.saveCard(card);
+  }
+
   onToolStart(toolCallId: string, toolName: string, args?: unknown): void {
     if (!SHELL_EXEC_TOOLS.has(toolName)) return;
     const { command, cwd, description } = extractCommandArgs(args);
     const now = Date.now();
 
-    // Correlate with an approved conductor_permission card if one exists.
+    // Correlate if a conductor_permission card was already created for this call.
     const permCards = this.deps.cards("conductor_permission");
     const matchedPerm =
       permCards.find((c) => c.payload.toolCallId === toolCallId) ??
@@ -390,6 +457,10 @@ export class ConductorPermissions {
       });
       this.activeRuns.set(toolCallId, {
         toolCallId,
+        toolName,
+        command,
+        ...(cwd ? { cwd } : {}),
+        ...(description ? { description } : {}),
         cardId: matchedPerm.id,
         cardType: "conductor_permission",
         startedAt: now,
@@ -400,27 +471,13 @@ export class ConductorPermissions {
       return;
     }
 
-    const cardId = `conductor-cmd-${toolCallId}`;
-    const card: ConductorCommandCard = {
-      kind: "card",
-      id: cardId,
-      cardType: "conductor_command",
-      payload: {
-        toolCallId,
-        toolName,
-        command,
-        ...(cwd ? { cwd } : {}),
-        ...(description ? { description } : {}),
-        status: "running",
-        startedAt: now,
-      },
-      createdAt: now,
-    };
-    this.deps.saveCard(card);
+    // Defer card creation until evaluateAndRequest decides auto vs ask (or first output/end arrives).
     this.activeRuns.set(toolCallId, {
       toolCallId,
-      cardId,
-      cardType: "conductor_command",
+      toolName,
+      command,
+      ...(cwd ? { cwd } : {}),
+      ...(description ? { description } : {}),
       startedAt: now,
       output: "",
       outputCut: 0,
@@ -431,6 +488,7 @@ export class ConductorPermissions {
   onToolOutput(toolCallId: string, chunk: string): void {
     const run = this.activeRuns.get(toolCallId);
     if (!run || !chunk) return;
+    if (!run.cardId) this.bindCommandCard(run);
     const cleaned = cleanText(chunk).replace(DISGUISE_CHARS, "");
     if (!cleaned) return;
     const room = Math.max(0, MAX_COMMAND_OUTPUT - run.output.length);
@@ -457,10 +515,26 @@ export class ConductorPermissions {
     if (!run) return;
     if (run.timer) clearTimeout(run.timer);
     this.activeRuns.delete(toolCallId);
+    if (!run.cardId) {
+      const permCards = this.deps.cards("conductor_permission");
+      const matchedPerm =
+        permCards.find((c) => c.payload.toolCallId === toolCallId) ??
+        permCards
+          .slice()
+          .reverse()
+          .find((c) => c.payload.commandStatus === "running" && c.payload.what.trim() === run.command.trim());
+      if (matchedPerm) {
+        run.cardId = matchedPerm.id;
+        run.cardType = "conductor_permission";
+      } else {
+        this.bindCommandCard(run);
+      }
+    }
     this.flushRunEnd(run, success, result, error);
   }
 
   private writeRunProgress(run: ActiveRun): void {
+    if (!run.cardId) return;
     const item = this.deps.card(run.cardId);
     if (!item || item.kind !== "card") return;
     const now = Date.now();
@@ -489,6 +563,7 @@ export class ConductorPermissions {
   }
 
   private flushRunEnd(run: ActiveRun, success: boolean, result?: string, error?: string): void {
+    if (!run.cardId) return;
     const item = this.deps.card(run.cardId);
     if (!item || item.kind !== "card") return;
     const now = Date.now();
