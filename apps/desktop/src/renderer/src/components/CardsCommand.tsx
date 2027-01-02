@@ -178,7 +178,7 @@ export function ConductorPermissionCard({ card }: { card: Extract<CardItem, { ca
 
       {pending && (
         <div className="mt-2 space-y-1.5">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 phone:flex-col phone:gap-2">
             <Button testId="conductor-permission-once" primary disabled={busy} onClick={() => void act("once")}>
               Approve once
             </Button>
@@ -198,9 +198,11 @@ export function ConductorPermissionCard({ card }: { card: Extract<CardItem, { ca
               </Button>
             )}
             {!rejecting && (
-              <Button testId="conductor-permission-reject" disabled={busy} onClick={() => setRejecting(true)}>
-                Reject…
-              </Button>
+              <span className="contents phone:mt-2 phone:flex phone:flex-col">
+                <Button testId="conductor-permission-reject" disabled={busy} onClick={() => setRejecting(true)}>
+                  Reject…
+                </Button>
+              </span>
             )}
           </div>
 
@@ -224,7 +226,7 @@ export function ConductorPermissionCard({ card }: { card: Extract<CardItem, { ca
 
           {rejecting && (
             <form
-              className="flex items-center gap-1.5"
+              className="flex items-center gap-1.5 phone:flex-col phone:items-stretch phone:gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 void act("reject");

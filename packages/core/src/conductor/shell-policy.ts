@@ -6,7 +6,8 @@
 import path from "node:path";
 import type { ConductorGrant, PolicyRule, RuleOffer } from "@aria/protocol";
 import { DISGUISE_CHARS } from "../integrations/actions.ts";
-import { commandIdentity, readCommands, type Identity, type ParsedCommand } from "../policy/command.ts";
+import { checkRule } from "../policy/breadth.ts";
+import { commandIdentity, commandStem, readCommands, type Identity, type ParsedCommand } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
 import { extractBriefPaths, reachesSecrets } from "../policy/sandbox.ts";
 import { shellArgs, shellOf } from "../policy/shell/index.ts";
@@ -285,7 +286,7 @@ export function evaluateConductorShell(
   };
 
   let offer: RuleOffer | undefined;
-  if (!everyTime && analyzed.every((s) => s.parsed && !s.unreadable)) {
+  if (!everyTime && analyzed.every((s) => s.parsed && !s.unreadable && !s.parsed.withEmpty && !s.parsed.bash?.sets.length)) {
     const matchedRoot = ctx.readableRoots.find((r) => insideDir(cwd, r)) ?? cwd;
     const workerCtx: WorkerPolicyContext = {
       worktree: matchedRoot,
@@ -307,6 +308,53 @@ export function evaluateConductorShell(
         ...(ask.toolCallId ? { toolCallId: ask.toolCallId } : {}),
         ...result.offer,
       };
+    } else {
+      // Commands that workers allow on their own (e.g. `npm test`) still prompt in Conductor; build an offer for them too.
+      const plainWord = (arg: string) =>
+        shell === "powershell" ? /^[\w.:/\\=+%@-]+$/.test(arg) && !arg.startsWith("@") : /^[\w.:/=+%@,-]+$/.test(arg);
+      const stemRules: RuleOffer["rules"] = [];
+      const exactRules: RuleOffer["rules"] = [];
+      let canStem = true;
+      let canExact = true;
+      for (const s of analyzed) {
+        const parsed = s.parsed!;
+        if (!plainWord(parsed.programToken) || namesFolder(parsed.programToken)) {
+          canStem = false;
+          canExact = false;
+          break;
+        }
+        const exactMatch = [parsed.programToken, ...parsed.args].join(" ");
+        if (parsed.args.every(plainWord) && checkRule({ match: exactMatch, effect: "auto", exact: true, scope: "everywhere" }).problems.length === 0) {
+          if (!exactRules.some((r) => r.match === exactMatch)) exactRules.push({ match: exactMatch, exact: true });
+        } else {
+          canExact = false;
+        }
+        const stem = commandStem(parsed);
+        if (stem && checkRule({ match: stem, effect: "auto", exact: false, scope: "everywhere" }).problems.length === 0) {
+          if (!stemRules.some((r) => r.match === stem)) stemRules.push({ match: stem, exact: false });
+        } else {
+          canStem = false;
+        }
+      }
+      const chosen = canStem && stemRules.length > 0 ? stemRules : canExact && exactRules.length > 0 ? exactRules : [];
+      if (chosen.length > 0) {
+        const distinctExact =
+          canStem &&
+          canExact &&
+          exactRules.length > 0 &&
+          (exactRules.length !== stemRules.length || exactRules.some((r, i) => r.match !== stemRules[i]?.match || r.exact !== stemRules[i]?.exact));
+        offer = {
+          id: `offer-${Date.now()}`,
+          at: Date.now(),
+          command: rawCommand,
+          ...(ask.cwd ? { cwd: ask.cwd } : {}),
+          ...(ask.toolCallId ? { toolCallId: ask.toolCallId } : {}),
+          rules: chosen,
+          ...(distinctExact ? { exactRules } : {}),
+          decided: "ask",
+          scope: "everywhere",
+        };
+      }
     }
   }
 

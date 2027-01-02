@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CardItem } from "@aria/protocol";
+import type { CardItem, EngineEvent } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { AriaEngine } from "../src/engine.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
@@ -146,6 +146,8 @@ describe("Conductor shell execution & permissions", () => {
 
   it("releases pending permission cards cleanly on shutdown without hanging", async () => {
     const { engine, runtime, repo } = setup();
+    const events: EngineEvent[] = [];
+    engine.onEvent((e) => events.push(e));
     runtime.replies.push({
       toolCalls: [{ name: "powershell", args: { command: "npm run build", workingDirectory: repo } }],
       text: "done",
@@ -153,7 +155,13 @@ describe("Conductor shell execution & permissions", () => {
     await engine.start();
     await engine.sendMessage("build it");
     await until(() => cardsOf(engine, "conductor_permission").length === 1);
+    const pendingId = cardsOf(engine, "conductor_permission")[0]!.id;
     await engine.stop();
-    expect(cardsOf(engine, "conductor_permission")[0]!.payload.decision).toBe("expired");
+    const expired = events
+      .filter((e): e is Extract<EngineEvent, { type: "timeline" }> => e.type === "timeline")
+      .map((e) => e.item)
+      .filter((i): i is Extract<CardItem, { cardType: "conductor_permission" }> => i.kind === "card" && i.cardType === "conductor_permission" && i.id === pendingId)
+      .at(-1);
+    expect(expired?.payload.decision).toBe("expired");
   });
 });
