@@ -1,0 +1,22 @@
+{
+  "name": "@aria/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ARIA as a service on a Linux server, and the aria command",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@aria/core": "0.1.0",
+    "@aria/host": "0.1.0",
+    "@aria/protocol": "0.1.0",
+    "@microsoft/copilot-sdk": "2.0.16",
+    "uqr": "0.1.3"
+  },
+  "devDependencies": {
+    "rolldown": "1.2.14"
+  }
+}

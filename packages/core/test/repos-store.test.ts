@@ -36,7 +36,7 @@ describe("scanRoots", () => {
     mkdirSync(path.join(scanRoot, "not-a-repo"));
     mkdirSync(path.join(scanRoot, ".hidden"));
 
-    const found = await scanRoots([scanRoot, path.join(root, "missing")], { exclude: [self.toUpperCase()] });
+    const found = await scanRoots([scanRoot, path.join(root, "missing")], { exclude: [process.platform === "win32" ? self.toUpperCase() : self] });
     expect(found.map((r) => r.name)).toEqual(["Garden Castle Defense", "Repo A"]);
     expect(found[0]).toMatchObject({ owner: "me", repo: "tower", defaultBranch: "main" });
   });
@@ -106,6 +106,16 @@ describe("Store", () => {
     store.upsertRepo({ name: "CAFÉ", path: "c:\\projects\\CAFÉ\\", addedVia: "scan" });
     expect(store.listRepos()).toEqual([expect.objectContaining({ name: "CAFÉ", path: "C:\\Projects\\Café", addedVia: "local" })]);
     expect(store.getRepoByPath("C:\\PROJECTS\\café")?.name).toBe("CAFÉ");
+    store.close();
+  });
+
+  it.skipIf(process.platform === "win32")("keeps two Linux folders that differ in letter case apart", () => {
+    const store = new Store(":memory:");
+    store.upsertRepo({ name: "app", path: "/srv/app", addedVia: "local" });
+    store.upsertRepo({ name: "App", path: "/srv/App/", addedVia: "scan" });
+    expect(store.listRepos()).toHaveLength(2);
+    expect(store.getRepoByPath("/srv/app")?.name).toBe("app");
+    expect(store.getRepoByPath("/srv/App")?.name).toBe("App");
     store.close();
   });
 

@@ -7,20 +7,25 @@
  * - Workflow dispatch cards: smart account selection, fallback prompt, `setWorkflowDispatchAccount` + `rememberProject`
  * - Concurrent multi-account `Watchers` (polling personal + work repos simultaneously without pausing)
  * - Concurrent multi-account `MyWork` (partitioned queries across accounts + deduplication)
+ * - An inbox watch per signed-in account (D104), and repositories no account is set for
  * - Conductor tools: `list_repos` (`githubAccount`) and `set_project_account`
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { CardItem, Task } from "@aria/protocol";
+import { execa } from "execa";
 import { describe, expect, it, vi } from "vitest";
 import type { AriaEngine } from "../src/engine.ts";
-import { ghAccounts, ghTokenForUser, parseGhAccountsJson, parseGhAccountsText } from "../src/github/access.ts";
-import { otherAccounts, promptReasonFromFailure, resolveAccountForRepo } from "../src/github/accounts.ts";
+import { ghAccounts, ghCredentialArgs, ghTokenForUser, parseGhAccountsJson, parseGhAccountsText } from "../src/github/access.ts";
+import { asFirstAllowed, deniedByGitHub, otherAccounts, promptReasonFromFailure, resolveAccountForRepo } from "../src/github/accounts.ts";
 import { GitHubFailure } from "../src/github/client.ts";
 import type { FakeRuntime, FakeWorkerStep } from "../src/runtime/fake.ts";
+import { Store } from "../src/store/store.ts";
 import { PushRefused, pushArgs, pushTarget } from "../src/tasks/push.ts";
 import { refFetchConfigArgs } from "../src/tasks/refs.ts";
-import { ariaCalls, cards, cleanUpAfterEach, pause, setupGitHub, until } from "./github-helpers.ts";
+import type { Watchers } from "../src/watchers/watchers.ts";
+import { ariaCalls, cards, cleanUpAfterEach, notices, pause, setupGitHub, until } from "./github-helpers.ts";
 import { commitFile, git, makeRepo } from "./helpers.ts";
 import { MOCK_TOKEN } from "./mock-github.ts";
 
@@ -60,7 +65,7 @@ function workSteps(files: Record<string, string>, report = "Implemented feature.
   ];
 }
 
-async function setupMulti(options: { push?: boolean; activeLogin?: "sam-test" | "sam-work" } = {}) {
+async function setupMulti(options: { push?: boolean; activeLogin?: "sam-test" | "sam-work"; signedIn?: () => string[] } = {}) {
   let active: "sam-test" | "sam-work" = options.activeLogin ?? "sam-test";
   const tokenOf = (u: string) => (u.toLowerCase() === "sam-work" ? WORK_TOKEN : PERSONAL_TOKEN);
   const gh = await setupGitHub({
@@ -71,7 +76,7 @@ async function setupMulti(options: { push?: boolean; activeLogin?: "sam-test" | 
       accounts: [
         { login: "sam-test", active: active === "sam-test" },
         { login: "sam-work", active: active === "sam-work" },
-      ],
+      ].filter((a) => options.signedIn?.().includes(a.login) ?? true),
     }),
     tokenFor: async (user) => {
       if (user.toLowerCase() === "sam-test" || user.toLowerCase() === "sam-work") {
@@ -542,5 +547,259 @@ describe("Concurrent multi-account Watchers, My Work & Conductor tools", () => {
     const updatedProjects = await engine.setProjectGitHubAccount(moonrise.id, null);
     expect(updatedProjects.find((p) => p.id === moonrise.id)?.githubAccount).toBeUndefined();
     await pause(20);
+  });
+});
+
+describe("git signs in as the account asked for, whichever gh has active", () => {
+  /** gh as it is (2.89): `git-credential` answers for its active account only, `auth token --user` for any signed-in one. */
+  const CLI_STUB = `#!/bin/sh
+if [ "$1 $2" = "auth git-credential" ]; then
+  while read -r line && [ -n "$line" ]; do case "$line" in username=*) want="\${line#username=}";; esac; done
+  [ -z "$want" ] || [ "$want" = "sam-test" ] || exit 1
+  echo "username=sam-test"; echo "password=personal-token"; exit 0
+fi
+if [ "$1 $2" = "auth token" ]; then
+  case "$*" in *"--user sam-test") echo personal-token;; *"--user sam_acme") echo work-token;; *) echo "no oauth token found" >&2; exit 1;; esac
+fi
+`;
+  const fill = async (account?: string) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "aria sign in "));
+    try {
+      const stub = path.join(dir, "cli-stub");
+      writeFileSync(stub, CLI_STUB);
+      chmodSync(stub, 0o755);
+      const result = await execa("git", [...ghCredentialArgs(stub, account), "credential", "fill"], {
+        input: "protocol=https\nhost=github.com\n\n",
+        env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(dir, "none"), GIT_ASKPASS: "", SSH_ASKPASS: "" },
+        reject: false,
+      });
+      return { ok: result.exitCode === 0, out: result.stdout };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("the other account's own token (a company's managed login too), the active one's, and none for an account gh doesn't have", async () => {
+    const work = await fill("sam_acme");
+    expect(work.out).toContain("username=sam_acme");
+    expect(work.out).toContain("password=work-token");
+    expect((await fill("sam-test")).out).toContain("password=personal-token");
+    expect((await fill()).out).toContain("password=personal-token");
+    const unknown = await fill("nobody");
+    expect(unknown.ok).toBe(false);
+    expect(unknown.out).not.toContain("password=");
+  });
+
+  it("never puts a login that isn't one in the command", () => {
+    const args = ghCredentialArgs("gh", 'x"; rm -rf /; "');
+    expect(args.join(" ")).not.toContain("rm -rf");
+    expect(args.filter((a) => a.includes(".helper="))).toHaveLength(2);
+  });
+
+  it("a repository no account is set for: the next account only when the first is denied, and the first's error when all are", async () => {
+    const denied = Object.assign(new Error("git failed"), { stderr: "remote: Repository not found.\nfatal: repository 'https://github.com/acme-corp/work-app.git/' not found" });
+    const missing = Object.assign(new Error("git failed"), { stderr: "fatal: couldn't find remote ref refs/heads/nope" });
+    expect(deniedByGitHub(denied)).toBe(true);
+    expect(deniedByGitHub(missing)).toBe(false);
+    const tried: Array<string | undefined> = [];
+    const as = (fails: Record<string, Error>) => async (account: string | undefined) => {
+      tried.push(account);
+      const error = fails[account ?? ""];
+      if (error) throw error;
+      return account;
+    };
+    expect(await asFirstAllowed(["sam-test", "sam-work"], as({ "sam-test": denied }))).toBe("sam-work");
+    expect(tried.splice(0)).toEqual(["sam-test", "sam-work"]);
+    await expect(asFirstAllowed(["sam-test", "sam-work"], as({ "sam-test": missing }))).rejects.toBe(missing);
+    expect(tried.splice(0)).toEqual(["sam-test"]);
+    await expect(asFirstAllowed(["sam-test", "sam-work"], as({ "sam-test": denied, "sam-work": missing }))).rejects.toBe(denied);
+  });
+
+  it("a company's managed login (name_company) is an account ARIA knows", () => {
+    expect(parseGhAccountsJson(JSON.stringify({ hosts: { "github.com": [{ state: "success", active: true, host: "github.com", login: "sam_acme" }] } }))).toMatchObject([{ login: "sam_acme" }]);
+  });
+});
+
+describe("An inbox per signed-in account (D104)", () => {
+  const inboxes = (engine: AriaEngine) => engine.getState().watches.filter((w) => w.kind === "inbox" && w.state === "active");
+  /** The watcher's ticks, 5 s apart on the manual clock, until `check` holds. */
+  const steps = (clock: { advance: (ms: number) => void }, check: () => boolean) =>
+    until(() => {
+      clock.advance(5_000);
+      return check();
+    });
+  const accountsOf = (engine: AriaEngine) => inboxes(engine).map((w) => w.account).sort();
+
+  it("both are watched from the first start: a review request to either account is a card, and each keeps its own items", async () => {
+    const { make, mock, clock } = await setupMulti({ push: false });
+    mock.addNotification({ repo: "me/moonrise", reason: "mention", title: "Old one", number: 1, account: "sam-test" });
+    mock.accounts.get("sam-work")!.notifications = [];
+    const engine = make();
+    await engine.start();
+    await until(() => inboxes(engine).length === 2);
+    expect(accountsOf(engine)).toEqual(["sam-test", "sam-work"]);
+    expect(notices(engine, "github_inbox")).toHaveLength(1);
+    await until(() => notices(engine, "github_inbox_account").length === 1);
+
+    mock.addNotification({ repo: "acme-corp/work-app", reason: "review_requested", title: "Work review", number: 22, account: "sam-work" });
+    mock.addNotification({ repo: "me/moonrise", reason: "review_requested", title: "Personal review", number: 11, account: "sam-test" });
+    clock.advance(125_000);
+    await until(() => cards(engine, "pr").length === 2);
+    expect(cards(engine, "pr").map((c) => `${c.payload.owner}/${c.payload.repo}#${c.payload.number}`).sort()).toEqual(["acme-corp/work-app#22", "me/moonrise#11"]);
+    const items = Object.fromEntries(inboxes(engine).map((w) => [w.account, w.inbox?.map((i) => i.title)]));
+    expect(items).toEqual({ "sam-test": ["Personal review", "Old one"], "sam-work": ["Work review"] });
+  });
+
+  it("stopping one keeps the other, also after a restart; the switch off ends both, and on again brings both back", async () => {
+    const { make, clock } = await setupMulti({ push: false });
+    let engine = make();
+    await engine.start();
+    await until(() => inboxes(engine).length === 2);
+    engine.unwatch(inboxes(engine).find((w) => w.account === "sam-work")!.id);
+    expect(accountsOf(engine)).toEqual(["sam-test"]);
+    expect(engine.getState().github.inbox).toBe(true);
+    await engine.stop();
+
+    engine = make();
+    await engine.start();
+    await steps(clock, () => (engine.getState().github.accounts?.length ?? 0) === 2);
+    await pause(150);
+    expect(accountsOf(engine)).toEqual(["sam-test"]);
+
+    await engine.setInboxWatch(false);
+    expect(inboxes(engine)).toHaveLength(0);
+    expect(engine.getState().github.inbox).toBe(false);
+    await engine.setInboxWatch(true);
+    await until(() => inboxes(engine).length === 2);
+
+    // The last one stopped turns the switch off.
+    for (const w of inboxes(engine)) engine.unwatch(w.id);
+    expect(engine.getState().github.inbox).toBe(false);
+  });
+
+  it("an account signed in while ARIA runs gets its inbox; `gh auth switch` pauses neither", async () => {
+    let signedIn = ["sam-test"];
+    const { make, clock, setActive } = await setupMulti({ push: false, signedIn: () => signedIn });
+    const engine = make();
+    await engine.start();
+    await until(() => inboxes(engine).length === 1);
+    await pause(100);
+    expect(accountsOf(engine)).toEqual(["sam-test"]);
+    expect(notices(engine, "github_inbox_account")).toHaveLength(0);
+
+    signedIn = ["sam-test", "sam-work"];
+    clock.advance(31 * 60_000);
+    await steps(clock, () => inboxes(engine).length === 2);
+    expect(accountsOf(engine)).toEqual(["sam-test", "sam-work"]);
+
+    setActive("sam-work");
+    clock.advance(31 * 60_000);
+    await steps(clock, () => engine.getState().github.login === "sam-work");
+    await pause(100);
+    expect(accountsOf(engine)).toEqual(["sam-test", "sam-work"]);
+    expect(inboxes(engine).every((w) => w.paused === undefined)).toBe(true);
+    expect(cards(engine, "github_account")).toHaveLength(0);
+  });
+
+  it("the one inbox from before (its key without an account) goes on as its account's, and the other account's joins it", async () => {
+    const { make, clock, dataDir } = await setupMulti({ push: false });
+    let engine = make();
+    await engine.start();
+    await until(() => inboxes(engine).length === 2);
+    const before = inboxes(engine).find((w) => w.account === "sam-test")!.id;
+    await engine.stop();
+    const store = new Store(path.join(dataDir, "aria.db"));
+    for (const row of store.listWatches({ state: "active" })) {
+      if (row.id === before) store.saveWatch({ ...row, targetKey: "inbox" });
+      else store.saveWatch({ ...row, state: "ended", endedAt: Date.now() });
+    }
+    store.close();
+
+    engine = make();
+    await engine.start();
+    await steps(clock, () => inboxes(engine).length === 2);
+    expect(accountsOf(engine)).toEqual(["sam-test", "sam-work"]);
+    expect(inboxes(engine).find((w) => w.account === "sam-test")!.id).toBe(before);
+  });
+
+  it("signed out of one: its inbox waits; let it go on as the other, and there's still one inbox for that one", async () => {
+    let signedIn = ["sam-test", "sam-work"];
+    const { make, clock, setActive } = await setupMulti({ push: false, signedIn: () => signedIn });
+    const engine = make();
+    await engine.start();
+    await until(() => inboxes(engine).length === 2);
+    signedIn = ["sam-work"];
+    setActive("sam-work");
+    clock.advance(31 * 60_000);
+    await steps(clock, () => inboxes(engine).find((w) => w.account === "sam-test")?.paused !== undefined && engine.getState().github.login === "sam-work");
+    expect(inboxes(engine).find((w) => w.account === "sam-work")!.paused).toBeUndefined();
+    (engine as unknown as { watchers: Watchers }).watchers.rebind(inboxes(engine).map((w) => w.id));
+    expect(accountsOf(engine)).toEqual(["sam-work"]);
+    expect(engine.getState().github.inbox).toBe(true);
+  });
+});
+
+describe("Sorting two accounts' inboxes (D100, D104)", () => {
+  const rule = { id: "r", enabled: true, live: true, outcome: "read" as const, conditions: [{ field: "title", value: "chatter" }] };
+  const start = async (more?: (gh: Awaited<ReturnType<typeof setupMulti>>, ids: { personal: string; work: string }) => void) => {
+    const gh = await setupMulti({ push: false });
+    const personal = gh.mock.addNotification({ repo: "me/moonrise", reason: "subscribed", title: "Personal chatter", account: "sam-test", updatedAt: "2026-12-01T00:00:00Z" });
+    const work = gh.mock.addNotification({ repo: "acme-corp/work-app", reason: "subscribed", title: "Work chatter", account: "sam-work", updatedAt: "2026-12-02T00:00:00Z" });
+    more?.(gh, { personal, work });
+    const engine = gh.make();
+    await engine.start();
+    const unread = () => engine.getState().watches.filter((w) => w.kind === "inbox" && w.state === "active").flatMap((w) => (w.inbox ?? []).map((i) => i.title)).sort();
+    await until(() => unread().length === 2);
+    return { ...gh, engine, unread, personal, work };
+  };
+  const useRule = (engine: AriaEngine) => {
+    engine.proactive.set({ github: { rules: [{ ...rule, live: false }] } });
+    engine.proactive.set({ github: { rules: [rule] } });
+  };
+  const marks = (mock: Awaited<ReturnType<typeof setupMulti>>["mock"]) => mock.requests.filter((r) => r.method === "PATCH").map((r) => [r.path.split("/").at(-1), r.account]);
+
+  it("marks each as the account whose it is", async () => {
+    const { engine, mock, unread, personal, work } = await start();
+    useRule(engine);
+    await until(() => unread().length === 0);
+    expect(marks(mock).sort()).toEqual([[personal, "sam-test"], [work, "sam-work"]].sort());
+    expect(mock.markedRead.slice().sort()).toEqual([personal, work].sort());
+  });
+
+  it("your click on one in My work goes to its own account", async () => {
+    const { engine, mock, unread, work } = await start();
+    await engine.proactive.feedback("github", work, false);
+    expect(marks(mock)).toEqual([[work, "sam-work"]]);
+    expect(unread()).toEqual(["Personal chatter"]);
+  });
+
+  it("GitHub refusing one account's doesn't hold back the other's, and that one stays, on the card", async () => {
+    const { engine, mock, unread, personal } = await start(({ mock: m }, { work }) => m.failures.push({ path: new RegExp(`/notifications/threads/${work}$`), method: "PATCH", status: 403, times: 100 }));
+    useRule(engine);
+    await until(() => unread().length === 1);
+    expect(mock.markedRead).toEqual([personal]);
+    expect(unread()).toEqual(["Work chatter"]);
+    await until(() => cards(engine, "inbox_batch").at(-1)?.payload.items.map((i) => i.title).join() === "Work chatter");
+    expect(engine.getState().proactive?.github.problem).toBeDefined();
+  });
+});
+
+describe("A work repository no account is set for", () => {
+  it("its run, its default branch and its PR are watched as the account that can read it", async () => {
+    const { make, runtime, mock, clock } = await setupMulti({ push: false });
+    const run = mock.addRun("acme-corp", "work-app", { name: "build", status: "in_progress" });
+    mock.addPull("acme-corp", "work-app", 22, { title: "Work PR", author: "sam-work" });
+    const engine = make();
+    await engine.start();
+    await until(() => (engine.getState().github.accounts?.length ?? 0) === 2);
+    await ariaCalls(engine, runtime, "watch", { what: "run", repo: "WorkApp", runId: run.id });
+    await ariaCalls(engine, runtime, "watch", { what: "branch", repo: "WorkApp", branch: "main" });
+    await ariaCalls(engine, runtime, "watch", { what: "pr", repo: "WorkApp", pr: 22 });
+    const watches = engine.getState().watches.filter((w) => w.state === "active" && w.repoName === "WorkApp");
+    expect(watches.map((w) => [w.kind, w.account]).sort()).toEqual([["branch", "sam-work"], ["pr", "sam-work"], ["run", "sam-work"]]);
+
+    mock.finishRun(run.id, "failure");
+    clock.advance(35_000);
+    await until(() => cards(engine, "ci").some((c) => c.payload.repoName === "WorkApp" && c.payload.outcome === "failure"));
   });
 });

@@ -12,6 +12,7 @@
  * The warnings say what a rule also covers, and when it runs although a Never rule of yours matches it.
  */
 import type { PolicyRule, RuleCheck, RuleEffect, RuleScope } from "@aria/protocol";
+import type { ShellKind } from "../runtime/types.ts";
 import { parseArgs, ruleMatches, ruleShape, ruleWeight, type ParsedCommand } from "./command.ts";
 import { destructive } from "./destructive.ts";
 import { namesFolder } from "./worker.ts";
@@ -133,12 +134,15 @@ function broadAllowed(program: string, pattern: Array<string | undefined>): bool
   return FIRST_WORDS[program]?.has(first) ?? false;
 }
 
+/** A rule is for tasks on Windows and elsewhere (a cloud task's shell is bash), so what's said about it holds for both shells. */
+const SHELLS: readonly ShellKind[] = ["powershell", "bash"];
+
 /** The command a rule names, read the way the policy reads a command (a placeholder stands for a plain word). */
-export function ruleCommand(match: string): ParsedCommand | undefined {
-  const shape = ruleShape(match, true);
+export function ruleCommand(match: string, shell: ShellKind): ParsedCommand | undefined {
+  const shape = ruleShape(match, true, shell);
   if (!shape) return undefined;
   const args = shape.tokens.map((token) => token ?? "x");
-  return { ...parseArgs(shape.program, args), programToken: shape.programToken, text: match.trim() };
+  return { ...parseArgs(shape.program, args, shell), programToken: shape.programToken, text: match.trim() };
 }
 
 export function checkRule(rule: RuleCheckInput, others: readonly PolicyRule[] = []): RuleCheck {
@@ -146,13 +150,13 @@ export function checkRule(rule: RuleCheckInput, others: readonly PolicyRule[] = 
   const warnings: string[] = [];
   const match = rule.match.trim().replace(/\s+/g, " ");
   const exact = rule.exact === true;
-  const shape = ruleShape(match, exact);
+  const shape = ruleShape(match, exact, "powershell");
   if (!shape || /^[<-]/.test(shape.program) || shape.program.startsWith("/")) return { problems: [`\`${match}\` doesn't start with a command.`], warnings };
   if (match.length > 200) problems.push("It's longer than 200 characters.");
   if (rule.effect !== "auto") return { problems, warnings };
 
-  const command = ruleCommand(match);
-  const destroys = destructive(command);
+  const command = ruleCommand(match, "powershell");
+  const destroys = SHELLS.map((shell) => destructive(ruleCommand(match, shell))).find(Boolean);
   if (destroys) problems.push(`It's destructive (it ${destroys}): destructive commands ask every time, whatever a rule says.`);
   if (namesFolder(shape.programToken)) problems.push("It names the program by its folder: a task can put its own program there, so such a command always asks. Name the program alone.");
   // A word in angle brackets stands for any argument, so an exact rule with one is as broad there as a rule that isn't.
@@ -176,7 +180,7 @@ export function checkRule(rule: RuleCheckInput, others: readonly PolicyRule[] = 
     const weight = ruleWeight(shape);
     for (const other of others) {
       if (other.effect !== "never") continue;
-      const theirs = ruleShape(other.match, other.exact === true);
+      const theirs = ruleShape(other.match, other.exact === true, "powershell");
       if (!theirs || !ruleMatches(theirs, command)) continue;
       if (ruleWeight(theirs) < weight) warnings.push(`It runs although your Never rule \`${other.match}\` matches it (this one is more specific).`);
       else warnings.push(`Your Never rule \`${other.match}\` still refuses it (it's at least as specific).`);

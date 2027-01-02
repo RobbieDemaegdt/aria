@@ -3,6 +3,7 @@ import { Plug, ShieldOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAria } from "../store";
 import { SettingsSection } from "./Settings";
+import { isServer } from "../pc";
 
 type Choice = SandboxProfile | "default";
 
@@ -76,7 +77,7 @@ export function ProjectSandboxSettings({ busy, run }: { busy: boolean; run: (act
         )}
         {!sandbox.supported && (
           <div className="mt-1 text-xs text-warn" data-testid="project-sandbox-unsupported">
-            This PC can't run the sandbox, so tasks run without it whatever you choose here.
+            {isServer() ? "The server can't run the sandbox, so no task runs whatever you choose here." : "This PC can't run the sandbox, so tasks run without it whatever you choose here."}
           </div>
         )}
       </div>

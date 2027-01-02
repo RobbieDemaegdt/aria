@@ -87,7 +87,7 @@ describe("evaluateConductorShell", () => {
   });
 
   it("honors active session grants for non-destructive commands", () => {
-    const parsed = parseCommand("npm test")!;
+    const parsed = parseCommand("npm test", "powershell")!;
     const id = commandIdentity(parsed, PROJECT);
     const grants = [{ id: "g1", ...id, label: "npm test", at: Date.now() }];
     expect(evaluateConductorShell(shellAsk("npm test"), makeCtx({ grants })).effect).toBe("auto");
@@ -96,14 +96,14 @@ describe("evaluateConductorShell", () => {
   });
 
   it("handles POSIX bash commands and detects bash subshells/destructive flags", () => {
-    const okBash = evaluateConductorShell(shellAsk("git status --short", { shellType: "bash" }), makeCtx());
+    const okBash = evaluateConductorShell(shellAsk("git status --short", { shell: "bash" }), makeCtx());
     expect(okBash.effect).toBe("auto");
 
-    const subshell = evaluateConductorShell(shellAsk("echo $(whoami)", { shellType: "bash" }), makeCtx());
+    const subshell = evaluateConductorShell(shellAsk("echo $(whoami)", { shell: "bash" }), makeCtx());
     expect(subshell.effect).toBe("ask");
     if (subshell.effect === "ask") expect(subshell.request.everyTime).toBe(true);
 
-    const rmBash = evaluateConductorShell(shellAsk("rm -rfv ./tmp", { shellType: "bash" }), makeCtx());
+    const rmBash = evaluateConductorShell(shellAsk("rm -rfv ./tmp", { shell: "bash" }), makeCtx());
     expect(rmBash.effect).toBe("ask");
     if (rmBash.effect === "ask") expect(rmBash.request.everyTime).toBe(true);
   });

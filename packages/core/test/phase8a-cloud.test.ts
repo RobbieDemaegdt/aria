@@ -1,4 +1,4 @@
-import type { CopilotClient } from "@github/copilot-sdk";
+import type { CopilotClient } from "@microsoft/copilot-sdk";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +50,7 @@ function createMockCloudClient(options: {
       model: { setAllowedModels: vi.fn(async () => ({})) },
       agent: { list: vi.fn(async () => ({ agents: [] })) },
       tools: { updateSubagentSettings: vi.fn(async () => ({})) },
+      remote: { enable: vi.fn(async () => ({ remoteSteerable: true })) },
     },
     send: vi.fn(async (arg: { prompt: string; mode?: string }) => {
       sentPrompts.push(arg);
@@ -67,12 +68,12 @@ function createMockCloudClient(options: {
     getSessionMetadata: vi.fn(async () => (options.existingSession ? { id: session.sessionId } : undefined)),
     createSession: vi.fn(async (cfg: Record<string, any>) => {
       createConfig = cfg;
-      onEventHandler = cfg.onEvent;
+      onEventHandler = cfg.events?.onEvent;
       return session;
     }),
     resumeSession: vi.fn(async (_id: string, cfg: Record<string, any>) => {
       resumeConfig = cfg;
-      onEventHandler = cfg.onEvent;
+      onEventHandler = cfg.events?.onEvent;
       return session;
     }),
     deleteSession: vi.fn(async () => {}),
@@ -141,7 +142,7 @@ describe("Phase 8A: CopilotRuntime cloud & remote sessions (D71, D72)", () => {
 
     const cfg = mock.createConfig()!;
     expect(cfg.cloud).toEqual({ repository: { owner: "contoso", name: "moonrise", branch: "main" } });
-    expect(cfg.streaming).toBe(true);
+    expect(cfg.events?.streaming).toBe(true);
     expect(cfg.name).toBeUndefined();
     expect(cfg.workingDirectory).toBeUndefined();
     expect(mock.session.rpc.options.update).not.toHaveBeenCalled();
@@ -275,13 +276,13 @@ describe("Phase 8A: CopilotRuntime cloud & remote sessions (D71, D72)", () => {
     expect(handle.resumed).toBe(true);
     expect(mock.client.resumeSession).toHaveBeenCalledTimes(1);
     expect(mock.resumeConfig()?.cloud).toBeUndefined();
-    expect(mock.resumeConfig()?.streaming).toBe(true);
+    expect(mock.resumeConfig()?.events?.streaming).toBe(true);
 
     await handle.send("Continue work");
     expect(mock.sentPrompts).toEqual([{ prompt: "Continue work", mode: "enqueue" }]);
   });
 
-  it("passes remote: true and remoteSession: 'on' for local remote-enabled tasks while keeping worktree and sandbox", async () => {
+  it("enables remote steering via session.rpc.remote.enable({ mode: 'on' }) for local remote-enabled tasks while keeping worktree and sandbox", async () => {
     const mock = createMockCloudClient();
     const runtime = new CopilotRuntime(() => mock.client as unknown as CopilotClient);
     await runtime.start();
@@ -291,6 +292,7 @@ describe("Phase 8A: CopilotRuntime cloud & remote sessions (D71, D72)", () => {
       readonly: ["C:\\repo\\.git"],
       allowedHosts: ["registry.npmjs.org"],
       blockedHosts: ["127.0.0.1"],
+      shell: "powershell",
       initScript: "C:\\wt\\.aria\\sandbox\\aria-env.ps1",
       processFlags: ["-NoProfile"],
     };
@@ -306,8 +308,7 @@ describe("Phase 8A: CopilotRuntime cloud & remote sessions (D71, D72)", () => {
     );
 
     const cfg = mock.createConfig()!;
-    expect(cfg.remote).toBe(true);
-    expect(cfg.remoteSession).toBe("on");
+    expect(mock.session.rpc.remote.enable).toHaveBeenCalledWith({ mode: "on" });
     expect(cfg.workingDirectory).toBe("C:\\wt\\repo\\task");
     expect(cfg.name).toBe("ARIA · Cloud Task");
     expect(mock.session.rpc.options.update).toHaveBeenCalledTimes(1);
@@ -328,7 +329,7 @@ describe("Phase 8A: CopilotRuntime cloud & remote sessions (D71, D72)", () => {
     });
   });
 
-  it("passes remoteSession: 'off' for local tasks when remote is not enabled", async () => {
+  it("does not enable remote steering for local tasks when remote is not enabled", async () => {
     const mock = createMockCloudClient();
     const runtime = new CopilotRuntime(() => mock.client as unknown as CopilotClient);
     await runtime.start();
@@ -339,9 +340,7 @@ describe("Phase 8A: CopilotRuntime cloud & remote sessions (D71, D72)", () => {
       }),
     );
 
-    const cfg = mock.createConfig()!;
-    expect(cfg.remote).toBeUndefined();
-    expect(cfg.remoteSession).toBe("off");
+    expect(mock.session.rpc.remote.enable).not.toHaveBeenCalled();
   });
 });
 

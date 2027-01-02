@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { CardItem, ChatItem, IntegrationServer, IntegrationsState, IntegrationTool, ReleaseNoteEntry } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { taskGithubCheck } from "../src/doctor/doctor.ts";
+import { devicesCheck, taskGithubCheck } from "../src/doctor/doctor.ts";
 import {
   classifyCliSource,
   compareSemver,
@@ -16,6 +16,7 @@ import {
   runDoctor,
   type EngineOptions,
 } from "../src/index.ts";
+import type { NameTrouble } from "../src/policy/sandbox-names.ts";
 import { FakeRuntime } from "../src/runtime/fake.ts";
 import { acmeTracker } from "./helpers/acme.ts";
 import { commitFile, makeRepo } from "./helpers.ts";
@@ -52,6 +53,25 @@ const SAMPLE_RELEASES: readonly ReleaseNoteEntry[] = [
     fixes: [],
   },
 ];
+
+describe("the doctor on other devices (D109)", () => {
+  const on = { enabled: true, added: 2, hasPin: true, items: [{ id: "listening" as const, ok: true, text: "ARIA answers at https://my-pc.local:47800." }] };
+
+  it("is only a line about something optional while it's off", () => {
+    expect(devicesCheck({ ...on, enabled: false, items: [] })).toMatchObject({ status: "info", action: "open_devices" });
+  });
+
+  it("says how it is, without the PC's address", () => {
+    expect(devicesCheck(on)).toMatchObject({ status: "ok", summary: "On, with 2 devices added." });
+    expect(devicesCheck({ ...on, added: 0, hasPin: false }).summary).toBe("On, with no device added yet. Without a PIN, devices can't make sensitive changes.");
+    expect(JSON.stringify(devicesCheck(on))).not.toContain("my-pc");
+  });
+
+  it("warns with Check's own words when something is in the way", () => {
+    const blocked = { id: "firewall" as const, ok: false, text: "Windows Firewall blocks ARIA.", fix: "firewall" as const };
+    expect(devicesCheck({ ...on, items: [...on.items, blocked] })).toMatchObject({ status: "warning", summary: "Other devices may not reach this PC. Windows Firewall blocks ARIA." });
+  });
+});
 
 describe("Release version comparison and onboarding startup resolution", () => {
   it("parses and compares semantic versions accurately", () => {
@@ -190,6 +210,33 @@ describe("GitHub for tasks (the doctor's task_github check, docs/sandbox-access-
 });
 
 describe("Copilot CLI & System Doctor (runDoctor)", () => {
+  it("says on a server what to do at its terminal, with no button for what only a PC does", async () => {
+    const bare = {
+      tracker: () => acmeTracker,
+      env: {},
+      exists: () => false,
+      platform: "linux" as const,
+      status: () => ({ state: "error" as const, detail: "Not logged in" }),
+      conductorSettings: () => ({}),
+      models: () => [],
+      runtimeAlive: async () => false,
+      worktreeRoot: () => ({ path: "/var/lib/aria/wt" }),
+      projectsCount: () => 1,
+      sandbox: () => ({ supported: false, required: true, enabled: true, reason: "This PC's sandbox lacks x", allowedHosts: [], allowedPaths: [] }),
+      github: () => ({ status: "signed_out" as const, inbox: false }),
+      integrations: () => ({ servers: [], tools: [], runtimeUp: false, refreshing: false }),
+      devices: async () => ({ enabled: true, added: 1, hasPin: true, items: [{ id: "firewall" as const, ok: false, text: "ufw keeps your devices from this PC." }] }),
+    };
+    const pc = await runDoctor(bare);
+    expect(pc.checks.find((c) => c.id === "github_cli")).toMatchObject({ remediation: expect.stringContaining("Run `gh auth login` in a terminal"), action: "open_gh_login" });
+    const server = await runDoctor({ ...bare, command: "aria" });
+    const check = (id: string) => server.checks.find((c) => c.id === id);
+    expect(check("copilot_runtime")?.remediation).toBe("Run `sudo aria sign-in` on the server, then click Reconnect.");
+    expect(check("github_cli")?.remediation).toBe("Run `sudo aria sign-in` on the server, then click Try again.");
+    expect(check("devices")).toMatchObject({ summary: "Other devices may not reach the server. ufw keeps your devices from the server.", remediation: "Run `sudo aria devices on` on the server: it says what's in the way." });
+    expect(JSON.stringify(server)).not.toMatch(/open_gh_login|open_copilot_login|gh auth login|(?:this|the|your) PC/i);
+  });
+
   it("reports all checks ok when Copilot CLI, runtime, worktrees, sandbox, GitHub CLI and MCP servers are ready", async () => {
     const cliExe = "C:\\Program Files\\GitHub Copilot\\copilot.exe";
     const ghExe = "C:\\Program Files\\GitHub CLI\\gh.exe";
@@ -298,6 +345,43 @@ describe("Copilot CLI & System Doctor (runDoctor)", () => {
     expect(byId.github_cli?.status).toBe("warning");
     expect(byId.mcp_integrations?.status).toBe("warning");
     expect(byId.mcp_integrations?.summary).toContain("Work IQ Mail");
+  });
+
+  it("says what to do about a sandbox that doesn't work, when ARIA knows", async () => {
+    const check = async (id: string, sandbox: { supported?: boolean; enabled?: boolean; reason?: string; fix?: string }, sandboxNames?: () => NameTrouble | undefined) =>
+      (
+        await runDoctor({
+          tracker: () => acmeTracker,
+          env: { PATH: "/usr/bin" },
+          exists: () => false,
+          platform: "linux",
+          status: () => ({ state: "ready" }),
+          conductorSettings: () => ({}),
+          models: () => [],
+          runtimeAlive: async () => true,
+          worktreeRoot: () => ({ path: "/home/sam/.aria-wt" }),
+          projectsCount: () => 1,
+          sandbox: () => ({ supported: false, enabled: true, allowedHosts: [], allowedPaths: [], ...sandbox }),
+          github: () => ({ status: "no_cli", inbox: false }),
+          integrations: () => ({ servers: [], tools: [], runtimeUp: true, refreshing: false }),
+          ...(sandboxNames ? { sandboxNames } : {}),
+        })
+      ).checks.find((one) => one.id === id);
+    const sandboxCheck = (sandbox: { reason: string; fix?: string }) => check("sandbox", sandbox);
+    expect(await sandboxCheck({ reason: "Bubblewrap isn't installed", fix: "Run `sudo apt install bubblewrap`." })).toMatchObject({ status: "warning", summary: expect.stringContaining("Bubblewrap isn't installed"), remediation: "Run `sudo apt install bubblewrap`." });
+    expect(await sandboxCheck({ reason: "No ProcessContainer" })).toMatchObject({ status: "info" });
+
+    // One that works, and finds no names.
+    const trouble = () => ({ reason: "the name server is this PC", fix: "Run `sudo apt install libnss-resolve`." });
+    expect(await check("sandbox_names", { supported: true }, trouble)).toMatchObject({
+      status: "warning",
+      summary: expect.stringMatching(/can't look up an address there.*the name server is this PC\.$/),
+      remediation: "Run `sudo apt install libnss-resolve`.",
+    });
+    expect(await check("sandbox_names", { supported: true }, () => undefined)).toBeUndefined();
+    // Without a sandbox in use there's nothing to say about it.
+    expect(await check("sandbox_names", { supported: true, enabled: false }, trouble)).toBeUndefined();
+    expect(await check("sandbox_names", {}, trouble)).toBeUndefined();
   });
 });
 

@@ -1,0 +1,17 @@
+# Installs a newer @PRODUCT@ when it asks for one (bin/aria-update), as root. Started by @NAME@-update.path.
+[Unit]
+Description=Updates @PRODUCT@
+Documentation=https://github.com/RobbieDemaegdt/aria
+Wants=network-online.target
+After=network-online.target
+# After so many, the unit that waits for a note gives up. Nobody asks that often.
+StartLimitIntervalSec=1min
+StartLimitBurst=20
+
+[Service]
+Type=oneshot
+ExecStart=/opt/@NAME@/bin/aria-update
+# For a proxy. Nothing else in there is for root.
+EnvironmentFile=-/etc/@NAME@/aria.env
+UnsetEnvironment=PATH LD_PRELOAD LD_LIBRARY_PATH BASH_ENV ENV
+TimeoutStartSec=30min

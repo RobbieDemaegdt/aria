@@ -26,11 +26,11 @@ try {
   const rows = models.map((m) => ({
     id: m.id,
     mult: m.billing?.multiplier ?? "?",
-    efforts: m.supportedReasoningEfforts?.join("/") ?? (m.capabilities.supports.reasoningEffort ? "(supported, none listed)" : "-"),
+    efforts: m.supportedReasoningEfforts?.join("/") ?? (m.capabilities.supports?.reasoningEffort ? "(supported, none listed)" : "-"),
     default: m.defaultReasoningEffort ?? "-",
     policy: m.policy?.state ?? "-",
-    ctx: m.capabilities.limits.max_context_window_tokens,
-    vision: m.capabilities.supports.vision,
+    ctx: m.capabilities.limits?.max_context_window_tokens,
+    vision: m.capabilities.supports?.vision,
   }));
   console.table(rows);
 

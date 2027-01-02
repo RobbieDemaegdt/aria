@@ -9,17 +9,21 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:sandbox": "vitest run -c vitest.real.config.ts"
   },
   "dependencies": {
-    "@github/copilot-sdk": "1.0.22",
+    "@anthropic-ai/sdk": "1.16.0",
     "@aria/protocol": "0.1.0",
+    "@microsoft/copilot-sdk": "2.0.16",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@octokit/core": "7.0.8",
     "@octokit/plugin-retry": "8.1.1",
     "@octokit/plugin-throttling": "11.0.5",
     "croner": "^10.0.1",
     "execa": "10.1.1",
+    "ollama": "0.6.4",
+    "openai": "7.71.0",
     "zod": "4.6.7"
   }
 }

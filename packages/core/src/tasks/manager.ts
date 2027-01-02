@@ -41,6 +41,7 @@ import type {
   TaskGrant,
   TaskLocation,
   TaskMode,
+  TextSource,
   TaskPr,
   TaskState,
   TranscriptEntry,
@@ -50,15 +51,15 @@ import { encodingDamageText } from "@aria/protocol";
 import { appendAttachmentNote, EMPTY_ATTACHMENT_PROMPT, toRuntimeAttachments } from "../attachments.ts";
 import { canonicalPath } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
-import { insideDir } from "../conductor/policy.ts";
-import { grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
+import { insideDir, insideWorktree, leadsOut } from "../util/places.ts";
+import type { NameTrouble } from "../policy/sandbox-names.ts";
+import { reachesSecrets, grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
 import { aliasesFor } from "../policy/shell-aliases.ts";
 import { decideWorker, type PolicyDecision, type PermissionRequestDetails, type WorkerPolicyContext } from "../policy/worker.ts";
-import { insideWorktree } from "./policy.ts";
 import { profileModelProblem } from "./profiles.ts";
 import { fetchRef, isRefLike, resolveStart, type RefFetchOptions, type StartPoint } from "./refs.ts";
 import { hostName, refusedHost, workerTools } from "./worker-tools.ts";
-import { isIntegratorRefusal, modelName } from "../runtime/models.ts";
+import { checkedModel, isIntegratorRefusal, modelName } from "../runtime/models.ts";
 import type {
   AgentRuntime,
   AnyAriaTool,
@@ -213,6 +214,8 @@ export interface TaskManagerDeps {
    * sandboxed task doesn't get them, and its brief names the shell's search commands (C3). Unset: they do.
    */
   sandboxSearchTools?: () => boolean;
+  /** Linux: why a sandboxed task that has the internet can't look up names, when it can't. Its brief says so. */
+  sandboxNames?: () => NameTrouble | undefined;
   /** Allowed paths configured in sandbox settings: everyone's, and the project's own (C2). */
   allowedSandboxPaths?: (repoId?: number) => readonly string[];
   /** Allowed hosts configured in sandbox settings: everyone's, and the project's own (C2). */
@@ -273,12 +276,15 @@ export interface StartTaskOptions {
   title?: string;
   profile: Profile;
   profileNote?: string;
-  agent?: string;
+  /** Unset: the profile's. null: the default coding agent, also when the profile has another one. */
+  agent?: string | null;
   mode?: TaskMode;
   baseBranch?: string;
   /** Optional tracker task ID or task URL linked to this task (Phase 5B, PLAN.md §4.14). */
   trackerTaskId?: string;
   startedBy: "aria" | "you";
+  /** Your message ARIA starts it for. */
+  messageId?: string;
   /** Item 4: start from this commit of `baseBranch` (the commit a red CI run ran on), not its tip. */
   baseCommit?: string;
   /**
@@ -286,7 +292,7 @@ export interface StartTaskOptions {
    * rendered brief. Kept apart from `brief`: never in ARIA's views, never "your words".
    */
   untrusted?: string;
-  fromText?: "ci_log" | "review";
+  fromText?: TextSource;
   fixing?: { kind: "ci" | "review"; cardId: string; label: string };
   /** D46: take over this task's branch (a new worktree on it, its PR), instead of a new branch. */
   adopt?: string;
@@ -461,6 +467,11 @@ export class TaskManager {
     return record && !record.archived ? this.toTask(record) : undefined;
   }
 
+  /** Its brief started over as `to`, in another project. */
+  movedTo(id: string, to: Task): void {
+    this.update(id, { movedTo: { taskId: to.id, repoName: to.repoName } });
+  }
+
   /** A task by id or (part of) its title; the newest match wins. */
   find(ref: string): Task {
     const records = this.deps.db().listTasks();
@@ -585,6 +596,7 @@ export class TaskManager {
       baseCommit: _base,
       worktreeRoot: _root,
       sessionId: _session,
+      messageId: _message,
       briefSent: _brief,
       attachments: _attachments,
       outbox: _outbox,
@@ -848,7 +860,7 @@ export class TaskManager {
       trackerId = trackerTaskId ? this.deps.tracker().id : undefined;
     }
     const now = Date.now();
-    const agent = options.agent?.trim() || profile.agent?.trim() || from?.agent;
+    const agent = options.agent === null ? undefined : options.agent?.trim() || profile.agent?.trim() || from?.agent;
     const attachmentPaths = (options.attachments ?? []).map((a) => a.path);
     const resolvedAllowedPaths = sanitizeAllowedPaths([...(options.allowedPaths ?? []), ...attachmentPaths, ...(from?.allowedPaths ?? [])]);
     const record: TaskRecord = {
@@ -884,6 +896,7 @@ export class TaskManager {
       state: "queued",
       ...(profile.budgetCredits ? { budgetCredits: profile.budgetCredits } : {}),
       startedBy: options.startedBy,
+      ...(options.messageId ? { messageId: options.messageId } : {}),
       createdAt: now,
       updatedAt: now,
       costNano: 0,
@@ -1413,11 +1426,17 @@ export class TaskManager {
   }
 
   /** Which of ARIA's own tools a task's session gets, for its brief (as `workerToolsFor` gives them). */
-  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; workspaceSandbox: boolean } {
+  private ariaToolsOf(record: TaskRecord): { fetchRef: boolean; requestAccess: boolean; workspaceSandbox: boolean; nameTrouble?: NameTrouble | undefined } {
     const local = record.where !== "cloud";
     const nonGit = record.kind === "chat" || record.kind === "folder";
     const on = this.fetchesForTasks();
-    return { fetchRef: on && local && !nonGit && this.deps.refFetch !== undefined, requestAccess: on && local && record.sandboxed === true, workspaceSandbox: record.sandboxed === true && record.sandboxProfile === "workspace" };
+    const workspaceSandbox = record.sandboxed === true && record.sandboxProfile === "workspace";
+    return {
+      fetchRef: on && local && !nonGit && this.deps.refFetch !== undefined,
+      requestAccess: on && local && record.sandboxed === true,
+      workspaceSandbox,
+      ...(workspaceSandbox && local ? { nameTrouble: this.deps.sandboxNames?.() } : {}),
+    };
   }
 
   /** Phase D's switch for what ARIA fetches and asks for tasks (B2–B4): on unless you turned it off. */
@@ -1448,7 +1467,7 @@ export class TaskManager {
    */
   private async requestPath(id: string, at: AccessContext, target: string, why: string): Promise<string> {
     const requested = path.resolve(at.worktree, target.trim());
-    if (insideWorktree(requested, at.worktree)) return `${requested} is in this task's own folder: you can already read it.`;
+    if (insideWorktree(requested, at.worktree) && !leadsOut(requested, at.worktree)) return `${requested} is in this task's own folder: you can already read it.`;
     const safe = grantablePaths([requested], this.deps.protectedSandboxPaths?.() ?? [])[0];
     if (!safe) {
       return `Not allowed: ARIA never opens ${requested} to a task (a credential folder, ARIA's own data, a drive root or the whole user folder, or it doesn't exist). Carry on without it, and say in your summary what you couldn't read.`;
@@ -2359,7 +2378,7 @@ export class TaskManager {
    * Item 4: what a fix (Fix it, Address comments) records on the task it goes to. `fromText` stays once set (D52):
    * the commits it makes from here may come from that text.
    */
-  markFixing(id: string, fixing: { kind: "ci" | "review"; cardId: string; label: string }, fromText: "ci_log" | "review"): void {
+  markFixing(id: string, fixing: { kind: "ci" | "review"; cardId: string; label: string }, fromText: TextSource): void {
     this.update(id, { fixing: { ...fixing, at: Date.now() }, fromText: this.record(id).fromText ?? fromText });
   }
 
@@ -2454,11 +2473,7 @@ export class TaskManager {
   }
 
   async setModel(id: string, model: string, reasoningEffort?: string): Promise<void> {
-    const option = this.deps.models().find((m) => m.id === model);
-    if (!option || !option.enabled) throw new Error(`${model} isn't an available model.`);
-    let effort = reasoningEffort;
-    if (option.efforts.length === 0) effort = undefined;
-    else if (!effort || !option.efforts.includes(effort)) throw new Error(`${option.name} supports these effort levels: ${option.efforts.join(", ")}.`);
+    const effort = checkedModel(this.deps.models(), model, reasoningEffort).reasoningEffort;
     const live = this.liveOf(id);
     if (live.handle) {
       live.switchingTo = model;
@@ -2679,7 +2694,7 @@ export class TaskManager {
     const sessionDir = record.sessionId ? path.join(os.homedir(), ".copilot", "session-state", record.sessionId) : undefined;
     const extraRoots = sessionDir ? [sessionDir] : [];
     const hit = record.worktreePath
-      ? readWorktreeFile(record.worktreePath, filePath, extraRoots)
+      ? readWorktreeFile(record.worktreePath, filePath, extraRoots, (target) => reachesSecrets(target, this.deps.protectedSandboxPaths?.() ?? []))
       : sessionDir
         ? readWorktreeFile(sessionDir, filePath)
         : null;

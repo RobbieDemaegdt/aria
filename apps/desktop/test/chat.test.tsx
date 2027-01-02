@@ -43,7 +43,7 @@ describe("Chat reply GUI", () => {
     expect(html).toContain('data-testid="send"');
     expect(html).toContain('title="Send"');
     expect(html).not.toContain("Send to ");
-    expect(html).toContain("Ask ARIA anything, @task to message a task, or / for commands…");
+    expect(html).toContain("Ask ARIA anything, @task to message a task, # for a project, or / for commands…");
     expect(html).toContain("Enter to send · Shift+Enter for a new line");
   });
 

@@ -1,6 +1,12 @@
-import { CopilotClient, type CopilotClientOptions, type ModelInfo, type SessionConfig } from "@github/copilot-sdk";
+import {
+  CopilotClient,
+  RuntimeConnection,
+  type CopilotClientOptions,
+  type CreateSessionOptions,
+  type Model,
+} from "@microsoft/copilot-sdk";
 
-export type ReasoningEffort = NonNullable<SessionConfig["reasoningEffort"]>;
+export type ReasoningEffort = NonNullable<NonNullable<CreateSessionOptions["inference"]>["reasoningEffort"]>;
 
 /**
  * The dev shell runs inside the Copilot desktop app, which injects COPILOT_* variables (session id, trampoline
@@ -29,12 +35,13 @@ export function strippedEnvKeys(): string[] {
   return Object.keys(process.env).filter((k) => STRIPPED_KEYS.has(k.toUpperCase()) || k.toUpperCase().startsWith(STRIPPED_PREFIX));
 }
 
-export async function startClient(options: CopilotClientOptions & { extraEnv?: Record<string, string> } = {}): Promise<CopilotClient> {
-  const { extraEnv, ...rest } = options;
+export async function startClient(options: Partial<CopilotClientOptions> & { extraEnv?: Record<string, string> } = {}): Promise<CopilotClient> {
+  const { extraEnv, runtime, ...rest } = options;
   const client = new CopilotClient({
-    env: runtimeEnv(extraEnv),
-    logLevel: "warning",
-    useLoggedInUser: true,
+    mode: "coding-agent",
+    runtime: runtime ?? RuntimeConnection.forSpawnedStdio({ env: runtimeEnv(extraEnv) }),
+    observability: { logLevel: "warning" },
+    github: { useLoggedInUser: true },
     ...rest,
   });
   await client.start();
@@ -55,11 +62,11 @@ export function hasFlag(name: string): boolean {
 export interface ModelChoice {
   model: string;
   reasoningEffort?: ReasoningEffort;
-  info?: ModelInfo;
+  info?: Model;
 }
 
 /** Billing is token-priced (billing.tokenPrices per 1M tokens); billing.multiplier is not populated (Phase 0 finding). */
-function priceOf(m: ModelInfo): number {
+function priceOf(m: Model): number {
   if (m.billing?.multiplier !== undefined) return m.billing.multiplier;
   const prices = m.billing?.tokenPrices;
   return prices ? (prices.inputPrice ?? 0) + (prices.outputPrice ?? 0) : Number.POSITIVE_INFINITY;
@@ -73,7 +80,7 @@ function priceOf(m: ModelInfo): number {
 export async function pickModel(client: CopilotClient, { skip = [] as string[] } = {}): Promise<ModelChoice> {
   const models = await client.listModels();
   const requested = argValue("--model") ?? process.env.ARIA_SPIKE_MODEL;
-  let info: ModelInfo | undefined;
+  let info: Model | undefined;
   if (requested && skip.length === 0) {
     info = models.find((m) => m.id === requested);
     if (!info) throw new Error(`Model "${requested}" not in listModels(): ${models.map((m) => m.id).join(", ")}`);
@@ -81,11 +88,11 @@ export async function pickModel(client: CopilotClient, { skip = [] as string[] }
     const candidates = models
       .filter((m) => m.id !== "auto" && m.policy?.state !== "disabled" && !skip.includes(m.id))
       .sort((a, b) => priceOf(a) - priceOf(b) || a.id.localeCompare(b.id));
-    info = candidates.find((m) => m.capabilities.supports.reasoningEffort) ?? candidates[0];
+    info = candidates.find((m) => m.capabilities.supports?.reasoningEffort) ?? candidates[0];
     if (!info) throw new Error("No usable model found");
   }
   const requestedEffort = (argValue("--effort") ?? process.env.ARIA_SPIKE_EFFORT) as ReasoningEffort | undefined;
-  const efforts = (info.supportedReasoningEfforts ?? []).filter((e) => (e as string) !== "none");
+  const efforts = (info.supportedReasoningEfforts ?? []).filter((e: string) => e !== "none");
   const reasoningEffort = requestedEffort ?? efforts[0];
   return { model: info.id, ...(reasoningEffort ? { reasoningEffort } : {}), info };
 }

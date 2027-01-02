@@ -211,9 +211,10 @@ test("Customize › Integrations: configs, Use as task tracker, My work, Import 
   await expect(page.getByTestId("composer")).toHaveValue('About Acme Tracker task #ACME-12 ("Billing export"): ');
   await page.getByTestId("composer").fill("");
 
-  // The new session dialog has the tracker's task field, under its name and its placeholder.
+  // The New session page has the tracker's task field, under its name and its placeholder.
   await page.getByTestId("nav-new-session").click();
   await expect(page.getByTestId("new-session")).toBeVisible();
+  await page.getByTestId("new-session-more").click();
   await expect(page.getByTestId("new-session")).toContainText("Acme Tracker task (optional)");
   await expect(page.getByTestId("new-session-tracker")).toHaveAttribute("placeholder", "Issue key (e.g. ACME-123) or acme.example link");
   await page.keyboard.press("Escape");
@@ -282,13 +283,15 @@ test("With no task tracker, kept over a restart: nothing names one, and /tracker
   await expect(page.getByTestId("empty")).not.toContainText("in progress?");
   await expect(page.getByTestId("empty")).not.toContainText("Tracker");
 
-  // My work has no tracker part, the new session dialog no task field, a session no link.
+  // My work has no tracker part, the New session page no task field, a session no link.
   await page.getByTestId("nav-my-work").click();
   await expect(page.getByTestId("my-work")).toBeVisible();
   await expect(page.getByTestId("my-work-tracker")).toHaveCount(0);
   await expect(page.getByTestId("my-work-outlook")).toBeVisible();
   await page.getByTestId("nav-new-session").click();
   await expect(page.getByTestId("new-session-brief")).toBeVisible();
+  await page.getByTestId("new-session-more").click();
+  await expect(page.getByTestId("new-session-options")).toBeVisible();
   await expect(page.getByTestId("new-session-tracker")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-session")).toBeHidden();

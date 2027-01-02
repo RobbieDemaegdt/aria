@@ -325,7 +325,7 @@ export function TimesheetDraftCard({ card }: { card: Extract<CardItem, { cardTyp
               data-testid="timesheet-row"
               data-entry-id={entry.id}
               data-confidence={entry.confidence}
-              className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded border px-2.5 py-1.5 text-xs ${
+              className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded border px-2.5 py-1.5 text-xs phone:gap-2 ${
                 entry.overlap || entry.overlapsTrackerId || entry.duplicateTrackerId
                   ? "border-bad/50 bg-bad/5"
                   : entry.confidence === "uncertain"
@@ -651,7 +651,7 @@ export function TimesheetDraftCard({ card }: { card: Extract<CardItem, { cardTyp
         </div>
       )}
 
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         {tracksTime && p.entries.length > 0 && (
           <Button
             testId="timesheet-submit"
@@ -848,7 +848,7 @@ export function TimeRegisteredCard({ card }: { card: Extract<CardItem, { cardTyp
         </div>
       )}
 
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-1.5 phone:gap-2">
         <Button testId="time-registered-open-time-view" disabled={busy} onClick={() => openTimeView(p.date)}>
           <Clock className="h-3 w-3" /> Open in Time view
         </Button>

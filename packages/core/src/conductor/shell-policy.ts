@@ -6,9 +6,11 @@
 import path from "node:path";
 import type { ConductorGrant, PolicyRule, RuleOffer } from "@aria/protocol";
 import { DISGUISE_CHARS } from "../integrations/actions.ts";
-import { commandIdentity, parseCommand, type Identity, type ParsedCommand } from "../policy/command.ts";
+import { commandIdentity, readCommands, type Identity, type ParsedCommand } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
 import { extractBriefPaths, reachesSecrets } from "../policy/sandbox.ts";
+import { shellArgs, shellOf } from "../policy/shell/index.ts";
+import { hasEscapeHatch } from "../policy/shell/powershell.ts";
 import {
   compileRules,
   destroysOf,
@@ -18,9 +20,8 @@ import {
   type PermissionRequestDetails,
   type WorkerPolicyContext,
 } from "../policy/worker.ts";
-import type { PermissionAsk } from "../runtime/types.ts";
-import { commandParts, hasEscapeHatch, shellArgs } from "../tasks/policy.ts";
-import { insideDir } from "./policy.ts";
+import type { PermissionAsk, ShellKind } from "../runtime/types.ts";
+import { insideDir } from "../util/places.ts";
 
 export interface ConductorShellContext {
   /** Folders the Conductor may read without asking (registered projects, attachments, extension roots). */
@@ -106,11 +107,12 @@ function insideAnyRoot(target: string, roots: readonly string[]): boolean {
 function safeReadPathsCheck(
   ask: Extract<PermissionAsk, { kind: "shell" }>,
   segments: readonly string[],
+  shell: ShellKind,
   cwd: string,
   roots: readonly string[],
 ): string | undefined {
   if (ask.possibleUrls.length > 0) return "contacts a URL";
-  if (hasEscapeHatch(ask.command)) return "uses variables, subexpressions, script blocks, or redirection";
+  if (shell === "powershell" && hasEscapeHatch(ask.command)) return "uses variables, subexpressions, script blocks, or redirection";
   if (TARGET_OPTIONS.test(ask.command)) return "uses options that redirect where a tool reads or writes";
   if (/(^|[\s"'\\/])\.\.([\\/]|$)/.test(ask.command)) return "refers to a parent folder";
 
@@ -122,11 +124,10 @@ function safeReadPathsCheck(
     if (!insideAnyRoot(path.resolve(cwd, p), roots)) return `refers to ${p} outside your registered projects`;
   }
   for (const segment of segments) {
-    const [cmd = "", ...args] = shellArgs(segment.trim(), ask.shellType);
+    const [cmd = "", ...args] = shellArgs(segment.trim(), shell);
     if (!cmd) continue;
     for (const arg of args) {
-      const winSwitch = (!ask.shellType && process.platform === "win32") || ask.shellType === "powershell";
-      if (arg.startsWith("-") || (winSwitch && /^\/[A-Za-z?]/.test(arg))) continue;
+      if (arg.startsWith("-") || (shell === "powershell" && /^\/[A-Za-z?]/.test(arg))) continue;
       if (arg.startsWith("~")) return "refers to your home folder";
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(arg)) return "contacts a URL";
       const looksLikePath = /[\\/]/.test(arg) || /^[A-Za-z]:/.test(arg) || /\.[A-Za-z0-9]{1,8}$/.test(arg);
@@ -151,6 +152,7 @@ export function evaluateConductorShell(
   }
 
   const cwd = ask.cwd ?? ctx.defaultCwd;
+  const shell = shellOf(ask, cwd);
   const candidatePaths = [...ask.possiblePaths, ...extractBriefPaths(ask.command)].map((p) => path.resolve(cwd, p));
   if (candidatePaths.some((p) => reachesSecrets(p, ctx.protectedDirs))) {
     return { effect: "never", reason: "Accessing credential folders or ARIA's own data directory isn't allowed." };
@@ -159,9 +161,9 @@ export function evaluateConductorShell(
     return { effect: "never", reason: "Running commands inside credential folders or ARIA's own data directory isn't allowed." };
   }
 
-  const texts = commandParts(ask);
-  for (const segment of texts) {
-    const [, ...args] = shellArgs(segment.trim(), ask.shellType);
+  const segments = readCommands(ask, shell);
+  for (const { text } of segments) {
+    const [, ...args] = shellArgs(text.trim(), shell);
     for (const arg of args) {
       if (!arg || arg.startsWith("-")) continue;
       if (/[\\/]|\.[A-Za-z0-9]{1,8}$/.test(arg) && reachesSecrets(path.resolve(cwd, arg), ctx.protectedDirs)) {
@@ -169,7 +171,7 @@ export function evaluateConductorShell(
       }
     }
   }
-  if (texts.length === 0) {
+  if (segments.length === 0) {
     return {
       effect: "ask",
       request: {
@@ -185,8 +187,7 @@ export function evaluateConductorShell(
     };
   }
 
-  const segments = texts.map((text) => ({ text, parsed: parseCommand(text, ask.shellType) }));
-  const compiled = compileRules(ctx.rules);
+  const compiled = compileRules(ctx.rules, shell);
   const ruleOf = (parsed: ParsedCommand | undefined): PolicyRule | undefined => {
     let best: PolicyRule | undefined;
     for (const reading of readingsOf(parsed)) {
@@ -204,7 +205,7 @@ export function evaluateConductorShell(
     rule: ruleOf(seg.parsed),
     destroys: destroys[i],
     sensitive: readingsOf(seg.parsed).map(sensitiveReason).find(Boolean),
-    unreadable: !seg.parsed || seg.parsed.unreadable !== undefined,
+    unreadable: !seg.parsed || seg.parsed.unreadable !== undefined || Boolean(seg.parsed.bash?.sets.length),
   }));
 
   const neverSeg = analyzed.find((s) => s.rule?.effect === "never");
@@ -216,7 +217,9 @@ export function evaluateConductorShell(
     };
   }
 
-  const everyTime = analyzed.some((s) => s.destroys !== undefined || s.sensitive !== undefined || s.unreadable) || hasEscapeHatch(ask.command);
+  const everyTime =
+    analyzed.some((s) => s.destroys !== undefined || s.sensitive !== undefined || s.unreadable) ||
+    (shell === "powershell" && hasEscapeHatch(ask.command));
   const hasExplicitAsk = analyzed.some((s) => s.rule?.effect === "ask");
 
   if (!everyTime && !hasExplicitAsk) {
@@ -224,7 +227,16 @@ export function evaluateConductorShell(
     if (allAutoByRule) return { effect: "auto" };
 
     const allSafeRead = analyzed.every((s) => CONDUCTOR_SAFE_READ_ALLOW.some((re) => re.test(s.text.trim())));
-    if (allSafeRead && !safeReadPathsCheck(ask, texts, cwd, ctx.readableRoots)) {
+    if (
+      allSafeRead &&
+      !safeReadPathsCheck(
+        ask,
+        segments.map((s) => s.text),
+        shell,
+        cwd,
+        ctx.readableRoots,
+      )
+    ) {
       return { effect: "auto" };
     }
   }
@@ -253,7 +265,13 @@ export function evaluateConductorShell(
   const reason =
     reasons.length > 0
       ? reasons.join(" ")
-      : safeReadPathsCheck(ask, texts, cwd, ctx.readableRoots) ?? "This command runs unsandboxed on your PC and isn't on the automatic read-only list.";
+      : safeReadPathsCheck(
+          ask,
+          segments.map((s) => s.text),
+          shell,
+          cwd,
+          ctx.readableRoots,
+        ) ?? "This command runs unsandboxed on your PC and isn't on the automatic read-only list.";
 
   const request: PermissionRequestDetails = {
     kind: "shell",

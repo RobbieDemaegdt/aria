@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AriaEngine, type EngineOptions } from "../src/engine.ts";
 import { ghConfigFile } from "../src/policy/aliases.ts";
 import { DEFAULT_RULES } from "../src/policy/defaults.ts";
-import { toolchainPaths } from "../src/policy/sandbox.ts";
+import { mountNames, toolchainPaths } from "../src/policy/sandbox.ts";
 import { DEFAULT_BRIEF_TEMPLATE } from "../src/prompts/templates.ts";
 import { FakeRuntime, type FakeWorkerStep } from "../src/runtime/fake.ts";
 import { SANDBOX_FILE_RULE } from "../src/tasks/brief.ts";
@@ -183,7 +183,7 @@ describe("permission requests (PLAN.md §4.8, D21)", () => {
     const bin = path.join(base, "bin");
     mkdirSync(bin, { recursive: true });
     // git runs a script with a #! line as `git flowx`.
-    writeFileSync(path.join(bin, "git-flowx"), "#!/bin/sh\necho flowx\n");
+    writeFileSync(path.join(bin, "git-flowx"), "#!/bin/sh\necho flowx\n", { mode: 0o755 });
     const saved = process.env.PATH;
     process.env.PATH = `${bin}${path.delimiter}${saved}`;
     try {
@@ -587,7 +587,9 @@ describe("prompts (Customize › Prompts)", () => {
         "- GitHub: this task has no GitHub tools (the user turned them off for tasks, or GitHub's MCP server isn't set up), so you can't read github.com.",
         "- In the shell, `gh` isn't signed in and `git fetch` can't reach GitHub. For a branch or a pull request that isn't here, use `fetch_ref`: ARIA fetches it into this repository for you to read with git. Credential folders (gh, git, SSH) never open to a task, so don't ask the user to change the sandbox for them.",
         "- If you need something you can't reach (a file outside this worktree, a branch that isn't here, another host), ask for it with `request_access`: ARIA fetches a branch itself, and the user decides on a path or a host. Don't ask the user to paste it or make a checkout for you. If you still can't get it, finish what you can, and say in your summary what you couldn't reach and why it mattered.",
-        "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`.",
+        process.platform === "win32"
+          ? "- Shell commands may run in Windows PowerShell 5.1: avoid PowerShell 7-only syntax such as `&&`, `||`, `? :` and `??`."
+          : "- Shell commands run in bash, each in a new shell in this folder: a `cd`, a variable or a function is gone in the next command.",
         SANDBOX_FILE_RULE,
       ].join("\n"),
     );
@@ -696,7 +698,8 @@ describe("the sandbox (D20)", () => {
         path.join(common, "worktrees", "boxed", "gitdir"),
         path.join(common, "worktrees", "boxed", "config.worktree"),
         path.join(worktree, ".git"),
-        ...toolchainPaths(),
+        // By the names the sandbox mounts them at (linux-tasks.test.ts).
+        ...(process.platform === "win32" ? toolchainPaths() : mountNames(toolchainPaths(), [...sandbox.readwrite, ...sandbox.readonly])),
       ]),
     );
     // Worktree config is read with extensions.worktreeConfig: there's a file for the read-only rule to hold.
@@ -710,13 +713,14 @@ describe("the sandbox (D20)", () => {
     expect(sandbox.unfilteredNetwork).toBe(true);
     expect(sandbox.allowDevToolAccess).toBe(true);
     const init = readFileSync(sandbox.initScript, "utf8");
-    expect(init).toContain(`$env:npm_config_cache = '${path.join(worktreeRoot, ".aria", "cache", "npm")}'`);
-    expect(init).toContain(`$env:DOTNET_CLI_HOME = '${path.join(worktreeRoot, ".aria", "cache", "dotnet")}'`);
-    expect(init).toContain(`$env:CARGO_HOME = '${path.join(worktreeRoot, ".aria", "cache", "cargo")}'`);
+    const set = (name: string, value: string) => (process.platform === "win32" ? `$env:${name} = '${value}'` : `export ${name}='${value}'`);
+    expect(init).toContain(set("npm_config_cache", path.join(worktreeRoot, ".aria", "cache", "npm")));
+    expect(init).toContain(set("DOTNET_CLI_HOME", path.join(worktreeRoot, ".aria", "cache", "dotnet")));
+    expect(init).toContain(set("CARGO_HOME", path.join(worktreeRoot, ".aria", "cache", "cargo")));
     expect(init).not.toContain("GH_CONFIG_DIR");
-    expect(init).toContain("$env:GH_PROMPT_DISABLED = '1'");
-    // R1: Windows PowerShell 5.1 reads files and command output as UTF-8 (encoding-r1.test.ts runs it).
-    expect(init).toContain("$global:PSDefaultParameterValues['Get-Content:Encoding'] = 'UTF8'");
+    expect(init).toContain(set("GH_PROMPT_DISABLED", "1"));
+    // R1: Windows PowerShell 5.1 reads files and command output as UTF-8 (encoding-r1.test.ts runs it). Bash does without being told.
+    expect(init.includes("$global:PSDefaultParameterValues['Get-Content:Encoding'] = 'UTF8'")).toBe(process.platform === "win32");
     expect(task(engine, started.id)!.sandboxed).toBe(true);
     expect(worker(runtime, started).prompts[0]).toContain("You work in a workspace sandbox");
   });
@@ -729,6 +733,32 @@ describe("the sandbox (D20)", () => {
     const drive = path.parse(base).root;
     const found = toolchainPaths({ PATH: [bin, `"${scripts}"`, drive, os.homedir(), "relative\\bin", path.join(base, "missing")].join(path.delimiter), JAVA_HOME: path.join(base, "tools") });
     expect(found).toEqual([bin, path.join(base, "tools", "node"), scripts, path.join(base, "tools", "py"), path.join(base, "tools"), ...(existsSync(path.join(os.homedir(), ".rustup")) ? [path.join(os.homedir(), ".rustup")] : [])]);
+  });
+
+  it.runIf(process.platform === "linux")("on Linux only when a command ran in it: else it says what's wrong and what to do, and tasks run without", async () => {
+    const { make, runtime } = setup();
+    const commands: string[] = [];
+    Object.assign(runtime, {
+      runSandboxed: async ({ command }: { command: string }) => {
+        commands.push(command);
+        return { ok: false, output: "Bubblewrap: sandbox networking requires 'slirp4netns' on PATH: No such file or directory (os error 2)" };
+      },
+    });
+    runtime.workerScripts.push({ steps: [{ complete: "ok" }] });
+    const engine = make();
+    await engine.start();
+    // The trial. What's missing was said, so there's nothing more to ask.
+    expect(commands).toEqual([expect.stringContaining("> ran")]);
+    // What the runtime gets as environment is the list, not ARIA's own.
+    expect(runtime.startOptions?.environment).toMatchObject({ HOME: process.env.HOME, COPILOT_DISABLE_LOGIN_SHELL_ENV: "1" });
+    expect(runtime.startOptions?.environment).not.toHaveProperty("VITEST");
+    const { supported, reason, fix } = engine.getState().policy.sandbox;
+    expect(supported).toBe(false);
+    expect(reason).toMatch(/^`slirp4netns`/);
+    expect(fix).toMatch(/Reconnect/);
+    const started = await engine.startTask({ repoId: repoId(engine), brief: "No box" });
+    await until(() => stateOf(engine, started.id) === "done");
+    expect(task(engine, started.id)!.sandboxed).toBe(false);
   });
 
   it("runs without it when the PC can't, or you turned it off, and says so", async () => {

@@ -1,9 +1,22 @@
-import type { ModelOption, Profile, ProfilePolicy, TaskMode, TimesheetRounding } from "@aria/protocol";
+import {
+  MAX_NATIVE_CREDITS_PER_USD,
+  type ModelOption,
+  type NativeCreditRate,
+  type NativeRuntimeKind,
+  type OllamaState,
+  type Profile,
+  type ProfilePolicy,
+  type TaskMode,
+  type TimesheetRounding,
+} from "@aria/protocol";
 import { Pencil, Plus, Star, Trash } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ENGINE_LABELS, offeredTo } from "../models";
 import { selectAgents, useAria } from "../store";
 import { AgentSelectOptions } from "./AgentOptions";
 import { SettingsSection } from "./Settings";
+import { useWords } from "../words";
+import { say } from "../pc";
 
 const PRICE_WORDS: Record<string, string> = { low: "Low cost", medium: "Medium cost", high: "High cost", very_high: "Very high cost" };
 const CATEGORY_ORDER = ["lightweight", "versatile", "powerful"];
@@ -13,11 +26,22 @@ const CATEGORY_LABELS: Record<string, string> = { lightweight: "Lightweight", ve
 export const authorLines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 export const authorLinesOk = (lines: readonly string[]): boolean => lines.length <= 50 && lines.every((l) => l.length <= 200);
 
+type ModelGroups = Array<{ key: string; models: ModelOption[] }>;
+
+/** The groups with only the models this kind of session can run on. */
+const forKind = (groups: ModelGroups, kind: string): ModelGroups =>
+  groups.map((g) => ({ ...g, models: g.models.filter((m) => offeredTo(m, kind)) })).filter((g) => g.models.length > 0);
+
 const priceWord = (m: ModelOption) => (m.priceCategory ? (PRICE_WORDS[m.priceCategory] ?? m.priceCategory) : "Price unknown");
 const effortLabel = (e: string) => (e === "none" ? "None (no reasoning)" : e === "xhigh" ? "Extra high" : e[0]!.toUpperCase() + e.slice(1));
 
-/** Customize › Models & budget (PLAN.md §4.12, D81): the ARIA (Conductor) slot, worker profiles, the daily budget, the Timekeeper and the utility model. Billing is token-based (§4.11). */
+/**
+ * Customize › Models & budget (PLAN.md §4.12, D81): the ARIA (Conductor) slot, worker profiles, the daily budget, the
+ * Timekeeper and the utility model, and in ARIA Preview where the kinds of session ARIA's own runtime runs start (D96).
+ * Billing is token-based (§4.11).
+ */
 export function CustomizeModels() {
+  const edition = useAria((s) => s.appEdition);
   const models = useAria((s) => s.models);
   const conductor = useAria((s) => s.conductor);
   const save = useAria((s) => s.saveConductorModel);
@@ -52,14 +76,15 @@ export function CustomizeModels() {
       const key = m.category && CATEGORY_ORDER.includes(m.category) ? m.category : "other";
       byCategory.set(key, [...(byCategory.get(key) ?? []), m]);
     }
-    return [...CATEGORY_ORDER, "other"].filter((k) => byCategory.has(k)).map((k) => ({ key: k, models: byCategory.get(k)! }));
+    const all = [...CATEGORY_ORDER, "other"].filter((k) => byCategory.has(k)).map((k) => ({ key: k, models: byCategory.get(k)! }));
+    return { conductor: forKind(all, "conductor"), worker: forKind(all, "worker"), timekeeper: forKind(all, "timekeeper"), utility: forKind(all, "utility") };
   }, [models]);
 
   const unchanged = model === (conductor.model ?? "") && effort === (conductor.reasoningEffort ?? "");
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-2xl space-y-5 p-6">
+      <div className="mx-auto max-w-2xl space-y-5 p-6 phone:p-3">
         <SettingsSection id="chat-model" testId="conductor-model" className="space-y-4">
           <div>
             <div className="font-medium">ARIA (the chat)</div>
@@ -85,7 +110,7 @@ export function CustomizeModels() {
               className="w-full rounded-md border border-line bg-canvas px-2 py-1.5 outline-none focus:border-accent"
             >
               {!selected && <option value="">{models.length ? "Choose a model" : "Loading models…"}</option>}
-              {groups.map((g) => (
+              {groups.conductor.map((g) => (
                 <optgroup key={g.key} label={CATEGORY_LABELS[g.key]}>
                   {g.models.map((m) => (
                     <option key={m.id} value={m.id} disabled={!m.enabled}>
@@ -146,14 +171,437 @@ export function CustomizeModels() {
           </div>
         </SettingsSection>
 
-        <WorkerProfiles groups={groups} />
+        <WorkerProfiles groups={groups.worker} />
 
         <DailyBudgetSlot />
 
-        <TimekeeperSlot groups={groups} />
+        <TimekeeperSlot groups={groups.timekeeper} />
 
-        <UtilitySlot groups={groups} />
+        <UtilitySlot groups={groups.utility} />
+
+        {edition === "preview" && <NativeRuntimeSlot />}
       </div>
+    </div>
+  );
+}
+
+/** What each kind of session ARIA Preview's switch moves is, in the section's words. */
+const NATIVE_KIND_LABELS: Record<NativeRuntimeKind, { title: string; detail: string }> = {
+  utility: { title: "Utility summaries", detail: "The Morning brief's overview, and sorting Outlook mail when Utility model is on." },
+  drafter: {
+    title: "Draft a config",
+    detail: "Drafting a task tracker config. A draft from a server only Copilot's sign-in reaches still runs on Copilot's runtime.",
+  },
+  timekeeper: {
+    title: "Timesheet drafts",
+    detail:
+      "The Timekeeper's daily draft. It runs on ARIA's own only when ARIA reaches every server it reads (Work IQ, your tracker) itself; GitHub's tools come from GitHub's own server, with your gh sign-in.",
+  },
+  conductor: {
+    title: "ARIA's conversation",
+    detail:
+      "ARIA itself. It moves between answers, in a fresh conversation: the current one can't move to the other runtime. Your messages in the chat stay, but ARIA starts without the earlier conversation.",
+  },
+};
+
+/**
+ * ARIA Preview only (D96): which kinds of session start on ARIA's own runtime, on Anthropic's or OpenAI's models or local
+ * ones from Ollama, instead of Copilot's. Each switch applies to the next session of its kind; one that's running stays where it started.
+ */
+function NativeRuntimeSlot() {
+  const state = useAria((s) => s.nativeRuntime);
+  const setKind = useAria((s) => s.setNativeRuntimeKind);
+  const setAll = useAria((s) => s.setAllNativeRuntimeKinds);
+  const [busy, setBusy] = useState<NativeRuntimeKind | "all" | null>(null);
+  const locked = !state.available || state.fromEnvironment;
+  // The engine every kind is on, or none of them when they differ.
+  const everyKind = state.kinds.every((k) => k.runtime === state.kinds[0]?.runtime) ? state.kinds[0]?.runtime : undefined;
+  return (
+    <SettingsSection id="native-runtime" testId="native-runtime" className="space-y-4">
+      <div>
+        <div className="font-medium">ARIA's own runtime (preview)</div>
+        <div className="text-xs text-muted">
+          ARIA Preview can run these on ARIA's own runtime, on Anthropic's or OpenAI's models or local ones from Ollama, instead
+          of Copilot's. A change applies to the next one that starts; one that's running stays where it started.
+        </div>
+        <div className="mt-1 text-xs text-muted" data-testid="native-runtime-credentials">
+          It signs in with the keys you save here. With none, it uses <code>ANTHROPIC_API_KEY</code> or the profile{" "}
+          <code className="whitespace-nowrap">ant auth login</code> saved for Anthropic, and <code>OPENAI_API_KEY</code> for OpenAI, whose
+          models are offered only with a key. Its calls go to your own accounts there, and count in AI credits here.
+        </div>
+      </div>
+
+      <ApiKeyField provider="anthropic" saved={state.anthropicKey} />
+      <ApiKeyField provider="openai" saved={state.openaiKey} />
+      {state.ollama && <LocalModelsField ollama={state.ollama} />}
+      <NativeCreditRateField rate={state.creditRate} />
+
+      {state.fromEnvironment && (
+        <div className="rounded-md border border-line bg-canvas/50 px-3 py-2 text-xs" data-testid="native-runtime-environment">
+          In this development build, <code>ARIA_NATIVE_RUNTIME</code> decides where these run, so the switches change nothing
+          until it's unset.
+        </div>
+      )}
+      {!state.available && (
+        <div className="rounded-md border border-line bg-canvas/50 px-3 py-2 text-xs" data-testid="native-runtime-unavailable">
+          ARIA's own runtime isn't there to switch to yet.
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-3 border-b border-line pb-3 phone:flex-col phone:items-stretch phone:gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium">Everything</div>
+          <div className="text-xs text-muted" data-testid="native-runtime-all-note">
+            {everyKind ? "All of the below." : "Mixed: the ones below are on different engines."}
+          </div>
+        </div>
+        <div role="group" aria-label="Engine for everything" className="inline-flex shrink-0 rounded border border-line bg-canvas p-0.5 text-xs">
+          {(["copilot", "native"] as const).map((runtime) => (
+            <button
+              key={runtime}
+              type="button"
+              data-testid={`native-runtime-all-${runtime}`}
+              aria-pressed={everyKind === runtime}
+              disabled={locked || busy !== null}
+              onClick={async () => {
+                setBusy("all");
+                try {
+                  await setAll(runtime === "native");
+                } finally {
+                  setBusy(null);
+                }
+              }}
+              className={`rounded px-2 py-0.5 disabled:opacity-60 phone:flex-1 ${everyKind === runtime ? "bg-accent text-white" : "text-muted hover:text-fg"}`}
+            >
+              {ENGINE_LABELS[runtime]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ul className="space-y-3">
+        {state.kinds.map((k) => {
+          const label = NATIVE_KIND_LABELS[k.kind];
+          return (
+            <li key={k.kind} className="space-y-1" data-testid={`native-runtime-kind-${k.kind}`}>
+              <div className="flex items-start justify-between gap-3 phone:flex-col phone:items-stretch phone:gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm">{label.title}</div>
+                  <div className="text-xs text-muted">{label.detail}</div>
+                </div>
+                <select
+                  data-testid={`native-runtime-${k.kind}`}
+                  aria-label={`Engine for ${label.title}`}
+                  value={k.runtime}
+                  disabled={locked || busy !== null}
+                  onChange={async (e) => {
+                    setBusy(k.kind);
+                    try {
+                      await setKind(k.kind, e.target.value === "native");
+                    } finally {
+                      setBusy(null);
+                    }
+                  }}
+                  className="w-44 shrink-0 rounded border border-line bg-canvas px-2 py-1 text-xs text-fg outline-none focus:border-accent disabled:opacity-60 phone:w-full"
+                >
+                  <option value="copilot">{ENGINE_LABELS.copilot}</option>
+                  <option value="native">{ENGINE_LABELS.native}</option>
+                </select>
+              </div>
+              {k.note && (
+                <div className="text-xs text-warn" data-testid={`native-runtime-${k.kind}-note`}>
+                  {k.note}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </SettingsSection>
+  );
+}
+
+/** What each provider's key field says: its name, what a key looks like, and what it signs in with once removed. */
+const API_KEY_FIELDS = {
+  anthropic: {
+    label: "Anthropic API key",
+    placeholder: "sk-ant-…",
+    saved: ". ARIA's own runtime signs in to Anthropic with it from its next request.",
+    removed: (
+      <>
+        Removed. ARIA's own runtime signs in with <code>ANTHROPIC_API_KEY</code> or <code className="whitespace-nowrap">ant auth login</code> again.
+      </>
+    ),
+  },
+  openai: {
+    label: "OpenAI API key",
+    placeholder: "sk-…",
+    saved: ". OpenAI's models are offered now, and ARIA's own runtime signs in to OpenAI with it from its next request.",
+    removed: (
+      <>
+        Removed. OpenAI's models are offered only while <code>OPENAI_API_KEY</code> is set.
+      </>
+    ),
+  },
+} as const;
+
+/**
+ * A provider's API key ARIA's own runtime signs in with (D92, D96), kept in the OS keychain: you can replace it or remove
+ * it, not read it back. Its next request to that provider uses the key saved here.
+ */
+function ApiKeyField({ provider, saved }: { provider: keyof typeof API_KEY_FIELDS; saved: boolean }) {
+  const words = useWords();
+  const field = API_KEY_FIELDS[provider];
+  const setKey = useAria((s) => (provider === "anthropic" ? s.setAnthropicApiKey : s.setOpenAIApiKey));
+  const actionError = useAria((s) => s.actionError);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<"saved" | "removed" | "failed" | null>(null);
+  const save = async (key: string | null) => {
+    setBusy(true);
+    setResult(null);
+    try {
+      if (await setKey(key)) {
+        setInput("");
+        setResult(key ? "saved" : "removed");
+      } else {
+        setResult("failed");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-1 text-xs">
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (input.trim() && !busy) void save(input.trim());
+        }}
+      >
+        <label className="min-w-[220px] flex-1 text-muted">
+          {field.label} (<span data-testid={`${provider}-key-status`}>{saved ? `saved in ${words.theKeychain}` : "none saved"}</span>)
+          <input
+            type="password"
+            data-testid={`${provider}-key`}
+            autoComplete="off"
+            spellCheck={false}
+            value={input}
+            placeholder={saved ? "A new key replaces it…" : field.placeholder}
+            onChange={(e) => setInput(e.target.value)}
+            className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 font-mono text-fg outline-none focus:border-accent"
+          />
+        </label>
+        <button type="submit" data-testid={`${provider}-key-save`} disabled={busy || !input.trim()} className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40">
+          Save key
+        </button>
+        {saved && (
+          <button
+            type="button"
+            data-testid={`${provider}-key-remove`}
+            disabled={busy}
+            onClick={() => void save(null)}
+            className="rounded border border-line px-2.5 py-1 text-muted hover:border-bad hover:text-bad disabled:opacity-40"
+          >
+            Remove key
+          </button>
+        )}
+      </form>
+      {result === "saved" && (
+        <div className="text-ok" data-testid={`${provider}-key-saved`} role="status">
+          Saved in {words.theKeychain}
+          {field.saved}
+        </div>
+      )}
+      {result === "removed" && (
+        <div className="text-ok" data-testid={`${provider}-key-saved`} role="status">
+          {field.removed}
+        </div>
+      )}
+      {result === "failed" && actionError && (
+        <div className="text-bad" role="alert">
+          {actionError}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Local models from Ollama on ARIA's own runtime (D96): off until you turn them on, then ARIA looks for them each time
+ * it lists its models, and when you press Look again. They run on this PC and cost nothing.
+ */
+function LocalModelsField({ ollama }: { ollama: OllamaState }) {
+  const setOn = useAria((s) => s.setLocalModels);
+  const actionError = useAria((s) => s.actionError);
+  // What you just asked for, shown at once while ARIA looks (null: nothing asked).
+  const [asked, setAsked] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  const busy = asked !== null;
+  const on = asked ?? ollama.on;
+  const change = async (next: boolean) => {
+    setAsked(next);
+    setFailed(false);
+    try {
+      setFailed(!(await setOn(next)));
+    } finally {
+      setAsked(null);
+    }
+  };
+
+  let status: ReactNode;
+  let warn = false;
+  if (asked === true) {
+    status = `Looking for them at ${ollama.host}…`;
+  } else if (!on) {
+    status = "Off: ARIA doesn't connect to Ollama.";
+  } else if (ollama.problem) {
+    status = ollama.problem;
+    warn = true;
+  } else if (ollama.models === undefined) {
+    status = `It looks for them at ${ollama.host} once ARIA has started.`;
+  } else if (ollama.models === 0) {
+    status = (
+      <>
+        Ollama at {ollama.host} has no model ARIA can use. Pull one with <code>ollama pull</code>, then look again.
+      </>
+    );
+    warn = true;
+  } else {
+    status = `${ollama.models === 1 ? "1 model" : `${ollama.models} models`} found at ${ollama.host}. One that can't call tools runs only the Utility summaries.`;
+  }
+
+  return (
+    <div className="space-y-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 text-fg">
+          <input type="checkbox" data-testid="ollama-on" checked={on} disabled={busy} onChange={(e) => void change(e.target.checked)} />
+          Offer local models from Ollama
+        </label>
+        {on && (
+          <button
+            type="button"
+            data-testid="ollama-look"
+            disabled={busy}
+            onClick={() => void change(true)}
+            className="rounded border border-line px-2.5 py-1 text-muted hover:border-accent hover:text-fg disabled:opacity-40"
+          >
+            Look again
+          </button>
+        )}
+      </div>
+      <div className={warn ? "text-warn" : "text-muted"} data-testid="ollama-status">
+        {say("They run on this PC and cost nothing.")} {status}
+      </div>
+      {failed && actionError && (
+        <div className="text-bad" role="alert">
+          {actionError}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A rate as the section shows it: four significant digits at most (94.74, 100, 0.5). */
+const rateText = (rate: number): string => String(Number(rate.toPrecision(4)));
+
+/**
+ * The AI credits per US dollar ARIA's own runtime counts what it spends at (D92): Anthropic and OpenAI bill in US dollars, ARIA's
+ * daily budget and its models' prices are in AI credits. Empty: Copilot's prices give it. In a development build,
+ * `ARIA_NATIVE_CREDITS_PER_USD` wins.
+ */
+function NativeCreditRateField({ rate }: { rate: NativeCreditRate }) {
+  const setRate = useAria((s) => s.setNativeCreditRate);
+  const actionError = useAria((s) => s.actionError);
+  const setHere = rate.source === "setting" && rate.perUsd !== undefined ? rate.perUsd : null;
+  const [input, setInput] = useState(setHere === null ? "" : String(setHere));
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<"saved" | "cleared" | "failed" | null>(null);
+  useEffect(() => setInput(setHere === null ? "" : String(setHere)), [setHere]);
+
+  const fromEnvironment = rate.source === "environment";
+  const parsed = input.trim() ? Number(input.trim()) : null;
+  const valid = parsed === null || (Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_NATIVE_CREDITS_PER_USD);
+  const unchanged = parsed === setHere;
+  const save = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      setResult((await setRate(parsed)) ? (parsed === null ? "cleared" : "saved") : "failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let status: string;
+  if (rate.perUsd === undefined) {
+    status = "No rate: none of its models has a price in Copilot's list, so what it spends isn't counted in the daily budget. Set one here to count it.";
+  } else if (fromEnvironment) {
+    status = `In this development build, ARIA_NATIVE_CREDITS_PER_USD sets it to ${rateText(rate.perUsd)} AI credits per US dollar, so this field changes nothing until it's unset.`;
+  } else if (rate.source === "setting") {
+    status = `It counts at ${rateText(rate.perUsd)} AI credits per US dollar, the rate set here.${rate.copilot !== undefined ? ` Copilot's prices give ${rateText(rate.copilot)}.` : ""}`;
+  } else {
+    status = `It counts at ${rateText(rate.perUsd)} AI credits per US dollar, from Copilot's prices for the models both runtimes have.`;
+  }
+
+  return (
+    <div className="space-y-1 text-xs">
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid && !unchanged && !busy && !fromEnvironment) void save();
+        }}
+      >
+        <label className="min-w-[220px] flex-1 text-muted">
+          AI credits per US dollar
+          <input
+            data-testid="native-credit-rate"
+            inputMode="decimal"
+            autoComplete="off"
+            value={input}
+            disabled={fromEnvironment}
+            placeholder={rate.copilot !== undefined ? `Copilot's prices: ${rateText(rate.copilot)}` : "None"}
+            onChange={(e) => {
+              setResult(null);
+              setInput(e.target.value);
+            }}
+            className="mt-1 block w-full rounded border border-line bg-canvas px-2 py-1 text-fg outline-none focus:border-accent disabled:opacity-40"
+          />
+        </label>
+        <button
+          type="submit"
+          data-testid="native-credit-rate-save"
+          disabled={busy || !valid || unchanged || fromEnvironment}
+          className="rounded bg-accent px-2.5 py-1 text-white disabled:opacity-40"
+        >
+          Save rate
+        </button>
+      </form>
+      <div className={rate.perUsd === undefined ? "text-warn" : "text-muted"} data-testid="native-credit-rate-status">
+        Anthropic and OpenAI bill in US dollars, and ARIA counts what that comes to in AI credits. {status}
+      </div>
+      {!valid && (
+        <div className="text-bad" data-testid="native-credit-rate-error">
+          Enter a number above 0, up to {MAX_NATIVE_CREDITS_PER_USD.toLocaleString("en-US")}, or leave it empty for Copilot's prices.
+        </div>
+      )}
+      {result === "saved" && (
+        <div className="text-ok" data-testid="native-credit-rate-saved" role="status">
+          Saved. It counts at this rate from its next cost on; what it counted before stays.
+        </div>
+      )}
+      {result === "cleared" && (
+        <div className="text-ok" data-testid="native-credit-rate-saved" role="status">
+          {rate.copilot !== undefined ? "Cleared. It counts at Copilot's prices from its next cost on." : "Cleared. Copilot's prices give no rate, so what it spends isn't counted."}
+        </div>
+      )}
+      {result === "failed" && actionError && (
+        <div className="text-bad" role="alert">
+          {actionError}
+        </div>
+      )}
     </div>
   );
 }
@@ -289,7 +737,7 @@ function DailyBudgetSlot() {
 }
 
 /** Phase 6B (PLAN.md §4.12, §10 Phase 6B): Optional Utility model slot for AI-written summaries (morning brief). */
-function UtilitySlot({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function UtilitySlot({ groups }: { groups: ModelGroups }) {
   const models = useAria((s) => s.models);
   const utility = useAria((s) => s.utility);
   const saveUtility = useAria((s) => s.saveUtilitySettings);
@@ -426,7 +874,7 @@ function UtilitySlot({ groups }: { groups: Array<{ key: string; models: ModelOpt
 }
 
 /** Phase 5C (PLAN.md §4.12, §4.14): the Timekeeper's model + effort slot and daily timesheet settings. */
-function TimekeeperSlot({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function TimekeeperSlot({ groups }: { groups: ModelGroups }) {
   const models = useAria((s) => s.models);
   const timekeeper = useAria((s) => s.timekeeper);
   const saveTimekeeper = useAria((s) => s.saveTimekeeperSettings);
@@ -537,7 +985,7 @@ function TimekeeperSlot({ groups }: { groups: Array<{ key: string; models: Model
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 phone:grid-cols-2">
         <label className="block space-y-1">
           <span className="text-xs text-muted">Expected hours / day</span>
           <input
@@ -688,7 +1136,7 @@ const toDraft = (p?: Profile): ProfileDraft => ({
   budget: p?.budgetCredits !== undefined ? String(p.budgetCredits) : "",
 });
 
-function ProfileForm({ initial, groups, onDone }: { initial?: Profile; groups: Array<{ key: string; models: ModelOption[] }>; onDone: () => void }) {
+function ProfileForm({ initial, groups, onDone }: { initial?: Profile; groups: ModelGroups; onDone: () => void }) {
   const models = useAria((s) => s.models);
   const agents = useAria(selectAgents);
   const saveProfile = useAria((s) => s.saveProfile);
@@ -841,7 +1289,7 @@ function FixItUses() {
 }
 
 /** Worker profiles and who picks them (PLAN.md §4.12). */
-function WorkerProfiles({ groups }: { groups: Array<{ key: string; models: ModelOption[] }> }) {
+function WorkerProfiles({ groups }: { groups: ModelGroups }) {
   const profiles = useAria((s) => s.profiles);
   const policy = useAria((s) => s.profilePolicy);
   const editingProfileId = useAria((s) => s.ui.editingProfileId);
@@ -893,7 +1341,7 @@ function WorkerProfiles({ groups }: { groups: Array<{ key: string; models: Model
           editing === p.id ? (
             <ProfileForm key={p.id} initial={p} groups={groups} onDone={finishEditing} />
           ) : (
-            <div key={p.id} className="flex items-start gap-2 rounded-md border border-line px-3 py-2" data-testid="profile" data-profile={p.name}>
+            <div key={p.id} className="flex items-start gap-2 rounded-md border border-line px-3 py-2 phone:flex-wrap" data-testid="profile" data-profile={p.name}>
               <button
                 title={p.isDefault ? "The default profile" : "Make this the default"}
                 data-testid="profile-default"
@@ -902,7 +1350,7 @@ function WorkerProfiles({ groups }: { groups: Array<{ key: string; models: Model
               >
                 <Star className={`h-4 w-4 ${p.isDefault ? "fill-current" : ""}`} />
               </button>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 phone:order-first phone:basis-full">
                 <div className="text-sm font-medium">
                   {p.name}
                   {p.isDefault && <span className="ml-2 text-xs font-normal text-muted">default</span>}

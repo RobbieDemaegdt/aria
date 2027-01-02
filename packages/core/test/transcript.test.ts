@@ -3,7 +3,7 @@
  * show (PLAN.md §5.3).
  */
 import { readFileSync } from "node:fs";
-import type { SessionEvent } from "@github/copilot-sdk";
+import type { SessionEvent } from "@microsoft/copilot-sdk";
 import { describe, expect, it } from "vitest";
 import { TranscriptMapper } from "../src/runtime/sdk-transcript.ts";
 

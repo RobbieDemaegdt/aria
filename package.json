@@ -32,7 +32,11 @@
     "pack": "npm run pack -w @aria/desktop",
     "dist": "npm run dist -w @aria/desktop",
     "e2e": "npm run e2e -w @aria/desktop",
-    "e2e:real": "npm run e2e:real -w @aria/desktop"
+    "e2e:real": "npm run e2e:real -w @aria/desktop",
+    "coverage": "node tools/coverage/run.mjs",
+    "coverage:unit": "node tools/coverage/run.mjs unit",
+    "coverage:ui": "node tools/coverage/run.mjs ui",
+    "coverage:report": "node tools/coverage/run.mjs report"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -40,6 +44,10 @@
     "eslint": "10.14.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",
+    "istanbul-lib-coverage": "3.2.2",
+    "istanbul-lib-instrument": "6.0.3",
+    "istanbul-lib-report": "3.0.1",
+    "istanbul-reports": "3.2.0",
     "typescript": "7.0.2",
     "vitest": "5.0.5"
   },

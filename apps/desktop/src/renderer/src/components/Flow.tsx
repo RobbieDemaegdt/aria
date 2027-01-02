@@ -235,7 +235,7 @@ export function AlwaysAllow({
           {error}
         </div>
       )}
-      <div className="flex gap-1.5">
+      <div className="flex gap-1.5 phone:gap-2">
         <button type="submit" data-testid="offer-save" className={primary} disabled={blocked || busy}>
           {permissionId ? "Approve & always allow" : "Save rule"}
         </button>
@@ -324,7 +324,7 @@ export function SaveMemory({ text, from, taskId, children }: { text: string; fro
           {error}
         </div>
       )}
-      <div className="flex gap-1.5">
+      <div className="flex gap-1.5 phone:gap-2">
         <button type="submit" data-testid="memory-save" className={primary} disabled={Boolean(hint) || busy}>
           Save note
         </button>

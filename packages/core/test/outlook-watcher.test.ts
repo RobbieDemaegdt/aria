@@ -7,7 +7,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import type { CardItem, EngineEvent } from "@aria/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  cleanUntrustedText,
   evaluateOutlookMessageRules,
+  EXTERNAL_EMAIL_BANNER_RULES,
   FakeRuntime,
   formatOutlookDigestLine,
   formatOutlookToastTitle,
@@ -17,6 +19,7 @@ import {
   ManualClock,
   parseOutlookMessagesPayload,
   parseUtilityTriageResponse,
+  stripExternalEmailBanners,
   validateOutlookWebLink,
 } from "../src/index.ts";
 import { acmeTracker } from "./helpers/acme.ts";
@@ -99,7 +102,113 @@ describe("Outlook email watcher: payload parsing, webLink validation, and Stage 
     });
   });
 
-  it("filters out automated/GitHub/read/CC-only noise and scores VIP, High-importance, and action-needed emails", () => {
+  it("strips leading external-sender warning banners before truncating previews while preserving normal text", () => {
+    expect(
+      stripExternalEmailBanners(
+        "This message was sent from outside the company. Please do not click links or open attachments unless you recognise the source of this email and know the content is safe. Hi Sam, can we ship today?",
+      ),
+    ).toBe("Hi Sam, can we ship today?");
+
+    expect(
+      stripExternalEmailBanners(
+        "CAUTION: This email originated from outside of the organization. Do not click links or open attachments unless you recognize the sender and know the content is safe. Learn why this is important [https://aka.ms/LearnAboutSenderIdentification] Attached is the invoice.",
+      ),
+    ).toBe("Attached is the invoice.");
+
+    expect(
+      stripExternalEmailBanners(
+        "You don’t often get email from vendor@external.example. Learn why this is important Please review the contract.",
+      ),
+    ).toBe("Please review the contract.");
+
+    expect(
+      stripExternalEmailBanners(
+        "[EXTERNAL] - Some people who received this message don't often get email from partner@external.com. Learn why this is important This message was sent from outside the company. Please do not click links or open attachments unless you recognise the source of this email and know the content is safe. Can you confirm tomorrow's call?",
+      ),
+    ).toBe("Can you confirm tomorrow's call?");
+
+    expect(
+      stripExternalEmailBanners(
+        "This message was sent from outside the company. Please do not click links or open attachments unless you recognise the source of this",
+      ),
+    ).toBe("");
+
+    // Safe guardrails: normal emails and mid-body quoted disclaimers are untouched
+    expect(stripExternalEmailBanners("External API docs are ready for review.")).toBe(
+      "External API docs are ready for review.",
+    );
+    expect(stripExternalEmailBanners("Caution: please restart the staging server before deploying.")).toBe(
+      "Caution: please restart the staging server before deploying.",
+    );
+    expect(stripExternalEmailBanners("Why is this important? Because the release ships Friday.")).toBe(
+      "Why is this important? Because the release ships Friday.",
+    );
+    expect(stripExternalEmailBanners("- First bullet item")).toBe("- First bullet item");
+    expect(
+      stripExternalEmailBanners("Hi Sam, I forwarded this note: This message was sent from outside the company."),
+    ).toBe("Hi Sam, I forwarded this note: This message was sent from outside the company.");
+
+    // Extensible custom rule support
+    expect(
+      stripExternalEmailBanners("GATEWAY NOTICE: Unverified sender. Real message body.", [
+        ...EXTERNAL_EMAIL_BANNER_RULES,
+        { id: "custom-gateway", pattern: /^gateway\s+notice:\s*unverified\s+sender\.\s*/i },
+      ]),
+    ).toBe("Real message body.");
+
+    // cleanUntrustedText behavior remains unchanged
+    expect(cleanUntrustedText("<b>Hello!</b>", 5)).toBe("Hell…");
+
+    // HTML banners, banner-only previews, and post-strip 600-char truncation in parseOutlookMessagesPayload
+    const realBody500 = "A".repeat(490) + " ACME-456?";
+    const parsed = parseOutlookMessagesPayload(
+      acmeTracker,
+      {
+        value: [
+          {
+            id: "msg-html-banner",
+            subject: "Deployment check",
+            from: { emailAddress: { name: "Vendor", address: "vendor@outside.example" } },
+            toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+            receivedDateTime: "2026-11-03T09:00:00Z",
+            isRead: false,
+            isDraft: false,
+            importance: "normal",
+            bodyPreview:
+              "<table><tr><td><strong>WARNING:</strong>&nbsp;This email originated from outside your organisation. Do not click links or open attachments unless you recognise the sender and know the content is safe.</td></tr></table><p>" +
+              realBody500 +
+              "</p>",
+          },
+          {
+            id: "msg-banner-only",
+            subject: "FYI",
+            from: { emailAddress: { name: "Partner", address: "partner@outside.example" } },
+            toRecipients: [{ emailAddress: { name: "Team", address: "team@example.com" } }],
+            ccRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+            receivedDateTime: "2026-11-03T08:00:00Z",
+            isRead: false,
+            isDraft: false,
+            importance: "normal",
+            bodyPreview:
+              "This message was sent from outside the company. Please do not click links or open attachments unless you recognise the source of this email and know the content is safe.",
+          },
+        ],
+      },
+      1_700_000_000_000,
+    );
+
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0]!.messageId).toBe("msg-html-banner");
+    expect(parsed[0]!.preview).toBe(realBody500);
+    expect(parsed[0]!.trackerTaskId).toBe("ACME-456");
+
+    expect(parsed[1]!.messageId).toBe("msg-banner-only");
+    expect(parsed[1]!.preview).toBeUndefined();
+    // Stripping the "Please do not click..." banner prevents a false-positive action cue on CC-only FYI mail
+    expect(evaluateOutlookMessageRules(acmeTracker, parsed[1]!, { addresses: ["sam@example.com"] }).candidate).toBe(false);
+  });
+
+  it("filters out automated/GitHub/read/CC-only noise and scores action-needed emails", () => {
     const baseMsg = {
       messageId: "m1",
       subject: "Weekly newsletter",
@@ -139,27 +248,9 @@ describe("Outlook email watcher: payload parsing, webLink validation, and Stage 
           toAddresses: ["team@example.com"],
           ccAddresses: ["sam@example.com"],
         },
-        { userEmail: "sam@example.com" },
+        { addresses: ["sam@example.com"] },
       ).candidate,
     ).toBe(false);
-
-    // VIP sender -> urgent
-    expect(
-      evaluateOutlookMessageRules(
-        acmeTracker,
-        {
-          ...baseMsg,
-          fromName: "Thomas",
-          fromAddress: "thomas@example.com",
-          subject: "Quick sync",
-        },
-        { vipSenders: ["thomas@example.com"] },
-      ),
-    ).toMatchObject({
-      candidate: true,
-      urgency: "urgent",
-      recipientRole: "to",
-    });
 
     // Direct question -> action_needed
     expect(
@@ -630,7 +721,10 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     const runtime = new FakeRuntime();
     (runtime as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
     (runtime as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    // Who you are (`/me`) is asked of the unified server too: here it doesn't say (outlook-rules.test.ts has the answer).
+    const whoAmI = (args: Record<string, unknown>) => String((args.entityUrls as string[] | undefined)?.[0]).startsWith("/me?");
     runtime.runMcpAction = async (req) => {
+      if (whoAmI(req.approvedArgs)) return { ok: false, error: "Not now." };
       calls.push({ server: req.server, tool: req.tool, args: req.approvedArgs });
       if (req.server === "Work IQ Mail") {
         return { ok: false, error: "Work IQ Mail needs signing in first (Customize › Integrations)." };
@@ -717,6 +811,7 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     (runtime2 as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
     (runtime2 as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
     runtime2.runMcpAction = async (req) => {
+      if (whoAmI(req.approvedArgs)) return { ok: false, error: "Not now." };
       calls2.push({ server: req.server, tool: req.tool, args: req.approvedArgs });
       if (req.server === "Work IQ Mail") {
         return { ok: false, error: "Work IQ Mail needs signing in first (Customize › Integrations)." };
@@ -813,5 +908,63 @@ describe("OutlookWatcher + AriaEngine end-to-end integration", () => {
     await engine3.start();
     expect(askCalls).toBe(0);
     expect((await engine3.myWork(false)).outlook).toBeUndefined();
+
+    // Case 4: Polls OAuth workiq via runMcpAction even before a Conductor model is configured, and falls back on "does not exist"
+    const dir4 = makeTempDir();
+    const calls4: Array<{ server: string; tool: string; model?: string }> = [];
+    const runtime4 = new FakeRuntime();
+    runtime4.models = []; // No Conductor model available/configured yet
+    (runtime4 as { mcpResults?: Record<string, unknown> }).mcpResults = undefined;
+    (runtime4 as { callMcpToolDirect?: unknown }).callMcpToolDirect = undefined;
+    runtime4.runMcpAction = async (req) => {
+      calls4.push({ server: req.server, tool: req.tool, ...(req.model ? { model: req.model } : {}) });
+      if (req.tool === "SearchMessagesQueryParameters") {
+        return { ok: false, error: "Tool 'Work-IQ-Mail-SearchMessagesQueryParameters' does not exist." };
+      }
+      return {
+        ok: true,
+        result: JSON.stringify({
+          value: [
+            {
+              id: "msg-nomodel-1",
+              subject: "Can you check this?",
+              from: { emailAddress: { name: "Dana", address: "dana@example.com" } },
+              toRecipients: [{ emailAddress: { name: "Sam", address: "sam@example.com" } }],
+              receivedDateTime: new Date(clock.now() - 10_000).toISOString(),
+              isRead: false,
+              isDraft: false,
+              importance: "high",
+              bodyPreview: "Urgent question.",
+            },
+          ],
+        }),
+      };
+    };
+    runtime4.inventoryResult = {
+      servers: [{ name: "Work IQ Mail", status: "connected", source: "plugin", sourcePlugin: "workiq" }],
+      tools: [{ name: "Work-IQ-Mail-SearchMessages", server: "Work IQ Mail", tool: "SearchMessages" }],
+    };
+    const engine4 = new AriaEngine({
+      dataDir: path.join(dir4, "data"),
+      runtime: runtime4,
+      projectRoots: [],
+      tracker: acmeTracker,
+      attentionClock: clock,
+      watchClock: clock,
+      watchJitter: 0,
+    });
+    engines.push(engine4);
+    await engine4.start();
+
+    for (let i = 0; i < 40 && calls4.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(calls4.map((c) => c.tool)).toEqual(["SearchMessagesQueryParameters", "SearchMessages"]);
+    expect(calls4[0]!.model).toBeUndefined();
+    const myWork4 = await engine4.myWork(false);
+    expect(myWork4.outlook?.status).toBe("ok");
+    expect(myWork4.outlook?.messages.map((m) => m.messageId)).toEqual(["msg-nomodel-1"]);
   });
 });

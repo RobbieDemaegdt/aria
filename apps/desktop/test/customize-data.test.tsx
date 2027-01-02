@@ -8,7 +8,7 @@ const MB = 1024 * 1024;
 const base: DataState = { retention: { enabled: true, keepDays: 30 }, fileBytes: 175 * MB, freeBytes: 0, cleaning: false, compactPending: false };
 const render = (state: Partial<DataState>, { saving = false, cleaning = false } = {}) =>
   renderToStaticMarkup(
-    <DataPanel state={{ ...base, ...state }} saving={saving} cleaning={cleaning} onRetention={() => Promise.resolve(true)} onCleanUp={() => undefined} />,
+    <DataPanel state={{ ...base, ...state }} saving={saving} cleaning={cleaning} onRetention={() => Promise.resolve(true)} onCleanUp={() => undefined} onImported={() => undefined} />,
   );
 
 describe("Customize › Data (D1)", () => {

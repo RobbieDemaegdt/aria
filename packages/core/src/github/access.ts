@@ -2,12 +2,15 @@
  * Who ARIA reads GitHub as (PLAN.md §4.6): in v1 the token comes from `gh auth token` while ARIA runs. It lives in
  * this module's memory only: never in the database, settings, events, the window, a log line, an error message or a
  * URL. GitHubAccess keeps the access state (signed in, offline, rate limited, …), the global pauses, and the login, and
- * notices when gh's account changes. gh's token only ever goes to https://api.github.com; a test's goes to loopback.
+ * notices when gh's account changes. gh's token only ever goes to https://api.github.com, and to GitHub's own MCP
+ * server at https://api.githubcopilot.com, which ARIA's own runtime reaches itself (runtime/native/mcp.ts: read-only,
+ * as Copilot's runtime has it built in); a test's goes to loopback.
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { GitHubAccountState, GitHubState, GitHubStatus } from "@aria/protocol";
+import { forHost, type GitHubAccountState, type GitHubState, type GitHubStatus } from "@aria/protocol";
 import { execa } from "execa";
+import { howToInstall, usualFolders } from "../util/install.ts";
 import type { Clock } from "../attention/clock.ts";
 import { GitHubClient, GitHubFailure, type Conditional, type GetResult, type Params, type Route } from "./client.ts";
 import type { FetchLike } from "./fetch.ts";
@@ -81,6 +84,27 @@ export function ghEnvironment(source: NodeJS.ProcessEnv): { env: Record<string, 
   return { env, ignored };
 }
 
+/**
+ * git's `-c` arguments for github.com's credentials: gh's, and no other helper (your credential manager isn't asked).
+ * `gh auth git-credential` answers for gh's active account only: asked for another signed-in one, it gives nothing. So
+ * with an `account`, a helper before it takes that account's token (`gh auth token --user`), which leaves gh's active
+ * account as it is. The token only goes through git's pipe, never on a command line.
+ */
+export function ghCredentialArgs(ghPath: string, account?: string): string[] {
+  const gh = `"${ghPath.replace(/\\/g, "/")}"`;
+  const user = account !== undefined ? asLogin(account) : undefined;
+  return [
+    "-c", "credential.helper=",
+    ...(user
+      ? [
+          "-c", `credential.https://github.com.username=${user}`,
+          "-c", `credential.https://github.com.helper=!f() { test "$1" = get || exit 0; t=$(${gh} auth token --hostname github.com --user "${user}" 2>/dev/null) && test -n "$t" && echo "username=${user}" && echo "password=$t"; exit 0; }; f`,
+        ]
+      : []),
+    "-c", `credential.https://github.com.helper=!${gh} auth git-credential`,
+  ];
+}
+
 const envValue = (source: NodeJS.ProcessEnv, name: string) => Object.entries(source).find(([k]) => k.toUpperCase() === name.toUpperCase())?.[1];
 
 /**
@@ -106,6 +130,7 @@ export function findGh(source: NodeJS.ProcessEnv, exists: (file: string) => bool
 
 /** Where gh is usually installed. */
 export function ghInstallPaths(source: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === "linux") return usualFolders(envValue(source, "HOME")).map((dir) => path.posix.join(dir, "gh"));
   if (platform !== "win32") return ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"];
   const get = (name: string) => envValue(source, name);
   const join = path.win32.join;
@@ -149,8 +174,10 @@ export const execGh: ExecLike = async (file, args, { env, timeoutMs }) => {
   };
 };
 
-const NO_CLI =
-  "ARIA can't find GitHub CLI (gh) on PATH or in its usual folders. Install it and sign in with `gh auth login`. Trying again only finds it in its usual folders (Program Files, scoop, Chocolatey); installed anywhere else, restart ARIA so it sees the new PATH.";
+const noCli = (platform: NodeJS.Platform = process.platform): string =>
+  platform === "win32"
+    ? "ARIA can't find GitHub CLI (gh) on PATH or in its usual folders. Install it and sign in with `gh auth login`. Trying again only finds it in its usual folders (Program Files, scoop, Chocolatey); installed anywhere else, restart ARIA so it sees the new PATH."
+    : `ARIA can't find GitHub CLI (gh) on PATH or in its usual folders. Install it (${howToInstall("gh", platform)}), sign in with \`gh auth login\`, then press Try again.`;
 const SIGNED_OUT = "GitHub CLI isn't signed in. Run `gh auth login` in a terminal, then press Try again.";
 const TOKEN_SHAPE = /^[A-Za-z0-9_]{20,255}$/;
 
@@ -259,7 +286,7 @@ export function ghAccounts(
       if (fromText.length === 0) return { ok: false, reason: "signed_out", message: SIGNED_OUT };
       return { ok: true, accounts: fromText, ...(ignored.length ? { ignored } : {}) };
     }
-    return { ok: false, reason: "no_cli", message: NO_CLI };
+    return { ok: false, reason: "no_cli", message: noCli(deps.platform) };
   };
 }
 
@@ -301,7 +328,7 @@ export function ghToken(
       if (!TOKEN_SHAPE.test(token)) return { ok: false, reason: "signed_out", message: "GitHub CLI gave ARIA something that isn't a token. Check `gh auth status` in a terminal, then press Try again." };
       return { ok: true, token, source: "GitHub CLI's sign-in", ...(ignored.length ? { ignored } : {}) };
     }
-    return { ok: false, reason: "no_cli", message: NO_CLI };
+    return { ok: false, reason: "no_cli", message: noCli(deps.platform) };
   };
 }
 
@@ -343,7 +370,7 @@ export function ghSwitchAccount(deps: { exec?: ExecLike; env?: NodeJS.ProcessEnv
       }
       return { ok: true };
     }
-    return { ok: false, message: NO_CLI };
+    return { ok: false, message: noCli(deps.platform) };
   };
 }
 
@@ -390,6 +417,8 @@ export interface AccessDeps {
   searchRepos?: () => ReadonlySet<string>;
   /** Tests: false turns off the throttling plugin's real-time spacing (client.ts). */
   throttle?: boolean;
+  /** A service's own command: signing in is done with that. */
+  command?: string | undefined;
 }
 
 export class GitHubAccess {
@@ -476,9 +505,10 @@ export class GitHubAccess {
 
   /** `always`: tell even when only the pause moved. */
   private set(status: GitHubStatus, message?: string, always = false): void {
-    const changed = status !== this.status || message !== this.message;
+    const said = message === undefined ? undefined : forHost(this.deps.command, message);
+    const changed = status !== this.status || said !== this.message;
     this.status = status;
-    this.message = message;
+    this.message = said;
     if (changed || always) this.deps.changed();
   }
 
@@ -629,6 +659,18 @@ export class GitHubAccess {
    */
   async write<T>(run: (ctx: { baseUrl: string; token: string; fetch: FetchLike }) => Promise<T>): Promise<T> {
     return this.once(run);
+  }
+
+  /**
+   * gh's token for GitHub's own MCP server (https://api.githubcopilot.com: ARIA's own runtime's GitHub tools), when gh
+   * gives one GitHub hasn't refused; none with a test's address, so a test's token never goes there. A pause (offline,
+   * a rate limit) doesn't hold it back: the server answers for itself. The caller sends it only to that server, over
+   * https, and keeps no reference to it.
+   */
+  async mcpToken(): Promise<string | undefined> {
+    if (this.options.kind !== "github.com" || this.stopped) return undefined;
+    await this.ensure();
+    return this.token && this.currentLogin !== undefined && this.status !== "token_refused" && !this.stopped ? this.token : undefined;
   }
 
   /**

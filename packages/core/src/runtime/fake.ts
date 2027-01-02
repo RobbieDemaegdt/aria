@@ -7,12 +7,14 @@ import type {
   MarketplaceCatalogPlugin,
   TranscriptEntry,
 } from "@aria/protocol";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { toTranscriptAttachments, type RuntimeAttachment } from "../attachments.ts";
 import { checkExactPayload } from "../integrations/actions.ts";
 import type { McpServerTransport, RuntimeMcpServerConfig } from "../integrations/config.ts";
 import type { DirectMcpTestResult } from "../integrations/mcp-client.ts";
+import { openLoopback } from "../integrations/aria-sign-in.ts";
 import { sanitizeInputSchema, untrusted } from "../integrations/rules.ts";
 import { serverWirePrefix, type ToolEntry } from "../integrations/scope.ts";
 import { openFakeWorker, type FakeWorkerScript, type FakeWorkerSession } from "./fake-worker.ts";
@@ -26,10 +28,12 @@ import type {
   RuntimeEvent,
   RuntimeFallback,
   RuntimeModel,
+  RuntimeStart,
   SignInOutcome,
   SignInStart,
   TimekeeperSessionRequest,
   TimekeeperSessionResult,
+  TaskPlannerSessionRequest,
   TrackerDrafterSessionRequest,
   ToolInventory,
   UtilitySummaryRequest,
@@ -66,6 +70,18 @@ export interface FakeReply {
   chunkMs?: number;
 }
 
+/** What a scripted drafting session does (`FakeRuntime.drafterHandler`). */
+export interface ScriptedDraft {
+  /** `before` runs as the session gets to the call (to move a test's clock on). */
+  mcpCalls?: Array<{ server: string; wireName: string; args?: Record<string, unknown>; before?: () => void }>;
+  proposals?: unknown[];
+  next?: (answer: unknown) => boolean;
+  usageNano?: number;
+  error?: string;
+  /** The session runs out of time, after its reads and proposals. */
+  timedOut?: boolean;
+}
+
 export interface FakeSession {
   config: ConductorConfig;
   prompts: string[];
@@ -79,10 +95,19 @@ export interface FakeSession {
   inject: (entry: TranscriptEntry) => void;
 }
 
+/** What a scripted planner does: reads, then a plan (or an error). */
+export interface FakePlan {
+  reads?: Array<{ tool: string; args: Record<string, unknown> }>;
+  plan?: unknown;
+  usageNano?: number;
+  error?: string;
+  timedOut?: boolean;
+}
+
 export class FakeRuntime implements AgentRuntime {
   started = false;
   /** What start() was given (the runtime's temp folder). */
-  startOptions: { tempDir?: string } | undefined;
+  startOptions: RuntimeStart | undefined;
   /** Whether the fake PC can run the sandbox (D20); like this PC, it can unless a test says otherwise. */
   sandboxSupported = true;
   /**
@@ -165,7 +190,8 @@ export class FakeRuntime implements AgentRuntime {
    * open (none: a stored token works), how it ends (`waits`: only on cancel or time-out), after how long, and the tools
    * the server lists once connected. Without one: a page, then connected after 50 ms.
    */
-  signInScripts = new Map<string, { startMs?: number; url?: string; outcome?: SignInOutcome["status"] | "waits"; error?: string; afterMs?: number; tools?: ToolEntry[] }>();
+  /** `comesBack`: it ends as a real one does, once a browser opens the address on this machine that the page sends it to. */
+  signInScripts = new Map<string, { comesBack?: boolean; startMs?: number; url?: string; outcome?: SignInOutcome["status"] | "waits"; error?: string; afterMs?: number; tools?: ToolEntry[] }>();
   signInCalls: Array<{ serverName: string; sessionId: string; installationId?: string }> = [];
   /** Sessions deleted (helpers included), in order. */
   deletedSessions: string[] = [];
@@ -199,15 +225,18 @@ export class FakeRuntime implements AgentRuntime {
    * Optional scripted drafter: the MCP reads it makes (each checked against `availableTools` and the policy, like the
    * runtime's), then the drafts it proposes, one call each, in order; `next` sees each answer and may stop (false).
    */
-  drafterHandler:
-    | ((request: TrackerDrafterSessionRequest) =>
-        | Promise<{ mcpCalls?: Array<{ server: string; wireName: string; args?: Record<string, unknown> }>; proposals?: unknown[]; next?: (answer: unknown) => boolean; usageNano?: number; error?: string }>
-        | { mcpCalls?: Array<{ server: string; wireName: string; args?: Record<string, unknown> }>; proposals?: unknown[]; next?: (answer: unknown) => boolean; usageNano?: number; error?: string })
-    | undefined;
+  drafterHandler: ((request: TrackerDrafterSessionRequest) => Promise<ScriptedDraft> | ScriptedDraft) | undefined;
   /** What the drafter's reads were refused, by wire name (the policy said no, or the tool isn't available). */
   drafterRefused: string[] = [];
+  /** What the drafter's model got for each read it made: the answer, or what `shapeResult` gave in its place. */
+  drafterAnswers: string[] = [];
   /** Recorded Utility summary session runs (Phase 6B). */
   utilityCalls: Array<{ sessionId: string; model: string; reasoningEffort?: string; prompt: string }> = [];
+  /** What the planner's sessions were given, and the reads they tried. */
+  readonly plannerCalls: Array<{ sessionId: string; model: string; prompt: string; systemPrompt: string; availableTools: string[]; disabledMcpServers: string[]; workingDirectory?: string }> = [];
+  readonly plannerReads: Array<{ tool: string; args: Record<string, unknown>; approved: boolean }> = [];
+  /** Optional scripted handler for `runTaskPlanner`. */
+  plannerHandler: ((request: TaskPlannerSessionRequest) => FakePlan | Promise<FakePlan>) | undefined;
   /** Optional scripted handler for `runUtilitySummary` in tests and E2E specs. */
   utilityHandler:
     | ((request: UtilitySummaryRequest) => Promise<UtilitySummaryResult> | UtilitySummaryResult)
@@ -377,7 +406,7 @@ export class FakeRuntime implements AgentRuntime {
     });
   }
 
-  async start(options: { tempDir?: string } = {}): Promise<void> {
+  async start(options: RuntimeStart = {}): Promise<void> {
     if (this.failStarts > 0) {
       this.failStarts--;
       throw new Error("fake: Copilot CLI isn't signed in");
@@ -774,6 +803,20 @@ export class FakeRuntime implements AgentRuntime {
     }
     if (options.signal?.aborted) finish({ status: "cancelled" });
     if (finished) return ended;
+    if (script.comesBack && script.url) {
+      const loopback = await openLoopback();
+      const abort = new AbortController();
+      const page = new URL(script.url);
+      const state = randomUUID();
+      page.searchParams.set("redirect_uri", loopback.redirectUri);
+      page.searchParams.set("state", state);
+      loopback.answer(state, abort.signal).then((query) => finish(query.has("error") ? { status: "failed", error: query.get("error")! } : { status: "connected" }), () => undefined);
+      void done.then(() => {
+        abort.abort();
+        loopback.close();
+      });
+      return { ...ended, url: page.toString() };
+    }
     if (!script.url) finish({ status: "connected" });
     else if (script.outcome !== "waits") {
       const status = script.outcome ?? "connected";
@@ -833,7 +876,7 @@ export class FakeRuntime implements AgentRuntime {
         tool: request.tool,
         wireName: request.wireName,
         args: structuredClone(request.approvedArgs),
-        model: request.model,
+        model: request.model ?? "none",
         ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
       });
       if (script.serverError) {
@@ -888,6 +931,38 @@ export class FakeRuntime implements AgentRuntime {
     }
   }
 
+  /**
+   * The planner: each read of the script goes past the pre-tool hook, as in the real runtime (`plannerReads` has what it
+   * decided), then the plan is handed in.
+   */
+  async runTaskPlanner(request: TaskPlannerSessionRequest): Promise<TimekeeperSessionResult> {
+    try {
+      if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      this.plannerCalls.push({
+        sessionId: request.sessionId,
+        model: request.model,
+        prompt: request.prompt,
+        systemPrompt: request.systemPrompt,
+        availableTools: [...request.availableTools],
+        disabledMcpServers: [...request.disabledMcpServers],
+        ...(request.workingDirectory ? { workingDirectory: request.workingDirectory } : {}),
+      });
+      const scripted = (await this.plannerHandler?.(request)) ?? {};
+      if (scripted.usageNano) request.onUsage?.(scripted.usageNano);
+      if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      if (scripted.error) return { ok: false, error: scripted.error, ...(scripted.timedOut ? { timedOut: true } : {}) };
+      for (const read of scripted.reads ?? []) {
+        const verdict = await request.beforeTool!(read);
+        this.plannerReads.push({ ...read, approved: verdict.approve });
+      }
+      const propose = request.tools.find((t) => t.name === "propose_task_plan");
+      if (scripted.plan !== undefined && propose && (await request.policy.decide({ kind: "custom-tool", tool: propose.name })).approve) await propose.handler(propose.parameters.parse(scripted.plan));
+      return { ok: true };
+    } finally {
+      this.deletedSessions.push(request.sessionId);
+    }
+  }
+
   async runTrackerDrafter(request: TrackerDrafterSessionRequest): Promise<TimekeeperSessionResult> {
     const record = {
       sessionId: request.sessionId,
@@ -904,12 +979,25 @@ export class FakeRuntime implements AgentRuntime {
       this.drafterCalls.push(record);
       const scripted = (await this.drafterHandler?.(request)) ?? {};
       if (scripted.usageNano) request.onUsage?.(scripted.usageNano);
-      if (scripted.error) return { ok: false, error: scripted.error };
+      if (scripted.error && !scripted.timedOut) return { ok: false, error: scripted.error };
       for (const call of scripted.mcpCalls ?? []) {
         if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+        call.before?.();
         const inScope = request.availableTools.includes(`mcp:${call.wireName}`);
-        const verdict = inScope ? await request.policy.decide({ kind: "mcp", server: call.server, tool: call.wireName, args: call.args ?? {} }) : { approve: false };
-        if (!verdict.approve) this.drafterRefused.push(call.wireName);
+        const args = call.args ?? {};
+        // Like the real runtime: the pre-tool hook decides an MCP call, and the permission handler only without one.
+        const verdict = !inScope
+          ? { approve: false }
+          : request.beforeTool
+            ? await request.beforeTool({ tool: call.wireName, args })
+            : await request.policy.decide({ kind: "mcp", server: call.server, tool: call.wireName, args });
+        if (!verdict.approve) {
+          this.drafterRefused.push(call.wireName);
+          continue;
+        }
+        const raw = this.mcpResults[call.wireName] ?? { ok: true };
+        const text = typeof raw === "string" ? raw : JSON.stringify(raw);
+        this.drafterAnswers.push(request.shapeResult?.({ tool: call.wireName, texts: [text] }) ?? text);
       }
       const propose = request.tools.find((t) => t.name === "propose_tracker_config");
       for (const proposal of scripted.proposals ?? []) {
@@ -923,6 +1011,7 @@ export class FakeRuntime implements AgentRuntime {
         if (scripted.next && !scripted.next(answer)) break;
       }
       if (request.signal?.aborted) return { ok: false, error: "Cancelled." };
+      if (scripted.timedOut) return { ok: false, error: scripted.error ?? "Timeout after 600000ms waiting for session.idle", timedOut: true };
       return { ok: true };
     } finally {
       this.deletedSessions.push(request.sessionId);
@@ -1029,6 +1118,7 @@ export class FakeRuntime implements AgentRuntime {
           const intention = typeof argObj.description === "string" ? argObj.description : call.ask?.intention;
           const ask: import("./types.ts").PermissionAsk = {
             kind: "shell",
+            shell: call.ask?.shell ?? (call.name === "bash" ? "bash" : "powershell"),
             command,
             segments: call.ask?.segments ?? [command],
             shellType: call.ask?.shellType ?? call.name,

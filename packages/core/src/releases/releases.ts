@@ -23,6 +23,142 @@ export const ARIA_RELEASES_URL = `https://api.github.com/repos/${ARIA_GITHUB_REP
  */
 export const RELEASES: readonly ReleaseNoteEntry[] = [
   {
+    version: "0.8.0",
+    date: "2026-12-31",
+    headline: "Take your settings to another computer",
+    features: [
+      {
+        title: "Move your settings",
+        description:
+          "Export your settings to a file, and import them in ARIA on another computer: models, permissions, rules, MCP servers, prompts, notes and routines. You see what an import would change before it does, and choose whether it adds to the settings that are there or overwrites them. Your API keys go along only when you say so, locked with a passphrase. You can undo the last import for 30 days.",
+        action: { kind: "view", view: "customize", customizePage: "data", customizeSection: "move-settings", label: "Open Move your settings" },
+      },
+      {
+        title: "Say which project you mean",
+        description:
+          "While you type a message to ARIA, the projects in it are marked. A dotted underline is a project ARIA recognises in your words. Type # and pick one, such as #billing, and a task for that message starts in that project and in no other.",
+      },
+      {
+        title: "See where a task started, and move it",
+        description:
+          "A line under your message says which project ARIA started a task in, and the task's card shows the project in front of its title. Click it to find the project in the list. If ARIA picked the wrong one, choose the right one there: the same brief starts in it, and the first task stops.",
+      },
+      {
+        title: "Variables and headers of an MCP server",
+        description:
+          "Edit on a server has a field for each variable or header it needs, so you can add one or change it. A key among them is kept encrypted, and ARIA never shows a value it has.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "servers", label: "Open MCP servers" },
+      },
+      {
+        title: "Emails in a window of their own (Windows)",
+        description:
+          "Open in Outlook can open an email in a Microsoft Edge window of its own, without tabs or an address bar, instead of in your browser. Choose it under Open emails in. Edge has to be signed in to your Microsoft 365 account, and if it can't start, your browser opens as before.",
+        action: { kind: "view", view: "customize", customizePage: "proactive", customizeSection: "outlook", label: "Open Outlook emails" },
+      },
+    ],
+    fixes: [
+      "Replacing your Telegram bot's token by another bot's works at once. Before, the relay stayed with the old one, and settings such as Focus mode couldn't be changed until ARIA was started again.",
+      "When two projects have the same name, ARIA no longer takes the first one without a word: it needs to know which one you mean.",
+    ],
+  },
+  {
+    version: "0.7.0",
+    date: "2026-12-31",
+    headline: "ARIA on Linux, ARIA on a server, and ARIA on other computers",
+    features: [
+      {
+        title: "ARIA on Linux",
+        description:
+          "ARIA's desktop app runs on Linux: Ubuntu 24.04, Debian 12 and Fedora, on x64 and arm64. Install it from a .deb, an .rpm or an AppImage. Your keys go in your desktop's keyring when it has one, and background tasks run in their sandbox where the system allows it.",
+      },
+      {
+        title: "ARIA on a Linux server",
+        description:
+          "ARIA can run as a service on a server without a screen, so tasks keep going when your laptop is closed. Use it from the app, from a browser or from your phone. Its `aria` command signs in, adds devices and shows what needs attention. It updates itself too: when a new version doesn't start, the server goes back to the one before, with your data as it was.",
+        action: { kind: "view", view: "customize", customizePage: "general", customizeSection: "devices", label: "Open Devices" },
+      },
+      {
+        title: "ARIA on other computers",
+        description:
+          "The app can open an ARIA that runs on your server or on another PC, next to your own. A strip at the side lists all of them, and a question from any of them shows up with its name.",
+        action: { kind: "view", view: "customize", customizePage: "general", customizeSection: "elsewhere", label: "Open ARIA on other computers" },
+      },
+      {
+        title: "Pick a branch from a list",
+        description:
+          "On the New session page, the Base branch box lists a project's branches. You can also paste a GitHub link to a branch or a pull request, or `pr:` and its number.",
+      },
+    ],
+    fixes: [
+      "On a phone, going back one screen works right after a tap, and the update bar's words sit on their own line.",
+      "The window's first question waits until ARIA's engine is ready.",
+      "On Debian, a server's sandbox works, and names inside and outside it resolve correctly.",
+      "On Linux, the command rules read bash as bash.",
+    ],
+    newSettings: [
+      {
+        title: "Close the window without a tray (Linux)",
+        description: "On a Linux desktop without a tray, choose whether closing the window keeps ARIA running, quits it, or asks you.",
+        customizePage: "general",
+        customizeSection: "desktop",
+      },
+    ],
+  },
+  {
+    version: "0.6.0",
+    date: "2026-12-28",
+    headline: "ARIA from your phone, work prepared for your click, and two GitHub accounts at once",
+    features: [
+      {
+        title: "ARIA from Your Phone",
+        description:
+          "Use ARIA in the browser of a phone, a tablet or another PC on your own network: the same chat, cards and sessions, in a layout made for a phone. Off until you turn it on. You add each device with a QR code and a click on the PC, and choose whether it has full control or can only look.",
+        action: { kind: "view", view: "customize", customizePage: "general", customizeSection: "devices", label: "Open Devices" },
+      },
+      {
+        title: "Rules for Emails and Notifications",
+        description:
+          "Rules you can read decide which emails and GitHub notifications matter, top to bottom, with AI rules in your own words where you want them. You see what was hidden and why. A notification is marked as read only by a rule you turned on, or by your click.",
+        action: { kind: "view", view: "customize", customizePage: "proactive", customizeSection: "mail-rules", label: "Open Email rules" },
+      },
+      {
+        title: "Plans for Your Tasks, Replies to Your Emails",
+        description:
+          "Press Plan on a task of your tracker, and ARIA reads it and the project's code and writes a plan you can edit and start from. Draft reply does the same for an email. Nothing is sent or changed without your click. ARIA can plan new tasks by itself too: that's off until you turn it on, since it spends AI credits.",
+        action: { kind: "view", view: "customize", customizePage: "proactive", customizeSection: "task-plans", label: "Open Task plans" },
+      },
+      {
+        title: "A Personal and a Work GitHub Account at Once",
+        description:
+          "Every account signed in to GitHub CLI has its inbox watched, in one list that says which account an item is for. Pushes, fetches and clones sign in as the project's own account.",
+        action: { kind: "view", view: "customize", customizePage: "integrations", customizeSection: "github", label: "Open GitHub" },
+      },
+      {
+        title: "New Session Is a Page",
+        description:
+          "+ New session (Ctrl+N) opens an empty session instead of a popup. What you typed stays when you open something else, and you can pick a model and effort for that session only.",
+      },
+    ],
+    fixes: [
+      "An action card shows, previews and confirms the text you edited, exactly as it's sent, and keeps your edits when you click Edit again.",
+      "Draft a config no longer runs out of time with nothing when a tracker's server gives large answers.",
+      "A task can't be given a folder that holds passwords, keys or ARIA's own data.",
+      "Before this update ARIA copies its database (aria.db.pre-v17.bak, in its data folder). An older ARIA can't open the updated one, so going back means restoring that copy: the README says how.",
+    ],
+    newSettings: [
+      { title: "Use ARIA from other devices", description: "Off by default. Also: a PIN for sensitive changes, and keeping the PC awake.", customizePage: "general", customizeSection: "devices" },
+      { title: "Plan by itself", description: "Off by default. On, ARIA plans tasks that are new to you, up to 5 a day.", customizePage: "proactive", customizeSection: "task-plans" },
+      { title: "Limits for what ARIA prepares", description: "AI credits a day, and the hours it works in.", customizePage: "proactive", customizeSection: "proactive-overview" },
+    ],
+  },
+  {
+    version: "0.5.3",
+    date: "2026-12-10",
+    headline: "Outlook in My work reads again",
+    features: [],
+    fixes: ["My work's Outlook check runs its read-only tools again when it reads your email through an MCP server."],
+  },
+  {
     version: "0.5.2",
     date: "2026-12-07",
     headline: "Unified Work IQ fallback for Outlook in My work",
@@ -286,13 +422,25 @@ export function resolveOnboardingStartup(
   };
 }
 
+/** What ARIA was installed from, which is what it updates with: a release has one file for each (docs/linux-plan.md, "Installing and updating"). */
+export type ReleasePackage = "windows" | `${"deb" | "rpm" | "appimage" | "server"}-${"x64" | "arm64"}`;
+
 /**
- * The installer the release workflow publishes for a version: `ARIA-Setup-<version>.exe` for a release
+ * The file the release workflow publishes for a version, by the kind of package: `ARIA-Setup-<version>.exe` for a release
  * (electron-builder.yml's `artifactName`), `ARIA-Preview-Setup-<version>.exe` for a pre-release, which installs ARIA
- * Preview (electron-builder.preview.yml's, D94).
+ * Preview (electron-builder.preview.yml's, D94). Each kind of Linux package has its own words for the kind of machine. The service's
+ * (`apps/server/scripts/build.mjs`) has one name for both, since its version says which it is.
  */
-export const installerNameFor = (version: string): string =>
-  isPrereleaseVersion(version) ? `ARIA-Preview-Setup-${version}.exe` : `ARIA-Setup-${version}.exe`;
+export function installerNameFor(version: string, pkg: ReleasePackage = "windows"): string {
+  const preview = isPrereleaseVersion(version);
+  if (pkg === "windows") return `${preview ? "ARIA-Preview-Setup" : "ARIA-Setup"}-${version}.exe`;
+  const [kind, arch] = pkg.split("-") as ["deb" | "rpm" | "appimage" | "server", "x64" | "arm64"];
+  if (kind === "server") return `ARIA-Server-${version}-linux-${arch}.tar.gz`;
+  const name = preview ? "aria-preview-desktop" : "aria-desktop";
+  if (kind === "deb") return `${name}_${version}_${arch === "x64" ? "amd64" : "arm64"}.deb`;
+  if (kind === "rpm") return `${name}-${version}.${arch === "x64" ? "x86_64" : "aarch64"}.rpm`;
+  return `${preview ? "ARIA-Preview" : "ARIA"}-${version}-${arch === "x64" ? "x86_64" : "arm64"}.AppImage`;
+}
 
 /** GitHub's download link for a release asset: the only installer link ARIA takes (D80). */
 export const installerUrlFor = (tagName: string, name: string, repo = ARIA_GITHUB_REPO): string =>
@@ -304,14 +452,15 @@ const SHA256_DIGEST = /^sha256:([0-9a-f]{64})$/i;
  * Parses a GitHub `/repos/:owner/:repo/releases/latest` response and returns `AvailableUpdateInfo`
  * when the release version is strictly newer than `currentVersion`. The installer is the asset named exactly
  * `ARIA-Setup-<version>.exe` at GitHub's own download link for it; its size and SHA-256 come with it when GitHub
- * states them (D80). A pre-release is never taken here: it is ARIA Preview's, a separate app (D94).
+ * states them (D80). `pkg` says which kind of package instead of Windows' installer; null: none of them, so the update comes without
+ * one. A pre-release is never taken here: it is ARIA Preview's, a separate app (D94).
  */
 export function parseLatestGitHubRelease(
   raw: unknown,
   currentVersion: string,
-  repo = ARIA_GITHUB_REPO,
+  pkg: ReleasePackage | null = "windows",
 ): AvailableUpdateInfo | null {
-  return parseRelease(raw, currentVersion, repo, false);
+  return parseRelease(raw, currentVersion, pkg, false);
 }
 
 /**
@@ -322,12 +471,12 @@ export function parseLatestGitHubRelease(
 export function parseNewestPreviewRelease(
   raw: unknown,
   currentVersion: string,
-  repo = ARIA_GITHUB_REPO,
+  pkg: ReleasePackage | null = "windows",
 ): AvailableUpdateInfo | null {
   if (!Array.isArray(raw)) return null;
   let newest: AvailableUpdateInfo | null = null;
   for (const entry of raw) {
-    const found = parseRelease(entry, currentVersion, repo, true);
+    const found = parseRelease(entry, currentVersion, pkg, true);
     if (found && (!newest || compareVersions(found.version, newest.version) > 0)) newest = found;
   }
   return newest;
@@ -337,7 +486,7 @@ export function parseNewestPreviewRelease(
 function parseRelease(
   raw: unknown,
   currentVersion: string,
-  repo: string,
+  pkg: ReleasePackage | null,
   prerelease: boolean,
 ): AvailableUpdateInfo | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -353,15 +502,15 @@ function parseRelease(
 
   const htmlUrl = typeof obj.html_url === "string" && obj.html_url.startsWith("https://github.com/")
     ? obj.html_url
-    : `https://github.com/${repo}/releases/tag/${encodeURIComponent(tagName)}`;
+    : `https://github.com/${ARIA_GITHUB_REPO}/releases/tag/${encodeURIComponent(tagName)}`;
 
   let installerUrl: string | undefined;
   let installerName: string | undefined;
   let installerSize: number | undefined;
   let installerSha256: string | undefined;
-  if (Array.isArray(obj.assets)) {
-    const expectedName = installerNameFor(version);
-    const expectedUrl = installerUrlFor(tagName, expectedName, repo);
+  if (pkg && Array.isArray(obj.assets)) {
+    const expectedName = installerNameFor(version, pkg);
+    const expectedUrl = installerUrlFor(tagName, expectedName);
     for (const asset of obj.assets) {
       if (!asset || typeof asset !== "object") continue;
       const a = asset as Record<string, unknown>;

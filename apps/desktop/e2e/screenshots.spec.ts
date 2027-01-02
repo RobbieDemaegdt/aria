@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import path from "node:path";
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { MockGitHub } from "../../../packages/core/test/mock-github.ts";
-import { TEST_GITHUB_TOKEN } from "../src/main/github-options.ts";
+import { TEST_GITHUB_TOKEN } from "@aria/host";
 import { useAcmeTracker } from "./acme.ts";
 import { GIT_NO_FSMONITOR, GIT_TEST_ENV } from "./git-env.ts";
 
@@ -93,7 +93,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
-/** Starts a task yourself through the New session dialog, then closes the session view it opens. */
+/** Starts a task yourself on the New session page, then closes the session view it opens. */
 async function newSession(page: Page, brief: string): Promise<void> {
   await page.getByTestId("nav-new-session").click();
   const dialog = page.getByTestId("new-session");

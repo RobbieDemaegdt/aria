@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CopilotClient } from "@github/copilot-sdk";
+import type { CopilotClient } from "@microsoft/copilot-sdk";
 import type { ChatItem } from "@aria/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -60,7 +60,7 @@ describe("Built-in skill tool & read-only extension paths", () => {
     expect(roots).toEqual(expect.arrayContaining([installedPlugins, personalSkills, customSkills]));
     expect(roots).not.toContain(path.join(fakeHome, ".copilot"));
 
-    const worktree = "C:\\wt\\repo\\task";
+    const worktree = path.join(fakeHome, "wt", "repo", "task");
     const ctx = {
       worktree,
       sandboxed: true,
@@ -216,10 +216,14 @@ describe("CopilotRuntime: config discovery, skills, agent selection, and marketp
     });
     expect(createdConfigs[0]).toMatchObject({
       enableConfigDiscovery: true,
-      enableSkills: true,
-      skillDirectories: ["C:\\skills"],
-      agentDirectories: ["C:\\agents"],
-      disabledSkills: ["disabled-skill"],
+      skills: {
+        enabled: true,
+        directories: ["C:\\skills"],
+        disabledSkills: ["disabled-skill"],
+      },
+      agents: {
+        directories: ["C:\\agents"],
+      },
     });
     expect(inv.marketplaces).toEqual([
       { name: "example-agent-marketplace", source: "GitHub: acme/marketplace", isDefault: false, available: true },
@@ -258,11 +262,15 @@ describe("CopilotRuntime: config discovery, skills, agent selection, and marketp
     });
     expect(createdConfigs[1]).toMatchObject({
       enableConfigDiscovery: true,
-      enableSkills: true,
-      agent: "example-connector:example-connector-orchestrator",
-      skillDirectories: ["C:\\skills"],
-      agentDirectories: ["C:\\agents"],
-      disabledSkills: ["disabled-skill"],
+      skills: {
+        enabled: true,
+        directories: ["C:\\skills"],
+        disabledSkills: ["disabled-skill"],
+      },
+      agents: {
+        selected: "example-connector:example-connector-orchestrator",
+        directories: ["C:\\agents"],
+      },
     });
     expect(session.rpc.agent.select).toHaveBeenCalledWith({
       name: "example-connector:example-connector-orchestrator",
@@ -469,6 +477,19 @@ describe("AriaEngine: marketplaces, plugins, agents, skills, and agent selection
     }, soon);
     const startedFromProposal = await engine.startProposal(proposalCard.id, connectorProfile.id, "explore");
     expect(startedFromProposal.agent).toBe("explore");
+
+    // 9. Default coding agent, picked over the profile's own: on a proposal, and for a session you start
+    runtime.replies.push({ toolCalls: [{ name: "start_task", args: { repo: "Moonrise", title: "Second proposal", brief: "Review it again.", profile: "Connector", reason: "Needs connector profile." } }], text: "Proposed." });
+    await engine.sendMessage("Propose another connector review task.");
+    const second = await vi.waitFor(() => {
+      const found = engine.getState().timeline.find((i) => i.kind === "card" && i.cardType === "profile_proposal" && i.payload.title === "Second proposal");
+      expect(found).toBeDefined();
+      return found!;
+    }, soon);
+    expect((await engine.startProposal(second.id, connectorProfile.id, null)).agent).toBeUndefined();
+    const plain = await engine.startTask({ repoId: taskWithExplicitAgent.repoId, brief: "No agent, please", profileId: connectorProfile.id, agent: null });
+    expect(plain.agent).toBeUndefined();
+    expect((await engine.startTask({ repoId: taskWithExplicitAgent.repoId, brief: "The profile's", profileId: connectorProfile.id })).agent).toBe(connectorProfile.agent);
   });
 });
 
@@ -546,15 +567,18 @@ describe("CopilotRuntime: a worker whose agent isn't installed anymore", () => {
     const session = sdkSession("worker-new");
     const client = sdkClient({
       exists: false,
-      create: async (cfg) => (cfg.agent ? Promise.reject(agentNotFound(String(cfg.agent))) : session),
+      create: async (cfg) => {
+        const selected = (cfg.agents as { selected?: string } | undefined)?.selected;
+        return selected ? Promise.reject(agentNotFound(selected)) : session;
+      },
     });
 
     const { handle, events } = await openWorker(client, "worker-new");
 
     expect(handle?.resumed).toBe(false);
     expect(client.createSession).toHaveBeenCalledTimes(2);
-    expect(client.createSession.mock.calls[0]![0]).toMatchObject({ agent: RENAMED_AGENT, sessionId: "worker-new" });
-    expect(client.createSession.mock.calls[1]![0]).not.toHaveProperty("agent");
+    expect(client.createSession.mock.calls[0]![0]).toMatchObject({ agents: { selected: RENAMED_AGENT }, sessionId: "worker-new" });
+    expect((client.createSession.mock.calls[1]![0] as { agents?: { selected?: string } }).agents?.selected).toBeUndefined();
     expect(client.createSession.mock.calls[1]![0]).toMatchObject({ sessionId: "worker-new" });
     expect(events).toContainEqual({ type: "agent_missing", agent: RENAMED_AGENT });
     expect(session.rpc.agent.select).not.toHaveBeenCalled();
@@ -564,14 +588,17 @@ describe("CopilotRuntime: a worker whose agent isn't installed anymore", () => {
     const session = sdkSession("worker-old");
     const client = sdkClient({
       exists: true,
-      resume: async (_id, cfg) => (cfg.agent ? Promise.reject(agentNotFound(String(cfg.agent))) : session),
+      resume: async (_id, cfg) => {
+        const selected = (cfg.agents as { selected?: string } | undefined)?.selected;
+        return selected ? Promise.reject(agentNotFound(selected)) : session;
+      },
     });
 
     const { handle, events } = await openWorker(client, "worker-old");
 
     expect(handle?.resumed).toBe(true);
     expect(client.resumeSession).toHaveBeenCalledTimes(2);
-    expect(client.resumeSession.mock.calls[1]![1]).not.toHaveProperty("agent");
+    expect((client.resumeSession.mock.calls[1]![1] as { agents?: { selected?: string } }).agents?.selected).toBeUndefined();
     expect(client.deleteSession).not.toHaveBeenCalled();
     expect(client.createSession).not.toHaveBeenCalled();
     expect(events).toContainEqual({ type: "agent_missing", agent: RENAMED_AGENT });
@@ -651,6 +678,9 @@ describe("AriaEngine: a task whose agent isn't installed anymore", () => {
     const notice = agentNotices()[0]!;
     expect(notice.kind === "notice" ? notice.message : "").toContain(RENAMED_AGENT);
     expect(notice.kind === "notice" ? notice.message : "").toContain(`/agents @${task(rerun.id)!.slug}`);
+
+    // Default coding agent picked for the rerun: not the first run's.
+    expect((await engine.startTask({ repoId, brief: "Investigate the chassis failure", rerunOf: failed.id, agent: null })).agent).toBeUndefined();
   });
 
   it("keeps an agent you picked while the session was opening, without a notice", async () => {

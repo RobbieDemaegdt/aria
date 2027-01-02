@@ -182,8 +182,7 @@ describe("sandbox boundary recovery", () => {
     const started = await engine.startTask({ repoId: project(engine, "Moonrise").id, brief: "Read the reference" });
     await until(() => stateOf(engine, started.id) === "waiting_permission");
     const pending = task(engine, started.id)!.permissions![0]!;
-    const worktree = started.worktreePath!;
-    expect(pending).toMatchObject({ sandbox: { access: "read", target: canonicalPath(realpathSync.native(reference), worktree), persistent: "path" } });
+    expect(pending).toMatchObject({ sandbox: { access: "read", target: canonicalPath(realpathSync.native(reference), realpathSync.native(reference)), persistent: "path" } });
     expect(cards(engine, "task_permission")[0]!.payload.sandbox).toEqual(pending.sandbox);
     expect(() => engine.decidePermission(started.id, pending.id, "task")).not.toThrow();
     await until(() => stateOf(engine, started.id) === "done");

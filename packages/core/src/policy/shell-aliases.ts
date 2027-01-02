@@ -3,20 +3,17 @@
  * the Conductor chat evaluate commands with full alias expansion.
  */
 import type { PermissionAsk } from "../runtime/types.ts";
-import { commandParts } from "../tasks/policy.ts";
 import { checkedOutBranch, gitAliases, gitExternals, pushSettings } from "../tasks/worktrees.ts";
 import { GIT_COMMANDS, readGhAliases } from "./aliases.ts";
-import { parseCommand } from "./command.ts";
+import { readCommands } from "./command.ts";
+import { shellOf } from "./shell/index.ts";
 import type { WorkerPolicyContext } from "./worker.ts";
 
 export async function aliasesFor(
   ask: Extract<PermissionAsk, { kind: "shell" }>,
   worktree: string,
 ): Promise<Pick<WorkerPolicyContext, "gitAliases" | "gitExternals" | "ghAliases" | "checkedOut" | "pushSettings">> {
-  const parsed = commandParts(ask).flatMap((part) => {
-    const command = parseCommand(part, ask.shellType);
-    return [command, command?.withEmpty];
-  });
+  const parsed = readCommands(ask, shellOf(ask, worktree)).flatMap(({ parsed: command }) => [command, command?.withEmpty]);
   const where = ask.cwd ?? worktree;
   const unknownGit = parsed.some((p) => p?.program === "git" && p.words[0] !== undefined && !GIT_COMMANDS.has(p.words[0]));
   const pushing = unknownGit || parsed.some((p) => p?.program === "git" && p.words[0] === "push");

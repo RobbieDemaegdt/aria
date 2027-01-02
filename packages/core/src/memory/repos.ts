@@ -1,8 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import os from "node:os";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
-import { findGh, ghEnvironment } from "../github/access.ts";
+import { findGh, ghCredentialArgs, ghEnvironment } from "../github/access.ts";
+import { asFirstAllowed } from "../github/accounts.ts";
 import { APP_GIT_EMAIL, APP_GIT_NAME } from "../util/app-identity.ts";
 import { samePath } from "../util/paths.ts";
 
@@ -98,6 +100,24 @@ export async function readFolderInfo(dir: string): Promise<RepoInfo> {
   return { name: path.basename(dir) || dir, path: dir, kind: "folder" };
 }
 
+/** Where people keep their repositories on Linux, next to GitHub Desktop's folder. */
+const LINUX_ROOTS = ["projects", "src", "code", "repos"];
+
+/** The folders ARIA looks for projects in until you name others: GitHub Desktop's, and on Linux the usual ones in your home. Only those that exist. */
+export function defaultProjectRoots(home: string = os.homedir(), platform: NodeJS.Platform = process.platform): string[] {
+  const github = path.join(home, "Documents", "GitHub");
+  const found = existsSync(github) ? [github] : [];
+  if (platform !== "linux") return found;
+  let names: string[] = [];
+  try {
+    names = readdirSync(home);
+  } catch {
+    // A home that can't be read has nothing to offer.
+  }
+  // `Projects` is as usual as `projects`.
+  return [...found, ...LINUX_ROOTS.flatMap((root) => names.filter((name) => name.toLowerCase() === root).map((name) => path.join(home, name)))];
+}
+
 /** Git repos directly under each root (not recursive), skipping hidden folders and `exclude` paths. */
 export async function scanRoots(roots: string[], { exclude = [] as string[], concurrency = 6 } = {}): Promise<RepoInfo[]> {
   const candidates: string[] = [];
@@ -127,7 +147,8 @@ export async function scanRoots(roots: string[], { exclude = [] as string[], con
 export async function cloneRepo(
   url: string,
   root: string,
-  options?: { ghPath?: string; githubAccount?: string },
+  /** `otherAccounts`: signed-in accounts to try next when `githubAccount` can't see the repository. */
+  options?: { ghPath?: string; githubAccount?: string; otherAccounts?: readonly string[] },
 ): Promise<RepoInfo> {
   let targetUrl = url.trim();
   if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(targetUrl)) {
@@ -141,25 +162,16 @@ export async function cloneRepo(
     host === "github.com" &&
     /^https:\/\//i.test(targetUrl) &&
     Boolean(options?.ghPath) &&
-    Boolean(options?.githubAccount && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(options.githubAccount));
+    Boolean(options?.githubAccount && /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/.test(options.githubAccount));
   if (useGhAccount) {
     const ghEnv = ghEnvironment(process.env).env;
-    await execa(
-      "git",
-      [
-        "-c", "credential.helper=",
-        "-c", `credential.https://github.com.username=${options!.githubAccount}`,
-        "-c", `credential.https://github.com.helper=!"${options!.ghPath!.replace(/\\/g, "/")}" auth git-credential`,
-        "clone",
-        "--",
-        targetUrl,
-        dest,
-      ],
-      {
+    // git removes the folder it made when a clone fails, so the next account starts clean.
+    await asFirstAllowed([options!.githubAccount, ...(options!.otherAccounts ?? [])], (account) =>
+      execa("git", [...ghCredentialArgs(options!.ghPath!, account), "clone", "--", targetUrl, dest], {
         timeout: 15 * 60_000,
         windowsHide: true,
         env: { ...ghEnv, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
-      },
+      }),
     );
   } else {
     await execa("git", ["clone", "--", targetUrl, dest], { timeout: 15 * 60_000, windowsHide: true });

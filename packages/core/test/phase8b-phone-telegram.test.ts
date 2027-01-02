@@ -189,6 +189,25 @@ describe("Phase 8B: PhoneNotifier & Attention phone push (D73)", () => {
       device: "sam-iphone",
     });
 
+    // A link to the card goes along only when you want that, and only when a device could open it.
+    let link: string | undefined = "https://my-pc.local:47800/#card=c1";
+    const asked: unknown[] = [];
+    const linking = new PhoneNotifier({ settings: () => settings, secretStore, pushoverEndpoint: `${url}/1/messages.json`, link: (target) => (asked.push(target), link) });
+    const last = () => ({ click: received.at(-1)!.headers.click, ...(settings.phonePushProvider === "pushover" ? (JSON.parse(received.at(-1)!.body) as { url?: string; url_title?: string }) : {}) });
+    const push = async () => {
+      await linking.send({ priority: "blocking", title: "Approval needed", body: "npm install", cardId: "c1", taskId: "t1" });
+      return last();
+    };
+    expect(await push()).not.toHaveProperty("url");
+    expect(asked).toEqual([]);
+    settings = { ...settings, phonePushLinks: true };
+    expect(await push()).toMatchObject({ url: link, url_title: "Open in ARIA" });
+    expect(asked).toEqual([{ cardId: "c1", taskId: "t1" }]);
+    settings = { ...settings, phonePushProvider: "ntfy" };
+    expect((await push()).click).toBe(link);
+    link = undefined;
+    expect((await push()).click).toBeUndefined();
+
     // Non-2xx error reporting
     nextStatus = 500;
     const failedRes = await notifier.test();
@@ -591,6 +610,30 @@ describe("Phase 8B: TelegramRelay long polling, authorization, and two-way engin
     expect(relay.getStatus().state).toBe("off");
   });
 
+  it("stops while it waits for messages, without calling that an error", async () => {
+    const logged: string[] = [];
+    let waiting = false;
+    const relay = new TelegramRelay({
+      settings: () => ({ ...DEFAULT_ATTENTION, telegramEnabled: true, telegramChatId: "777888" }),
+      secretStore: createMemoryTelegramSecretStore("12345:bot_tok"),
+      getLastUpdateId: () => 7,
+      setLastUpdateId: () => {},
+      onInboundMessage: async () => {},
+      log: (line) => logged.push(line),
+      // The long poll answers only by being cut off.
+      fetch: async (input, init) => {
+        if (String(input).includes("/getMe")) return Response.json({ ok: true, result: { username: "aria_test_bot" } });
+        waiting = true;
+        return new Promise<Response>((_, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+      },
+    });
+    relay.sync();
+    await until(() => waiting);
+    await relay.stop();
+    expect(relay.getStatus()).toEqual({ state: "off" });
+    expect(logged.filter((line) => line.includes("poll error"))).toEqual([]);
+  });
+
   it("recovers from a bot token it can't read, and says so meanwhile", async () => {
     const { url } = await startLoopbackServer((req, _body, res) => {
       res.writeHead(200, { "content-type": "application/json" });
@@ -658,6 +701,28 @@ describe("Phase 8B: TelegramRelay long polling, authorization, and two-way engin
     relay.sync();
     await until(() => relay.getStatus().state === "polling");
     await relay.stop();
+  });
+
+  it("starts over with another bot's messages when you replace the token, and goes on saving your settings", async () => {
+    const asked: string[] = [];
+    // An old message is in each bot's history: it's read past, never answered.
+    const { url } = await startLoopbackServer((req, _body, res) => {
+      asked.push(req.url ?? "");
+      const first = /bot(\w+)\/getUpdates\?offset=-1/.exec(req.url ?? "");
+      res.end(JSON.stringify({ ok: true, result: first ? [{ update_id: first[1] === "one" ? 900 : 5 }] : [] }));
+    });
+    const dir = mkdtempSync(path.join(os.tmpdir(), "aria-telegram-token-"));
+    temps.push(dir);
+    const engine = new AriaEngine({ dataDir: path.join(dir, "data"), runtime: new FakeRuntime(), projectRoots: [], worktreeRoot: path.join(dir, "wt"), telegramApiBaseUrl: url, telegramLongPollTimeoutSeconds: 0, telegramSecretStore: createMemoryTelegramSecretStore("one") });
+    engines.push(engine);
+    await engine.start();
+    engine.setAttention({ telegramEnabled: true, telegramChatId: "1" });
+    await until(() => asked.some((where) => where.includes("botone/getUpdates?offset=901")));
+    engine.setTelegramBotToken("two");
+    engine.setAttention({ awayMinutes: 7 });
+    expect(engine.attentionSettings().awayMinutes).toBe(7);
+    await until(() => asked.some((where) => where.includes("bottwo/getUpdates?offset=6")));
+    expect(asked.some((where) => where.includes("bottwo/getUpdates?offset=901"))).toBe(false);
   });
 
   it("relays inbound Telegram turns, avoids desktop echoes when present, and does not double-send slash command replies", async () => {

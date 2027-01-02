@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { isTestRun } from "../../../apps/desktop/src/main/github-options.ts";
+import { isTestRun } from "../../host/src/github-options.ts";
 import { findCopilotCli } from "../src/index.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -18,8 +18,8 @@ describe("Phase 9: Packaging, electron-builder.yml, findCopilotCli, and SDK upgr
     expect(yml).toMatch(/^productName:\s*ARIA/m);
     expect(yml).toMatch(/^asar:\s*true/m);
 
-    // Unpacked native runtime binaries required by @github/copilot-sdk, koffi, and @koromix
-    expect(yml).toContain("**/node_modules/@github/copilot-sdk*/**");
+    // Unpacked native runtime binaries required by @microsoft/copilot-sdk, koffi, and @koromix
+    expect(yml).toContain("**/node_modules/@microsoft/copilot-sdk*/**");
     expect(yml).toContain("**/node_modules/koffi/**");
     expect(yml).toContain("**/node_modules/@koromix/**");
 
@@ -42,7 +42,7 @@ describe("Phase 9: Packaging, electron-builder.yml, findCopilotCli, and SDK upgr
       "C:\\Users\\sam\\AppData\\Local\\Programs\\ARIA\\resources",
       "app.asar.unpacked",
       "node_modules",
-      "@github/copilot-sdk-win32-x64",
+      "@microsoft/copilot-sdk-win32-x64",
       "prebuilds",
       "win32-x64",
       "copilot-runtime.exe",
@@ -96,7 +96,7 @@ describe("Phase 9: Packaging, electron-builder.yml, findCopilotCli, and SDK upgr
     expect(isTestRun({ packaged: true, env: testEnv })).toBe(false);
   });
 
-  it("verifies docs/sdk-upgrade-checklist.md exists and matches the exact pinned @github/copilot-sdk version across package.json files", () => {
+  it("verifies docs/sdk-upgrade-checklist.md exists and matches the exact pinned @microsoft/copilot-sdk version across package.json files", () => {
     const checklistPath = path.join(repoRoot, "docs", "sdk-upgrade-checklist.md");
     expect(existsSync(checklistPath)).toBe(true);
     const checklist = readFileSync(checklistPath, "utf8");
@@ -111,10 +111,10 @@ describe("Phase 9: Packaging, electron-builder.yml, findCopilotCli, and SDK upgr
       dependencies?: Record<string, string>;
     };
 
-    const sdkVersion = corePkg.dependencies?.["@github/copilot-sdk"];
-    expect(sdkVersion).toBe("1.0.22");
-    expect(desktopPkg.dependencies?.["@github/copilot-sdk"]).toBe(sdkVersion);
-    expect(spikePkg.dependencies?.["@github/copilot-sdk"]).toBe(sdkVersion);
+    const sdkVersion = corePkg.dependencies?.["@microsoft/copilot-sdk"];
+    expect(sdkVersion).toBe("2.0.16");
+    expect(desktopPkg.dependencies?.["@microsoft/copilot-sdk"]).toBe(sdkVersion);
+    expect(spikePkg.dependencies?.["@microsoft/copilot-sdk"]).toBe(sdkVersion);
 
     // Exact pin (no ^ or ~)
     expect(sdkVersion).not.toMatch(/^[\^~]/);

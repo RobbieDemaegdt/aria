@@ -57,7 +57,8 @@ describe("no-network guard", () => {
     expect(tried.stderr).not.toMatch(/Could not resolve host/i);
     // ARIA's push keeps the proxies (it takes only GIT_* and gh's variables out): its git meets the same dead proxy.
     const pushEnv = pushEnvironment(process.env, pushTarget("me", "moonrise", { ghPath: "C:\\aria-guard-nonexistent\\gh.exe" }));
-    expect(Object.entries(pushEnv).filter(([k]) => /^https_proxy$/i.test(k)).map(([, v]) => v)).toEqual([DEAD_PROXY]);
+    // (Linux has the variable in both letter cases.)
+    expect(new Set(Object.entries(pushEnv).filter(([k]) => /^https_proxy$/i.test(k)).map(([, v]) => v))).toEqual(new Set([DEAD_PROXY]));
     expect(Object.keys(pushEnv).some((k) => /^no_proxy$/i.test(k))).toBe(false);
   });
 
@@ -163,7 +164,7 @@ describe("no-network guard", () => {
 
   it("no code under test imports what the guard can't see", () => {
     const root = fileURLToPath(new URL("../../..", import.meta.url));
-    const folders = ["packages/core/src", "packages/core/test", "packages/protocol/src", "apps/desktop/src", "apps/desktop/test"];
+    const folders = ["packages/core/src", "packages/core/test", "packages/protocol/src", "packages/host/src", "packages/host/test", "apps/desktop/src", "apps/desktop/test", "apps/server/src", "apps/server/test"];
     const files = folders.flatMap((folder) =>
       (readdirSync(path.join(root, folder), { recursive: true }) as string[]).filter((f) => /\.(?:[cm]?[jt]sx?)$/.test(f)).map((f) => path.join(root, folder, f)),
     );

@@ -1,8 +1,12 @@
-import type { CopilotClient } from "@github/copilot-sdk";
+import { CopilotClient } from "@microsoft/copilot-sdk";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { mergeEntries, type TranscriptEntry } from "@aria/protocol";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { COPILOT_CLI_ENTRA_CLIENT_ID, CopilotRuntime } from "../src/runtime/copilot.ts";
-import type { ConductorConfig, PermissionVerdict, RuntimeEvent, WorkerConfig, WorkerPlanDecision, WorkerSandbox } from "../src/runtime/types.ts";
+import type { ConductorConfig, PermissionVerdict, RuntimeEvent, TrackerDrafterSessionRequest, WorkerConfig, WorkerPlanDecision, WorkerSandbox } from "../src/runtime/types.ts";
 
 /** A stand-in for the SDK client whose startup handshake finishes when the test says so. */
 function slowClient() {
@@ -114,51 +118,14 @@ describe("CopilotRuntime start and stop", () => {
     }
   });
 
-  it("configures the Copilot CLI Entra client ID on the connect handshake and falls back on older runtimes", async () => {
-    const connectNew = vi.fn(async (_params: Record<string, unknown>) => ({ protocolVersion: 3 }));
-    const clientNew = {
-      internalRpc: { connect: connectNew },
-      verifyProtocolVersion: async function (this: { internalRpc: { connect: typeof connectNew } }) {
-        return this.internalRpc.connect({ supportedTaskKinds: ["agent", "client", "shell"] });
-      },
-      start: async function (this: { verifyProtocolVersion: () => Promise<unknown> }) {
-        await this.verifyProtocolVersion();
-      },
-      stop: vi.fn(async () => []),
-      forceStop: vi.fn(async () => {}),
-    };
-    const runtimeNew = new CopilotRuntime(() => clientNew as unknown as CopilotClient);
-    await runtimeNew.start();
-    expect(connectNew).toHaveBeenCalledTimes(1);
-    expect(connectNew).toHaveBeenCalledWith({
-      supportedTaskKinds: ["agent", "client", "shell"],
+  it("uses the Copilot CLI Entra client ID natively in CopilotClientOptions", () => {
+    const client = new CopilotClient({
+      mode: "coding-agent",
       entra: { clientId: COPILOT_CLI_ENTRA_CLIENT_ID },
     });
-    await runtimeNew.stop();
-
-    const connectLegacy = vi.fn(async (params: Record<string, unknown>) => {
-      if ("entra" in params) {
-        throw new Error("Invalid connect request: unknown field `entra`, expected one of `enableGitHubTelemetryForwarding`, `clientInfo`, `supportedTaskKinds`");
-      }
-      return { protocolVersion: 3 };
+    expect((client as unknown as { options?: { entra?: { clientId?: string } } }).options?.entra).toEqual({
+      clientId: COPILOT_CLI_ENTRA_CLIENT_ID,
     });
-    const clientLegacy = {
-      internalRpc: { connect: connectLegacy },
-      verifyProtocolVersion: async function (this: { internalRpc: { connect: typeof connectLegacy } }) {
-        return this.internalRpc.connect({ supportedTaskKinds: ["agent", "client", "shell"] });
-      },
-      start: async function (this: { verifyProtocolVersion: () => Promise<unknown> }) {
-        await this.verifyProtocolVersion();
-      },
-      stop: vi.fn(async () => []),
-      forceStop: vi.fn(async () => {}),
-    };
-    const runtimeLegacy = new CopilotRuntime(() => clientLegacy as unknown as CopilotClient);
-    await runtimeLegacy.start();
-    expect(connectLegacy).toHaveBeenCalledTimes(2);
-    expect(connectLegacy.mock.calls[0]![0]).toMatchObject({ entra: { clientId: COPILOT_CLI_ENTRA_CLIENT_ID } });
-    expect(connectLegacy.mock.calls[1]![0]).toEqual({ supportedTaskKinds: ["agent", "client", "shell"] });
-    await runtimeLegacy.stop();
   });
 });
 
@@ -195,6 +162,7 @@ const sandbox: WorkerSandbox = {
   readonly: ["C:\\repo\\.git"],
   allowedHosts: ["registry.npmjs.org"],
   blockedHosts: ["localhost", "127.0.0.1", "::1"],
+  shell: "powershell",
   initScript: "C:\\wt\\.aria\\sandbox\\aria-env.ps1",
   processFlags: ["-NoProfile", "-NoLogo", "-ExecutionPolicy", "RemoteSigned"],
 };
@@ -224,21 +192,49 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     await runtime.openWorker(workerConfig({ sandbox }));
     expect(session.rpc.options.update).toHaveBeenCalledTimes(1);
     expect(session.rpc.options.update.mock.calls[0]![0]).toEqual({
-      sandboxConfig: {
-        enabled: true,
-        addCurrentWorkingDirectory: true,
-        allowBypass: true,
-        allowDevToolAccess: false,
-        sandboxMcpServers: false,
-        userPolicy: {
-          filesystem: { readwritePaths: sandbox.readwrite, readonlyPaths: sandbox.readonly },
-          network: { allowOutbound: true, allowLocalNetwork: true, allowedHosts: sandbox.allowedHosts, blockedHosts: sandbox.blockedHosts },
+      permissions: {
+        sandbox: {
+          enabled: true,
+          addCurrentWorkingDirectory: true,
+          allowBypass: true,
+          allowDevToolAccess: false,
+          sandboxMcpServers: false,
+          userPolicy: {
+            filesystem: { readwritePaths: sandbox.readwrite, readonlyPaths: sandbox.readonly },
+            network: { allowOutbound: true, allowLocalNetwork: true, allowedHosts: sandbox.allowedHosts, blockedHosts: sandbox.blockedHosts },
+          },
         },
+        sandboxSource: "session_flag",
       },
-      sandboxConfigSource: "session_flag",
-      shell: { processFlags: sandbox.processFlags, initScripts: [{ path: sandbox.initScript, shell: "powershell" }] },
+      tools: {
+        shell: { processFlags: sandbox.processFlags, initScripts: [{ path: sandbox.initScript, shell: "powershell" }] },
+      },
     });
     expect(session.rpc.options.update.mock.invocationCallOrder[0]!).toBeLessThan(session.rpc.mode.set.mock.invocationCallOrder[0]!);
+  });
+
+  it("keeps from the sandbox what the runtime would give it by itself, when ARIA says so", async () => {
+    const { client, session } = workerClient();
+    const runtime = new CopilotRuntime(() => client as unknown as CopilotClient);
+    await runtime.start();
+    await runtime.openWorker(workerConfig({ sandbox: { ...sandbox, denied: ["/run/systemd/resolve/io.systemd.Resolve"] } }));
+    const sent = session.rpc.options.update.mock.calls[0]![0] as {
+      permissions: { sandbox: { userPolicy: { filesystem: { deniedPaths?: string[] } } } };
+    };
+    expect(sent.permissions.sandbox.userPolicy.filesystem.deniedPaths).toEqual(["/run/systemd/resolve/io.systemd.Resolve"]);
+  });
+
+  it("makes a folder the sandbox may write to when only its last part is missing, and no more", async () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "aria-sandbox-folders-"));
+    const missing = path.join(base, "cache");
+    const deeper = path.join(base, "not-there", "cache");
+    const { client } = workerClient();
+    const runtime = new CopilotRuntime(() => client as unknown as CopilotClient);
+    await runtime.start();
+    await runtime.openWorker(workerConfig({ sandbox: { ...sandbox, readwrite: [missing, deeper] } }));
+    expect(existsSync(missing)).toBe(true);
+    expect(existsSync(path.dirname(deeper))).toBe(false);
+    rmSync(base, { recursive: true, force: true });
   });
 
   it("includes the SDK session workspacePath in the sandbox readwritePaths when reported", async () => {
@@ -248,9 +244,9 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     await runtime.start();
     await runtime.openWorker(workerConfig({ sandbox }));
     const sent = session.rpc.options.update.mock.calls[0]![0] as {
-      sandboxConfig: { userPolicy: { filesystem: { readwritePaths: string[] } } };
+      permissions: { sandbox: { userPolicy: { filesystem: { readwritePaths: string[] } } } };
     };
-    expect(sent.sandboxConfig.userPolicy.filesystem.readwritePaths).toEqual([
+    expect(sent.permissions.sandbox.userPolicy.filesystem.readwritePaths).toEqual([
       ...sandbox.readwrite,
       "C:\\Users\\me\\.copilot\\session-state\\aria-task-1",
     ]);
@@ -261,8 +257,8 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     const runtime = new CopilotRuntime(() => client as unknown as CopilotClient);
     await runtime.start();
     await runtime.openWorker(workerConfig({ sandbox: { ...sandbox, allowedHosts: [] } }));
-    const sent = session.rpc.options.update.mock.calls[0]![0] as { sandboxConfig: { userPolicy: { network: unknown } } };
-    expect(sent.sandboxConfig.userPolicy.network).toEqual({ allowOutbound: false });
+    const sent = session.rpc.options.update.mock.calls[0]![0] as { permissions: { sandbox: { userPolicy: { network: unknown } } } };
+    expect(sent.permissions.sandbox.userPolicy.network).toEqual({ allowOutbound: false });
   });
 
   it("doesn't open a session the runtime won't sandbox, and turns it off for a session that shouldn't have it", async () => {
@@ -277,7 +273,7 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     const other = new CopilotRuntime(() => plain.client as unknown as CopilotClient);
     await other.start();
     await other.openWorker(workerConfig());
-    expect(plain.session.rpc.options.update.mock.calls[0]![0]).toEqual({ sandboxConfig: { enabled: false }, sandboxConfigSource: "session_flag" });
+    expect(plain.session.rpc.options.update.mock.calls[0]![0]).toEqual({ permissions: { sandbox: { enabled: false }, sandboxSource: "session_flag" } });
   });
 
   it("gives the runtime its own temp folder and needs the sandbox features ARIA uses", async () => {
@@ -286,7 +282,7 @@ describe("CopilotRuntime workers (Phase 3)", () => {
     const runtime = new CopilotRuntime(factory);
     await runtime.start({ tempDir: "C:\\wt\\.aria\\tmp" });
     // No program of its own to run here (a stand-in factory is given none): the SDK's own runtime.
-    expect(factory).toHaveBeenCalledWith({ TEMP: "C:\\wt\\.aria\\tmp", TMP: "C:\\wt\\.aria\\tmp" }, undefined);
+    expect(factory).toHaveBeenCalledWith({ TEMP: "C:\\wt\\.aria\\tmp", TMP: "C:\\wt\\.aria\\tmp", ...(process.platform === "win32" ? {} : { TMPDIR: "C:\\wt\\.aria\\tmp" }) }, undefined);
     client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({ supported: false, reason: "No ProcessContainer", capabilities: [] });
     expect(await runtime.sandboxSupport()).toEqual({ supported: false, reason: "No ProcessContainer" });
     client.rpc.sandbox.getHostSupport.mockResolvedValueOnce({ supported: true, capabilities: [{ name: "shell", supported: true }, { name: "network_filtering", supported: false, reason: "Update Windows" }] });
@@ -316,22 +312,28 @@ describe("CopilotRuntime workers (Phase 3)", () => {
       }),
     );
     // The runtime starts its GitHub server only for a session that asks (spike 13): the default toolset (D35).
-    expect(config().githubMcpToolConfig).toEqual({});
+    expect(config().github.mcp).toEqual({});
     const request = { summary: "Do it", planContent: "1. a", actions: ["autopilot", "interactive", "exit_only"], recommendedAction: "autopilot" };
-    expect(await config().onExitPlanModeRequest(request)).toEqual({ approved: true, selectedAction: "interactive" });
+    expect(await config().interaction.onExitPlanModeRequest(request)).toEqual({ approved: true, selectedAction: "interactive" });
     plan = { approved: false, feedback: "Smaller steps" };
-    expect(await config().onExitPlanModeRequest(request)).toEqual({ approved: false, feedback: "Smaller steps" });
+    expect(await config().interaction.onExitPlanModeRequest(request)).toEqual({ approved: false, feedback: "Smaller steps" });
 
     const shell = { kind: "shell", fullCommandText: "npm install x", intention: "Add x", commands: [], commandSegments: [{ fullCommandText: "npm install x" }], possiblePaths: [], possibleUrls: [] };
     verdict = { approve: false, reason: "ARIA is shutting down.", unavailable: true };
-    expect(await config().onPermissionRequest(shell)).toEqual({ kind: "user-not-available" });
+    expect(await config().permissions.onRequest(shell)).toEqual({ kind: "user-not-available" });
     verdict = { approve: false, reason: "No." };
-    expect(await config().onPermissionRequest(shell)).toEqual({ kind: "reject", feedback: "No." });
+    expect(await config().permissions.onRequest(shell)).toEqual({ kind: "reject", feedback: "No." });
     expect(asks[0]).toMatchObject({ kind: "shell", command: "npm install x", intention: "Add x" });
     verdict = { approve: true };
-    await config().onPermissionRequest({ kind: "read", path: "C:\\Work\\notes.txt", resolvedPath: "C:\\Work\\notes.txt", requestSandboxBypass: true });
+    await config().permissions.onRequest({ kind: "read", path: "C:\\Work\\notes.txt", resolvedPath: "C:\\Work\\notes.txt", requestSandboxBypass: true });
     // asks[0] and asks[1] are the two shell requests above.
     expect(asks[2]).toMatchObject({ kind: "read", path: "C:\\Work\\notes.txt", sandboxBlock: true });
+    // Which shell reads the command, as the runtime says it. Without that ARIA goes by the task's folder.
+    expect(asks[0]).not.toHaveProperty("shell");
+    for (const [shellType, kind] of [["bash", "bash"], ["powershell", "powershell"], ["pwsh", "powershell"], ["zsh", "unknown"]]) {
+      await config().permissions.onRequest({ ...shell, shellType });
+      expect(asks.at(-1)).toMatchObject({ kind: "shell", shell: kind });
+    }
   });
 
   it("sanitizes session name so it does not contain double quotes or control characters", async () => {
@@ -388,7 +390,7 @@ describe("CopilotRuntime: Sign in (Customize › Integrations)", () => {
     const { client, session, config } = signInClient();
     const runtime = new CopilotRuntime(() => client as unknown as CopilotClient);
     await runtime.start();
-    const status = (s: string) => config().onEvent({ type: "session.mcp_server_status_changed", data: { serverName: "Work IQ Mail", status: s } });
+    const status = (s: string) => config().events.onEvent({ type: "session.mcp_server_status_changed", data: { serverName: "Work IQ Mail", status: s } });
     const starting = runtime.signIn({ serverName: "Work IQ Mail", sessionId: "aria-helper-1" });
     // While the servers load, the server says where it was: that doesn't end the sign-in.
     await vi.waitFor(() => expect(session.rpc.mcp.list).toHaveBeenCalled());
@@ -554,9 +556,9 @@ describe("CopilotRuntime: ARIA's own session for the inspector (PLAN.md §5.3)",
     await runtime.start();
     const live: TranscriptEntry[] = [];
     const handle = await runtime.openConductor(conductorConfig((event) => (event.type === "transcript" ? live.push(...event.entries) : undefined)));
-    for (const event of events) config().onEvent(event);
+    for (const event of events) config().events.onEvent(event);
 
-    expect(config().githubMcpToolConfig).toEqual({});
+    expect(config().github.mcp).toEqual({});
     const history = await handle.getTranscript();
     expect(session.getEvents).toHaveBeenCalledTimes(1);
     // What arrived live, merged by id, is what the history gives.
@@ -572,5 +574,104 @@ describe("CopilotRuntime: ARIA's own session for the inspector (PLAN.md §5.3)",
     // Its answer whole, as in the chat (6,000+ characters, an open code block included).
     expect(answer).toEqual({ kind: "assistant", id: "m1", at: Date.parse("2026-10-17T09:00:07Z"), text: sdk.answer });
     expect(compaction).toMatchObject({ kind: "info", detail: "Earlier: the user asked about Moonrise." });
+  });
+});
+
+describe("CopilotRuntime read sessions: the Timekeeper's and the tracker drafter's", () => {
+  /** A stand-in client whose session ends its turn as `send` says. */
+  function readClient(send: () => Promise<unknown> = async () => undefined) {
+    let config: Record<string, any> = {};
+    const session = {
+      rpc: { mcp: { list: vi.fn(async () => ({ servers: [] })) } },
+      sendAndWait: vi.fn((_options: unknown, _timeout: number) => send()),
+      abort: vi.fn(async () => {}),
+      disconnect: vi.fn(async () => {}),
+    };
+    const client = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => []),
+      forceStop: vi.fn(async () => {}),
+      createSession: vi.fn(async (c: Record<string, any>) => {
+        config = c;
+        return session;
+      }),
+      deleteSession: vi.fn(async () => {}),
+    };
+    return { client, session, config: () => config };
+  }
+
+  async function started(client: unknown) {
+    const runtime = new CopilotRuntime(() => client as CopilotClient);
+    await runtime.start();
+    return runtime;
+  }
+
+  const request = (extra: Partial<TrackerDrafterSessionRequest> = {}): TrackerDrafterSessionRequest => ({
+    sessionId: "aria-helper-1",
+    model: "claude-haiku-5.5",
+    systemPrompt: "Draft.",
+    prompt: "Go.",
+    tools: [{ name: "propose_tracker_config", description: "Propose.", parameters: z.object({}), readOnly: true, handler: async () => ({}) }],
+    availableTools: ["custom:*", "mcp:Acme-Cloud-list_my_issues"],
+    disabledMcpServers: [],
+    policy: { decide: () => ({ approve: true }) },
+    ...extra,
+  });
+
+  it("gives hooks to the drafter's session alone, and a larger answer limit to the Timekeeper's alone", async () => {
+    const { client, config, session } = readClient();
+    const runtime = await started(client);
+    await runtime.runTimekeeper(request());
+    expect(config().hooks).toBeUndefined();
+    expect(config().tools?.largeOutput).toEqual({ maxSizeBytes: 204_800 });
+    await runtime.runTrackerDrafter(request({ beforeTool: () => ({ approve: true }), shapeResult: () => undefined }));
+    expect(Object.keys(config().hooks.handlers)).toEqual(["onPreToolUse", "onPostToolUse", "onPostToolUseFailure"]);
+    expect(config().tools?.largeOutput).toBeUndefined();
+    expect(session.sendAndWait.mock.calls.map((call) => call[1])).toEqual([180_000, 600_000]);
+  });
+
+  it("asks beforeTool about every MCP call, lets the session's own tool through, and refuses a call it can't check", async () => {
+    const { client, config } = readClient();
+    const runtime = await started(client);
+    const beforeTool = vi.fn(({ tool }: { tool: string; args: Record<string, unknown> }): PermissionVerdict => {
+      if (tool === "Acme-Cloud-get_issues") return { approve: false, reason: "The draft is done: no more reads." };
+      if (tool === "Acme-Cloud-list_worklogs") throw new Error("database is closed");
+      return { approve: true };
+    });
+    await runtime.runTrackerDrafter(request({ beforeTool }));
+    const pre = (toolName: string, toolArgs: unknown = {}) => config().hooks.handlers.onPreToolUse({ toolName, toolArgs }, {});
+    expect(await pre("propose_tracker_config")).toBeUndefined();
+    expect(beforeTool).not.toHaveBeenCalled();
+    expect(await pre("Acme-Cloud-list_my_issues", { limit: 5 })).toEqual({ permissionDecision: "allow" });
+    expect(beforeTool).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-list_my_issues", args: { limit: 5 } });
+    expect(await pre("Acme-Cloud-get_issues")).toEqual({ permissionDecision: "deny", permissionDecisionReason: "The draft is done: no more reads." });
+    expect(await pre("Acme-Cloud-list_worklogs")).toEqual({ permissionDecision: "deny", permissionDecisionReason: "ARIA couldn't check this call." });
+  });
+
+  it("gives shapeResult each whole answer, and the model what it returns in its place", async () => {
+    const { client, config } = readClient();
+    const runtime = await started(client);
+    const shapeResult = vi.fn(({ texts }: { tool: string; texts: readonly string[]; failed?: boolean }) => (texts[0] === "a long answer" ? "shortened" : undefined));
+    await runtime.runTrackerDrafter(request({ shapeResult }));
+    const result = (text: string) => ({ textResultForLlm: "Output too large to read at once", resultType: "success", contents: [{ type: "text", text }] });
+    const post = (toolName: string, toolResult: unknown) => config().hooks.handlers.onPostToolUse({ toolName, toolArgs: {}, toolResult }, {});
+    expect(await post("Acme-Cloud-list_my_issues", result("a long answer"))).toEqual({ modifiedResult: { ...result("a long answer"), textResultForLlm: "shortened" } });
+    expect(shapeResult).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-list_my_issues", texts: ["a long answer"] });
+    expect(await post("Acme-Cloud-list_my_issues", result("a short one"))).toBeUndefined();
+    expect(await post("propose_tracker_config", result("a long answer"))).toBeUndefined();
+    await config().hooks.handlers.onPostToolUseFailure({ toolName: "Acme-Cloud-get_issues", toolArgs: {}, error: "Server error" }, {});
+    expect(shapeResult).toHaveBeenLastCalledWith({ tool: "Acme-Cloud-get_issues", texts: [], failed: true });
+    expect(shapeResult).toHaveBeenCalledTimes(3);
+  });
+
+  it("says when a session ran out of time", async () => {
+    const failWith = async (message: string) => {
+      const { client } = readClient(async () => {
+        throw new Error(message);
+      });
+      return (await started(client)).runTrackerDrafter(request());
+    };
+    expect(await failWith("Timeout after 600000ms waiting for session.idle")).toEqual({ ok: false, error: "Timeout after 600000ms waiting for session.idle", timedOut: true });
+    expect(await failWith("Not signed in")).toEqual({ ok: false, error: "Not signed in" });
   });
 });
