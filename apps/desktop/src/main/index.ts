@@ -21,6 +21,7 @@ import {
   ConductorTranscriptInput,
   ContinueBudgetInput,
   CreateProjectInput,
+  DecideConductorPermissionInput,
   DecidePermissionInput,
   DirectoryPathInput,
   GetAttachmentPreviewInput,
@@ -43,6 +44,7 @@ import {
   ResolveFilePathsInput,
   type ResolvedAttachment,
   ReviewPlanInput,
+  RevokeConductorGrantInput,
   RevokeGrantInput,
   RollbackPromptInput,
   SaveMcpServerInput,
@@ -76,6 +78,7 @@ import {
   SetTaskAgentInput,
   SetTaskModelInput,
   StartTaskInput,
+  StopConductorCommandInput,
   TaskFileInput,
   TaskIdInput,
   TestMcpServerInput,
@@ -1022,6 +1025,9 @@ function registerIpc(): void {
         : undefined;
     return engine.decidePermission(input.taskId, input.permissionId, input.decision, input.note, options);
   });
+  handle(CHANNELS.decideConductorPermission, (_e, arg) => engine.decideConductorPermission(DecideConductorPermissionInput.parse(arg)));
+  handle(CHANNELS.revokeConductorGrant, (_e, arg) => engine.revokeConductorGrant(RevokeConductorGrantInput.parse(arg).grantId));
+  handle(CHANNELS.stopConductorCommand, (_e, arg) => engine.stopConductorCommand(StopConductorCommandInput.parse(arg ?? {}).cardId));
   handle(CHANNELS.reviewPlan, (_e, arg) => {
     const input = ReviewPlanInput.parse(arg);
     return engine.reviewPlan(input.taskId, input.planId, input.decision, input.feedback, input.attachments);

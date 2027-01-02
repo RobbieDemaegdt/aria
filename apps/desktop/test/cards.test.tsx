@@ -850,6 +850,92 @@ describe("Cards & Reply GUI", () => {
       expect(renderToStaticMarkup(<Card card={prCard("done")} />)).not.toContain('data-testid="pr-confirm-encoding-repair"');
     });
 
+    it("renders ConductorPermissionCard in pending, destructive everyTime, and decided receipt states", () => {
+      const pending: CardItem = {
+        kind: "card",
+        id: "cp-1",
+        cardType: "conductor_permission",
+        payload: {
+          permissionId: "perm-1",
+          shortId: "C-1",
+          kind: "shell",
+          what: "npm test",
+          where: "C:\\repos\\Moonrise",
+          why: "Run tests",
+          reason: "This command runs unsandboxed on your PC.",
+          scope: "run npm test",
+          offer: {
+            id: "off-1",
+            at: 1000,
+            command: "npm test",
+            scope: "everywhere",
+            decided: "ask",
+            rules: [{ match: "npm test", exact: false }],
+          },
+          revision: 1,
+        },
+        createdAt: 1000,
+      };
+      const pendingHtml = renderToStaticMarkup(<Card card={pending} />);
+      expect(pendingHtml).toContain('data-testid="card-conductor-permission"');
+      expect(pendingHtml).toContain("C-1");
+      expect(pendingHtml).toContain("npm test");
+      expect(pendingHtml).toContain("Approve once");
+      expect(pendingHtml).toContain("Approve for this session");
+      expect(pendingHtml).toContain("Always allow…");
+      expect(pendingHtml).toContain("Reject…");
+
+      const destructive: CardItem = {
+        ...pending,
+        id: "cp-2",
+        payload: { ...pending.payload, what: "git reset --hard", everyTime: true, offer: undefined },
+      };
+      const destructiveHtml = renderToStaticMarkup(<Card card={destructive} />);
+      expect(destructiveHtml).toContain("Approve once");
+      expect(destructiveHtml).not.toContain("Approve for this session");
+      expect(destructiveHtml).not.toContain("Always allow…");
+      expect(destructiveHtml).toContain('data-testid="conductor-permission-every-time"');
+
+      const decided: CardItem = {
+        ...pending,
+        id: "cp-3",
+        payload: { ...pending.payload, decision: "once", commandStatus: "done", output: "Tests passed" },
+      };
+      const decidedHtml = renderToStaticMarkup(<Card card={decided} />);
+      expect(decidedHtml).toContain('data-receipt="true"');
+      expect(decidedHtml).toContain("Approved once");
+    });
+
+    it("renders ConductorCommandCard in running, done, and failed states", () => {
+      const running: CardItem = {
+        kind: "card",
+        id: "cmd-1",
+        cardType: "conductor_command",
+        payload: {
+          toolCallId: "tc-1",
+          toolName: "powershell",
+          command: "git status",
+          cwd: "C:\\repos\\Moonrise",
+          status: "running",
+          startedAt: 1000,
+        },
+        createdAt: 1000,
+      };
+      const runningHtml = renderToStaticMarkup(<Card card={running} />);
+      expect(runningHtml).toContain('data-testid="card-conductor-command"');
+      expect(runningHtml).toContain("git status");
+      expect(runningHtml).toContain('data-testid="conductor-command-stop"');
+
+      const failed: CardItem = {
+        ...running,
+        id: "cmd-2",
+        payload: { ...running.payload, status: "failed", error: "fatal: not a git repo", durationMs: 42 },
+      };
+      const failedHtml = renderToStaticMarkup(<Card card={failed} />);
+      expect(failedHtml).toContain('data-testid="conductor-command-error"');
+      expect(failedHtml).toContain("fatal: not a git repo");
+    });
+
     it("keeps projects alphabetically ordered in the Sidebar regardless of active or waiting tasks", () => {
       const zulu = { id: 1, name: "Zulu", path: "C:\\repos\\zulu", addedVia: "scan" as const, pinned: true, hidden: false };
       const alpha = { id: 2, name: "Alpha", path: "C:\\repos\\alpha", addedVia: "scan" as const, pinned: false, hidden: false };

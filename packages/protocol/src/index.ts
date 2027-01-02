@@ -104,6 +104,10 @@ export type CardItem =
   | (CardBase & { cardType: "task_question"; payload: QuestionCardPayload })
   /** A worker wants to do something the policy doesn't allow on its own (PLAN.md §4.8). */
   | (CardBase & { cardType: "task_permission"; payload: PermissionCardPayload })
+  /** ARIA's main chat wants to run a CLI command that needs your approval. */
+  | (CardBase & { cardType: "conductor_permission"; payload: ConductorPermissionPayload })
+  /** A CLI command run by ARIA's main chat (auto-approved or after approval), with captured output. */
+  | (CardBase & { cardType: "conductor_command"; payload: ConductorCommandPayload })
   /** A worker in plan mode finished its plan and waits for approval. */
   | (CardBase & { cardType: "task_plan"; payload: PlanCardPayload })
   /** A task paused at its budget. */
@@ -938,6 +942,63 @@ export interface PermissionCardPayload {
   note?: string;
 }
 
+/** once: this request only; session: the same command in the same folder for this Conductor session; always: save a rule; reject. */
+export type ConductorPermissionDecision = "once" | "session" | "always" | "reject";
+
+export interface ConductorGrant {
+  id: string;
+  key: string;
+  target: string;
+  label: string;
+  at: number;
+}
+
+export interface ConductorPermissionPayload {
+  permissionId: string;
+  /** C-n */
+  shortId: string;
+  kind: PermissionKind;
+  /** The command (or target). */
+  what: string;
+  /** Working directory where it runs. */
+  where?: string;
+  /** What ARIA says it's for. */
+  why?: string;
+  /** Why it needs approval. */
+  reason: string;
+  /** What "Approve for this session" covers. */
+  scope: string;
+  /** Destructive or unreadable command: Approve once or Reject only, every time. */
+  everyTime?: boolean;
+  /** Runtime tool call ID to correlate execution start/output/end. */
+  toolCallId?: string;
+  /** "Always allow this" offer worked out when asked. */
+  offer?: RuleOffer;
+  decision?: ConductorPermissionDecision | "expired";
+  note?: string;
+  commandStatus?: "running" | "done" | "failed";
+  output?: string;
+  outputCut?: number;
+  error?: string;
+  durationMs?: number;
+  revision: number;
+}
+
+export interface ConductorCommandPayload {
+  toolCallId: string;
+  toolName: string;
+  command: string;
+  cwd?: string;
+  description?: string;
+  status: "running" | "done" | "failed";
+  output?: string;
+  outputCut?: number;
+  error?: string;
+  durationMs?: number;
+  startedAt: number;
+  finishedAt?: number;
+}
+
 export interface PlanCardPayload {
   taskId: string;
   planId: string;
@@ -1075,6 +1136,8 @@ export interface AppState {
   ciFixProfileId?: string;
   /** Worker permission rules and the sandbox (PLAN.md §4.8, D20). */
   policy: PolicySettings;
+  /** Active session-level command grants for the main Conductor chat. */
+  conductorGrants?: ConductorGrant[];
   /** Focus mode and the away card's threshold. */
   attention: AttentionSettings;
   /** "Save as memory" notes for task briefs (D23). */
@@ -2111,6 +2174,8 @@ export type EngineEvent =
   | { type: "profiles"; profiles: Profile[]; policy: ProfilePolicy; ciFixProfileId?: string }
   /** The permission rules or the sandbox settings changed. */
   | { type: "policy"; policy: PolicySettings }
+  /** Active Conductor session command grants changed. */
+  | { type: "conductor_grants"; grants: ConductorGrant[] }
   /** New or updated transcript entries of a task (an entry with a known id replaces it). */
   | { type: "transcript"; taskId: string; entries: TranscriptEntry[] }
   /** New or updated entries of ARIA's own session, for the inspector; sent empty when its session (re)opens. */
@@ -2651,6 +2716,16 @@ export const DecidePermissionInput = z.object({
   project: z.boolean().optional(),
   attachments: z.array(AttachmentItemSchema).max(25).optional(),
 });
+export const DecideConductorPermissionInput = z.object({
+  cardId: itemId,
+  permissionId: itemId,
+  decision: z.enum(["once", "session", "always", "reject"]),
+  note: z.string().trim().max(2_000).optional(),
+  rules: z.array(z.object({ match: z.string().trim().min(1).max(200), exact: z.boolean() })).min(1).max(10).optional(),
+  confirmOverride: z.boolean().optional(),
+});
+export const RevokeConductorGrantInput = z.object({ grantId: z.string().min(1).max(100) });
+export const StopConductorCommandInput = z.object({ cardId: itemId.optional() });
 export const ReviewPlanInput = z.object({
   taskId,
   planId: itemId,
@@ -3457,6 +3532,9 @@ export interface AriaApi {
 
   // Phase 3: what tasks wait for, and messages straight to them (PLAN.md §4.5, §4.8)
   decidePermission(input: z.infer<typeof DecidePermissionInput>): Promise<void>;
+  decideConductorPermission(input: z.infer<typeof DecideConductorPermissionInput>): Promise<void>;
+  revokeConductorGrant(input: z.infer<typeof RevokeConductorGrantInput>): Promise<void>;
+  stopConductorCommand(input?: z.infer<typeof StopConductorCommandInput>): Promise<void>;
   reviewPlan(input: z.infer<typeof ReviewPlanInput>): Promise<void>;
   reply(input: z.infer<typeof ReplyInput>): Promise<void>;
   revokeGrant(input: z.infer<typeof RevokeGrantInput>): Promise<void>;

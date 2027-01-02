@@ -311,17 +311,177 @@ export function scanCommand(line: string): ShellStatement[] {
   return statements;
 }
 
+/**
+ * A POSIX shell (bash/sh/zsh) line read the way sh/bash reads it: splits commands at `;`, `|`, `&&`, `||`, `&`,
+ * newlines, and `(`, `)`, decodes backslash escapes and single/double quotes, ignores `#` comments, strips
+ * redirections (`>`, `>>`, `2>&1`, `<`), and flags computed expressions (`$VAR`, `${VAR}`, `$(...)`, backticks `` `...` ``,
+ * unclosed quotes) as `unreadable`.
+ */
+export function scanPosixCommand(line: string): ShellStatement[] {
+  const statements: ShellStatement[] = [];
+  const n = line.length;
+  let start = 0;
+  let args: string[] = [];
+  let unreadable: string | undefined;
+  const why = (reason: string | undefined) => {
+    if (reason) unreadable ??= reason;
+  };
+  const close = (at: number, next: number) => {
+    const text = line.slice(start, at).trim();
+    if (text) statements.push({ text, args, ...(unreadable ? { unreadable } : {}) });
+    args = [];
+    unreadable = undefined;
+    start = next;
+  };
+
+  const word = (from: number): { text: string; end: number; computed?: string } => {
+    let text = "";
+    let computed: string | undefined;
+    let k = from;
+    while (k < n) {
+      const c = line[k]!;
+      if (/\s/.test(c) || c === ";" || c === "|" || c === "&" || c === "(" || c === ")" || c === "<" || c === ">") break;
+      if (c === "'") {
+        const end = line.indexOf("'", k + 1);
+        if (end < 0) {
+          text += line.slice(k + 1);
+          computed ??= "a quote isn't closed";
+          k = n;
+          break;
+        }
+        text += line.slice(k + 1, end);
+        k = end + 1;
+        continue;
+      }
+      if (c === '"') {
+        let closed = false;
+        for (k = k + 1; k < n; k++) {
+          const d = line[k]!;
+          if (d === "\\" && k + 1 < n) {
+            const next = line[k + 1]!;
+            if (next === "\n") {
+              k++;
+              continue;
+            }
+            if (next === '"' || next === "\\" || next === "$" || next === "`") {
+              text += next;
+              k++;
+              continue;
+            }
+            text += d;
+            continue;
+          }
+          if (d === "$" && /[\w?*$!@#{(]/.test(line[k + 1] ?? "")) computed ??= "the shell expands `$…` when it runs";
+          if (d === "`") computed ??= "the shell runs `` `…` `` as a command";
+          if (d === '"') {
+            closed = true;
+            k++;
+            break;
+          }
+          text += d;
+        }
+        if (!closed) computed ??= "a quote isn't closed";
+        continue;
+      }
+      if (c === "\\" && k + 1 < n) {
+        const next = line[k + 1]!;
+        if (next === "\n") {
+          k += 2;
+          continue;
+        }
+        text += next;
+        k += 2;
+        continue;
+      }
+      if (c === "$" && /[\w?*$!@#{(]/.test(line[k + 1] ?? "")) computed ??= "the shell expands `$…` when it runs";
+      if (c === "`") computed ??= "the shell runs `` `…` `` as a command";
+      text += c;
+      k++;
+    }
+    return { text, end: k, ...(computed ? { computed } : {}) };
+  };
+
+  let i = 0;
+  while (i < n) {
+    const c = line[i]!;
+    if (isNewline(c)) {
+      close(i, i + 1);
+      i++;
+      continue;
+    }
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    if (c === "\\" && isNewline(line[i + 1])) {
+      i += line[i + 1] === "\r" && line[i + 2] === "\n" ? 3 : 2;
+      continue;
+    }
+    if (c === ";") {
+      close(i, i + 1);
+      i++;
+      continue;
+    }
+    if (c === "|" || c === "&") {
+      const length = line[i + 1] === c ? 2 : 1;
+      close(i, i + length);
+      i += length;
+      continue;
+    }
+    if (c === "(" || c === ")") {
+      why("the shell runs `(...)` in a subshell");
+      close(i, i + 1);
+      i++;
+      continue;
+    }
+    if (c === "#" && args.length === 0) {
+      while (i < n && !isNewline(line[i])) i++;
+      continue;
+    }
+    if (c === "<") {
+      why("shell input redirection `<`");
+      i++;
+      continue;
+    }
+    const redirection = REDIRECTION.exec(line.slice(i, i + 4))?.[0];
+    if (redirection) {
+      i += redirection.length;
+      if (!redirection.includes("&")) {
+        while (i < n && (line[i] === " " || line[i] === "\t")) i++;
+        if (i < n && !isNewline(line[i]) && !";|&".includes(line[i]!)) {
+          const target = word(i);
+          why(target.computed);
+          i = target.end;
+        }
+      }
+      continue;
+    }
+    const next = word(i);
+    args.push(next.text);
+    why(next.computed);
+    i = next.end > i ? next.end : i + 1;
+  }
+  close(n, n);
+  return statements;
+}
+
+/** Picks the PowerShell or POSIX scanner for a command segment. */
+export function scanShellCommand(line: string, shellType?: string): ShellStatement[] {
+  const isPosix = shellType ? /^(?:bash|sh|zsh|dash)$/i.test(shellType) : process.platform !== "win32";
+  return isPosix ? scanPosixCommand(line) : scanCommand(line);
+}
+
 /** Every argument of a line's commands as the programs get them (see scanCommand). */
-export function shellArgs(segment: string): string[] {
-  return scanCommand(segment).flatMap((statement) => statement.args);
+export function shellArgs(segment: string, shellType?: string): string[] {
+  return scanShellCommand(segment, shellType).flatMap((statement) => statement.args);
 }
 
 /**
  * The commands a shell request runs, each on its own: ARIA's reading of the whole line and the runtime's segments
  * (split further where one holds more than one command). Both count, so a command one of them misses is still seen.
  */
-export function commandParts(ask: { command: string; segments: readonly string[] }): string[] {
-  return [...new Set([ask.command, ...ask.segments].flatMap((text) => scanCommand(text).map((statement) => statement.text)))];
+export function commandParts(ask: { command: string; segments: readonly string[]; shellType?: string }): string[] {
+  return [...new Set([ask.command, ...ask.segments].flatMap((text) => scanShellCommand(text, ask.shellType).map((statement) => statement.text)))];
 }
 
 /** Options that move where a tool reads, writes or connects (git also accepts any unambiguous prefix of a long one). */
@@ -461,7 +621,7 @@ export class WorkerPolicy implements PolicyDecider {
     const allRuleGitOrGh = ask.segments.every((segment) => {
       const trimmed = segment.trim();
       if (!byExtra(trimmed)) return false;
-      const [cmd = ""] = shellArgs(trimmed);
+      const [cmd = ""] = shellArgs(trimmed, ask.shellType);
       return /^(?:git|gh)(?:\.exe)?$/i.test(cmd);
     });
     if (ask.possibleUrls.length > 0 && !allRuleGitOrGh) return deny("it contacts a URL");
@@ -470,7 +630,7 @@ export class WorkerPolicy implements PolicyDecider {
     const cwd = ask.cwd ?? worktree;
     for (const segment of ask.segments) {
       const trimmed = segment.trim();
-      const [command = "", ...args] = shellArgs(trimmed);
+      const [command = "", ...args] = shellArgs(trimmed, ask.shellType);
       const cmdlet = LOCAL.test(trimmed);
       const ruleAllowed = byExtra(trimmed);
       const isGh = ruleAllowed && /^gh(?:\.exe)?$/i.test(command);

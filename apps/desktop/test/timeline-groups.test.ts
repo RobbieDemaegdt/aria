@@ -59,8 +59,10 @@ describe("what waits for you (option 3-lite)", () => {
 
   it("counts only a paused task's newest budget card, and decisions nobody made yet", () => {
     const tasks = [task("b", "waiting_budget")];
-    const timeline = [budget("b1", "b"), budget("b2", "b"), proposal("open"), proposal("started", "started"), action("a-open", "pending"), action("a-done", "done")];
-    expect(pendingCards(timeline, tasks).map((c) => c.id)).toEqual(["b2", "open", "a-open"]);
+    const condPerm = (id: string, decision?: "once"): TimelineItem =>
+      ({ kind: "card", id, cardType: "conductor_permission", payload: { permissionId: id, shortId: "C-1", kind: "shell", what: "npm test", reason: "r", scope: "s", revision: 1, ...(decision ? { decision } : {}) }, createdAt: NOW }) as TimelineItem;
+    const timeline = [budget("b1", "b"), budget("b2", "b"), proposal("open"), proposal("started", "started"), action("a-open", "pending"), action("a-done", "done"), condPerm("cp-open"), condPerm("cp-done", "once")];
+    expect(pendingCards(timeline, tasks).map((c) => c.id)).toEqual(["b2", "open", "a-open", "cp-open"]);
   });
 
   it("points at the newest restart card of a task that's still interrupted", () => {

@@ -48,13 +48,13 @@ import type {
 } from "@aria/protocol";
 import { encodingDamageText } from "@aria/protocol";
 import { appendAttachmentNote, EMPTY_ATTACHMENT_PROMPT, toRuntimeAttachments } from "../attachments.ts";
-import { GIT_COMMANDS, readGhAliases } from "../policy/aliases.ts";
-import { canonicalPath, parseCommand } from "../policy/command.ts";
+import { canonicalPath } from "../policy/command.ts";
 import { ruleOffer } from "../policy/offers.ts";
 import { insideDir } from "../conductor/policy.ts";
 import { grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
+import { aliasesFor } from "../policy/shell-aliases.ts";
 import { decideWorker, type PolicyDecision, type PermissionRequestDetails, type WorkerPolicyContext } from "../policy/worker.ts";
-import { commandParts, insideWorktree } from "./policy.ts";
+import { insideWorktree } from "./policy.ts";
 import { profileModelProblem } from "./profiles.ts";
 import { fetchRef, isRefLike, resolveStart, type RefFetchOptions, type StartPoint } from "./refs.ts";
 import { hostName, refusedHost, workerTools } from "./worker-tools.ts";
@@ -81,7 +81,7 @@ import { withoutSandboxSearch } from "../integrations/scope.ts";
 import { isPrunedStep, type Store, type TaskRecord } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
 import { renderBrief, titleFrom } from "./brief.ts";
-import { adoptWorktree, checkedOutBranch, createWorktree, currentBranch, deleteAriaBranch, diff, diffStat, encodingDamage, gitAliases, gitExternals, pushSettings, readWorktreeFile, removeWorktree, slugify, type DiffStat } from "./worktrees.ts";
+import { adoptWorktree, createWorktree, currentBranch, deleteAriaBranch, diff, diffStat, encodingDamage, readWorktreeFile, removeWorktree, slugify, type DiffStat } from "./worktrees.ts";
 import { ignoreCleanupFailure, onlyWaitedFor } from "../util/ignore.ts";
 import { sanitizeSessionName } from "../util/session-name.ts";
 
@@ -134,38 +134,6 @@ const OFFERS_KEPT = 30;
 const YOURS_KEPT = 50;
 /** Ends with exactly one full stop. */
 const period = (text: string) => `${text.trim().replace(/[.\s]+$/, "")}.`;
-
-/**
- * What a shell command's hard rules need to know beyond its text: when it runs a git command that isn't one of git's
- * own, git's aliases and the `git-<name>` programs on PATH (git runs those before an alias); the branch checked out and
- * git's push settings where a push (or such a command) runs; and gh's aliases when it runs gh.
- */
-async function aliasesFor(
-  ask: Extract<PermissionAsk, { kind: "shell" }>,
-  worktree: string,
-): Promise<Pick<WorkerPolicyContext, "gitAliases" | "gitExternals" | "ghAliases" | "checkedOut" | "pushSettings">> {
-  const parsed = commandParts(ask).flatMap((part) => {
-    const command = parseCommand(part);
-    return [command, command?.withEmpty];
-  });
-  const where = ask.cwd ?? worktree;
-  const unknownGit = parsed.some((p) => p?.program === "git" && p.words[0] !== undefined && !GIT_COMMANDS.has(p.words[0]));
-  const pushing = unknownGit || parsed.some((p) => p?.program === "git" && p.words[0] === "push");
-  const gh = parsed.some((p) => p?.program === "gh");
-  const [aliases, externals, branch, settings] = await Promise.all([
-    unknownGit ? gitAliases(where) : undefined,
-    unknownGit ? gitExternals(where).then((read) => read ?? null) : undefined,
-    pushing ? checkedOutBranch(where) : undefined,
-    pushing ? pushSettings(where).then((read) => read ?? null) : undefined,
-  ]);
-  return {
-    ...(aliases ? { gitAliases: aliases } : {}),
-    ...(externals !== undefined ? { gitExternals: externals } : {}),
-    ...(branch ? { checkedOut: branch } : {}),
-    ...(settings !== undefined ? { pushSettings: settings } : {}),
-    ...(gh ? { ghAliases: readGhAliases() } : {}),
-  };
-}
 
 /** What a task with an open PR is told when it continues (item 3, the duck's point 8). */
 export const PR_NOTE = "This branch has an open pull request: add commits, don't rewrite its history (no rebase, amend, reset or force push).";

@@ -3,7 +3,7 @@
  * and the rest of its arguments. Rules match on that, and "Approve for this task" remembers a command by it.
  */
 import path from "node:path";
-import { scanCommand } from "../tasks/policy.ts";
+import { scanShellCommand } from "../tasks/policy.ts";
 
 /** PowerShell aliases for Remove-Item, so a rule about the cmdlet also catches `rm -r` or `del -Recurse`. */
 const ALIASES: Record<string, string> = { rm: "remove-item", del: "remove-item", erase: "remove-item", rd: "remove-item", rmdir: "remove-item", ri: "remove-item" };
@@ -101,9 +101,9 @@ export function programName(arg: string): string {
 }
 
 /** Parses one segment ("git push origin aria/x"); a leading call or dot-source operator (`&`, `.`) is skipped. */
-export function parseCommand(segment: string): ParsedCommand | undefined {
+export function parseCommand(segment: string, shellType?: string): ParsedCommand | undefined {
   const text = segment.trim();
-  const statements = scanCommand(text);
+  const statements = scanShellCommand(text, shellType);
   const first = statements[0];
   if (!first) return undefined;
   const unreadable = statements.length > 1 ? "it holds more than one command" : first.unreadable;

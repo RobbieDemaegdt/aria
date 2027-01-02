@@ -77,15 +77,17 @@ export function AlwaysAllow({
   permissionId,
   initiallyOpen = false,
   onCancel,
+  onSave,
 }: {
-  taskId: string;
+  taskId?: string | undefined;
   offerId?: string | undefined;
   offer?: RuleOffer | undefined;
   permissionId?: string | undefined;
   initiallyOpen?: boolean | undefined;
   onCancel?: (() => void) | undefined;
+  onSave?: ((rules: Array<{ match: string; exact: boolean }>, confirmOverride: boolean) => Promise<string | null>) | undefined;
 }) {
-  const offers = useAria((s) => s.offers[taskId]);
+  const offers = useAria((s) => (taskId ? s.offers[taskId] : undefined));
   const loadOffers = useAria((s) => s.loadOffers);
   const acceptOffer = useAria((s) => s.acceptOffer);
   const approveAndSaveOffer = useAria((s) => s.approveAndSaveOffer);
@@ -104,7 +106,7 @@ export function AlwaysAllow({
   const checks = useRuleChecks(open && offer && rules ? rules.map((r) => ({ match: r.match, effect: "auto" as const, exact: r.exact, scope: offer.scope })) : null);
 
   useEffect(() => {
-    if (open && !offer) void loadOffers(taskId);
+    if (open && !offer && taskId) void loadOffers(taskId);
   }, [open, offer, taskId, loadOffers]);
   useEffect(() => {
     if (open && offer && !rules) setRules(offer.rules.map((r) => ({ ...r })));
@@ -137,9 +139,13 @@ export function AlwaysAllow({
   const save = async () => {
     setBusy(true);
     setError(null);
-    const failed = permissionId
-      ? await approveAndSaveOffer(taskId, permissionId, offer.id, rules, confirm)
-      : await acceptOffer(taskId, offer.id, rules, confirm);
+    const failed = onSave
+      ? await onSave(rules, confirm)
+      : permissionId && taskId
+        ? await approveAndSaveOffer(taskId, permissionId, offer.id, rules, confirm)
+        : taskId
+          ? await acceptOffer(taskId, offer.id, rules, confirm)
+          : "Missing task or rule handler.";
     setBusy(false);
     if (failed) setError(failed);
     else {

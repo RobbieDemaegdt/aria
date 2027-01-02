@@ -1,5 +1,6 @@
 import type { CardItem } from "@aria/protocol";
 import { PermissionCard, PlanCard } from "./CardsApproval";
+import { ConductorCommandCard, ConductorPermissionCard } from "./CardsCommand";
 import { PrConfirmCard } from "./CardsPr";
 import { CiCard, FixProposalCard, GitHubAccountCard, OutlookMailCard, PrCard, TrackerUpdateCard, WatchEndedCard } from "./CardsWatch";
 import { AwayCard, MorningBriefCardView, ReminderCardView } from "./CardsDaily";
@@ -24,6 +25,10 @@ function renderCardBody(card: CardItem) {
       return <QuestionCard card={card} />;
     case "task_permission":
       return <PermissionCard card={card} />;
+    case "conductor_permission":
+      return <ConductorPermissionCard card={card} />;
+    case "conductor_command":
+      return <ConductorCommandCard card={card} />;
     case "task_plan":
       return <PlanCard card={card} />;
     case "task_budget":

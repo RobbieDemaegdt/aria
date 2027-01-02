@@ -214,8 +214,10 @@ function removeItem(parsed: ParsedCommand): string | undefined {
     const option = raw.toLowerCase();
     // cmd's switches, also written together (`/s/q`, `/q/s`).
     if (option.startsWith("/")) return option.split("/").some((part) => part === "s" || part.startsWith("s:"));
+    // POSIX rm long flag and clustered short flags (`--recursive`, `-rf`, `-rfv`, `-R`).
+    if (option === "--recursive" || /^-[a-z]*r[a-z]*$/.test(option)) return true;
     // PowerShell takes a parameter by any start of its name (`-r`, `-Rec`), also with a value (`-Recurse:…`).
-    return parameter(option, "recurse", 1) || option === "-rf" || option === "-fr";
+    return parameter(option, "recurse", 1);
   });
   return recurse ? REMOVES_FOLDER : undefined;
 }

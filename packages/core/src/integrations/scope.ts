@@ -145,8 +145,11 @@ export function resolveMcpTools(tools: ToolEntry[], servers: ServerEntry[]): Mcp
   return refs;
 }
 
-/** Built-in tools the Conductor may use: read-only file access and skills. No shell, no writes, no web, no sub-agents. */
-export const CONDUCTOR_BUILTINS = ["view", "glob", "grep", "skill"] as const;
+/** Built-in tools the Conductor may use: read-only file access, skills, and OS shell tools (gated by ConductorPolicy). */
+export const CONDUCTOR_BASE_BUILTINS = ["view", "glob", "grep", "skill"] as const;
+export const WINDOWS_SHELL_BUILTINS = ["powershell", "read_powershell", "stop_powershell", "list_powershell"] as const;
+export const POSIX_SHELL_BUILTINS = ["bash", "read_bash", "stop_bash", "list_bash"] as const;
+export const CONDUCTOR_BUILTINS = [...CONDUCTOR_BASE_BUILTINS, ...WINDOWS_SHELL_BUILTINS, ...POSIX_SHELL_BUILTINS] as const;
 
 export interface ConductorScope {
   availableTools: string[];
