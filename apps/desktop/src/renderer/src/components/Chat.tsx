@@ -264,47 +264,51 @@ const Item = memo(function Item({ item }: { item: TimelineItem; day: string }) {
     const noticeAt = item.updatedAt ?? item.createdAt;
     return (
       <div className="group/notice flex justify-center" data-testid="notice" data-cause={item.cause ?? ""} data-card-id={item.id}>
-        <div className={`flex max-w-[90%] items-start gap-2 rounded-md px-2 py-1 text-xs ${tone}`}>
-          <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span className="min-w-0 wrap-anywhere">{item.message}</span>
-          {noticeTask && (
+        <div className={`flex min-w-0 max-w-full flex-wrap items-start gap-x-2 gap-y-1 rounded-md px-2 py-1 text-xs sm:max-w-[90%] ${tone}`}>
+          <div className="flex min-w-0 max-w-full items-start gap-2">
+            <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 wrap-anywhere">{item.message}</span>
+          </div>
+          <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
+            {noticeTask && (
+              <button
+                type="button"
+                data-testid="notice-session"
+                onClick={() => openTask(noticeTask.id)}
+                title={`Open session "${noticeTask.title}"`}
+                className="min-w-0 max-w-full truncate rounded border border-line bg-raised px-1.5 py-px text-[10px] text-muted hover:border-accent hover:text-fg"
+              >
+                {noticeTask.title}
+              </button>
+            )}
+            {item.count !== undefined && item.count > 1 && (
+              <span className="shrink-0 rounded bg-raised px-1 py-px font-mono text-[10px] text-muted" data-testid="notice-count" title={`Repeated ${item.count} times`}>
+                ×{item.count}
+              </span>
+            )}
+            <time
+              data-testid="notice-time"
+              dateTime={new Date(noticeAt).toISOString()}
+              title={
+                item.updatedAt && item.updatedAt !== item.createdAt
+                  ? `Latest ${fullDateTime(item.updatedAt)} (first ${fullDateTime(item.createdAt)})`
+                  : fullDateTime(noticeAt)
+              }
+              className="shrink-0 text-[11px] text-muted/80"
+            >
+              {turnTime(noticeAt)}
+            </time>
             <button
               type="button"
-              data-testid="notice-session"
-              onClick={() => openTask(noticeTask.id)}
-              title={`Open session "${noticeTask.title}"`}
-              className="shrink-0 rounded border border-line bg-raised px-1.5 py-px text-[10px] text-muted hover:border-accent hover:text-fg"
+              data-testid="notice-dismiss"
+              aria-label="Clear notice from chat"
+              title="Clear notice from chat"
+              onClick={() => void dismissCard(item.id)}
+              className="-mr-1 shrink-0 rounded p-0.5 text-muted opacity-0 transition-opacity hover:bg-raised hover:text-fg focus-visible:opacity-100 group-focus-within/notice:opacity-100 group-hover/notice:opacity-100"
             >
-              {noticeTask.title}
+              <X className="h-3 w-3" />
             </button>
-          )}
-          {item.count !== undefined && item.count > 1 && (
-            <span className="shrink-0 rounded bg-raised px-1 py-px font-mono text-[10px] text-muted" data-testid="notice-count" title={`Repeated ${item.count} times`}>
-              ×{item.count}
-            </span>
-          )}
-          <time
-            data-testid="notice-time"
-            dateTime={new Date(noticeAt).toISOString()}
-            title={
-              item.updatedAt && item.updatedAt !== item.createdAt
-                ? `Latest ${fullDateTime(item.updatedAt)} (first ${fullDateTime(item.createdAt)})`
-                : fullDateTime(noticeAt)
-            }
-            className="shrink-0 text-[11px] text-muted/80"
-          >
-            {turnTime(noticeAt)}
-          </time>
-          <button
-            type="button"
-            data-testid="notice-dismiss"
-            aria-label="Clear notice from chat"
-            title="Clear notice from chat"
-            onClick={() => void dismissCard(item.id)}
-            className="-mr-1 shrink-0 rounded p-0.5 text-muted opacity-0 transition-opacity hover:bg-raised hover:text-fg focus-visible:opacity-100 group-focus-within/notice:opacity-100 group-hover/notice:opacity-100"
-          >
-            <X className="h-3 w-3" />
-          </button>
+          </div>
         </div>
       </div>
     );

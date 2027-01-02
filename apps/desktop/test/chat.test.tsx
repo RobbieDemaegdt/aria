@@ -186,6 +186,44 @@ describe("Chat reply GUI", () => {
     expect(html).toMatch(/data-testid="notice"[\s\S]*?<span class="min-w-0 wrap-anywhere">/);
   });
 
+  it("wraps notice metadata separately from the message and truncates long session pills on narrow viewports", () => {
+    useAria.setState({
+      tasks: [
+        {
+          id: "t-long",
+          slug: "t-long",
+          title: "Plan terminal/CLI command execution for ARIA",
+          brief: "Brief",
+          repoId: 1,
+          repoName: "ARIA",
+          repoPath: "/repo",
+          profileName: "Default",
+          model: "claude-sonnet-4.6",
+          mode: "autopilot",
+          state: "running",
+          costCredits: 0.5,
+          startedBy: "you",
+          createdAt: 1000,
+          updatedAt: 1000,
+        },
+      ],
+      timeline: [
+        {
+          kind: "notice",
+          id: "notice-wrap-1",
+          level: "warning",
+          message: 'Task "Plan terminal/CLI command execution for ARIA" hit a budget check and paused.',
+          taskId: "t-long",
+          createdAt: 1001,
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(<Chat />);
+    expect(html).toMatch(/data-testid="notice"[\s\S]*?flex-wrap/);
+    expect(html).toMatch(/data-testid="notice-session"[^>]*class="[^"]*min-w-0 max-w-full truncate[^"]*"/);
+    expect(html).toMatch(/data-testid="notice"[\s\S]*?<span class="min-w-0 wrap-anywhere">/);
+  });
+
   it("shows live execution status while an automation is running and links to chat/inspect/time after completion", () => {
     useAria.setState({
       activity: "Calling list_repositories",
