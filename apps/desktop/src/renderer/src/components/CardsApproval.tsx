@@ -1,12 +1,14 @@
 // A worker's asks for your decision: something the policy doesn't allow on its own, and a plan to review.
-import type { CardItem, PendingPermission, PendingPlan, PermissionDecision, PlanDecision, Task } from "@aria/protocol";
-import { Check, CircleMinus, ClipboardList, ShieldAlert, Square } from "lucide-react";
+import type { CardItem, PendingPermission, PendingPlan, PermissionDecision, PlanCardPayload, PlanDecision, PlanExecutionOverrides, SandboxProfile, Task, TaskPermissionPolicy } from "@aria/protocol";
+import { Check, CircleMinus, ClipboardList, ShieldAlert, SlidersHorizontal, Square } from "lucide-react";
 import { useState } from "react";
-import { useAria } from "../store";
+import { selectAgents, useAria } from "../store";
+import { AgentSelectOptions } from "./AgentOptions";
 import { AttachmentButton, AttachmentStrip, toWireAttachments, useAttachments } from "./AttachmentStrip";
 import { AlwaysAllow } from "./Flow";
 import { Markdown } from "./Markdown";
 import { Button, oneLine, Receipt, Shell, ShortId, useTask } from "./CardParts";
+import { defaultEffortForModel, PermissionPosturePicker, permissionSummaryLabel } from "./TaskOverrideControls";
 
 const PERMISSION_DECIDED: Record<PermissionDecision | "expired", string> = {
   once: "Approved once",
@@ -243,31 +245,270 @@ const PLAN_DECIDED: Record<PlanDecision | "expired", string> = {
   expired: "No longer waiting",
 };
 
-/** Approve a plan (autopilot or step by step), ask for a revision, or cancel the task. */
+function planAppliedParts(p: PlanCardPayload): string[] {
+  const parts: string[] = [];
+  if (p.appliedProfileName) parts.push(p.appliedProfileName);
+  if (p.appliedModel) parts.push(`${p.appliedModel}${p.appliedReasoningEffort ? ` · ${p.appliedReasoningEffort}` : ""}`);
+  if (p.appliedAgent) parts.push(`agent ${p.appliedAgent}`);
+  if (p.appliedPermissionPolicy || p.appliedSandboxOverride) {
+    parts.push(permissionSummaryLabel(p.appliedPermissionPolicy, p.appliedSandboxOverride));
+  }
+  if (p.handoffSession) parts.push("fresh session from saved plan");
+  return parts;
+}
+
+/** Approve a plan (autopilot or step by step) with optional profile/model/permission switching, ask for a revision, or cancel. */
 export function PlanActions({ task, plan }: { task: Task; plan: PendingPlan }) {
   const review = useAria((s) => s.reviewPlan);
+  const profiles = useAria((s) => s.profiles);
+  const models = useAria((s) => s.models);
+  const agents = useAria(selectAgents);
+  const pre = task.planExecution;
+  const initialProfile = profiles.find((x) => x.id === (pre?.profileId ?? task.profileId));
+  const [profileId, setProfileId] = useState(pre?.profileId ?? task.profileId ?? "");
+  const [model, setModel] = useState(pre?.model ?? (pre?.profileId && initialProfile ? initialProfile.model : task.model));
+  const [effort, setEffort] = useState(
+    pre?.reasoningEffort ??
+      (pre?.profileId && initialProfile ? (initialProfile.reasoningEffort ?? "") : (task.reasoningEffort ?? "")),
+  );
+  const [modelTouched, setModelTouched] = useState(Boolean(pre?.model || pre?.reasoningEffort));
+  const [agent, setAgent] = useState(pre?.agent !== undefined ? (pre.agent ?? "") : (task.agent ?? ""));
+  const [agentTouched, setAgentTouched] = useState(pre?.agent !== undefined);
+  const [permissionPolicy, setPermissionPolicy] = useState<TaskPermissionPolicy>(
+    pre?.permissionPolicy ?? (pre?.profileId && initialProfile?.permissionPolicy ? initialProfile.permissionPolicy : (task.permissionPolicy ?? "standard")),
+  );
+  const [sandboxOverride, setSandboxOverride] = useState<SandboxProfile | null>(
+    pre?.sandboxOverride !== undefined ? pre.sandboxOverride : (task.sandboxOverride ?? null),
+  );
+  const [policyTouched, setPolicyTouched] = useState(Boolean(pre?.permissionPolicy || pre?.sandboxOverride !== undefined));
+  const [freshTouched, setFreshTouched] = useState(pre?.freshSession !== undefined);
+  const [freshSession, setFreshSession] = useState(
+    pre?.freshSession ?? ((pre?.model ?? (pre?.profileId && initialProfile ? initialProfile.model : task.model)) !== task.model),
+  );
+  const [showAdvanced, setShowAdvanced] = useState(Boolean(pre?.model || pre?.agent !== undefined || pre?.freshSession));
   const [revising, setRevising] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const attachments = useAttachments();
   const hasAttachments = attachments.items.length > 0;
   const canRevise = Boolean(feedback.trim()) || hasAttachments;
+
+  const modelChanged = model !== task.model;
+  const effectiveFreshSession = freshTouched ? freshSession : modelChanged;
+  const selectedModelOption = models.find((m) => m.id === model);
+
+  const buildOverrides = (): PlanExecutionOverrides | undefined => {
+    const profileChanged = Boolean(profileId && profileId !== (task.profileId ?? ""));
+    const effortChanged = effort !== (task.reasoningEffort ?? "");
+    const agentChanged = agent !== (task.agent ?? "");
+    const policyChanged = permissionPolicy !== (task.permissionPolicy ?? "standard");
+    const sandboxChanged = sandboxOverride !== (task.sandboxOverride ?? null);
+    if (!profileChanged && !modelChanged && !effortChanged && !agentChanged && !policyChanged && !sandboxChanged && !freshTouched) {
+      return undefined;
+    }
+    return {
+      ...(profileChanged && profileId ? { profileId } : {}),
+      ...(modelChanged || effortChanged ? { model, ...(effort ? { reasoningEffort: effort } : {}) } : {}),
+      ...(agentChanged ? { agent: agent.trim() ? agent.trim() : null } : {}),
+      ...(policyChanged ? { permissionPolicy } : {}),
+      ...(sandboxChanged ? { sandboxOverride } : {}),
+      ...(freshTouched ? { freshSession } : {}),
+    };
+  };
+
   const act = async (decision: PlanDecision) => {
     if (busy || attachments.busy) return;
     setBusy(true);
     const taken = decision === "revise" ? attachments.take() : [];
     const wire = decision === "revise" ? toWireAttachments(taken) : undefined;
-    const ok = await review(task.id, plan.id, decision, decision === "revise" ? feedback : undefined, wire);
+    const overrides = decision === "autopilot" || decision === "interactive" ? buildOverrides() : undefined;
+    const ok = await review(task.id, plan.id, decision, decision === "revise" ? feedback : undefined, wire, overrides);
     if (!ok && taken.length > 0) attachments.restore(taken);
     setBusy(false);
   };
+
+  const preferredMode = pre?.mode ?? "autopilot";
+
   return (
-    <div className="mt-2 space-y-1.5">
+    <div className="mt-2 space-y-2">
+      <div className="rounded-md border border-line bg-canvas/60 p-2 text-xs" data-testid="plan-execution-controls">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-muted">Execute with:</span>
+          {profiles.length > 0 && (
+            <label className="flex items-center gap-1 text-muted">
+              Profile
+              <select
+                aria-label="Execution profile"
+                data-testid="plan-exec-profile"
+                disabled={busy}
+                value={profileId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setProfileId(nextId);
+                  const nextProfile = profiles.find((x) => x.id === nextId);
+                  if (nextProfile) {
+                    if (!modelTouched) {
+                      setModel(nextProfile.model);
+                      setEffort(nextProfile.reasoningEffort ?? "");
+                      if (!freshTouched) setFreshSession(nextProfile.model !== task.model);
+                    }
+                    if (!agentTouched) setAgent(nextProfile.agent ?? "");
+                    if (!policyTouched) {
+                      setPermissionPolicy(nextProfile.permissionPolicy ?? "standard");
+                      setSandboxOverride(null);
+                    }
+                  }
+                }}
+                className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+              >
+                {!profiles.some((x) => x.id === profileId) && task.profileName && (
+                  <option value={profileId}>{task.profileName}</option>
+                )}
+                {profiles.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name} · {x.model}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="flex items-center gap-1 text-muted">
+            <span>Permissions</span>
+            <PermissionPosturePicker
+              compact
+              permissionPolicy={permissionPolicy}
+              sandboxOverride={sandboxOverride}
+              testIdPrefix="plan-exec-permissions"
+              onChange={(next) => {
+                setPolicyTouched(true);
+                setPermissionPolicy(next.permissionPolicy);
+                setSandboxOverride(next.sandboxOverride);
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            data-testid="plan-exec-advanced-toggle"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="ml-auto inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            {showAdvanced ? "Less" : "Model / Agent"}
+          </button>
+        </div>
+        {showAdvanced && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line/70 pt-2">
+            {models.length > 0 && (
+              <>
+                <label className="flex items-center gap-1 text-muted">
+                  Model
+                  <select
+                    aria-label="Execution model"
+                    data-testid="plan-exec-model"
+                    disabled={busy}
+                    value={model}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const opt = models.find((m) => m.id === nextId);
+                      setModelTouched(true);
+                      setModel(nextId);
+                      setEffort(defaultEffortForModel(opt, effort));
+                      if (!freshTouched) setFreshSession(nextId !== task.model);
+                    }}
+                    className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+                  >
+                    {!models.some((m) => m.id === model && m.enabled) && <option value={model}>{model}</option>}
+                    {models
+                      .filter((m) => m.enabled)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {selectedModelOption && selectedModelOption.efforts.length > 0 && (
+                  <label className="flex items-center gap-1 text-muted">
+                    Effort
+                    <select
+                      aria-label="Execution effort"
+                      data-testid="plan-exec-effort"
+                      disabled={busy}
+                      value={effort}
+                      onChange={(e) => {
+                        setModelTouched(true);
+                        setEffort(e.target.value);
+                      }}
+                      className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+                    >
+                      {selectedModelOption.efforts.map((ef) => (
+                        <option key={ef} value={ef}>
+                          {ef}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
+            <label className="flex items-center gap-1 text-muted">
+              Agent
+              <select
+                aria-label="Execution agent"
+                data-testid="plan-exec-agent"
+                disabled={busy}
+                value={agent}
+                onChange={(e) => {
+                  setAgentTouched(true);
+                  setAgent(e.target.value);
+                }}
+                className="max-w-[14rem] truncate rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+              >
+                <AgentSelectOptions agents={agents} currentAgent={agent} />
+              </select>
+            </label>
+          </div>
+        )}
+        {(modelChanged || showAdvanced) && (
+          <label
+            className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted"
+            data-testid="plan-exec-fresh-session-row"
+            title="Saves plan.md and opens a fresh execution session so the new model doesn't re-ingest uncached planning history"
+          >
+            <input
+              type="checkbox"
+              data-testid="plan-exec-fresh-session"
+              checked={effectiveFreshSession}
+              onChange={(e) => {
+                setFreshTouched(true);
+                setFreshSession(e.target.checked);
+              }}
+            />
+            <span>
+              {modelChanged
+                ? "Save plan.md and start a fresh session for the new model (avoids re-caching planning history)"
+                : "Save plan.md and start a fresh execution session"}
+            </span>
+          </label>
+        )}
+      </div>
       <div className="flex flex-wrap gap-1.5">
-        <Button testId="plan-autopilot" primary disabled={busy} title="It carries out the plan until it's done" onClick={() => void act("autopilot")}>
+        <Button
+          testId="plan-autopilot"
+          primary={preferredMode === "autopilot"}
+          disabled={busy}
+          title="It carries out the plan until it's done"
+          onClick={() => void act("autopilot")}
+        >
           Approve
         </Button>
-        <Button testId="plan-interactive" disabled={busy} title="It carries out the plan and stops after each reply" onClick={() => void act("interactive")}>
+        <Button
+          testId="plan-interactive"
+          primary={preferredMode === "interactive"}
+          disabled={busy}
+          title="It carries out the plan and stops after each reply"
+          onClick={() => void act("interactive")}
+        >
           Approve, step by step
         </Button>
         {!revising && (
@@ -361,6 +602,7 @@ export function PlanCard({ card }: { card: Extract<CardItem, { cardType: "task_p
           <>
             <span data-testid="plan-decision">
               {PLAN_DECIDED[decided]}
+              {planAppliedParts(p).length > 0 ? ` (${planAppliedParts(p).join(" · ")})` : ""}
               {p.feedback && decided === "revise" ? `: ${oneLine(p.feedback, 80)}` : ""}
             </span>
             <span> · </span>
@@ -415,6 +657,7 @@ export function PlanCard({ card }: { card: Extract<CardItem, { cardType: "task_p
       {decided && (
         <div className="mt-1.5 text-xs text-muted" data-testid="plan-decision">
           {PLAN_DECIDED[decided]}
+          {planAppliedParts(p).length > 0 ? ` (${planAppliedParts(p).join(" · ")})` : ""}
           {p.feedback && decided === "revise" ? `: ${p.feedback}` : ""}
         </div>
       )}

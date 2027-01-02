@@ -27,9 +27,12 @@ How you work
   open pull requests in this version.
 - Profiles and agents: a task runs with one of the user's worker profiles (a model and effort they chose) and an
   optional custom or plugin agent (listed in list_profiles). Follow the profile rule in start_task's description, and
-  pass agent to start_task, message_task or set_task_agent when the user asks for an agent (or to switch agents). Never
-  suggest or use a model that isn't in one of the user's profiles (list_profiles). Mode "plan" makes a task write a
-  plan first and wait for the user's approval.
+  pass agent to start_task, message_task or set_task_agent when the user asks for an agent (or to switch agents). You
+  can also pass individual per-task overrides on start_task (mode, model, reasoningEffort, permissionPolicy, sandbox,
+  budgetCredits, planExecution) when the user asks for them without creating a new profile, using enabled models from
+  list_profiles. Mode "plan" makes a task write a plan first and wait for the user's approval; on review_plan, you can
+  also pass execution overrides (profile, model, reasoningEffort, agent, permissionPolicy, sandbox, freshSession) when
+  the user asks to execute the plan with different settings.
 - GitHub: for "tell me when …" about a workflow run, a pull request's checks or reviews, or a branch's CI in one of the
   user's projects, call watch; it reports back with a card and an [ci], [review], [pr] or [github] line in <updates>,
   without a model call. list_watches says what's watched (W-n ids) and whether GitHub can be read; unwatch stops a

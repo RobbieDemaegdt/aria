@@ -4,10 +4,25 @@
  * Phase 0), and the profile policy decides whether ARIA may pick a non-default profile.
  */
 import { randomUUID } from "node:crypto";
-import type { Profile, ProfilePolicy, TaskMode } from "@aria/protocol";
+import type { Profile, ProfilePolicy, TaskMode, TaskPermissionPolicy } from "@aria/protocol";
 import { cheapestUsable, effortFor, modelName, usable, usableByPrice } from "../runtime/models.ts";
 import type { RuntimeModel } from "../runtime/types.ts";
 import type { Store, StoredProfile } from "../store/store.ts";
+
+/** Validates a model ID and optional reasoning effort against the enabled model catalog. */
+export function validateModelChoice(
+  models: readonly RuntimeModel[],
+  modelId: string,
+  reasoningEffort?: string,
+): { model: string; reasoningEffort?: string } {
+  const model = models.find((m) => m.id === modelId);
+  if (!model || !model.enabled) throw new Error(`${modelId} isn't an available model.`);
+  let effort = reasoningEffort;
+  if (model.efforts.length === 0) effort = undefined;
+  else if (!effort) effort = effortFor(model, ["medium"]) ?? model.efforts[0];
+  else if (!model.efforts.includes(effort)) throw new Error(`${model.name} supports these effort levels: ${model.efforts.join(", ")}.`);
+  return { model: model.id, ...(effort ? { reasoningEffort: effort } : {}) };
+}
 
 export interface ProfileInput {
   id?: string | undefined;
@@ -17,8 +32,30 @@ export interface ProfileInput {
   reasoningEffort?: string | undefined;
   agent?: string | null | undefined;
   mode: TaskMode;
+  permissionPolicy?: TaskPermissionPolicy | undefined;
   instructions?: string | undefined;
   budgetCredits?: number | null | undefined;
+}
+
+/** Whether the user's message explicitly asks for a looser permission/sandbox posture (allow-all / sandbox off). */
+export function userRequestsLoosePolicy(text: string | undefined): boolean {
+  if (!text?.trim()) return false;
+  return /\b(?:allow[-_\s]?all|auto[-_\s]?approve|full\s+auto(?:pilot)?|unrestricted|no\s+sandbox|without\s+(?:a\s+)?sandbox|sandbox\s*(?:=|:)?\s*off|disable\s+sandbox|yolo|skip\s+permissions?|approve\s+everything)\b/i.test(
+    text,
+  );
+}
+
+/** Whether the user's message mentions a model or reasoning effort override (used under the "me" policy). */
+export function userRequestsModelOverride(text: string | undefined, models: readonly RuntimeModel[]): boolean {
+  if (!text?.trim()) return false;
+  if (/\b(?:model|effort|reasoning|thinking)\b/i.test(text) || /\b(?:xhigh|high|medium|low|minimal)\b/i.test(text)) {
+    return true;
+  }
+  return models.some((m) => {
+    if (mentions(text, m.id) || mentions(text, m.name)) return true;
+    const parts = m.id.toLowerCase().split(/[-_.\s/]+/).filter((t) => t.length >= 3 && !GENERIC_MODEL_TOKENS.has(t));
+    return parts.some((tok) => mentions(text, tok));
+  });
 }
 
 /** A budget that fits the model: about two million input tokens' worth, at least 5 credits. Pausing is harmless. */
@@ -579,6 +616,11 @@ export class Profiles {
     return true;
   }
 
+  /** Validates a model ID and optional effort against the enabled catalog (filling a sensible default effort if omitted). */
+  validateModelChoice(modelId: string, reasoningEffort?: string): { model: string; reasoningEffort?: string } {
+    return validateModelChoice(this.deps.models(), modelId, reasoningEffort);
+  }
+
   /** Creates or updates a profile after checking its model and effort against the catalog. */
   save(input: ProfileInput): Profile {
     const model = this.deps.models().find((m) => m.id === input.model);
@@ -590,6 +632,7 @@ export class Profiles {
     const existing = input.id ? db.listProfiles().find((p) => p.id === input.id) : undefined;
     if (input.id && !existing) throw new Error("That profile doesn't exist anymore.");
     const agent = input.agent === null ? undefined : input.agent !== undefined ? input.agent.trim() || undefined : existing?.agent;
+    const permissionPolicy = input.permissionPolicy ?? existing?.permissionPolicy;
     const profile: StoredProfile = {
       id: existing?.id ?? randomUUID(),
       name: input.name.trim(),
@@ -598,6 +641,7 @@ export class Profiles {
       ...(effort ? { reasoningEffort: effort } : {}),
       ...(agent ? { agent } : {}),
       mode: input.mode,
+      ...(permissionPolicy && permissionPolicy !== "standard" ? { permissionPolicy } : {}),
       ...(input.instructions?.trim() ? { instructions: input.instructions.trim() } : {}),
       ...(input.budgetCredits ? { budgetCredits: input.budgetCredits } : {}),
     };

@@ -1,5 +1,5 @@
 // A task's cards: the task itself, its questions, budget, result and failure, and the tasks ARIA proposes.
-import { encodingDamageText, type CardItem, type EncodingDamage, type PendingQuestion, type Task } from "@aria/protocol";
+import { encodingDamageText, type CardItem, type EncodingDamage, type PendingQuestion, type SandboxProfile, type Task, type TaskMode, type TaskPermissionPolicy } from "@aria/protocol";
 import {
   Check,
   CircleAlert,
@@ -33,6 +33,7 @@ import { credits, elapsed, isActive, modelLabel, StateChip, useNow } from "./tas
 import { openPage } from "../openPage";
 import { openTrackerTask, ownsTask, trackerLabel, trackerRef } from "../tracker";
 import { Button, oneLine, Receipt, Shell, ShortId, useTask } from "./CardParts";
+import { defaultEffortForModel, PermissionPosturePicker, permissionSummaryLabel } from "./TaskOverrideControls";
 
 /**
  * R1: lines the task added that look like damaged text (`→` read as Windows-1252 is `â†’`), with the files in the
@@ -285,6 +286,17 @@ export function TaskCard({ card }: { card: Extract<CardItem, { cardType: "task" 
             Remote
           </span>
         )}
+        {(task.permissionPolicy && task.permissionPolicy !== "standard") || task.sandboxOverride ? (
+          <span
+            data-testid="task-policy-badge"
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+              task.permissionPolicy === "allow_all" ? "bg-warn/15 text-warn" : "bg-raised text-muted"
+            }`}
+            title="Per-task permission posture"
+          >
+            {permissionSummaryLabel(task.permissionPolicy, task.sandboxOverride)}
+          </span>
+        ) : null}
         {task.branch && (
           <span className="inline-flex items-center gap-1">
             <GitBranch className="h-3 w-3" />
@@ -774,6 +786,7 @@ export function InterruptedCard({ card }: { card: Extract<CardItem, { cardType: 
 /** Profile policy "Ask me" (§4.12): ARIA proposes a task and a profile; it starts when you press Start. */
 export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "profile_proposal" }> }) {
   const profiles = useAria((s) => s.profiles);
+  const models = useAria((s) => s.models);
   const agents = useAria(selectAgents);
   const startProposal = useAria((s) => s.startProposal);
   const dismissProposal = useAria((s) => s.dismissProposal);
@@ -781,6 +794,16 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
   const p = card.payload;
   const [profileId, setProfileId] = useState(p.profileId);
   const chosen = profiles.find((x) => x.id === profileId);
+  const [model, setModel] = useState(p.model);
+  const [effort, setEffort] = useState(p.reasoningEffort ?? "");
+  const [modelTouched, setModelTouched] = useState(false);
+  const [mode, setMode] = useState<TaskMode>(p.mode ?? chosen?.mode ?? "autopilot");
+  const [modeTouched, setModeTouched] = useState(Boolean(p.mode));
+  const [permissionPolicy, setPermissionPolicy] = useState<TaskPermissionPolicy>(
+    p.permissionPolicy ?? chosen?.permissionPolicy ?? "standard",
+  );
+  const [sandboxOverride, setSandboxOverride] = useState<SandboxProfile | null>(p.sandboxOverride ?? null);
+  const [policyTouched, setPolicyTouched] = useState(Boolean(p.permissionPolicy || p.sandboxOverride));
   const [agent, setAgent] = useState(p.agent ?? chosen?.agent ?? "");
   const [agentTouched, setAgentTouched] = useState(Boolean(p.agent));
   const [busy, setBusy] = useState(false);
@@ -803,6 +826,7 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
         <UserRoundCog className="h-3 w-3 text-accent" /> {p.agent}
       </span>
     ) : null;
+  const selectedModelOption = models.find((m) => m.id === model);
   if (p.decision && !expanded) {
     return (
       <Receipt
@@ -814,7 +838,11 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
           <>
             <span>{p.repoName}</span>
             <span> · </span>
-            <span data-testid="proposal-decision">{p.decision === "started" ? `With ${p.profileName} (${modelLabel(p)}).` : "Nothing was started."}</span>
+            <span data-testid="proposal-decision">
+              {p.decision === "started"
+                ? `With ${p.profileName} (${modelLabel(p)}${p.mode ? ` · ${p.mode}` : ""}${p.permissionPolicy && p.permissionPolicy !== "standard" ? ` · ${permissionSummaryLabel(p.permissionPolicy, p.sandboxOverride)}` : ""}).`
+                : "Nothing was started."}
+            </span>
           </>
         }
         actions={
@@ -864,14 +892,18 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
       ) : null}
       {p.decision ? (
         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="proposal-decision">
-          <span>{p.decision === "started" ? `With ${p.profileName} (${modelLabel(p)}).` : "Nothing was started."}</span>
+          <span>
+            {p.decision === "started"
+              ? `With ${p.profileName} (${modelLabel(p)}${p.mode ? ` · ${p.mode}` : ""}${p.permissionPolicy && p.permissionPolicy !== "standard" ? ` · ${permissionSummaryLabel(p.permissionPolicy, p.sandboxOverride)}` : ""}).`
+              : "Nothing was started."}
+          </span>
           {agentBadge}
           {openStarted}
         </div>
       ) : (
-        <div className="mt-2 space-y-1.5">
+        <div className="mt-2 space-y-2">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs text-muted">
+            <label className="flex items-center gap-1.5 text-xs text-muted">
               Profile
               <select
                 data-testid="proposal-profile"
@@ -880,8 +912,17 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
                   const nextId = e.target.value;
                   setProfileId(nextId);
                   const nextProfile = profiles.find((x) => x.id === nextId);
-                  if (nextProfile && !agentTouched) {
-                    setAgent(nextProfile.agent ?? "");
+                  if (nextProfile) {
+                    if (!agentTouched) setAgent(nextProfile.agent ?? "");
+                    if (!modelTouched) {
+                      setModel(nextProfile.model);
+                      setEffort(nextProfile.reasoningEffort ?? "");
+                    }
+                    if (!modeTouched) setMode(nextProfile.mode);
+                    if (!policyTouched) {
+                      setPermissionPolicy(nextProfile.permissionPolicy ?? "standard");
+                      setSandboxOverride(null);
+                    }
                   }
                 }}
                 className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
@@ -895,7 +936,23 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
               </select>
               {chosen?.budgetCredits ? <span>pauses at {credits(chosen.budgetCredits)}</span> : null}
             </label>
-            <label className="flex items-center gap-2 text-xs text-muted">
+            <label className="flex items-center gap-1.5 text-xs text-muted">
+              Mode
+              <select
+                data-testid="proposal-mode"
+                value={mode}
+                onChange={(e) => {
+                  setModeTouched(true);
+                  setMode(e.target.value as TaskMode);
+                }}
+                className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+              >
+                <option value="autopilot">Autopilot</option>
+                <option value="interactive">Interactive</option>
+                <option value="plan">Plan first</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5 text-xs text-muted">
               Agent
               <select
                 data-testid="proposal-agent"
@@ -904,11 +961,75 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
                   setAgentTouched(true);
                   setAgent(e.target.value);
                 }}
-                className="max-w-[16rem] truncate rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+                className="max-w-[14rem] truncate rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
               >
                 <AgentSelectOptions agents={agents} currentAgent={agent} />
               </select>
             </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {models.length > 0 && (
+              <>
+                <label className="flex items-center gap-1.5 text-xs text-muted">
+                  Model
+                  <select
+                    data-testid="proposal-model"
+                    value={model}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const opt = models.find((m) => m.id === nextId);
+                      setModelTouched(true);
+                      setModel(nextId);
+                      setEffort(defaultEffortForModel(opt, effort));
+                    }}
+                    className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+                  >
+                    {!models.some((m) => m.id === model && m.enabled) && <option value={model}>{model}</option>}
+                    {models
+                      .filter((m) => m.enabled)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {selectedModelOption && selectedModelOption.efforts.length > 0 && (
+                  <label className="flex items-center gap-1.5 text-xs text-muted">
+                    Effort
+                    <select
+                      data-testid="proposal-effort"
+                      value={effort}
+                      onChange={(e) => {
+                        setModelTouched(true);
+                        setEffort(e.target.value);
+                      }}
+                      className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+                    >
+                      {selectedModelOption.efforts.map((ef) => (
+                        <option key={ef} value={ef}>
+                          {ef}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </>
+            )}
+            <div className="flex items-center gap-1.5 text-xs text-muted">
+              <span>Permissions</span>
+              <PermissionPosturePicker
+                compact
+                permissionPolicy={permissionPolicy}
+                sandboxOverride={sandboxOverride}
+                testIdPrefix="proposal-permissions"
+                onChange={(next) => {
+                  setPolicyTouched(true);
+                  setPermissionPolicy(next.permissionPolicy);
+                  setSandboxOverride(next.sandboxOverride);
+                }}
+              />
+            </div>
           </div>
           {p.reason && profileId === p.profileId && <div className="text-xs text-muted">Why {p.profileName}: {p.reason}</div>}
           <div className="flex gap-1.5">
@@ -916,7 +1037,15 @@ export function ProposalCard({ card }: { card: Extract<CardItem, { cardType: "pr
               testId="proposal-start"
               primary
               disabled={busy}
-              onClick={() => void act(() => startProposal(card.id, profileId, agent || null))}
+              onClick={() =>
+                void act(() =>
+                  startProposal(card.id, profileId, agent || null, {
+                    ...(modelTouched || model !== p.model ? { model, ...(effort ? { reasoningEffort: effort } : {}) } : {}),
+                    ...(modeTouched || mode !== (p.mode ?? chosen?.mode) ? { mode } : {}),
+                    ...(policyTouched ? { permissionPolicy, sandboxOverride } : {}),
+                  }),
+                )
+              }
             >
               Start
             </Button>

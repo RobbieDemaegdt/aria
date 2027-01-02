@@ -1969,7 +1969,7 @@ export class CopilotRuntime implements AgentRuntime {
     return {
       sessionId: live.sessionId,
       resumed,
-      ...(!isCloud ? { updateSandbox: (sandbox: WorkerSandbox) => applySandbox(live, sandbox) } : {}),
+      ...(!isCloud ? { updateSandbox: (sandbox: WorkerSandbox | undefined) => applySandbox(live, sandbox) } : {}),
       send: async (text, options) => {
         if (isCloud && !resumed && !cloudStartReady) {
           await scanExistingEvents();

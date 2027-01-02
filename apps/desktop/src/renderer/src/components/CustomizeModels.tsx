@@ -1,4 +1,4 @@
-import type { ModelOption, Profile, ProfilePolicy, TaskMode, TimesheetRounding } from "@aria/protocol";
+import type { ModelOption, Profile, ProfilePolicy, TaskMode, TaskPermissionPolicy, TimesheetRounding } from "@aria/protocol";
 import { Pencil, Plus, Star, Trash } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { selectAgents, useAria } from "../store";
@@ -674,7 +674,18 @@ function TimekeeperSlot({ groups }: { groups: Array<{ key: string; models: Model
   );
 }
 
-type ProfileDraft = { id?: string; name: string; description: string; model: string; reasoningEffort: string; agent: string; mode: TaskMode; instructions: string; budget: string };
+type ProfileDraft = {
+  id?: string;
+  name: string;
+  description: string;
+  model: string;
+  reasoningEffort: string;
+  agent: string;
+  mode: TaskMode;
+  permissionPolicy: TaskPermissionPolicy;
+  instructions: string;
+  budget: string;
+};
 
 const toDraft = (p?: Profile): ProfileDraft => ({
   ...(p ? { id: p.id } : {}),
@@ -684,6 +695,7 @@ const toDraft = (p?: Profile): ProfileDraft => ({
   reasoningEffort: p?.reasoningEffort ?? "",
   agent: p?.agent ?? "",
   mode: p?.mode ?? "autopilot",
+  permissionPolicy: p?.permissionPolicy ?? "standard",
   instructions: p?.instructions ?? "",
   budget: p?.budgetCredits !== undefined ? String(p.budgetCredits) : "",
 });
@@ -723,6 +735,7 @@ function ProfileForm({ initial, groups, onDone }: { initial?: Profile; groups: A
           ...(draft.reasoningEffort ? { reasoningEffort: draft.reasoningEffort } : {}),
           agent: draft.agent.trim() ? draft.agent.trim() : null,
           mode: draft.mode,
+          permissionPolicy: draft.permissionPolicy,
           ...(draft.instructions.trim() ? { instructions: draft.instructions.trim() } : {}),
           budgetCredits: budget,
         });
@@ -783,12 +796,27 @@ function ProfileForm({ initial, groups, onDone }: { initial?: Profile; groups: A
           )}
         </label>
       </div>
-      <label className="block space-y-0.5">
-        <span className="text-xs text-muted">Default agent (optional)</span>
-        <select data-testid="profile-agent" className={field} value={draft.agent} onChange={(e) => set({ agent: e.target.value })}>
-          <AgentSelectOptions agents={invocableAgents} currentAgent={draft.agent} />
-        </select>
-      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="space-y-0.5">
+          <span className="text-xs text-muted">Default permissions</span>
+          <select
+            data-testid="profile-permission-policy"
+            className={field}
+            value={draft.permissionPolicy}
+            onChange={(e) => set({ permissionPolicy: e.target.value as TaskPermissionPolicy })}
+          >
+            <option value="standard">Standard rules (default)</option>
+            <option value="ask_every">Approve every step</option>
+            <option value="allow_all">Allow all (auto-approve ordinary actions)</option>
+          </select>
+        </label>
+        <label className="space-y-0.5">
+          <span className="text-xs text-muted">Default agent (optional)</span>
+          <select data-testid="profile-agent" className={field} value={draft.agent} onChange={(e) => set({ agent: e.target.value })}>
+            <AgentSelectOptions agents={invocableAgents} currentAgent={draft.agent} />
+          </select>
+        </label>
+      </div>
       {selected && (
         <div className="text-xs text-muted">
           {priceWord(selected)} · {selected.inputPrice ?? "?"} / {selected.outputPrice ?? "?"} AI credits per 1M input / output tokens

@@ -1,16 +1,18 @@
-import type { TaskLocation, TaskMode } from "@aria/protocol";
+import type { PlanExecutionOverrides, SandboxProfile, TaskLocation, TaskMode, TaskPermissionPolicy } from "@aria/protocol";
 import { Paperclip, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { selectAgents, useHasTracker, useAria, useTracker } from "../store";
 import { trackerLabel, trackerTaskRefPlaceholder } from "../tracker";
 import { AgentSelectOptions } from "./AgentOptions";
 import { AttachmentStrip, seedAttachmentsFromPaths, useAttachments } from "./AttachmentStrip";
+import { defaultEffortForModel, PermissionPosturePicker } from "./TaskOverrideControls";
 
 /** Start a task yourself (PLAN.md §5.2 "+ New session"): it skips ARIA but reports back into the chat. */
 export function NewSessionDialog() {
   const dialog = useAria((s) => s.newSession);
   const projects = useAria((s) => s.projects);
   const profiles = useAria((s) => s.profiles);
+  const models = useAria((s) => s.models);
   const agents = useAria(selectAgents);
   const tracker = useTracker();
   const hasTracker = useHasTracker();
@@ -49,6 +51,24 @@ export function NewSessionDialog() {
     const initialProjectId = dialog?.projectId !== undefined ? dialog.projectId : (visible[0]?.id ?? 0);
     return initialProjectId === 0 ? "interactive" : (fallbackProfile?.mode ?? "autopilot");
   });
+  const [model, setModel] = useState(() => sourceTask?.model ?? fallbackProfile?.model ?? "");
+  const [effort, setEffort] = useState(() => sourceTask?.reasoningEffort ?? fallbackProfile?.reasoningEffort ?? "");
+  const [modelTouched, setModelTouched] = useState(() => Boolean(sourceTask));
+  const [permissionPolicy, setPermissionPolicy] = useState<TaskPermissionPolicy>(
+    () => sourceTask?.permissionPolicy ?? fallbackProfile?.permissionPolicy ?? "standard",
+  );
+  const [sandboxOverride, setSandboxOverride] = useState<SandboxProfile | null>(
+    () => sourceTask?.sandboxOverride ?? null,
+  );
+  const [policyTouched, setPolicyTouched] = useState(() => Boolean(sourceTask?.permissionPolicy || sourceTask?.sandboxOverride));
+  const [execProfileId, setExecProfileId] = useState(() => sourceTask?.planExecution?.profileId ?? "");
+  const [execMode, setExecMode] = useState<"autopilot" | "interactive" | "">(() => sourceTask?.planExecution?.mode ?? "");
+  const [execPermissionPolicy, setExecPermissionPolicy] = useState<TaskPermissionPolicy | "">(
+    () => sourceTask?.planExecution?.permissionPolicy ?? "",
+  );
+  const [execSandboxOverride, setExecSandboxOverride] = useState<SandboxProfile | null>(
+    () => sourceTask?.planExecution?.sandboxOverride ?? null,
+  );
   const [base, setBase] = useState(() => sourceTask?.baseBranch ?? "");
   const [trackerTask, setTrackerTask] = useState(() => sourceTask?.trackerTaskId ?? "");
   const [where, setWhere] = useState<TaskLocation>(() => sourceTask?.where ?? "local");
@@ -76,6 +96,16 @@ export function NewSessionDialog() {
       setAgent(dialog.agent ?? sourceTask.agent ?? matchedProfile?.agent ?? "");
       setAgentTouched(Boolean(dialog.agent || sourceTask.agent));
       setMode(sourceTask.mode);
+      setModel(sourceTask.model);
+      setEffort(sourceTask.reasoningEffort ?? "");
+      setModelTouched(true);
+      setPermissionPolicy(sourceTask.permissionPolicy ?? matchedProfile?.permissionPolicy ?? "standard");
+      setSandboxOverride(sourceTask.sandboxOverride ?? null);
+      setPolicyTouched(Boolean(sourceTask.permissionPolicy || sourceTask.sandboxOverride));
+      setExecProfileId(sourceTask.planExecution?.profileId ?? "");
+      setExecMode(sourceTask.planExecution?.mode ?? "");
+      setExecPermissionPolicy(sourceTask.planExecution?.permissionPolicy ?? "");
+      setExecSandboxOverride(sourceTask.planExecution?.sandboxOverride ?? null);
       setBase(sourceTask.baseBranch ?? "");
       setTrackerTask(sourceTask.trackerTaskId ?? "");
       setWhere(sourceTask.where ?? "local");
@@ -91,6 +121,16 @@ export function NewSessionDialog() {
       setAgent(dialog.agent ?? fallbackProfile?.agent ?? "");
       setAgentTouched(Boolean(dialog.agent));
       setMode(initialProjectId === 0 ? "interactive" : (fallbackProfile?.mode ?? "autopilot"));
+      setModel(fallbackProfile?.model ?? "");
+      setEffort(fallbackProfile?.reasoningEffort ?? "");
+      setModelTouched(false);
+      setPermissionPolicy(fallbackProfile?.permissionPolicy ?? "standard");
+      setSandboxOverride(null);
+      setPolicyTouched(false);
+      setExecProfileId("");
+      setExecMode("");
+      setExecPermissionPolicy("");
+      setExecSandboxOverride(null);
       setBase("");
       setTrackerTask("");
       setWhere("local");
@@ -160,13 +200,27 @@ export function NewSessionDialog() {
           setBusy(true);
           const files = attachments.items.map((a) => a.path);
           const wireAttachments = attachments.wireItems;
+          const modelOverridden = Boolean(model && (model !== profile?.model || effort !== (profile?.reasoningEffort ?? "")));
+          const planExec: PlanExecutionOverrides | undefined =
+            mode === "plan" && (execProfileId || execMode || execPermissionPolicy || execSandboxOverride)
+              ? {
+                  ...(execProfileId ? { profileId: execProfileId } : {}),
+                  ...(execMode ? { mode: execMode } : {}),
+                  ...(execPermissionPolicy ? { permissionPolicy: execPermissionPolicy } : {}),
+                  ...(execSandboxOverride ? { sandboxOverride: execSandboxOverride } : {}),
+                }
+              : undefined;
           const task = await startTask({
             repoId: isChat ? 0 : project!.id,
             brief: brief.trim(),
             ...(title.trim() ? { title: title.trim() } : {}),
             ...(profileId ? { profileId } : {}),
+            ...(modelOverridden ? { model, ...(effort ? { reasoningEffort: effort } : {}) } : {}),
             ...(agent.trim() ? { agent: agent.trim() } : {}),
             mode,
+            ...(permissionPolicy !== (profile?.permissionPolicy ?? "standard") || policyTouched ? { permissionPolicy } : {}),
+            ...(sandboxOverride ? { sandboxOverride } : {}),
+            ...(planExec ? { planExecution: planExec } : {}),
             ...(!isNonGit && base.trim() ? { baseBranch: base.trim() } : {}),
             ...(hasTracker && trackerTask.trim() ? { trackerTaskId: trackerTask.trim() } : {}),
             ...(sourceTask ? { rerunOf: sourceTask.id } : {}),
@@ -327,6 +381,14 @@ export function NewSessionDialog() {
                 if (next) {
                   setMode(next.mode);
                   if (!agentTouched) setAgent(next.agent ?? "");
+                  if (!modelTouched) {
+                    setModel(next.model);
+                    setEffort(next.reasoningEffort ?? "");
+                  }
+                  if (!policyTouched) {
+                    setPermissionPolicy(next.permissionPolicy ?? "standard");
+                    setSandboxOverride(null);
+                  }
                 }
               }}
             >
@@ -348,7 +410,117 @@ export function NewSessionDialog() {
               <option value="plan">Plan first: you approve its plan before it starts</option>
             </select>
           </label>
+          <label className="block space-y-1">
+            <span className="text-xs text-muted">Model override</span>
+            <select
+              data-testid="new-session-model"
+              className={field}
+              value={model}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                const nextOption = models.find((m) => m.id === nextId);
+                setModelTouched(true);
+                setModel(nextId);
+                setEffort(defaultEffortForModel(nextOption, effort));
+              }}
+            >
+              {model && !models.some((m) => m.id === model && m.enabled) && <option value={model}>{model}</option>}
+              {models
+                .filter((m) => m.enabled)
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-xs text-muted">Reasoning effort</span>
+            <select
+              data-testid="new-session-effort"
+              className={field}
+              value={effort}
+              disabled={!models.find((m) => m.id === model)?.efforts.length}
+              onChange={(e) => {
+                setModelTouched(true);
+                setEffort(e.target.value);
+              }}
+            >
+              {!models.find((m) => m.id === model)?.efforts.length && <option value="">Not configurable</option>}
+              {models
+                .find((m) => m.id === model)
+                ?.efforts.map((ef) => (
+                  <option key={ef} value={ef}>
+                    {ef}
+                  </option>
+                ))}
+            </select>
+          </label>
         </div>
+        <div className="space-y-1">
+          <span className="text-xs text-muted">Permissions</span>
+          <PermissionPosturePicker
+            permissionPolicy={permissionPolicy}
+            sandboxOverride={sandboxOverride}
+            testIdPrefix="new-session-permissions"
+            onChange={(next) => {
+              setPolicyTouched(true);
+              setPermissionPolicy(next.permissionPolicy);
+              setSandboxOverride(next.sandboxOverride);
+            }}
+          />
+        </div>
+        {mode === "plan" && (
+          <details className="rounded-md border border-line bg-canvas/50 p-2.5 text-xs" data-testid="new-session-plan-exec">
+            <summary className="cursor-pointer font-medium text-fg">
+              After plan approval (optional defaults)
+            </summary>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="space-y-0.5">
+                <span className="text-muted">Execution profile</span>
+                <select
+                  data-testid="new-session-plan-exec-profile"
+                  className={field}
+                  value={execProfileId}
+                  onChange={(e) => setExecProfileId(e.target.value)}
+                >
+                  <option value="">Same as planning ({profile?.name ?? "Default"})</option>
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {p.model}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-muted">Execution mode</span>
+                <select
+                  data-testid="new-session-plan-exec-mode"
+                  className={field}
+                  value={execMode}
+                  onChange={(e) => setExecMode(e.target.value as typeof execMode)}
+                >
+                  <option value="">Choose on approval</option>
+                  <option value="autopilot">Autopilot</option>
+                  <option value="interactive">Interactive</option>
+                </select>
+              </label>
+            </div>
+            <div className="mt-2 space-y-1">
+              <span className="text-muted">Execution permissions</span>
+              <PermissionPosturePicker
+                compact
+                permissionPolicy={execPermissionPolicy || "standard"}
+                sandboxOverride={execSandboxOverride}
+                testIdPrefix="new-session-plan-exec-permissions"
+                onChange={(next) => {
+                  setExecPermissionPolicy(next.permissionPolicy);
+                  setExecSandboxOverride(next.sandboxOverride);
+                }}
+              />
+            </div>
+          </details>
+        )}
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="new-session-agent-select" className="text-xs text-muted">

@@ -12,9 +12,11 @@ import type {
   ProposalCardPayload,
   Reminder,
   Routine,
+  SandboxProfile,
   Task,
   TaskLocation,
   TaskMode,
+  TaskPermissionPolicy,
   TimeRule,
   TimeRuleKind,
   TimeRuleMatchMode,
@@ -25,7 +27,7 @@ import type {
 import { z } from "zod";
 import { digestText } from "../github/text.ts";
 import type { ActionToolSummary } from "../integrations/actions.ts";
-import type { AnyAriaTool, AriaTool } from "../runtime/types.ts";
+import type { AnyAriaTool, AriaTool, RuntimeModel } from "../runtime/types.ts";
 import type { MessageOutcome } from "../tasks/manager.ts";
 import { isNoTracker } from "../trackers/none.ts";
 import type { TaskTracker } from "../trackers/types.ts";
@@ -169,8 +171,21 @@ export interface WatchToolDeps {
   };
 }
 
+export interface ConductorPlanExecutionInput {
+  profile?: string;
+  model?: string;
+  reasoningEffort?: string;
+  agent?: string | null;
+  mode?: "autopilot" | "interactive";
+  permissionPolicy?: TaskPermissionPolicy;
+  sandbox?: SandboxProfile | null;
+  budgetCredits?: number | null;
+  freshSession?: boolean;
+}
+
 export interface TaskToolDeps {
   profiles(): Profile[];
+  models?(): RuntimeModel[];
   policy(): ProfilePolicy;
   agents?(): DiscoveredAgentItem[];
   skills?(): DiscoveredSkillItem[];
@@ -180,10 +195,16 @@ export interface TaskToolDeps {
     title: string;
     brief: string;
     profile?: string;
+    model?: string;
+    reasoningEffort?: string;
     agent?: string;
-    mode?: TaskMode;
-    base?: string;
     reason?: string;
+    mode?: TaskMode;
+    permissionPolicy?: TaskPermissionPolicy;
+    sandbox?: SandboxProfile;
+    budgetCredits?: number | null;
+    planExecution?: ConductorPlanExecutionInput;
+    base?: string;
     trackerTaskId?: string;
     where?: TaskLocation;
     remote?: boolean;
@@ -199,7 +220,13 @@ export interface TaskToolDeps {
   answerQuestion(ref: string, answer: string): void;
   /** Approvals are refused unless the user's own message names the id (an injection guard). */
   decidePermission(id: string, decision: "approve" | "approve_for_task" | "reject", note?: string): void;
-  reviewPlan(id: string, decision: "approve" | "revise" | "cancel", mode?: "autopilot" | "interactive", feedback?: string): Promise<void>;
+  reviewPlan(
+    id: string,
+    decision: "approve" | "revise" | "cancel",
+    mode?: "autopilot" | "interactive",
+    feedback?: string,
+    overrides?: ConductorPlanExecutionInput,
+  ): Promise<void>;
   continueBudget(id: string, credits: number): void;
   cancelTask(ref: string): Promise<void>;
   cleanupTask(ref: string): Promise<void>;
@@ -210,11 +237,11 @@ export interface TaskToolDeps {
 }
 
 const PROFILE_RULES: Record<ProfilePolicy, string> = {
-  me: "Profile rule: if the user's message indicates or names a profile (e.g. \"use Deep for this\", or mentions a profile name, model, or speed/effort preference), pass the matching profile name. Otherwise leave profile out (the default profile is used).",
-  aria: "Profile rule: pick the profile from list_profiles that fits the task best, pass its name, and give the reason in `reason` (one short sentence).",
+  me: "Profile rule: if the user's message indicates or names a profile (e.g. \"use Deep for this\", or mentions a profile name, model, or speed/effort preference), pass the matching profile name. You may also pass individual per-task overrides (mode, model, reasoningEffort, permissionPolicy, sandbox, budgetCredits, planExecution) when the user asks for them without needing a new profile. Otherwise leave profile out (the default profile is used).",
+  aria: "Profile rule: pick the profile from list_profiles that fits the task best, pass its name, and give the reason in `reason` (one short sentence). You may pass individual per-task overrides (mode, permissionPolicy, etc.) when requested by the user.",
   ask:
-    "Profile rule: pick the profile from list_profiles that fits the task best, pass its name, and give the reason in `reason` (one short sentence). " +
-    "The task doesn't start yet: the user gets a card with your proposal and starts it there (or picks another profile). Say you proposed it.",
+    "Profile rule: pick the profile from list_profiles that fits the task best, pass its name, and give the reason in `reason` (one short sentence), plus any per-task overrides the user asked for. " +
+    "The task doesn't start yet: the user gets a card with your proposal and can adjust profile/mode/model/permissions before pressing Start. Say you proposed it.",
 };
 
 const MESSAGE_NOTES: Record<MessageOutcome, string> = {
@@ -240,6 +267,8 @@ function taskView(task: Task, detail = false) {
     model: `${task.model}${task.reasoningEffort ? ` · ${task.reasoningEffort}` : ""}`,
     ...(task.agent ? { agent: task.agent } : {}),
     mode: task.mode,
+    ...(task.permissionPolicy && task.permissionPolicy !== "standard" ? { permissionPolicy: task.permissionPolicy } : {}),
+    ...(task.sandboxOverride ? { sandboxOverride: task.sandboxOverride } : {}),
     costCredits: task.costCredits,
     ...(task.where ? { where: task.where } : {}),
     ...(task.remote ? { remote: true } : {}),
@@ -603,12 +632,43 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
     title: z.string().min(1).max(80).describe("A short title for the task, e.g. \"Dark mode toggle\""),
     brief: z.string().min(1).max(20_000).describe("Everything the worker needs: what to do, where, constraints, and what done means"),
     profile: profileParam,
+    model: z.string().max(200).optional().describe("Optional enabled model ID from list_profiles to override the profile's model for this task only"),
+    reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]).optional().describe("Optional reasoning effort override for this task"),
     agent: z.string().max(200).optional().describe("Optional installed custom or plugin agent ID/name to run the task as (from list_profiles / list_agents)"),
     reason: z.string().max(300).optional().describe("Why this profile, when you picked one yourself"),
     mode: z
       .enum(["autopilot", "interactive", "plan"])
       .optional()
       .describe("autopilot keeps working until done (usual); interactive stops after each reply; plan writes a plan first and waits for the user's approval. Default: the profile's mode"),
+    permissionPolicy: z
+      .enum(["ask_every", "standard", "allow_all"])
+      .optional()
+      .describe("Per-task permission posture override: ask_every (approve every shell/write/MCP execution), standard (default ARIA rules & sandbox), or allow_all (auto-approve ordinary prompts when requested by the user; hard safety rules still hold)"),
+    sandbox: z
+      .enum(["strict", "workspace", "off"])
+      .optional()
+      .describe("Optional per-task sandbox override: strict, workspace, or off (only pass off when the user explicitly requests no sandbox)"),
+    budgetCredits: z
+      .number()
+      .positive()
+      .max(10_000)
+      .nullable()
+      .optional()
+      .describe("Optional per-task AI credit budget cap override (or null for no budget pause)"),
+    planExecution: z
+      .object({
+        profile: z.string().max(100).optional().describe("Profile name to pre-select for executing the plan once approved"),
+        model: z.string().max(200).optional().describe("Model ID to pre-select for executing the plan"),
+        reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]).optional(),
+        agent: z.string().max(200).nullable().optional(),
+        mode: z.enum(["autopilot", "interactive"]).optional(),
+        permissionPolicy: z.enum(["ask_every", "standard", "allow_all"]).optional(),
+        sandbox: z.enum(["strict", "workspace", "off"]).nullable().optional(),
+        budgetCredits: z.number().positive().max(10_000).nullable().optional(),
+        freshSession: z.boolean().optional(),
+      })
+      .optional()
+      .describe("When mode='plan', optional execution settings to pre-select upon plan approval (e.g., plan with Deep, execute with Default in allow_all)"),
     base: z
       .string()
       .max(500)
@@ -679,6 +739,14 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
     decision: z.enum(["approve", "revise", "cancel"]).describe("approve: carry out the plan; revise: rewrite it with the feedback; cancel: stop the task"),
     mode: z.enum(["autopilot", "interactive"]).optional().describe("With approve: how it carries out the plan (default autopilot)"),
     feedback: z.string().max(5_000).optional().describe("With revise: what to change"),
+    profile: z.string().max(100).optional().describe("With approve: optional worker profile name to switch to for execution"),
+    model: z.string().max(200).optional().describe("With approve: optional enabled model ID to execute the plan with (automatically saves plan.md and opens a fresh session to avoid re-caching planning history)"),
+    reasoningEffort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]).optional().describe("With approve: optional reasoning effort override"),
+    agent: z.string().max(200).nullable().optional().describe("With approve: optional agent ID/name override, or null for default coding agent"),
+    permissionPolicy: z.enum(["ask_every", "standard", "allow_all"]).optional().describe("With approve: optional permission posture for executing the plan"),
+    sandbox: z.enum(["strict", "workspace", "off"]).nullable().optional().describe("With approve: optional sandbox override for executing the plan"),
+    budgetCredits: z.number().positive().max(10_000).nullable().optional().describe("With approve: optional AI credit budget override"),
+    freshSession: z.boolean().optional().describe("With approve: force saving plan.md and starting a fresh session even on the same model (defaults to true automatically when model changes)"),
   });
   const budgetArgs = z.object({
     id: z.string().min(2).max(20).describe("The budget pause's id from <pending>, e.g. B-1"),
@@ -704,6 +772,10 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
           proposed: p.title,
           project: p.repoName,
           profile: p.profileName,
+          model: `${p.model}${p.reasoningEffort ? ` · ${p.reasoningEffort}` : ""}`,
+          ...(p.mode ? { mode: p.mode } : {}),
+          ...(p.permissionPolicy && p.permissionPolicy !== "standard" ? { permissionPolicy: p.permissionPolicy } : {}),
+          ...(p.sandboxOverride ? { sandboxOverride: p.sandboxOverride } : {}),
           ...(p.agent ? { agent: p.agent } : {}),
           ...(p.where ? { where: p.where } : {}),
           ...(p.remote ? { remote: true } : {}),
@@ -720,6 +792,9 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
         state: task.state,
         profile: task.profileName,
         model: `${task.model}${task.reasoningEffort ? ` · ${task.reasoningEffort}` : ""}`,
+        mode: task.mode,
+        ...(task.permissionPolicy && task.permissionPolicy !== "standard" ? { permissionPolicy: task.permissionPolicy } : {}),
+        ...(task.sandboxOverride ? { sandboxOverride: task.sandboxOverride } : {}),
         ...(task.agent ? { agent: task.agent } : {}),
         ...(task.where ? { where: task.where } : {}),
         ...(task.remote ? { remote: true } : {}),
@@ -810,11 +885,32 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
   const reviewPlan: AriaTool<z.infer<typeof reviewArgs>> = {
     name: "review_plan",
     description:
-      "Review a task's plan (L-n in <pending>) the way the user told you. Approving only works when the user's own message names the id; revise needs feedback.",
+      "Review a task's plan (L-n in <pending>) the way the user told you. Approving only works when the user's own message names the id; revise needs feedback. When approving, you can optionally pass execution overrides (profile, model, reasoningEffort, agent, permissionPolicy, sandbox, budgetCredits, freshSession); switching models automatically saves plan.md and opens a fresh execution session to avoid re-caching planning history.",
     parameters: reviewArgs,
     readOnly: false,
-    handler: async ({ id, decision, mode, feedback }) => {
-      await deps.reviewPlan(id, decision, mode, feedback);
+    handler: async ({ id, decision, mode, feedback, profile, model, reasoningEffort, agent, permissionPolicy, sandbox, budgetCredits, freshSession }) => {
+      const hasOverrides =
+        profile !== undefined ||
+        model !== undefined ||
+        reasoningEffort !== undefined ||
+        agent !== undefined ||
+        permissionPolicy !== undefined ||
+        sandbox !== undefined ||
+        budgetCredits !== undefined ||
+        freshSession !== undefined;
+      const overrides = hasOverrides
+        ? {
+            ...(profile !== undefined ? { profile } : {}),
+            ...(model !== undefined ? { model } : {}),
+            ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+            ...(agent !== undefined ? { agent } : {}),
+            ...(permissionPolicy !== undefined ? { permissionPolicy } : {}),
+            ...(sandbox !== undefined ? { sandbox } : {}),
+            ...(budgetCredits !== undefined ? { budgetCredits } : {}),
+            ...(freshSession !== undefined ? { freshSession } : {}),
+          }
+        : undefined;
+      await deps.reviewPlan(id, decision, mode, feedback, overrides);
       return { reviewed: decision };
     },
   };
@@ -850,12 +946,13 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
   };
   const listProfiles: AriaTool<Record<string, never>> = {
     name: "list_profiles",
-    description: "The user's worker profiles (name, when to use it, model, effort, default agent, mode and budget) and any installed custom/plugin agents and skills.",
+    description: "The user's worker profiles (name, when to use it, model, effort, default agent, mode, permissionPolicy and budget), enabled models for per-task overrides, and any installed custom/plugin agents and skills.",
     parameters: z.object({}),
     readOnly: true,
     handler: () => {
       const agents = deps.agents?.() ?? [];
       const skills = deps.skills?.() ?? [];
+      const models = (deps.models?.() ?? []).filter((m) => m.enabled);
       return {
         rule: PROFILE_RULES[deps.policy()],
         profiles: deps.profiles().map((p) => ({
@@ -865,9 +962,19 @@ function taskTools(deps: TaskToolDeps, tracker: TaskTracker): AnyAriaTool[] {
           ...(p.reasoningEffort ? { effort: p.reasoningEffort } : {}),
           ...(p.agent ? { agent: p.agent } : {}),
           mode: p.mode,
+          ...(p.permissionPolicy && p.permissionPolicy !== "standard" ? { permissionPolicy: p.permissionPolicy } : {}),
           ...(p.budgetCredits ? { budgetCredits: p.budgetCredits } : {}),
           ...(p.isDefault ? { default: true } : {}),
         })),
+        ...(models.length > 0
+          ? {
+              models: models.map((m) => ({
+                id: m.id,
+                name: m.name,
+                ...(m.efforts.length ? { efforts: m.efforts } : {}),
+              })),
+            }
+          : {}),
         ...(agents.length > 0
           ? {
               agents: agents.map((a) => ({

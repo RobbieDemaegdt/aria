@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type { AttachmentItem, CardItem, Profile, Project, ProposalCardPayload, SandboxRollout, Task, TaskLocation, TaskMode, TimelineItem } from "@aria/protocol";
+import type { AttachmentItem, CardItem, PlanExecutionOverrides, Profile, Project, ProposalCardPayload, SandboxProfile, SandboxRollout, Task, TaskLocation, TaskMode, TaskPermissionPolicy, TimelineItem } from "@aria/protocol";
 import { namesPath } from "../policy/sandbox.ts";
 import type { Store } from "../store/store.ts";
 import type { TaskTracker } from "../trackers/types.ts";
@@ -34,14 +34,20 @@ export class TaskStarts {
     return this.deps.db().getRepo(repoId);
   }
 
-  /** A task you start yourself (New session or "Rerun with…"): your profile choice is used as is. */
+  /** A task you start yourself (New session or "Rerun with…"): your profile choice and overrides are used as is. */
   async startTask(input: {
     repoId: number;
     brief: string;
     title?: string | undefined;
     profileId?: string | undefined;
+    model?: string | undefined;
+    reasoningEffort?: string | undefined;
     agent?: string | undefined;
     mode?: TaskMode | undefined;
+    permissionPolicy?: TaskPermissionPolicy | undefined;
+    sandboxOverride?: SandboxProfile | undefined;
+    budgetCredits?: number | null | undefined;
+    planExecution?: PlanExecutionOverrides | undefined;
     baseBranch?: string | undefined;
     trackerTaskId?: string | undefined;
     rerunOf?: string | undefined;
@@ -125,8 +131,14 @@ export class TaskStarts {
       brief: input.brief,
       ...(input.title ? { title: input.title } : {}),
       profile,
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
       ...(effectiveAgent ? { agent: effectiveAgent } : {}),
       ...(effectiveMode ? { mode: effectiveMode } : {}),
+      ...(input.permissionPolicy ? { permissionPolicy: input.permissionPolicy } : {}),
+      ...(input.sandboxOverride ? { sandboxOverride: input.sandboxOverride } : {}),
+      ...(input.budgetCredits !== undefined ? { budgetCredits: input.budgetCredits } : {}),
+      ...(input.planExecution ? { planExecution: input.planExecution } : {}),
       ...(baseBranch ? { baseBranch } : {}),
       ...(baseCommit ? { baseCommit } : {}),
       ...(rerunOf ? { rerunOf } : {}),
@@ -149,15 +161,21 @@ export class TaskStarts {
     return task;
   }
 
-  /** A task ARIA proposes under the "ask" profile policy: a card with Start, Change profile and Dismiss. */
+  /** A task ARIA proposes under the "ask" profile policy: a card with Start, Change profile/overrides and Dismiss. */
   propose(
     project: Project,
     input: {
       title: string;
       brief: string;
+      model?: string | undefined;
+      reasoningEffort?: string | undefined;
       agent?: string | undefined;
       reason?: string | undefined;
       mode?: TaskMode | undefined;
+      permissionPolicy?: TaskPermissionPolicy | undefined;
+      sandboxOverride?: SandboxProfile | undefined;
+      budgetCredits?: number | null | undefined;
+      planExecution?: PlanExecutionOverrides | undefined;
       base?: string | undefined;
       trackerTaskId?: string | undefined;
       where?: TaskLocation | undefined;
@@ -173,7 +191,13 @@ export class TaskStarts {
         throw new Error(this.deps.tracker().messages.invalidTaskRef(input.trackerTaskId.trim()));
       }
     }
+    const validatedModel =
+      input.model || input.reasoningEffort
+        ? this.deps.profiles().validateModelChoice(input.model ?? profile.model, input.reasoningEffort ?? (input.model && input.model !== profile.model ? undefined : profile.reasoningEffort))
+        : { model: profile.model, ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}) };
     const agent = input.agent?.trim() || profile.agent?.trim();
+    const permissionPolicy = input.permissionPolicy ?? profile.permissionPolicy;
+    const budgetCredits = input.budgetCredits === null ? undefined : (input.budgetCredits ?? profile.budgetCredits);
     const payload: ProposalCardPayload = {
       repoId: project.id,
       repoName: project.name,
@@ -181,11 +205,15 @@ export class TaskStarts {
       brief: input.brief.trim(),
       profileId: profile.id,
       profileName: profile.name,
-      model: profile.model,
-      ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+      model: validatedModel.model,
+      ...(validatedModel.reasoningEffort ? { reasoningEffort: validatedModel.reasoningEffort } : {}),
       ...(agent ? { agent } : {}),
       ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
       ...(input.mode ? { mode: input.mode } : {}),
+      ...(permissionPolicy && permissionPolicy !== "standard" ? { permissionPolicy } : {}),
+      ...(input.sandboxOverride ? { sandboxOverride: input.sandboxOverride } : {}),
+      ...(budgetCredits ? { budgetCredits } : {}),
+      ...(input.planExecution ? { planExecution: input.planExecution } : {}),
       ...(input.base ? { baseBranch: input.base } : {}),
       ...(trackerTaskId ? { trackerTaskId } : {}),
       ...(input.where ? { where: input.where } : {}),
@@ -204,8 +232,21 @@ export class TaskStarts {
     return card;
   }
 
-  /** You pressed Start on a proposal, with its profile or another one (and optional agent) you picked. */
-  async startProposal(cardId: string, profileId?: string, agent?: string | null): Promise<Task> {
+  /** You pressed Start on a proposal, with its profile or another one (and optional overrides) you picked. */
+  async startProposal(
+    cardId: string,
+    profileId?: string,
+    agent?: string | null,
+    overrides?: {
+      model?: string | undefined;
+      reasoningEffort?: string | undefined;
+      mode?: TaskMode | undefined;
+      permissionPolicy?: TaskPermissionPolicy | undefined;
+      sandboxOverride?: SandboxProfile | null | undefined;
+      budgetCredits?: number | null | undefined;
+      planExecution?: PlanExecutionOverrides | undefined;
+    },
+  ): Promise<Task> {
     const card = this.proposalCard(cardId);
     if (this.startingProposals.has(cardId)) throw new Error("That task is already starting.");
     const { payload } = card;
@@ -222,14 +263,46 @@ export class TaskStarts {
           : picked
             ? profile.agent?.trim() || payload.agent
             : payload.agent;
+      const requestedModel = overrides?.model ?? (picked ? profile.model : payload.model);
+      const requestedEffort =
+        overrides?.reasoningEffort !== undefined
+          ? overrides.reasoningEffort
+          : overrides?.model
+            ? (overrides.model === profile.model ? profile.reasoningEffort : undefined)
+            : picked
+              ? profile.reasoningEffort
+              : payload.reasoningEffort;
+      const validatedModel =
+        requestedModel !== profile.model || requestedEffort !== profile.reasoningEffort
+          ? this.deps.profiles().validateModelChoice(requestedModel, requestedEffort)
+          : { model: profile.model, ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}) };
+      const effectiveMode = overrides?.mode ?? payload.mode;
+      const effectivePermissionPolicy = overrides?.permissionPolicy ?? payload.permissionPolicy ?? (picked ? profile.permissionPolicy : undefined);
+      const effectiveSandboxOverride =
+        overrides?.sandboxOverride === null ? undefined : (overrides?.sandboxOverride ?? payload.sandboxOverride);
+      const effectiveBudgetCredits =
+        overrides?.budgetCredits === null
+          ? null
+          : overrides?.budgetCredits !== undefined
+            ? overrides.budgetCredits
+            : picked
+              ? profile.budgetCredits
+              : payload.budgetCredits;
+      const effectivePlanExecution = overrides?.planExecution ?? payload.planExecution;
       const task = await this.deps.tasks().start({
         project,
         brief: payload.brief,
         title: payload.title,
         profile,
+        ...(validatedModel.model !== profile.model ? { model: validatedModel.model } : {}),
+        ...(validatedModel.reasoningEffort !== profile.reasoningEffort ? { reasoningEffort: validatedModel.reasoningEffort } : {}),
         ...(effectiveAgent ? { agent: effectiveAgent } : {}),
         profileNote: picked ? `You picked ${profile.name}.` : (payload.reason ?? `ARIA proposed ${profile.name}.`),
-        ...(payload.mode ? { mode: payload.mode } : {}),
+        ...(effectiveMode ? { mode: effectiveMode } : {}),
+        ...(effectivePermissionPolicy ? { permissionPolicy: effectivePermissionPolicy } : {}),
+        ...(effectiveSandboxOverride ? { sandboxOverride: effectiveSandboxOverride } : {}),
+        ...(effectiveBudgetCredits !== undefined ? { budgetCredits: effectiveBudgetCredits } : {}),
+        ...(effectivePlanExecution ? { planExecution: effectivePlanExecution } : {}),
         ...(payload.baseBranch ? { baseBranch: payload.baseBranch } : {}),
         ...(payload.trackerTaskId ? { trackerTaskId: payload.trackerTaskId } : {}),
         ...(payload.where ? { where: payload.where } : {}),
@@ -237,16 +310,30 @@ export class TaskStarts {
         ...(payload.allowedPaths?.length ? { allowedPaths: payload.allowedPaths } : {}),
         startedBy: "aria",
       });
-      const { reasoningEffort: _effort, agent: _oldAgent, ...rest } = payload;
+      const {
+        reasoningEffort: _effort,
+        agent: _oldAgent,
+        mode: _oldMode,
+        permissionPolicy: _oldPerm,
+        sandboxOverride: _oldSandbox,
+        budgetCredits: _oldBudget,
+        planExecution: _oldPlanExec,
+        ...rest
+      } = payload;
       this.deps.addToTimeline({
         ...card,
         payload: {
           ...rest,
           profileId: profile.id,
           profileName: profile.name,
-          model: profile.model,
-          ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+          model: task.model,
+          ...(task.reasoningEffort ? { reasoningEffort: task.reasoningEffort } : {}),
           ...(effectiveAgent ? { agent: effectiveAgent } : {}),
+          ...(effectiveMode ? { mode: effectiveMode } : {}),
+          ...(task.permissionPolicy ? { permissionPolicy: task.permissionPolicy } : {}),
+          ...(task.sandboxOverride ? { sandboxOverride: task.sandboxOverride } : {}),
+          ...(task.budgetCredits ? { budgetCredits: task.budgetCredits } : {}),
+          ...(task.planExecution ? { planExecution: task.planExecution } : {}),
           decision: "started",
           taskId: task.id,
         },

@@ -47,6 +47,7 @@ import type {
   Profile,
   ProfilePolicy,
   Project,
+  PlanExecutionOverrides,
   PromptInfo,
   PromptVersion,
   ReleaseNoteEntry,
@@ -65,6 +66,8 @@ import type {
   Task,
   TaskDiff,
   TaskFile,
+  TaskOverrides,
+  TaskPermissionPolicy,
   TelegramRelayStatus,
   TrackerChangePreview,
   TrackerImportResult,
@@ -200,8 +203,8 @@ import { TranscriptRetentionRunner } from "./store/retention.ts";
 import { reportSlowCalls } from "./store/slow-calls.ts";
 import { Store } from "./store/store.ts";
 import { encodingRepairMessage } from "./tasks/brief.ts";
-import { TaskManager, within, type MessageOutcome } from "./tasks/manager.ts";
-import { Profiles, type ProfileInput, unavailableProfilesNotice } from "./tasks/profiles.ts";
+import { TaskManager, within, type MessageOutcome, type PlanReviewOverrides } from "./tasks/manager.ts";
+import { Profiles, type ProfileInput, unavailableProfilesNotice, userRequestsLoosePolicy, userRequestsModelOverride } from "./tasks/profiles.ts";
 import { chatsRefusal } from "./tasks/repo-links.ts";
 import { TaskStarts } from "./tasks/start.ts";
 import { resolveWorktreeRoot } from "./tasks/worktrees.ts";
@@ -397,6 +400,8 @@ export class AriaEngine {
   private lastConductorAttachedPaths = new Set<string>();
   /** Normalized paths attached or resolved in this session/history, allowed for bounded image thumbnail reads. */
   private readonly knownPreviewPaths = new Set<string>();
+  /** One-shot per-task overrides chosen in the chat composer for the current Conductor turn. */
+  private pendingChatTaskOverrides?: TaskOverrides;
   /** The system prompt the open conversation has: after an edit in Customize › Prompts it's reopened with the new one. */
   private conductorPromptText: string | undefined;
   /** Toasts and the "while you were away" card (PLAN.md §4.5, §5.5); it lives before start(), so the shell can report
@@ -736,6 +741,7 @@ export class AriaEngine {
       tracker: () => this.tracker,
       runtime: this.options.runtime,
       models: () => this.models,
+      profileById: (id) => this.profiles.get(id),
       profileInstructions: (id) => (id ? this.profiles.get(id)?.instructions : undefined),
       worktreeRoot: () => this.worktreeRoot(),
       workerScope: () => {
@@ -1521,7 +1527,7 @@ export class AriaEngine {
    * Your message in the chat. `@slug text` goes straight to that task (PLAN.md §4.5); anything else goes to ARIA, with
    * what happened since your last message and what tasks wait for in front of it (the digest, §4.3).
    */
-  async sendMessage(text: string, options?: { via?: "telegram"; attachments?: AttachmentItem[] }): Promise<void> {
+  async sendMessage(text: string, options?: { via?: "telegram"; attachments?: AttachmentItem[]; taskOverrides?: TaskOverrides }): Promise<void> {
     const via = options?.via;
     const cleanAttachments = this.sanitizeAttachments(options?.attachments);
     if (!text.trim() && cleanAttachments.length === 0) {
@@ -1602,6 +1608,7 @@ export class AriaEngine {
     // Before it's sent: the session can report its answer before send returns.
     if (this.modelOnTrial) this.modelOnTrial.sent = { ...sent, sessionId: conductor.sessionId };
     this.setStatus({ ...this.status, state: "busy" });
+    this.pendingChatTaskOverrides = options?.taskOverrides;
     try {
       await conductor.send(prompt, runtimeAttachments.length ? runtimeAttachments : undefined);
       this.digest.drain(digest.upTo);
@@ -1613,6 +1620,8 @@ export class AriaEngine {
       this.turnNotSent();
       // If the runtime is gone, that shows now instead of at the next check.
       if (this.runtimeWatch) this.watchRuntime(0);
+    } finally {
+      this.pendingChatTaskOverrides = undefined;
     }
   }
 
@@ -3190,8 +3199,18 @@ export class AriaEngine {
   }
 
   private taskToolDeps(): TaskToolDeps {
+    const resolveProfileRef = (ref: string | undefined): Profile | undefined => {
+      if (!ref?.trim()) return undefined;
+      const found = this.profiles.get(ref) ?? this.profiles.byName(ref);
+      if (!found) {
+        const names = this.profiles.list().map((p) => p.name).join(", ");
+        throw new Error(`There's no profile called ${ref}. The profiles are: ${names}.`);
+      }
+      return found;
+    };
     return {
       profiles: () => this.profiles.list(),
+      models: () => this.models,
       policy: () => this.profiles.policy(),
       agents: () => this.catalog.agents ?? [],
       skills: () => {
@@ -3207,26 +3226,99 @@ export class AriaEngine {
         const rollout = this.policyStore.rollout();
         const elsewhere = project.id === 0 && rollout.codeLinks ? chatsRefusal(input.brief, this.db.listRepos(), "aria", { fetches: rollout.fetchForTasks }) : undefined;
         if (elsewhere) throw new Error(elsewhere);
-        const { profile, note } = this.profiles.forTask({
-          ...(input.profile ? { requested: input.profile } : {}),
-          startedBy: "aria",
-          lastUserMessage: this.lastUserMessage,
-          ...(input.reason ? { reason: input.reason } : {}),
-        });
+        const ui = this.pendingChatTaskOverrides;
+        const { profile, note: baseNote } = ui?.profileId
+          ? this.profiles.forTask({ requested: ui.profileId, startedBy: "you" })
+          : this.profiles.forTask({
+              ...(input.profile ? { requested: input.profile } : {}),
+              startedBy: "aria",
+              lastUserMessage: this.lastUserMessage,
+              ...(input.reason ? { reason: input.reason } : {}),
+            });
+        let note = baseNote;
+
+        let modelOverride = ui?.model;
+        let effortOverride = ui?.reasoningEffort;
+        if (modelOverride === undefined && effortOverride === undefined && (input.model !== undefined || input.reasoningEffort !== undefined)) {
+          if (this.profiles.policy() === "me" && !userRequestsModelOverride(this.lastUserMessage, this.models)) {
+            note = note ?? `${profile.name}: you didn't ask for a model override, so ARIA kept ${profile.model}.`;
+          } else {
+            modelOverride = input.model;
+            effortOverride = input.reasoningEffort;
+          }
+        }
+
+        const effectiveMode = ui?.mode ?? input.mode;
+        const effectiveAgent = ui?.agent !== undefined ? (ui.agent?.trim() || undefined) : input.agent?.trim() || undefined;
+        const effectivePermissionPolicy = ui?.permissionPolicy ?? input.permissionPolicy;
+        const effectiveSandbox = ui?.sandboxOverride !== undefined ? (ui.sandboxOverride ?? undefined) : input.sandbox;
+        const fromUiPolicy = Boolean(ui?.permissionPolicy || ui?.sandboxOverride !== undefined);
+        if (
+          !fromUiPolicy &&
+          this.profiles.policy() !== "ask" &&
+          (effectivePermissionPolicy === "allow_all" || effectiveSandbox === "off") &&
+          !userRequestsLoosePolicy(this.lastUserMessage)
+        ) {
+          throw new Error("Only use allow_all or sandbox='off' when the user's own message asks for it (or propose the task on a card first).");
+        }
+        const effectiveBudget = ui?.budgetCredits !== undefined ? ui.budgetCredits : input.budgetCredits;
+
+        let planExecution: PlanExecutionOverrides | undefined = ui?.planExecution;
+        if (!planExecution && input.planExecution) {
+          const execProfile = resolveProfileRef(input.planExecution.profile);
+          planExecution = {
+            ...(execProfile ? { profileId: execProfile.id } : {}),
+            ...(input.planExecution.model ? { model: input.planExecution.model } : {}),
+            ...(input.planExecution.reasoningEffort ? { reasoningEffort: input.planExecution.reasoningEffort } : {}),
+            ...(input.planExecution.agent !== undefined ? { agent: input.planExecution.agent } : {}),
+            ...(input.planExecution.mode ? { mode: input.planExecution.mode } : {}),
+            ...(input.planExecution.permissionPolicy ? { permissionPolicy: input.planExecution.permissionPolicy } : {}),
+            ...(input.planExecution.sandbox !== undefined ? { sandboxOverride: input.planExecution.sandbox } : {}),
+            ...(input.planExecution.budgetCredits !== undefined ? { budgetCredits: input.planExecution.budgetCredits } : {}),
+            ...(input.planExecution.freshSession !== undefined ? { freshSession: input.planExecution.freshSession } : {}),
+          };
+        }
+
         const allowedPaths = this.groundedPaths([...(input.allowedPaths ?? []), ...extractBriefPaths(input.brief)]);
         // A grant holds the real path, so a path asked for through a link or a short (8.3) name is compared as one too.
         const refused = (input.allowedPaths ?? []).filter((p) => !allowedPaths.some((allowed) => samePath(allowed, p) || samePath(allowed, realPath(p))));
         const notAllowed = refused.length ? { pathsNotAllowed: refused } : {};
         // Profile policy "ask" (§4.12): a proposal card, and nothing runs until you press Start.
-        if (this.profiles.policy() === "ask") return { proposal: this.taskStarts.propose(project, { ...input, allowedPaths }, profile), ...notAllowed };
+        if (this.profiles.policy() === "ask") {
+          return {
+            proposal: this.taskStarts.propose(
+              project,
+              {
+                ...input,
+                ...(modelOverride ? { model: modelOverride } : {}),
+                ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
+                ...(effectiveAgent ? { agent: effectiveAgent } : {}),
+                ...(effectiveMode ? { mode: effectiveMode } : {}),
+                ...(effectivePermissionPolicy ? { permissionPolicy: effectivePermissionPolicy } : {}),
+                ...(effectiveSandbox ? { sandboxOverride: effectiveSandbox } : {}),
+                ...(effectiveBudget !== undefined ? { budgetCredits: effectiveBudget } : {}),
+                ...(planExecution ? { planExecution } : {}),
+                allowedPaths,
+              },
+              profile,
+            ),
+            ...notAllowed,
+          };
+        }
         const task = await this.tasks.start({
           project,
           brief: input.brief,
           title: input.title,
           profile,
           ...(note ? { profileNote: note } : {}),
-          ...(input.agent?.trim() ? { agent: input.agent.trim() } : {}),
-          ...(input.mode ? { mode: input.mode } : {}),
+          ...(modelOverride ? { model: modelOverride } : {}),
+          ...(effortOverride ? { reasoningEffort: effortOverride } : {}),
+          ...(effectiveAgent ? { agent: effectiveAgent } : {}),
+          ...(effectiveMode ? { mode: effectiveMode } : {}),
+          ...(effectivePermissionPolicy ? { permissionPolicy: effectivePermissionPolicy } : {}),
+          ...(effectiveSandbox ? { sandboxOverride: effectiveSandbox } : {}),
+          ...(effectiveBudget !== undefined ? { budgetCredits: effectiveBudget } : {}),
+          ...(planExecution ? { planExecution } : {}),
           ...(input.base ? { baseBranch: input.base } : {}),
           ...(input.trackerTaskId ? { trackerTaskId: input.trackerTaskId } : {}),
           ...(input.where ? { where: input.where } : {}),
@@ -3260,10 +3352,35 @@ export class AriaEngine {
         if (decision !== "reject") this.assertNamedByUser(item.shortId, "approve");
         this.tasks.decidePermission(item.task.id, item.itemId, decision === "approve_for_task" ? "task" : decision === "approve" ? "once" : "reject", note);
       },
-      reviewPlan: async (id, decision, mode, feedback) => {
+      reviewPlan: async (id, decision, mode, feedback, overrides) => {
         const item = this.pendingOf(id, "plan");
-        if (decision === "approve") this.assertNamedByUser(item.shortId, "approve");
-        await this.tasks.reviewPlan(item.task.id, item.itemId, decision === "approve" ? (mode ?? "autopilot") : decision, feedback);
+        if (decision === "approve") {
+          this.assertNamedByUser(item.shortId, "approve");
+          if ((overrides?.permissionPolicy === "allow_all" || overrides?.sandbox === "off") && !userRequestsLoosePolicy(this.lastUserMessage)) {
+            throw new Error("Only approve with allow_all or sandbox='off' when the user's own message asks for it, or use the plan card.");
+          }
+        }
+        const execProfile = overrides?.profile ? resolveProfileRef(overrides.profile) : undefined;
+        const resolvedOverrides: PlanReviewOverrides | undefined = overrides
+          ? {
+              ...(execProfile ? { profileId: execProfile.id } : {}),
+              ...(overrides.model !== undefined ? { model: overrides.model } : {}),
+              ...(overrides.reasoningEffort !== undefined ? { reasoningEffort: overrides.reasoningEffort } : {}),
+              ...(overrides.agent !== undefined ? { agent: overrides.agent } : {}),
+              ...(overrides.permissionPolicy !== undefined ? { permissionPolicy: overrides.permissionPolicy } : {}),
+              ...(overrides.sandbox !== undefined ? { sandboxOverride: overrides.sandbox } : {}),
+              ...(overrides.budgetCredits !== undefined ? { budgetCredits: overrides.budgetCredits } : {}),
+              ...(overrides.freshSession !== undefined ? { freshSession: overrides.freshSession } : {}),
+            }
+          : undefined;
+        await this.tasks.reviewPlan(
+          item.task.id,
+          item.itemId,
+          decision === "approve" ? (mode ?? "autopilot") : decision,
+          feedback,
+          undefined,
+          resolvedOverrides,
+        );
       },
       continueBudget: (id, credits) => {
         const item = this.pendingOf(id, "budget");
@@ -3350,9 +3467,14 @@ export class AriaEngine {
     this.emitProfiles();
   }
 
-  /** You pressed Start on a proposal, with its profile or another one (and optional agent) you picked. */
-  startProposal(cardId: string, profileId?: string, agent?: string | null): Promise<Task> {
-    return this.taskStarts.startProposal(cardId, profileId, agent);
+  /** You pressed Start on a proposal, with its profile or another one (and optional overrides) you picked. */
+  startProposal(
+    cardId: string,
+    profileId?: string,
+    agent?: string | null,
+    overrides?: Parameters<TaskStarts["startProposal"]>[3],
+  ): Promise<Task> {
+    return this.taskStarts.startProposal(cardId, profileId, agent, overrides);
   }
 
   dismissProposal(cardId: string): void {
@@ -3664,19 +3786,37 @@ export class AriaEngine {
     return result;
   }
 
-  async reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string, attachments?: AttachmentItem[]): Promise<void> {
+  async reviewPlan(
+    taskId: string,
+    planId: string,
+    decision: PlanDecision,
+    feedback?: string,
+    attachments?: AttachmentItem[],
+    overrides?: PlanReviewOverrides,
+  ): Promise<void> {
     const task = this.tasks.get(taskId);
     const plan = task?.plan?.id === planId ? task.plan : undefined;
     const cleanAttachments = decision === "revise" ? this.sanitizeAttachments(attachments) : [];
-    await this.tasks.reviewPlan(taskId, planId, decision, feedback, cleanAttachments.length ? cleanAttachments : undefined);
+    await this.tasks.reviewPlan(taskId, planId, decision, feedback, cleanAttachments.length ? cleanAttachments : undefined, overrides);
     if (task && plan) {
       const suffix = formatAttachmentDigestSuffix(cleanAttachments);
+      const updated = this.tasks.get(taskId);
+      const extra =
+        decision === "autopilot" || decision === "interactive"
+          ? [
+              updated?.profileName && updated.profileName !== task.profileName ? `profile ${updated.profileName}` : "",
+              updated?.model && updated.model !== task.model ? `model ${updated.model}${updated.reasoningEffort ? ` · ${updated.reasoningEffort}` : ""}` : "",
+              updated?.permissionPolicy && updated.permissionPolicy !== task.permissionPolicy ? `permissions ${updated.permissionPolicy}` : "",
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : "";
       const what =
         decision === "revise"
           ? `asked "${task.title}" to revise its plan ${plan.shortId}: ${quote(feedback?.trim() || "attached files")}${suffix}`
           : decision === "cancel"
             ? `cancelled "${task.title}" at its plan ${plan.shortId}`
-            : `approved the plan ${plan.shortId} of "${task.title}"; it carries it out in ${decision} mode`;
+            : `approved the plan ${plan.shortId} of "${task.title}"; it carries it out in ${decision} mode${extra ? ` (${extra})` : ""}`;
       this.digest.add(`You ${what}.`);
     }
   }
@@ -3742,6 +3882,14 @@ export class AriaEngine {
     const updated = await this.tasks.setAgent(taskId, agent);
     this.digest.add(
       `You switched "${updated.title}" to ${updated.agent ? `agent ${updated.agent}` : "the default coding agent"}.`,
+    );
+    return updated;
+  }
+
+  async setTaskPolicy(taskId: string, permissionPolicy: TaskPermissionPolicy, sandboxOverride?: SandboxProfile | null): Promise<Task> {
+    const updated = await this.tasks.setPolicy(taskId, permissionPolicy, sandboxOverride);
+    this.digest.add(
+      `You updated "${updated.title}" permissions to ${updated.permissionPolicy ?? "standard"}${updated.sandboxOverride ? ` (sandbox: ${updated.sandboxOverride})` : ""}.`,
     );
     return updated;
   }

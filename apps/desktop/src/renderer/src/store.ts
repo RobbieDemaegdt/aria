@@ -30,6 +30,7 @@ import type {
   OnboardingState,
   PermissionDecision,
   PlanDecision,
+  PlanExecutionOverrides,
   PolicyRule,
   PolicySettings,
   Profile,
@@ -40,6 +41,7 @@ import type {
   Routine,
   RuleCheck,
   RuleOffer,
+  SandboxProfile,
   SaveMcpServerInput,
   SaveMemoryInput,
   SaveProfileInput,
@@ -57,6 +59,9 @@ import type {
   SetUtilitySettingsInput,
   StartTaskInput,
   Task,
+  TaskMode,
+  TaskOverrides,
+  TaskPermissionPolicy,
   TelegramRelayStatus,
   TimelineItem,
   TimeRule,
@@ -351,7 +356,7 @@ interface AriaStore {
 
   load(): Promise<void>;
   apply(event: EngineEvent): void;
-  send(text: string, attachments?: AttachmentItem[]): Promise<boolean>;
+  send(text: string, attachments?: AttachmentItem[], taskOverrides?: TaskOverrides): Promise<boolean>;
   setView(view: UiState["view"]): void;
   setCustomizePage(page: CustomizePage, editingProfileId?: string | null): void;
   /** Opens a Customize page at one of its sections (D81), or the view a setting is in. */
@@ -418,6 +423,7 @@ interface AriaStore {
   continueBudget(taskId: string, addCredits: number): Promise<boolean>;
   setTaskModel(taskId: string, model: string, reasoningEffort?: string): Promise<boolean>;
   setTaskAgent(taskId: string, agent: string | null): Promise<boolean>;
+  setTaskPolicy(taskId: string, permissionPolicy: TaskPermissionPolicy, sandboxOverride?: SandboxProfile | null): Promise<boolean>;
   openInEditor(taskId: string): Promise<boolean>;
 
   saveProfile(input: z.infer<typeof SaveProfileInput>): Promise<Profile | null>;
@@ -431,9 +437,29 @@ interface AriaStore {
   sendReply(text: string, attachments?: AttachmentItem[]): Promise<boolean>;
   /** `project`: with "always", save the sandbox exception for the task's project only (C2). */
   decidePermission(taskId: string, permissionId: string, decision: PermissionDecision, note?: string, project?: boolean, attachments?: AttachmentItem[]): Promise<boolean>;
-  reviewPlan(taskId: string, planId: string, decision: PlanDecision, feedback?: string, attachments?: AttachmentItem[]): Promise<boolean>;
+  reviewPlan(
+    taskId: string,
+    planId: string,
+    decision: PlanDecision,
+    feedback?: string,
+    attachments?: AttachmentItem[],
+    overrides?: PlanExecutionOverrides,
+  ): Promise<boolean>;
   revokeGrant(taskId: string, grantId: string): Promise<boolean>;
-  startProposal(cardId: string, profileId?: string, agent?: string | null): Promise<boolean>;
+  startProposal(
+    cardId: string,
+    profileId?: string,
+    agent?: string | null,
+    overrides?: {
+      model?: string;
+      reasoningEffort?: string;
+      mode?: TaskMode;
+      permissionPolicy?: TaskPermissionPolicy;
+      sandboxOverride?: SandboxProfile | null;
+      budgetCredits?: number | null;
+      planExecution?: PlanExecutionOverrides;
+    },
+  ): Promise<boolean>;
   dismissProposal(cardId: string): Promise<boolean>;
   dismissCard(cardId: string): Promise<string | null>;
   savePolicyRules(rules: Array<Omit<PolicyRule, "id"> & { id?: string }>): Promise<boolean>;
@@ -1093,7 +1119,7 @@ export const useAria = create<AriaStore>((set, get) => {
       }
     },
 
-    async send(text, attachments) {
+    async send(text, attachments, taskOverrides) {
       const cmd = text.trim().toLowerCase();
       if (cmd === "/tour") {
         get().startTour(0);
@@ -1102,7 +1128,11 @@ export const useAria = create<AriaStore>((set, get) => {
       } else if (cmd === "/whats-new" || cmd === "/changelog") {
         get().openWhatsNewModal();
       }
-      return ok(() => window.aria.sendMessage(text, ...(attachments?.length ? [attachments] : [])));
+      return ok(() =>
+        taskOverrides
+          ? window.aria.sendMessage(text, attachments?.length ? attachments : undefined, taskOverrides)
+          : window.aria.sendMessage(text, ...(attachments?.length ? [attachments] : [])),
+      );
     },
 
     setView(view) {
@@ -1551,6 +1581,15 @@ export const useAria = create<AriaStore>((set, get) => {
     async setTaskAgent(taskId, agent) {
       return ok(() => window.aria.setTaskAgent({ taskId, agent: agent?.trim() ? agent.trim() : null }));
     },
+    async setTaskPolicy(taskId, permissionPolicy, sandboxOverride) {
+      return ok(() =>
+        window.aria.setTaskPolicy({
+          taskId,
+          permissionPolicy,
+          ...(sandboxOverride !== undefined ? { sandboxOverride } : {}),
+        }),
+      );
+    },
     async openInEditor(taskId) {
       return ok(() => window.aria.openInEditor(taskId));
     },
@@ -1599,7 +1638,7 @@ export const useAria = create<AriaStore>((set, get) => {
         }),
       );
     },
-    async reviewPlan(taskId, planId, decision, feedback, attachments) {
+    async reviewPlan(taskId, planId, decision, feedback, attachments, overrides) {
       return ok(() =>
         window.aria.reviewPlan({
           taskId,
@@ -1607,18 +1646,33 @@ export const useAria = create<AriaStore>((set, get) => {
           decision,
           ...(feedback?.trim() ? { feedback: feedback.trim() } : {}),
           ...(attachments?.length ? { attachments } : {}),
+          ...(overrides?.profileId !== undefined ? { profileId: overrides.profileId } : {}),
+          ...(overrides?.model !== undefined ? { model: overrides.model } : {}),
+          ...(overrides?.reasoningEffort !== undefined ? { reasoningEffort: overrides.reasoningEffort } : {}),
+          ...(overrides?.agent !== undefined ? { agent: overrides.agent } : {}),
+          ...(overrides?.permissionPolicy !== undefined ? { permissionPolicy: overrides.permissionPolicy } : {}),
+          ...(overrides?.sandboxOverride !== undefined ? { sandboxOverride: overrides.sandboxOverride } : {}),
+          ...(overrides?.budgetCredits !== undefined ? { budgetCredits: overrides.budgetCredits } : {}),
+          ...(overrides?.freshSession !== undefined ? { freshSession: overrides.freshSession } : {}),
         }),
       );
     },
     async revokeGrant(taskId, grantId) {
       return ok(() => window.aria.revokeGrant({ taskId, grantId }));
     },
-    async startProposal(cardId, profileId, agent) {
+    async startProposal(cardId, profileId, agent, overrides) {
       return ok(() =>
         window.aria.startProposal({
           cardId,
           ...(profileId ? { profileId } : {}),
           ...(agent !== undefined ? { agent: agent?.trim() ? agent.trim() : null } : {}),
+          ...(overrides?.model !== undefined ? { model: overrides.model } : {}),
+          ...(overrides?.reasoningEffort !== undefined ? { reasoningEffort: overrides.reasoningEffort } : {}),
+          ...(overrides?.mode !== undefined ? { mode: overrides.mode } : {}),
+          ...(overrides?.permissionPolicy !== undefined ? { permissionPolicy: overrides.permissionPolicy } : {}),
+          ...(overrides?.sandboxOverride !== undefined ? { sandboxOverride: overrides.sandboxOverride } : {}),
+          ...(overrides?.budgetCredits !== undefined ? { budgetCredits: overrides.budgetCredits } : {}),
+          ...(overrides?.planExecution !== undefined ? { planExecution: overrides.planExecution } : {}),
         }),
       );
     },

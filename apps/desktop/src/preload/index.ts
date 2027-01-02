@@ -7,7 +7,12 @@ import type { EngineEvent, AriaApi } from "@aria/protocol";
 
 const api: AriaApi = {
   getState: () => ipcRenderer.invoke(CHANNELS.getState),
-  sendMessage: (text, attachments) => ipcRenderer.invoke(CHANNELS.sendMessage, attachments?.length ? { text, attachments } : { text }),
+  sendMessage: (text, attachments, taskOverrides) =>
+    ipcRenderer.invoke(CHANNELS.sendMessage, {
+      text,
+      ...(attachments?.length ? { attachments } : {}),
+      ...(taskOverrides ? { taskOverrides } : {}),
+    }),
   setConductorModel: (input) => ipcRenderer.invoke(CHANNELS.setConductorModel, input),
   reconnect: () => ipcRenderer.invoke(CHANNELS.reconnect),
   rescanProjects: () => ipcRenderer.invoke(CHANNELS.rescanProjects),
@@ -45,6 +50,7 @@ const api: AriaApi = {
   continueBudget: (input) => ipcRenderer.invoke(CHANNELS.continueBudget, input),
   setTaskModel: (input) => ipcRenderer.invoke(CHANNELS.setTaskModel, input),
   setTaskAgent: (input) => ipcRenderer.invoke(CHANNELS.setTaskAgent, input),
+  setTaskPolicy: (input) => ipcRenderer.invoke(CHANNELS.setTaskPolicy, input),
   getTranscript: (input) => ipcRenderer.invoke(CHANNELS.getTranscript, input),
   getTaskDiff: (taskId) => ipcRenderer.invoke(CHANNELS.getTaskDiff, { taskId }),
   getTaskFile: (taskId, path) => ipcRenderer.invoke(CHANNELS.getTaskFile, { taskId, path }),

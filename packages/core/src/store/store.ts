@@ -154,6 +154,10 @@ export interface TaskRecord extends Omit<Task, "slug" | "question" | "permission
   budgetWarnedAtCredits?: number;
   /** Hidden from the lists after a discard. */
   archived: boolean;
+  /** True after plan approval rotated to a fresh execution session (transcript merges archived + live entries). */
+  sessionRotated?: boolean;
+  /** Pending approved-plan handoff delivered once to the fresh execution session's initial turn. */
+  approvedPlanHandoff?: { planText: string; planFilePath?: string; fromModel?: string };
 }
 
 interface MemoryRow {

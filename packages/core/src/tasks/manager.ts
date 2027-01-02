@@ -15,7 +15,7 @@
  * root session has gone idle and stayed quiet, then the worktree is checked for commits and changes.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -29,6 +29,7 @@ import type {
   PermissionDecision,
   PermissionKind,
   PlanDecision,
+  PlanExecutionOverrides,
   PolicyRule,
   Profile,
   Project,
@@ -41,6 +42,7 @@ import type {
   TaskGrant,
   TaskLocation,
   TaskMode,
+  TaskPermissionPolicy,
   TaskPr,
   TaskState,
   TranscriptEntry,
@@ -55,7 +57,7 @@ import { insideDir } from "../conductor/policy.ts";
 import { grantablePaths, sanitizeAllowedPaths } from "../policy/sandbox.ts";
 import { decideWorker, type PolicyDecision, type PermissionRequestDetails, type WorkerPolicyContext } from "../policy/worker.ts";
 import { commandParts, insideWorktree } from "./policy.ts";
-import { profileModelProblem } from "./profiles.ts";
+import { profileModelProblem, validateModelChoice } from "./profiles.ts";
 import { fetchRef, isRefLike, resolveStart, type RefFetchOptions, type StartPoint } from "./refs.ts";
 import { hostName, refusedHost, workerTools } from "./worker-tools.ts";
 import { isIntegratorRefusal, modelName } from "../runtime/models.ts";
@@ -209,6 +211,7 @@ export interface TaskManagerDeps {
   db: () => Store;
   runtime: AgentRuntime;
   models: () => RuntimeModel[];
+  profileById?: (id: string) => Profile | undefined;
   profileInstructions: (profileId: string | undefined) => string | undefined;
   /** Where new worktrees go (resolved when the first task starts). */
   worktreeRoot: () => string;
@@ -305,8 +308,14 @@ export interface StartTaskOptions {
   title?: string;
   profile: Profile;
   profileNote?: string;
+  model?: string;
+  reasoningEffort?: string;
   agent?: string;
   mode?: TaskMode;
+  permissionPolicy?: TaskPermissionPolicy;
+  sandboxOverride?: SandboxProfile;
+  budgetCredits?: number | null;
+  planExecution?: PlanExecutionOverrides;
   baseBranch?: string;
   /** Optional tracker task ID or task URL linked to this task (Phase 5B, PLAN.md §4.14). */
   trackerTaskId?: string;
@@ -336,6 +345,17 @@ export interface StartTaskOptions {
   files?: string[];
   /** Multimodal images, files, or directories attached to the initial brief. */
   attachments?: AttachmentItem[];
+}
+
+export interface PlanReviewOverrides {
+  profileId?: string | undefined;
+  model?: string | undefined;
+  reasoningEffort?: string | undefined;
+  agent?: string | null | undefined;
+  permissionPolicy?: TaskPermissionPolicy | undefined;
+  sandboxOverride?: SandboxProfile | null | undefined;
+  budgetCredits?: number | null | undefined;
+  freshSession?: boolean | undefined;
 }
 
 interface OpenPermission {
@@ -382,7 +402,7 @@ interface Live {
   completeSummary?: string;
   lastMessage?: string;
   /** Why the current turn is being aborted, so its idle or error isn't taken for the end of the work. */
-  stopping?: "cancel" | "budget";
+  stopping?: "cancel" | "budget" | "handoff";
   /**
    * The current run. Starting a run, cancelling, failing, pausing at the budget and discarding all change it, and a run
    * stops sending as soon as it sees another number: nothing it had queued reaches a session that should be quiet.
@@ -633,6 +653,8 @@ export class TaskManager {
       startRef: _startRef,
       allowedHosts: _hosts,
       adoptBranch: _adopt,
+      sessionRotated: _rotated,
+      approvedPlanHandoff: _handoff,
       ...task
     } = record;
     const live = this.live.get(record.id);
@@ -780,26 +802,31 @@ export class TaskManager {
     return changed;
   }
 
-  /** Refreshes the OS sandbox on an already-open local worker session after `allowedPaths` changed. */
+  /** Refreshes the OS sandbox on an already-open local worker session after `allowedPaths` or `sandboxOverride` changed. */
   private async refreshLiveSandbox(id: string): Promise<void> {
     const record = this.deps.db().getTask(id);
     const handle = this.live.get(id)?.handle;
-    if (!record || !handle?.updateSandbox || !record.sandboxed || record.where === "cloud" || !record.worktreePath) return;
+    if (!record || !handle?.updateSandbox || record.where === "cloud" || !record.worktreePath) return;
     const sessionId = record.sessionId ?? `aria-task-${record.id}`;
     const sessionDir = path.join(os.homedir(), ".copilot", "session-state", sessionId);
     const isNonGit = record.kind === "chat" || record.kind === "folder";
+    const profile = record.sandboxOverride ?? this.deps.sandboxProfile?.(record.repoId);
     try {
       const sandbox = await this.deps.sandboxFor({
         repoPath: record.repoPath,
         worktreePath: record.worktreePath,
         repoId: record.repoId,
-        ...(record.sandboxProfile ? { profile: record.sandboxProfile } : {}),
+        ...(profile ? { profile } : {}),
         sessionDir,
         ...(record.allowedPaths?.length ? { allowedPaths: record.allowedPaths } : {}),
         ...(record.allowedHosts?.length ? { allowedHosts: record.allowedHosts } : {}),
         ...(isNonGit ? { nonGit: true } : {}),
       });
-      if (sandbox) await handle.updateSandbox(sandbox);
+      const ranWith = sandbox ? profile : profile === "off" ? "off" : undefined;
+      if (record.sandboxed !== (sandbox !== undefined) || record.sandboxProfile !== ranWith) {
+        this.update(id, { sandboxed: sandbox !== undefined, sandboxProfile: ranWith });
+      }
+      await handle.updateSandbox(sandbox);
     } catch (error) {
       this.deps.log?.(`task ${id}: couldn't update the sandbox of its session: ${message(error)}`);
     }
@@ -809,9 +836,20 @@ export class TaskManager {
 
   async start(options: StartTaskOptions): Promise<Task> {
     if (this.stopped) throw new Error("ARIA is shutting down.");
-    // A profile stored with a model that isn't available to ARIA: say so now, not as Copilot's bare 400 once it runs.
-    const modelProblem = profileModelProblem(options.profile, this.deps.models());
-    if (modelProblem) throw new Error(modelProblem);
+    // Validate the effective model + effort (profile or per-task override) now, not as Copilot's bare 400 once it runs.
+    if (options.model !== undefined || options.reasoningEffort !== undefined) {
+      const targetModel = options.model ?? options.profile.model;
+      const targetEffort =
+        options.reasoningEffort !== undefined
+          ? options.reasoningEffort
+          : targetModel === options.profile.model
+            ? options.profile.reasoningEffort
+            : undefined;
+      validateModelChoice(this.deps.models(), targetModel, targetEffort);
+    } else {
+      const modelProblem = profileModelProblem(options.profile, this.deps.models());
+      if (modelProblem) throw new Error(modelProblem);
+    }
     // D46: a task that takes over another's branch (Fix it, when that one can't continue): the same branch, base and PR.
     const from = options.adopt ? this.record(options.adopt) : undefined;
     if (from && (!from.branch?.startsWith("aria/") || !from.baseCommit)) throw new Error("That task has no branch of its own to take over.");
@@ -880,7 +918,22 @@ export class TaskManager {
       trackerId = trackerTaskId ? this.deps.tracker().id : undefined;
     }
     const now = Date.now();
+    const resolvedModelChoice =
+      options.model !== undefined || options.reasoningEffort !== undefined
+        ? validateModelChoice(
+            this.deps.models(),
+            options.model ?? profile.model,
+            options.reasoningEffort !== undefined
+              ? options.reasoningEffort
+              : (options.model ?? profile.model) === profile.model
+                ? profile.reasoningEffort
+                : undefined,
+          )
+        : { model: profile.model, ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}) };
     const agent = options.agent?.trim() || profile.agent?.trim() || from?.agent;
+    const permissionPolicy = options.permissionPolicy ?? profile.permissionPolicy ?? from?.permissionPolicy;
+    const sandboxOverride = options.sandboxOverride ?? from?.sandboxOverride;
+    const budgetCredits = options.budgetCredits === null ? undefined : (options.budgetCredits ?? profile.budgetCredits);
     const attachmentPaths = (options.attachments ?? []).map((a) => a.path);
     const resolvedAllowedPaths = sanitizeAllowedPaths([...(options.allowedPaths ?? []), ...attachmentPaths, ...(from?.allowedPaths ?? [])]);
     const record: TaskRecord = {
@@ -899,10 +952,13 @@ export class TaskManager {
       ...(where === "local" && options.remote ? { remote: true } : {}),
       profileId: profile.id,
       profileName: profile.name,
-      model: profile.model,
-      ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+      model: resolvedModelChoice.model,
+      ...(resolvedModelChoice.reasoningEffort ? { reasoningEffort: resolvedModelChoice.reasoningEffort } : {}),
       ...(agent ? { agent } : {}),
       ...(options.profileNote ? { profileNote: options.profileNote } : {}),
+      ...(permissionPolicy && permissionPolicy !== "standard" ? { permissionPolicy } : {}),
+      ...(sandboxOverride ? { sandboxOverride } : {}),
+      ...(options.planExecution ? { planExecution: options.planExecution } : {}),
       ...(trackerTaskId ? { trackerTaskId } : {}),
       ...(trackerTaskId && trackerId ? { trackerId } : {}),
       ...(trackerTaskManual ? { trackerTaskManual: true } : {}),
@@ -914,7 +970,7 @@ export class TaskManager {
       stretchStartedAt: now,
       mode: options.mode ?? profile.mode,
       state: "queued",
-      ...(profile.budgetCredits ? { budgetCredits: profile.budgetCredits } : {}),
+      ...(budgetCredits ? { budgetCredits } : {}),
       startedBy: options.startedBy,
       createdAt: now,
       updatedAt: now,
@@ -1057,7 +1113,7 @@ export class TaskManager {
         await send(before.briefSent ? `${LOST_SESSION}\n\n${brief}` : brief, record.attachments);
         live.history = true;
         // Delivered, whatever happened meanwhile: it must never be sent twice.
-        this.update(id, { briefSent: true });
+        this.update(id, { briefSent: true, approvedPlanHandoff: undefined });
       } else if (!before.outbox?.length) {
         await send("Continue the task.");
       }
@@ -1297,9 +1353,9 @@ export class TaskManager {
     }
     const sessionId = record.sessionId ?? `aria-task-${record.id}`;
     const sessionDir = path.join(os.homedir(), ".copilot", "session-state", sessionId);
-    // The sandbox (D20) is decided per opening, with the project's setting then (C1): a task that should be sandboxed
-    // and can't be doesn't open.
-    const profile = this.deps.sandboxProfile?.(record.repoId);
+    // The sandbox (D20) is decided per opening, with the task's override or project's setting (C1): a task that should be
+    // sandboxed and can't be doesn't open.
+    const profile = record.sandboxOverride ?? this.deps.sandboxProfile?.(record.repoId);
     const sandbox = await this.deps.sandboxFor({
       repoPath: record.repoPath,
       worktreePath: wtPath!,
@@ -1353,7 +1409,7 @@ export class TaskManager {
 
   /** The task's brief, as its session gets it the first time (or again after the session was lost). */
   private briefFor(record: TaskRecord): string {
-    return renderBrief(
+    const base = renderBrief(
       record,
       this.deps.profileInstructions(record.profileId),
       this.deps.briefTemplate(),
@@ -1361,6 +1417,17 @@ export class TaskManager {
       this.deps.workerScope().githubTools,
       { ...this.ariaToolsOf(record), searchTools: this.searchToolsInSandbox() },
     );
+    if (!record.approvedPlanHandoff) return base;
+    const { planText, planFilePath, fromModel } = record.approvedPlanHandoff;
+    const locationNote = planFilePath ? ` (saved at \`${planFilePath}\`)` : "";
+    return [
+      base,
+      "",
+      `Approved Implementation Plan${fromModel ? ` (created with ${fromModel})` : ""}${locationNote}`,
+      "The user has already reviewed and approved this plan. Implement it directly without re-planning:",
+      "",
+      planText,
+    ].join("\n");
   }
 
   /**
@@ -1431,6 +1498,7 @@ export class TaskManager {
           ...(currentScope.mcp ? { mcp: (server: string, wireName: string) => currentScope.mcp?.(server, wireName) } : {}),
           rules: this.deps.policyRules(),
           grants: record.grants ?? [],
+          ...(record.permissionPolicy ? { permissionPolicy: record.permissionPolicy } : {}),
           ...aliases,
           ...this.defaultBranchOf(record),
         };
@@ -1513,18 +1581,19 @@ export class TaskManager {
     const record = this.record(id);
     const handle = this.liveOf(id).handle;
     try {
-      // The setting the session opened with: a change to the project's waits for the task's next opening.
+      // The setting the session opened with (task override or project's): a change to the project's waits for the next opening.
+      const profile = record.sandboxOverride ?? record.sandboxProfile;
       const sandbox = await this.deps.sandboxFor({
         repoPath: record.repoPath,
         worktreePath: at.worktree,
         repoId: record.repoId,
-        ...(record.sandboxProfile ? { profile: record.sandboxProfile } : {}),
+        ...(profile ? { profile } : {}),
         sessionDir: at.sessionDir,
         ...(record.allowedPaths?.length ? { allowedPaths: record.allowedPaths } : {}),
         ...(record.allowedHosts?.length ? { allowedHosts: record.allowedHosts } : {}),
         ...(at.nonGit ? { nonGit: true } : {}),
       });
-      if (sandbox && handle?.updateSandbox) {
+      if (handle?.updateSandbox) {
         await handle.updateSandbox(sandbox);
         return done;
       }
@@ -2178,10 +2247,18 @@ export class TaskManager {
   }
 
   /**
-   * Your review of a plan: approve it to continue in autopilot or interactive mode (the task keeps that mode), ask for
-   * a revision with what to change, or cancel the task.
+   * Your review of a plan: approve it to continue in autopilot or interactive mode (optionally switching profile,
+   * model/effort, agent, or permission/sandbox posture—rotating to a fresh session with the saved plan when changing
+   * models so cached planning history isn't re-ingested), ask for a revision, or cancel the task.
    */
-  async reviewPlan(id: string, planId: string, decision: PlanDecision, feedback?: string, attachments?: AttachmentItem[]): Promise<void> {
+  async reviewPlan(
+    id: string,
+    planId: string,
+    decision: PlanDecision,
+    feedback?: string,
+    attachments?: AttachmentItem[],
+    overrides?: PlanReviewOverrides,
+  ): Promise<void> {
     const live = this.live.get(id);
     const open = live?.plan;
     if (!open || open.pending.id !== planId) throw new Error("That plan was already reviewed, or the task stopped waiting for it.");
@@ -2189,6 +2266,193 @@ export class TaskManager {
     const reviseAttachments = decision === "revise" && attachments?.length ? attachments : undefined;
     if (decision === "revise" && !trimmed && !reviseAttachments) throw new Error("Say what to change in the plan.");
     const shownFeedback = trimmed || (reviseAttachments ? `Attached: ${reviseAttachments.map((a) => a.name).join(", ")}` : undefined);
+
+    if (decision === "autopilot" || decision === "interactive") {
+      const record = this.record(id);
+      const nextProfile = overrides?.profileId ? this.deps.profileById?.(overrides.profileId) : undefined;
+      if (overrides?.profileId && !nextProfile) throw new Error("That profile doesn't exist anymore.");
+      const profileChanged = Boolean(nextProfile && nextProfile.id !== record.profileId);
+
+      const requestedModel = overrides?.model ?? (profileChanged ? nextProfile!.model : record.model);
+      const requestedEffort =
+        overrides?.reasoningEffort !== undefined
+          ? overrides.reasoningEffort
+          : overrides?.model
+            ? overrides.model === nextProfile?.model
+              ? nextProfile.reasoningEffort
+              : overrides.model === record.model
+                ? record.reasoningEffort
+                : undefined
+            : profileChanged
+              ? nextProfile!.reasoningEffort
+              : record.reasoningEffort;
+
+      const validatedModel =
+        requestedModel !== record.model || requestedEffort !== record.reasoningEffort
+          ? validateModelChoice(this.deps.models(), requestedModel, requestedEffort)
+          : { model: record.model, ...(record.reasoningEffort ? { reasoningEffort: record.reasoningEffort } : {}) };
+
+      const nextAgent =
+        overrides?.agent !== undefined
+          ? overrides.agent?.trim() || undefined
+          : profileChanged
+            ? nextProfile!.agent?.trim() || undefined
+            : record.agent;
+      const nextPermissionPolicy =
+        overrides?.permissionPolicy ??
+        (profileChanged ? nextProfile!.permissionPolicy : record.permissionPolicy);
+      const nextSandboxOverride =
+        overrides?.sandboxOverride === null
+          ? undefined
+          : overrides?.sandboxOverride !== undefined
+            ? overrides.sandboxOverride
+            : record.sandboxOverride;
+      const nextBudgetCredits =
+        overrides?.budgetCredits === null
+          ? undefined
+          : overrides?.budgetCredits !== undefined
+            ? overrides.budgetCredits
+            : profileChanged
+              ? nextProfile!.budgetCredits
+              : record.budgetCredits;
+
+      const modelChanged = validatedModel.model !== record.model;
+      const shouldRotateSession = overrides?.freshSession ?? modelChanged;
+
+      const appliedPayload = {
+        ...(nextProfile || overrides?.profileId ? { appliedProfileName: nextProfile?.name ?? record.profileName } : {}),
+        ...(modelChanged || overrides?.profileId || overrides?.model || overrides?.reasoningEffort
+          ? {
+              appliedModel: validatedModel.model,
+              ...(validatedModel.reasoningEffort ? { appliedReasoningEffort: validatedModel.reasoningEffort } : {}),
+            }
+          : {}),
+        ...(nextAgent !== record.agent && nextAgent ? { appliedAgent: nextAgent } : {}),
+        ...(nextPermissionPolicy && nextPermissionPolicy !== (record.permissionPolicy ?? "standard")
+          ? { appliedPermissionPolicy: nextPermissionPolicy }
+          : {}),
+        ...(nextSandboxOverride !== record.sandboxOverride && nextSandboxOverride
+          ? { appliedSandboxOverride: nextSandboxOverride }
+          : {}),
+        ...(shouldRotateSession ? { handoffSession: true } : {}),
+      };
+
+      this.deps.addCard({
+        kind: "card",
+        id: open.cardId,
+        cardType: "task_plan",
+        payload: {
+          taskId: id,
+          planId,
+          shortId: open.pending.shortId,
+          summary: open.pending.summary,
+          ...(open.pending.plan ? { plan: open.pending.plan } : {}),
+          decision,
+          ...(shownFeedback ? { feedback: shownFeedback } : {}),
+          ...appliedPayload,
+        },
+        createdAt: open.pending.askedAt,
+        updatedAt: Date.now(),
+      });
+
+      if (shouldRotateSession) {
+        const planText = (open.pending.plan ?? record.planText ?? open.pending.summary).trim();
+        const newSessionId =
+          record.where === "cloud"
+            ? `aria-cloud-${id}-exec-${randomUUID().slice(0, 8)}`
+            : `aria-task-${id}-exec-${randomUUID().slice(0, 8)}`;
+        let planFilePath: string | undefined;
+        if (record.where !== "cloud") {
+          const newSessionDir = path.join(os.homedir(), ".copilot", "session-state", newSessionId);
+          const candidate = path.join(newSessionDir, "plan.md");
+          try {
+            mkdirSync(newSessionDir, { recursive: true });
+            writeFileSync(candidate, planText, "utf8");
+            planFilePath = candidate;
+          } catch (err) {
+            this.deps.log?.(`task ${id}: couldn't write plan.md for fresh session: ${message(err)}`);
+          }
+        }
+        const owner = `task:${id}`;
+        if (live.handle) {
+          const oldEntries = await live.handle.getTranscript().catch(() => []);
+          if (oldEntries.length) this.deps.db().upsertTranscriptEntries(owner, oldEntries);
+        }
+        const handoffEntry: TranscriptEntry = {
+          kind: "info",
+          id: `plan-handoff-${newSessionId}`,
+          at: Date.now(),
+          level: "info",
+          text: `Saved approved plan and started a fresh ${decision} session with ${validatedModel.model}${validatedModel.reasoningEffort ? ` · ${validatedModel.reasoningEffort}` : ""} to avoid re-caching planning history.`,
+        };
+        this.deps.db().upsertTranscriptEntries(owner, [handoffEntry]);
+        this.deps.db().markTranscriptBackfilled(owner);
+        this.deps.emit({ type: "transcript", taskId: id, entries: [handoffEntry] });
+
+        live.run++;
+        live.stopping = "handoff";
+        this.clearSettle(live);
+        open.resolve({ approved: false, feedback: "Plan approved; handing off to a fresh execution session." });
+        void this.chain(live, "bounded", async () => {
+          try {
+            const handle = live.handle;
+            if (handle) {
+              await this.abortTurn(live, handle);
+              if (live.handle === handle) await this.release(live, handle);
+            }
+          } finally {
+            if (live.stopping === "handoff") live.stopping = undefined;
+          }
+        });
+        this.update(id, {
+          sessionId: newSessionId,
+          briefSent: false,
+          sessionRotated: true,
+          planText,
+          approvedPlanHandoff: { planText, ...(planFilePath ? { planFilePath } : {}), fromModel: record.model },
+          mode: decision,
+          ...(nextProfile ? { profileId: nextProfile.id, profileName: nextProfile.name } : {}),
+          model: validatedModel.model,
+          reasoningEffort: validatedModel.reasoningEffort,
+          agent: nextAgent,
+          permissionPolicy: nextPermissionPolicy && nextPermissionPolicy !== "standard" ? nextPermissionPolicy : undefined,
+          sandboxOverride: nextSandboxOverride,
+          budgetCredits: nextBudgetCredits,
+        });
+        this.requeue(id);
+        return;
+      }
+
+      // Same-model warm continuation: apply effort/agent/sandbox/policy updates before resolving the plan turn.
+      if (validatedModel.reasoningEffort !== record.reasoningEffort && live.handle) {
+        await live.handle.setModel(validatedModel.model, validatedModel.reasoningEffort);
+      }
+      if (nextAgent !== record.agent && live.handle) {
+        await live.handle.setAgent?.(nextAgent ?? null);
+      }
+      const sandboxChanged = nextSandboxOverride !== record.sandboxOverride;
+      this.update(id, {
+        mode: decision,
+        ...(nextProfile ? { profileId: nextProfile.id, profileName: nextProfile.name } : {}),
+        model: validatedModel.model,
+        reasoningEffort: validatedModel.reasoningEffort,
+        agent: nextAgent,
+        permissionPolicy: nextPermissionPolicy && nextPermissionPolicy !== "standard" ? nextPermissionPolicy : undefined,
+        sandboxOverride: nextSandboxOverride,
+        budgetCredits: nextBudgetCredits,
+      });
+      if (sandboxChanged) await this.refreshLiveSandbox(id);
+      open.resolve({ approved: true, mode: decision });
+      this.refreshWaiting(id);
+      if (open.fromIdle) {
+        await live.handle?.setMode?.(decision).catch((error: unknown) => {
+          this.deps.notice("warning", `Couldn't switch the task "${this.record(id).title}" to ${decision} (${message(error)}), so its session may stay in plan mode.`, "mode_switch_failed", id);
+        });
+        await this.message(id, "The plan is approved. Proceed with implementing the plan now.", false);
+      }
+      return;
+    }
+
     this.deps.addCard({
       kind: "card",
       id: open.cardId,
@@ -2205,19 +2469,7 @@ export class TaskManager {
       createdAt: open.pending.askedAt,
       updatedAt: Date.now(),
     });
-    if (decision === "autopilot" || decision === "interactive") {
-      // The runtime continues in that mode (Phase 0); the task keeps it, so a reopened session gets it too.
-      this.update(id, { mode: decision });
-      open.resolve({ approved: true, mode: decision });
-      this.refreshWaiting(id);
-      if (open.fromIdle) {
-        await live.handle?.setMode?.(decision).catch((error: unknown) => {
-          this.deps.notice("warning", `Couldn't switch the task "${this.record(id).title}" to ${decision} (${message(error)}), so its session may stay in plan mode.`, "mode_switch_failed", id);
-        });
-        await this.message(id, "The plan is approved. Proceed with implementing the plan now.", false);
-      }
-      return;
-    } else if (decision === "revise") {
+    if (decision === "revise") {
       if (reviseAttachments) {
         const added = this.grantTaskPathsSync(id, reviseAttachments.map((a) => a.path));
         if (added) await this.refreshLiveSandbox(id);
@@ -2523,6 +2775,19 @@ export class TaskManager {
     return this.toTask(this.update(id, { agent: next }));
   }
 
+  async setPolicy(id: string, permissionPolicy: TaskPermissionPolicy, sandboxOverride?: SandboxProfile | null): Promise<Task> {
+    const before = this.record(id);
+    const nextSandbox = sandboxOverride === undefined ? before.sandboxOverride : sandboxOverride === null ? undefined : sandboxOverride;
+    const updated = this.update(id, {
+      permissionPolicy: permissionPolicy === "standard" ? undefined : permissionPolicy,
+      sandboxOverride: nextSandbox,
+    });
+    if (nextSandbox !== before.sandboxOverride) {
+      await this.refreshLiveSandbox(id);
+    }
+    return this.toTask(this.record(updated.id));
+  }
+
   /** Removes the worktree, the branch and the session, and hides the task (you clicked Discard and confirmed). */
   async discard(id: string): Promise<void> {
     this.record(id);
@@ -2652,7 +2917,14 @@ export class TaskManager {
       const active = ACTIVE.has(this.record(id).state);
       const checked = this.reconciled.get(handle);
       const reconcile = !checked || (checked.active && !active) || !this.deps.db().isTranscriptBackfilled(owner);
-      if (!reconcile) return handle.getTranscript();
+      const mergeRotated = (current: TranscriptEntry[]): TranscriptEntry[] => {
+        if (!record.sessionRotated) return current;
+        const byId = new Map<string, TranscriptEntry>();
+        for (const entry of this.deps.db().listTranscriptEntries(owner)) byId.set(entry.id, entry);
+        for (const entry of current) byId.set(entry.id, entry);
+        return [...byId.values()].sort((a, b) => a.at - b.at);
+      };
+      if (!reconcile) return mergeRotated(await handle.getTranscript());
       const savedLive = new Set<string>();
       const readers = this.savedWhileReading.get(id) ?? new Set<Set<string>>();
       readers.add(savedLive);
@@ -2672,7 +2944,7 @@ export class TaskManager {
       if (changed.length) this.deps.db().upsertTranscriptEntries(owner, changed);
       this.deps.db().markTranscriptBackfilled(owner);
       this.reconciled.set(handle, { active });
-      return entries;
+      return mergeRotated(entries);
     }
     const owner = `task:${id}`;
     const saved = this.deps.db().listTranscriptEntries(owner);

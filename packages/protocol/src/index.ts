@@ -947,6 +947,15 @@ export interface PlanCardPayload {
   plan?: string;
   decision?: PlanDecision | "expired";
   feedback?: string;
+  /** Execution overrides applied when approving the plan. */
+  appliedProfileName?: string;
+  appliedModel?: string;
+  appliedReasoningEffort?: string;
+  appliedAgent?: string;
+  appliedPermissionPolicy?: TaskPermissionPolicy;
+  appliedSandboxOverride?: SandboxProfile;
+  /** True when approval saved the plan and rotated to a fresh execution session. */
+  handoffSession?: boolean;
 }
 
 export interface ProposalCardPayload {
@@ -963,6 +972,10 @@ export interface ProposalCardPayload {
   /** ARIA's reason for this profile. */
   reason?: string;
   mode?: TaskMode;
+  permissionPolicy?: TaskPermissionPolicy;
+  sandboxOverride?: SandboxProfile;
+  budgetCredits?: number;
+  planExecution?: PlanExecutionOverrides;
   baseBranch?: string;
   /** Optional tracker task ID linked to this task (Phase 5B, PLAN.md §4.14). */
   trackerTaskId?: string;
@@ -1344,6 +1357,33 @@ export type TaskState =
 /** plan: the worker plans first and waits for your approval (a plan card), then works in the mode you pick. */
 export type TaskMode = "interactive" | "autopilot" | "plan";
 
+/** Per-task permission posture: ask before every execution, use ARIA's standard rules, or auto-approve ordinary actions. */
+export type TaskPermissionPolicy = "ask_every" | "standard" | "allow_all";
+
+export interface PlanExecutionOverrides {
+  profileId?: string;
+  model?: string;
+  reasoningEffort?: string;
+  agent?: string | null;
+  mode?: "autopilot" | "interactive";
+  permissionPolicy?: TaskPermissionPolicy;
+  sandboxOverride?: SandboxProfile | null;
+  budgetCredits?: number | null;
+  freshSession?: boolean;
+}
+
+export interface TaskOverrides {
+  profileId?: string;
+  model?: string;
+  reasoningEffort?: string;
+  agent?: string | null;
+  mode?: TaskMode;
+  permissionPolicy?: TaskPermissionPolicy;
+  sandboxOverride?: SandboxProfile | null;
+  budgetCredits?: number | null;
+  planExecution?: PlanExecutionOverrides;
+}
+
 export type TaskLocation = "local" | "cloud";
 
 /** GitHub repository target for a cloud session on Mission Control (Phase 8A, PLAN.md §4.4, Appendix A.8). */
@@ -1476,6 +1516,12 @@ export interface Task {
   budgetShortId?: string;
   /** What you approved for the rest of this task (D21). */
   grants?: TaskGrant[];
+  /** Per-task permission posture override (defaults to profile/standard). */
+  permissionPolicy?: TaskPermissionPolicy;
+  /** Per-task sandbox override (unset follows project/global setting). */
+  sandboxOverride?: SandboxProfile;
+  /** Optional pre-configured overrides to prefill or apply upon plan approval. */
+  planExecution?: PlanExecutionOverrides;
   /** Its pull request, once opened (PLAN.md §4.4). */
   pr?: TaskPr;
   /** Local directories or files outside the repository this task is allowed to read. */
@@ -1542,6 +1588,8 @@ export interface Profile {
   /** Optional custom or plugin agent ID/name bound to this profile. */
   agent?: string;
   mode: TaskMode;
+  /** Default permission posture for tasks using this profile (defaults to "standard"). */
+  permissionPolicy?: TaskPermissionPolicy;
   /** Extra instructions added to every brief that uses this profile. */
   instructions?: string;
   budgetCredits?: number;
@@ -2516,6 +2564,7 @@ export const SendMessageInput = z
   .object({
     text: z.string().trim().max(50_000),
     attachments: z.array(AttachmentItemSchema).max(25).optional(),
+    taskOverrides: TaskOverridesSchema.optional(),
   })
   .refine((v) => v.text.length > 0 || (v.attachments?.length ?? 0) > 0, "Message text or attachment is required");
 export const SetConductorModelInput = z.object({
@@ -2554,6 +2603,32 @@ const itemId = z.string().min(1).max(100);
 const modelId = z.string().min(1).max(200);
 const effort = z.string().min(1).max(20);
 const taskMode = z.enum(["interactive", "autopilot", "plan"]);
+const taskPermissionPolicy = z.enum(["ask_every", "standard", "allow_all"]);
+const sandboxProfile = z.enum(["strict", "workspace", "off"]);
+
+export const PlanExecutionOverridesSchema = z.object({
+  profileId: z.string().min(1).max(100).optional(),
+  model: modelId.optional(),
+  reasoningEffort: effort.optional(),
+  agent: z.string().trim().max(200).nullable().optional(),
+  mode: z.enum(["autopilot", "interactive"]).optional(),
+  permissionPolicy: taskPermissionPolicy.optional(),
+  sandboxOverride: sandboxProfile.nullable().optional(),
+  budgetCredits: z.number().positive().max(10_000).nullable().optional(),
+  freshSession: z.boolean().optional(),
+});
+
+export const TaskOverridesSchema = z.object({
+  profileId: z.string().min(1).max(100).optional(),
+  model: modelId.optional(),
+  reasoningEffort: effort.optional(),
+  agent: z.string().trim().max(200).nullable().optional(),
+  mode: taskMode.optional(),
+  permissionPolicy: taskPermissionPolicy.optional(),
+  sandboxOverride: sandboxProfile.nullable().optional(),
+  budgetCredits: z.number().positive().max(10_000).nullable().optional(),
+  planExecution: PlanExecutionOverridesSchema.optional(),
+});
 /** Branch names git would accept, without anything that reads as an option or a path escape. */
 const branchName = z
   .string()
@@ -2590,8 +2665,14 @@ export const StartTaskInput = z
     brief: z.string().trim().max(20_000),
     title: z.string().trim().min(1).max(120).optional(),
     profileId: z.string().min(1).max(100).optional(),
+    model: modelId.optional(),
+    reasoningEffort: effort.optional(),
     agent: z.string().trim().min(1).max(200).optional(),
     mode: taskMode.optional(),
+    permissionPolicy: taskPermissionPolicy.optional(),
+    sandboxOverride: sandboxProfile.optional(),
+    budgetCredits: z.number().positive().max(10_000).nullable().optional(),
+    planExecution: PlanExecutionOverridesSchema.optional(),
     baseBranch: baseRef.optional(),
     trackerTaskId: z.string().trim().max(300).optional(),
     rerunOf: taskId.optional(),
@@ -2622,6 +2703,11 @@ export const AnswerQuestionInput = z
   .refine((v) => v.answer.length > 0 || (v.attachments?.length ?? 0) > 0, "Answer or attachment is required");
 export const SetTaskModelInput = z.object({ taskId, model: modelId, reasoningEffort: effort.optional() });
 export const SetTaskAgentInput = z.object({ taskId, agent: z.string().trim().max(200).nullable() });
+export const SetTaskPolicyInput = z.object({
+  taskId,
+  permissionPolicy: taskPermissionPolicy,
+  sandboxOverride: sandboxProfile.nullable().optional(),
+});
 export const ContinueBudgetInput = z.object({ taskId, addCredits: z.number().positive().max(10_000) });
 export const SaveProfileInput = z.object({
   id: z.string().min(1).max(100).optional(),
@@ -2636,6 +2722,7 @@ export const SaveProfileInput = z.object({
   reasoningEffort: effort.optional(),
   agent: z.string().trim().max(200).nullable().optional(),
   mode: taskMode,
+  permissionPolicy: taskPermissionPolicy.optional(),
   instructions: z.string().trim().max(4_000).optional(),
   budgetCredits: z.number().positive().max(10_000).nullable().optional(),
 });
@@ -2657,6 +2744,14 @@ export const ReviewPlanInput = z.object({
   decision: z.enum(["autopilot", "interactive", "revise", "cancel"]),
   feedback: z.string().trim().max(5_000).optional(),
   attachments: z.array(AttachmentItemSchema).max(25).optional(),
+  profileId: z.string().min(1).max(100).optional(),
+  model: modelId.optional(),
+  reasoningEffort: effort.optional(),
+  agent: z.string().trim().max(200).nullable().optional(),
+  permissionPolicy: taskPermissionPolicy.optional(),
+  sandboxOverride: sandboxProfile.nullable().optional(),
+  budgetCredits: z.number().positive().max(10_000).nullable().optional(),
+  freshSession: z.boolean().optional(),
 });
 /** A message straight to a task (reply-to): what it does depends on what the task is waiting for (PLAN.md §4.5). */
 export const ReplyInput = z
@@ -2671,7 +2766,14 @@ export const ReplyInput = z
 export const ProposalInput = z.object({
   cardId: itemId,
   profileId: z.string().min(1).max(100).optional(),
+  model: modelId.optional(),
+  reasoningEffort: effort.optional(),
   agent: z.string().trim().max(200).nullable().optional(),
+  mode: taskMode.optional(),
+  permissionPolicy: taskPermissionPolicy.optional(),
+  sandboxOverride: sandboxProfile.nullable().optional(),
+  budgetCredits: z.number().positive().max(10_000).nullable().optional(),
+  planExecution: PlanExecutionOverridesSchema.optional(),
 });
 export const RevokeGrantInput = z.object({ taskId, grantId: z.string().min(1).max(100) });
 export const SetAttentionInput = z.object({
@@ -3390,7 +3492,7 @@ export { CHANNELS } from "./channels.ts";
 export interface AriaApi {
   /** Everything the window shows, including the model catalog. Later changes arrive as events (`onEvent`). */
   getState(): Promise<AppState>;
-  sendMessage(text: string, attachments?: AttachmentItem[]): Promise<void>;
+  sendMessage(text: string, attachments?: AttachmentItem[], taskOverrides?: TaskOverrides): Promise<void>;
   setConductorModel(input: z.infer<typeof SetConductorModelInput>): Promise<void>;
   /** Tries again after ARIA couldn't connect to the Copilot runtime. How it went arrives as `status` events. */
   reconnect(): Promise<void>;
@@ -3440,6 +3542,7 @@ export interface AriaApi {
   continueBudget(input: z.infer<typeof ContinueBudgetInput>): Promise<void>;
   setTaskModel(input: z.infer<typeof SetTaskModelInput>): Promise<void>;
   setTaskAgent(input: z.infer<typeof SetTaskAgentInput>): Promise<Task>;
+  setTaskPolicy(input: z.infer<typeof SetTaskPolicyInput>): Promise<Task>;
   /** A page of a task's transcript (P4): its newest steps, or earlier ones as you ask for them. */
   getTranscript(input: z.infer<typeof TranscriptPageInput>): Promise<TranscriptPage>;
   getTaskDiff(taskId: string): Promise<TaskDiff>;

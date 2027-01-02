@@ -32,6 +32,7 @@ export const CHANNELS = {
   continueBudget: "aria:continue-budget",
   setTaskModel: "aria:set-task-model",
   setTaskAgent: "aria:set-task-agent",
+  setTaskPolicy: "aria:set-task-policy",
   getTranscript: "aria:get-transcript",
   getTaskDiff: "aria:get-task-diff",
   getTaskFile: "aria:get-task-file",

@@ -1,4 +1,4 @@
-import type { PendingPermission, PendingPlan, PendingQuestion, RuleOffer, Task, TranscriptEntry, YourWords } from "@aria/protocol";
+import type { PendingPermission, PendingPlan, PendingQuestion, RuleOffer, SandboxProfile, Task, TaskPermissionPolicy, TranscriptEntry, YourWords } from "@aria/protocol";
 import {
   Brain,
   ChevronDown,
@@ -38,6 +38,7 @@ import {
   type UseAttachmentsResult,
 } from "./AttachmentStrip";
 import { OpenPrButton, PermissionActions, PlanActions, PrConfirmCard, QuestionForm, ShortId, TaskPrLink } from "./Cards";
+import { PermissionPosturePicker, permissionSummaryLabel } from "./TaskOverrideControls";
 import { FilePreview } from "./FilePreview";
 import { AlwaysAllow, SaveMemory } from "./Flow";
 import { Markdown } from "./Markdown";
@@ -678,9 +679,12 @@ function ModelSwitcher({ task }: { task: Task }) {
   const agents = useAria(selectAgents);
   const setTaskModel = useAria((s) => s.setTaskModel);
   const setTaskAgent = useAria((s) => s.setTaskAgent);
+  const setTaskPolicy = useAria((s) => s.setTaskPolicy);
   const [model, setModel] = useState(task.model);
   const [effort, setEffort] = useState(task.reasoningEffort ?? "");
   const [agent, setAgent] = useState(task.agent ?? "");
+  const [permissionPolicy, setPermissionPolicy] = useState<TaskPermissionPolicy>(task.permissionPolicy ?? "standard");
+  const [sandboxOverride, setSandboxOverride] = useState<SandboxProfile | null>(task.sandboxOverride ?? null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     setModel(task.model);
@@ -689,6 +693,10 @@ function ModelSwitcher({ task }: { task: Task }) {
   useEffect(() => {
     setAgent(task.agent ?? "");
   }, [task.agent]);
+  useEffect(() => {
+    setPermissionPolicy(task.permissionPolicy ?? "standard");
+    setSandboxOverride(task.sandboxOverride ?? null);
+  }, [task.permissionPolicy, task.sandboxOverride]);
   const selected = models.find((m) => m.id === model);
   useEffect(() => {
     if (!selected) return;
@@ -697,7 +705,8 @@ function ModelSwitcher({ task }: { task: Task }) {
   }, [selected, effort]);
   const modelChanged = model !== task.model || effort !== (task.reasoningEffort ?? "");
   const agentChanged = agent !== (task.agent ?? "");
-  const changed = modelChanged || agentChanged;
+  const policyChanged = permissionPolicy !== (task.permissionPolicy ?? "standard") || sandboxOverride !== (task.sandboxOverride ?? null);
+  const changed = modelChanged || agentChanged || policyChanged;
   const select = "rounded border border-line bg-canvas px-1.5 py-0.5 text-xs outline-none focus:border-accent";
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
@@ -740,6 +749,19 @@ function ModelSwitcher({ task }: { task: Task }) {
           ))}
         </select>
       )}
+      {!task.cleanedUp && (
+        <PermissionPosturePicker
+          compact
+          allowCustomSandbox={false}
+          permissionPolicy={permissionPolicy}
+          sandboxOverride={sandboxOverride}
+          testIdPrefix="task-policy"
+          onChange={(next) => {
+            setPermissionPolicy(next.permissionPolicy);
+            setSandboxOverride(next.sandboxOverride);
+          }}
+        />
+      )}
       {changed && (
         <button
           data-testid="task-model-apply"
@@ -749,6 +771,7 @@ function ModelSwitcher({ task }: { task: Task }) {
             setBusy(true);
             if (modelChanged) await setTaskModel(task.id, model, effort || undefined);
             if (agentChanged) await setTaskAgent(task.id, agent || null);
+            if (policyChanged) await setTaskPolicy(task.id, permissionPolicy, sandboxOverride);
             setBusy(false);
           }}
           className="rounded bg-accent px-2 py-0.5 text-white disabled:opacity-50"
@@ -1187,6 +1210,16 @@ export function SafetyLine({ task }: { task: Task }) {
         {task.sandboxed === false && task.sandboxProfile !== "off" && (
           <span className="inline-flex items-center gap-1 text-warn" data-testid="session-not-sandboxed" title="This PC can't run the sandbox, or it's turned off in Customize › Permissions: commands outside the safe list ask you first">
             <ShieldOff className="h-3 w-3" /> Not sandboxed
+          </span>
+        )}
+        {task.permissionPolicy && task.permissionPolicy !== "standard" && (
+          <span
+            data-testid="session-permission-policy"
+            className={`inline-flex items-center gap-1 rounded px-1.5 py-px font-medium ${
+              task.permissionPolicy === "allow_all" ? "bg-warn/15 text-warn" : "bg-raised text-fg"
+            }`}
+          >
+            {permissionSummaryLabel(task.permissionPolicy, task.sandboxOverride)}
           </span>
         )}
         {grants.length > 0 && (

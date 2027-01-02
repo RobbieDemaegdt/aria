@@ -59,7 +59,7 @@ export interface FakeWorkerSession {
   /** What each `custom` step's tool returned (or threw), in order. */
   customResults: Array<{ tool: string; result?: string; error?: string }>;
   /** Each sandbox the session was given after it opened (`updateSandbox`), in order. */
-  sandboxUpdates: WorkerSandbox[];
+  sandboxUpdates: Array<WorkerSandbox | undefined>;
   /** Your decisions on its plans, in order. */
   planDecisions: WorkerPlanDecision[];
   /** The session's mode now (a plan approval switches it). */
@@ -328,7 +328,7 @@ export function openFakeWorker(options: {
     ...(isCloud
       ? {}
       : {
-          updateSandbox: async (sandbox: WorkerSandbox) => {
+          updateSandbox: async (sandbox: WorkerSandbox | undefined) => {
             session.sandboxUpdates.push(sandbox);
           },
         }),

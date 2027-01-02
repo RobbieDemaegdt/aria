@@ -1,5 +1,5 @@
-import type { Task, TimelineItem, Watch } from "@aria/protocol";
-import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Command, CornerDownRight, Info, Layers, LoaderCircle, Mic, MicOff, Pencil, Reply, ScanSearch, SendHorizontal, Settings, Star, Terminal, Trash, TriangleAlert, X } from "lucide-react";
+import type { PlanExecutionOverrides, SandboxProfile, Task, TaskMode, TaskOverrides, TaskPermissionPolicy, TimelineItem, Watch } from "@aria/protocol";
+import { ArrowDown, Bell, BellOff, ChevronDown, ChevronRight, CircleAlert, Command, CornerDownRight, Info, Layers, LoaderCircle, Mic, MicOff, Pencil, Reply, ScanSearch, SendHorizontal, Settings, SlidersHorizontal, Star, Terminal, Trash, TriangleAlert, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createFollow } from "../follow";
 import { dayLabel, fullDateTime, sameCalendarDay, turnTime } from "../inspector";
@@ -16,6 +16,7 @@ import { Markdown } from "./Markdown";
 import { WatchIcon } from "./MyWork";
 import { CopilotErrorTroubleshooter, WelcomeSetupBanner } from "./Onboarding";
 import { mentionCandidates, slashCandidates, type SlashSpec } from "./QuickPromptBar";
+import { defaultEffortForModel, PermissionPosturePicker, permissionSummaryLabel } from "./TaskOverrideControls";
 import { byAttention, isActive, needsYou, StateIcon } from "./tasks";
 
 /** ARIA's state and model. Clicking the model pill opens a dropdown to switch the ARIA chat model or default worker profile, or edit profiles with the pencil icon. */
@@ -501,12 +502,26 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const sendReply = useAria((s) => s.sendReply);
   const composerFocus = useAria((s) => s.composerFocus);
   const tasks = useAria((s) => s.tasks);
+  const profiles = useAria((s) => s.profiles);
+  const models = useAria((s) => s.models);
   const tracker = useTracker();
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(0);
   // Escape closes the @mention or /slash list for what's typed so far; typing on opens it again.
   const [mentionsClosedFor, setMentionsClosedFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [overridesOpen, setOverridesOpen] = useState(false);
+  const [pinOverrides, setPinOverrides] = useState(false);
+  const [ovProfileId, setOvProfileId] = useState("");
+  const [ovModel, setOvModel] = useState("");
+  const [ovEffort, setOvEffort] = useState("");
+  const [ovMode, setOvMode] = useState<TaskMode | "">("");
+  const [ovPermissionPolicy, setOvPermissionPolicy] = useState<TaskPermissionPolicy | "">("");
+  const [ovSandboxOverride, setOvSandboxOverride] = useState<SandboxProfile | null>(null);
+  const [ovExecProfileId, setOvExecProfileId] = useState("");
+  const [ovExecMode, setOvExecMode] = useState<"autopilot" | "interactive" | "">("");
+  const [ovExecPermissionPolicy, setOvExecPermissionPolicy] = useState<TaskPermissionPolicy | "">("");
+  const [ovExecSandboxOverride, setOvExecSandboxOverride] = useState<SandboxProfile | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const attachments = useAttachments();
   const hasAttachments = attachments.items.length > 0;
@@ -515,6 +530,73 @@ function Composer({ onSent }: { onSent?: () => void }) {
   const disabled = !replyTo && !isSlash && (status.state === "starting" || status.state === "error");
   const mentions = useMemo(() => (replyTo || text === mentionsClosedFor ? [] : mentionCandidates(tasks, text)), [tasks, text, replyTo, mentionsClosedFor]);
   const slashes = useMemo(() => (replyTo || text === mentionsClosedFor ? [] : slashCandidates(text)), [text, replyTo, mentionsClosedFor]);
+
+  const hasPlanExecOverrides = Boolean(
+    ovMode === "plan" && (ovExecProfileId || ovExecMode || ovExecPermissionPolicy || ovExecSandboxOverride),
+  );
+  const hasTaskOverrides = Boolean(
+    ovProfileId ||
+      ovModel ||
+      ovEffort ||
+      ovMode ||
+      ovPermissionPolicy ||
+      ovSandboxOverride ||
+      hasPlanExecOverrides,
+  );
+
+  const resetTaskOverrides = () => {
+    setOvProfileId("");
+    setOvModel("");
+    setOvEffort("");
+    setOvMode("");
+    setOvPermissionPolicy("");
+    setOvSandboxOverride(null);
+    setOvExecProfileId("");
+    setOvExecMode("");
+    setOvExecPermissionPolicy("");
+    setOvExecSandboxOverride(null);
+  };
+
+  const buildTaskOverrides = (): TaskOverrides | undefined => {
+    if (!hasTaskOverrides) return undefined;
+    const planExecution: PlanExecutionOverrides | undefined = hasPlanExecOverrides
+      ? {
+          ...(ovExecProfileId ? { profileId: ovExecProfileId } : {}),
+          ...(ovExecMode ? { mode: ovExecMode } : {}),
+          ...(ovExecPermissionPolicy ? { permissionPolicy: ovExecPermissionPolicy } : {}),
+          ...(ovExecSandboxOverride ? { sandboxOverride: ovExecSandboxOverride } : {}),
+        }
+      : undefined;
+    return {
+      ...(ovProfileId ? { profileId: ovProfileId } : {}),
+      ...(ovModel ? { model: ovModel } : {}),
+      ...(ovEffort ? { reasoningEffort: ovEffort } : {}),
+      ...(ovMode ? { mode: ovMode } : {}),
+      ...(ovPermissionPolicy ? { permissionPolicy: ovPermissionPolicy } : {}),
+      ...(ovSandboxOverride ? { sandboxOverride: ovSandboxOverride } : {}),
+      ...(planExecution ? { planExecution } : {}),
+    };
+  };
+
+  const overrideSummaryParts = useMemo(() => {
+    const parts: string[] = [];
+    if (ovProfileId) {
+      const name = profiles.find((p) => p.id === ovProfileId)?.name;
+      if (name) parts.push(name);
+    }
+    if (ovModel) {
+      const name = models.find((m) => m.id === ovModel)?.name ?? ovModel;
+      parts.push(`${name}${ovEffort ? ` · ${ovEffort}` : ""}`);
+    } else if (ovEffort) {
+      parts.push(`effort: ${ovEffort}`);
+    }
+    if (ovMode) parts.push(ovMode === "plan" ? "Plan first" : ovMode === "interactive" ? "Interactive" : "Autopilot");
+    if (ovPermissionPolicy || ovSandboxOverride) {
+      parts.push(permissionSummaryLabel(ovPermissionPolicy || "standard", ovSandboxOverride));
+    }
+    if (hasPlanExecOverrides) parts.push("after-plan defaults set");
+    return parts;
+  }, [ovProfileId, ovModel, ovEffort, ovMode, ovPermissionPolicy, ovSandboxOverride, hasPlanExecOverrides, profiles, models]);
 
   useEffect(() => {
     if (prefill === null) return;
@@ -548,13 +630,18 @@ function Composer({ onSent }: { onSent?: () => void }) {
     setBusy(true);
     const taken = attachments.take();
     const wire = toWireAttachments(taken);
+    const taskOverrides = replyTo ? undefined : buildTaskOverrides();
     setText("");
-    const ok = replyTo ? await sendReply(value, wire) : await send(value, wire);
+    const ok = replyTo ? await sendReply(value, wire) : await send(value, wire, taskOverrides);
     // A failed send keeps your words, attachments (and the reply target) so you can try again.
     if (!ok) {
       setText((current) => (current ? current : value));
       attachments.restore(taken);
     } else {
+      if (taskOverrides && !pinOverrides) {
+        resetTaskOverrides();
+        setOverridesOpen(false);
+      }
       onSent?.();
     }
     setBusy(false);
@@ -662,6 +749,191 @@ function Composer({ onSent }: { onSent?: () => void }) {
             />
           </div>
         ) : null}
+        {!replyTo && hasTaskOverrides && (
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/30 bg-accent/10 px-2.5 py-1 text-xs" data-testid="composer-overrides-summary">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="font-medium text-accent">Next task overrides:</span>
+              <span className="text-fg">{overrideSummaryParts.join(" · ")}</span>
+              {pinOverrides && <span className="rounded bg-raised px-1 text-[10px] text-muted">pinned</span>}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button type="button" onClick={() => setOverridesOpen((v) => !v)} className="text-accent hover:underline">
+                {overridesOpen ? "Hide" : "Edit"}
+              </button>
+              <button
+                type="button"
+                data-testid="composer-overrides-clear"
+                onClick={resetTaskOverrides}
+                className="text-muted hover:text-fg"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+        {!replyTo && overridesOpen && (
+          <div
+            data-testid="composer-overrides-panel"
+            className="mb-2 space-y-2 rounded-xl border border-line bg-panel p-3 text-xs shadow-sm"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-fg">Per-task overrides (optional, without changing profiles)</span>
+              <div className="flex items-center gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-1 text-muted">
+                  <input
+                    type="checkbox"
+                    data-testid="composer-overrides-pin"
+                    checked={pinOverrides}
+                    onChange={(e) => setPinOverrides(e.target.checked)}
+                  />
+                  Keep across messages
+                </label>
+                {hasTaskOverrides && (
+                  <button type="button" onClick={resetTaskOverrides} className="text-muted hover:text-fg">
+                    Reset
+                  </button>
+                )}
+                <button type="button" aria-label="Close task overrides" onClick={() => setOverridesOpen(false)} className="text-muted hover:text-fg">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <label className="space-y-0.5">
+                <span className="text-muted">Profile</span>
+                <select
+                  data-testid="composer-ov-profile"
+                  value={ovProfileId}
+                  onChange={(e) => setOvProfileId(e.target.value)}
+                  className="w-full rounded border border-line bg-canvas px-1.5 py-1 text-xs text-fg outline-none focus:border-accent"
+                >
+                  <option value="">Auto (policy)</option>
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-muted">Mode</span>
+                <select
+                  data-testid="composer-ov-mode"
+                  value={ovMode}
+                  onChange={(e) => setOvMode(e.target.value as TaskMode | "")}
+                  className="w-full rounded border border-line bg-canvas px-1.5 py-1 text-xs text-fg outline-none focus:border-accent"
+                >
+                  <option value="">Profile default</option>
+                  <option value="autopilot">Autopilot</option>
+                  <option value="interactive">Interactive</option>
+                  <option value="plan">Plan first</option>
+                </select>
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-muted">Model</span>
+                <select
+                  data-testid="composer-ov-model"
+                  value={ovModel}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setOvModel(nextId);
+                    if (!nextId) {
+                      setOvEffort("");
+                    } else {
+                      const opt = models.find((m) => m.id === nextId);
+                      setOvEffort(defaultEffortForModel(opt, ovEffort));
+                    }
+                  }}
+                  className="w-full rounded border border-line bg-canvas px-1.5 py-1 text-xs text-fg outline-none focus:border-accent"
+                >
+                  <option value="">Profile default</option>
+                  {models
+                    .filter((m) => m.enabled)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-muted">Effort</span>
+                <select
+                  data-testid="composer-ov-effort"
+                  value={ovEffort}
+                  disabled={Boolean(ovModel && !(models.find((m) => m.id === ovModel)?.efforts.length))}
+                  onChange={(e) => setOvEffort(e.target.value)}
+                  className="w-full rounded border border-line bg-canvas px-1.5 py-1 text-xs text-fg outline-none focus:border-accent disabled:opacity-50"
+                >
+                  <option value="">Default</option>
+                  {(ovModel
+                    ? (models.find((m) => m.id === ovModel)?.efforts ?? [])
+                    : ["none", "minimal", "low", "medium", "high", "xhigh"]
+                  ).map((ef) => (
+                    <option key={ef} value={ef}>
+                      {ef}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted">Permissions:</span>
+              <PermissionPosturePicker
+                compact
+                permissionPolicy={ovPermissionPolicy || "standard"}
+                sandboxOverride={ovSandboxOverride}
+                testIdPrefix="composer-ov-permissions"
+                onChange={(next) => {
+                  setOvPermissionPolicy(next.permissionPolicy === "standard" && !next.sandboxOverride ? "" : next.permissionPolicy);
+                  setOvSandboxOverride(next.sandboxOverride);
+                }}
+              />
+            </div>
+            {ovMode === "plan" && (
+              <div className="space-y-1.5 border-t border-line pt-2" data-testid="composer-ov-plan-exec">
+                <div className="font-medium text-muted">After plan approval (optional defaults):</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Execution profile"
+                    data-testid="composer-ov-exec-profile"
+                    value={ovExecProfileId}
+                    onChange={(e) => setOvExecProfileId(e.target.value)}
+                    className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+                  >
+                    <option value="">Same profile</option>
+                    {profiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        Execute: {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Execution mode"
+                    data-testid="composer-ov-exec-mode"
+                    value={ovExecMode}
+                    onChange={(e) => setOvExecMode(e.target.value as "autopilot" | "interactive" | "")}
+                    className="rounded border border-line bg-canvas px-1.5 py-0.5 text-xs text-fg outline-none focus:border-accent"
+                  >
+                    <option value="">Mode: ask on approval</option>
+                    <option value="autopilot">Execute: Autopilot</option>
+                    <option value="interactive">Execute: Interactive</option>
+                  </select>
+                  <PermissionPosturePicker
+                    compact
+                    permissionPolicy={ovExecPermissionPolicy || "standard"}
+                    sandboxOverride={ovExecSandboxOverride}
+                    testIdPrefix="composer-ov-exec-permissions"
+                    onChange={(next) => {
+                      setOvExecPermissionPolicy(next.permissionPolicy === "standard" && !next.sandboxOverride ? "" : next.permissionPolicy);
+                      setOvExecSandboxOverride(next.sandboxOverride);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <div
           {...attachments.dragProps}
           className={`flex items-end gap-2 rounded-xl border bg-panel px-3 py-2 transition-colors focus-within:border-accent ${
@@ -677,6 +949,22 @@ function Composer({ onSent }: { onSent?: () => void }) {
             disabled={disabled || busy || attachments.busy}
             onClick={() => void attachments.pickFiles()}
           />
+          {!replyTo && (
+            <button
+              type="button"
+              data-testid="composer-overrides-toggle"
+              aria-expanded={overridesOpen}
+              title="Set per-task overrides (mode, model, permissions) for the next task"
+              onClick={() => setOverridesOpen((v) => !v)}
+              className={`rounded-lg p-1.5 transition-colors ${
+                hasTaskOverrides || overridesOpen
+                  ? "bg-accent/15 text-accent"
+                  : "text-muted hover:bg-raised hover:text-fg"
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
+          )}
           <textarea
             ref={input}
             data-testid="composer"

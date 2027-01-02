@@ -332,8 +332,8 @@ export interface WorkerHandle {
   setMode?(mode: TaskMode): Promise<void>;
   /** Reads the session's current `plan.md` content when available. */
   readPlan?(): Promise<string | undefined>;
-  /** Puts a new sandbox on the open session: a path or host you allowed through `request_access` (Phase B, B4). */
-  updateSandbox?(sandbox: WorkerSandbox): Promise<void>;
+  /** Puts a new sandbox on the open session (or disables it when undefined). */
+  updateSandbox?(sandbox: WorkerSandbox | undefined): Promise<void>;
   abort(): Promise<void>;
   /** Everything the session did so far (messages, tool calls with arguments and results, permissions). */
   getTranscript(): Promise<TranscriptEntry[]>;

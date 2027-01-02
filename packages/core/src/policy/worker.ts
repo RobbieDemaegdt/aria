@@ -16,7 +16,7 @@
  *   a folder for files); the same ones later run without asking.
  */
 import path from "node:path";
-import type { PermissionKind, PolicyRule, RuleEffect, SandboxPermission, TaskGrant } from "@aria/protocol";
+import type { PermissionKind, PolicyRule, RuleEffect, SandboxPermission, TaskGrant, TaskPermissionPolicy } from "@aria/protocol";
 import { insideDir } from "../conductor/policy.ts";
 import { githubFixed, isGithubName, type McpRule } from "../integrations/rules.ts";
 import { classifyTool, serverWirePrefix } from "../integrations/scope.ts";
@@ -60,6 +60,8 @@ export interface WorkerPolicyContext {
   readTools: ReadonlySet<string>;
   rules: readonly PolicyRule[];
   grants: readonly TaskGrant[];
+  /** Per-task permission posture: ask before every execution, standard rules (default), or allow all ordinary actions. */
+  permissionPolicy?: TaskPermissionPolicy;
   /** The repository's default branch, which is never pushed to. */
   defaultBranch?: string;
   /** git aliases from your config and the repository's (lowercase name → what it stands for), so `git p` is a push too. */
@@ -763,6 +765,7 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
       const safeTarget = grantablePaths([requested], ctx.protectedDirs)[0];
       if (!safeTarget) return never(`the sandbox cannot safely expose ${requested}: it is protected, too broad or no longer exists`);
       const target = canonicalPath(safeTarget, ctx.worktree);
+      if (ctx.permissionPolicy === "allow_all") return AUTO;
       sandbox = {
         access: ask.kind,
         target,
@@ -775,6 +778,7 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
     case "url": {
       const target = hostOf(ask.url);
       const safeHost = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(target) && !target.includes("..") && target !== "localhost" && target !== "127.0.0.1";
+      if (ctx.permissionPolicy === "allow_all") return AUTO;
       sandbox = { access: "network", target, label: `allow this task to open ${target}`, ...(safeHost ? { persistent: "host" as const } : {}) };
       identity = { key: "sandbox-url", target, label: sandbox.label };
       break;
@@ -812,6 +816,7 @@ function sandboxDecision(ask: PermissionAsk, ctx: WorkerPolicyContext): PolicyDe
           rule: bypassRefused.rule!,
         };
       }
+      if (ctx.permissionPolicy === "allow_all") return AUTO;
       if (
         !oneTimeOnly &&
         !(ordinary.effect === "ask" && ordinary.request.everyTime === true) &&
@@ -914,6 +919,7 @@ export function decideWorker(ask: PermissionAsk, ctx: WorkerPolicyContext): Poli
       return shell(ask, ctx);
     case "url":
       if (ctx.sandboxed) return never(`a sandboxed task can't open ${ask.url}: its network only reaches package registries`);
+      if (ctx.permissionPolicy === "allow_all") return AUTO;
       return askFor(ctx, {
         kind: "url",
         what: ask.url,
@@ -960,7 +966,8 @@ function mcp(ask: Extract<PermissionAsk, { kind: "mcp" }>, ctx: WorkerPolicyCont
   // GitHub's by the catalog (its name or address when it was checked) or by the name the request gives: either counts.
   if (githubFixed(tool, cls, rule.github || isGithubName(ask.server))) return never(`${ask.tool} merges or writes branches, files, commits or tags on GitHub, which tasks never do: commit your work, and ARIA pushes when the user opens a pull request`);
   if (rule.effect === "never") return never(`the user turned ${ask.tool} off for tasks`);
-  if (rule.effect === "auto" && cls === "read") return AUTO;
+  if (ctx.permissionPolicy === "allow_all") return AUTO;
+  if (ctx.permissionPolicy !== "ask_every" && rule.effect === "auto" && cls === "read") return AUTO;
   const writes = cls !== "read";
   const label = `use ${ask.tool}`;
   // The card shows every argument; arguments it can't show you, or too long to, aren't asked about (the worker is told why).
@@ -970,7 +977,11 @@ function mcp(ask: Extract<PermissionAsk, { kind: "mcp" }>, ctx: WorkerPolicyCont
   return askFor(ctx, {
     kind: "mcp",
     what: `${ask.tool}\n${args}`,
-    reason: writes ? `It's a tool of ${ask.server} that changes things (${cls}), so it asks every time.` : `Your rule for ${ask.tool} is Ask.`,
+    reason: writes
+      ? `It's a tool of ${ask.server} that changes things (${cls}), so it asks every time.`
+      : ctx.permissionPolicy === "ask_every"
+        ? "Approve every step is active for this task."
+        : `Your rule for ${ask.tool} is Ask.`,
     scope: label,
     identities: writes ? [] : [{ key: "mcp", target: `${ask.server}\n${ask.tool}`, label }],
     ...(writes ? { everyTime: true } : {}),
@@ -987,7 +998,21 @@ function hostOf(url: string): string {
 
 function files(ask: Extract<PermissionAsk, { kind: "read" | "write" }>, ctx: WorkerPolicyContext): PolicyDecision {
   const verb = ask.kind === "read" ? "reading" : "writing";
-  if (insideWorktree(ask.path, ctx.worktree)) return AUTO;
+  if (insideWorktree(ask.path, ctx.worktree)) {
+    if (ask.kind === "write" && ctx.permissionPolicy === "ask_every") {
+      const dir = path.dirname(path.resolve(ctx.worktree, ask.path));
+      const scope = `write files in ${dir}`;
+      return askFor(ctx, {
+        kind: "write",
+        what: ask.path,
+        ...(ask.intention ? { why: ask.intention } : {}),
+        reason: "Approve every step is active for this task.",
+        scope,
+        identities: [{ key: "write", target: canonicalPath(dir, ctx.worktree), label: scope }],
+      });
+    }
+    return AUTO;
+  }
   // Inside the worktree but its .git link: rewriting it points git (ARIA's own git too) at another repository.
   if (insideDir(ask.path, ctx.worktree)) return never(`${verb} the worktree's .git link isn't allowed`);
   // A task's own Copilot session folder (`~/.copilot/session-state/<sessionId>`), where plan mode reads/writes `plan.md`.
@@ -1015,6 +1040,12 @@ function files(ask: Extract<PermissionAsk, { kind: "read" | "write" }>, ctx: Wor
         ? `${verb} ${ask.path} is outside this task's sandbox. Say in your summary what you couldn't reach`
         : `${verb} ${ask.path} is outside this task's sandbox: ask for it with request_access, and the user decides on a card`,
     );
+  }
+  if (ctx.permissionPolicy === "allow_all") {
+    if (reachesSecrets(resolved, ctx.protectedDirs)) {
+      return never(`${verb} ${ask.path} reaches a protected credential or ARIA data folder`);
+    }
+    return AUTO;
   }
   const dir = path.dirname(path.resolve(ctx.worktree, ask.path));
   const scope = `${ask.kind} files in ${dir}`;
@@ -1113,28 +1144,38 @@ function shell(ask: ShellAsk, ctx: WorkerPolicyContext): PolicyDecision {
   }));
   const refused = ruled.find((segment) => segment.rule?.effect === "never");
   if (refused) return { effect: "never", reason: `\`${refused.text}\` isn't allowed in tasks${refused.rule!.note ? ` (${refused.rule!.note})` : ""}`, rule: refused.rule! };
+  if (ctx.permissionPolicy === "allow_all") {
+    if (ask.possiblePaths.some((p) => reachesSecrets(path.resolve(cwd, p), ctx.protectedDirs))) {
+      return never("the command would cross a protected credential or ARIA data folder");
+    }
+    return AUTO;
+  }
 
   const coversWorkflow = (rule: PolicyRule | undefined) =>
     rule?.effect === "auto" && (rule.exact === true || /^gh\s+workflow\s+run\b/i.test(rule.match.trim()));
   // A destructive command asks, sandboxed or not, whatever an Auto rule says (a Never rule still refuses: above).
-  let asking = ruled.filter(
-    (segment) =>
-      segment.rule?.effect === "ask" ||
-      segment.destroys !== undefined ||
-      (segment.ghAsk !== undefined && !coversWorkflow(segment.rule)) ||
-      (segment.gitExecAsk !== undefined && !(segment.rule?.effect === "auto" && segment.rule.exact === true)),
-  );
+  let asking =
+    ctx.permissionPolicy === "ask_every"
+      ? ruled
+      : ruled.filter(
+          (segment) =>
+            segment.rule?.effect === "ask" ||
+            segment.destroys !== undefined ||
+            (segment.ghAsk !== undefined && !coversWorkflow(segment.rule)) ||
+            (segment.gitExecAsk !== undefined && !(segment.rule?.effect === "auto" && segment.rule.exact === true)),
+        );
   let reason = asking
     .map((segment) =>
       segment.rule?.effect === "ask"
         ? (segment.rule.note ?? `\`${segment.rule.match}\` needs your approval`)
         : segment.destroys !== undefined
           ? `\`${segment.text}\` ${segment.destroys}.`
-          : (segment.ghAsk ?? segment.gitExecAsk!),
+          : (segment.ghAsk ?? segment.gitExecAsk ?? ""),
     )
+    .filter(Boolean)
     .join(" ");
   const everyTime = ruled.some((segment) => segment.destroys !== undefined);
-  if (!ctx.sandboxed) {
+  if (!ctx.sandboxed && ctx.permissionPolicy !== "ask_every") {
     // Not sandboxed: only what the Phase 2 checks allow runs on its own (your Auto rules count as allowed commands, but
     // their arguments are still checked).
     const autoRule = (segment: string) => readingsOf(parseCommand(segment)).every((reading) => ruleFor(rules, reading, false)?.effect === "auto");
@@ -1144,6 +1185,9 @@ function shell(ask: ShellAsk, ctx: WorkerPolicyContext): PolicyDecision {
       // A rule's own explanation says more than "not one of the commands that run on their own".
       if (!reason) reason = why[0]!.toUpperCase() + why.slice(1);
     }
+  }
+  if (ctx.permissionPolicy === "ask_every" && !reason) {
+    reason = "Approve every step is active for this task.";
   }
   if (asking.length === 0) return AUTO;
   // Not where the task's commands usually run: say where, on the card and in what "Approve for this task" covers.

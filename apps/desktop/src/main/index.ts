@@ -75,6 +75,7 @@ import {
   SetSandboxRolloutInput,
   SetTaskAgentInput,
   SetTaskModelInput,
+  SetTaskPolicyInput,
   StartTaskInput,
   TaskFileInput,
   TaskIdInput,
@@ -889,7 +890,15 @@ function registerIpc(): void {
   handle(CHANNELS.getState, () => engine.getState());
   handle(CHANNELS.sendMessage, (_e, arg) => {
     const input = SendMessageInput.parse(arg);
-    return engine.sendMessage(input.text, input.attachments?.length ? { attachments: input.attachments } : undefined);
+    return engine.sendMessage(
+      input.text,
+      input.attachments?.length || input.taskOverrides
+        ? {
+            ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+            ...(input.taskOverrides ? { taskOverrides: input.taskOverrides } : {}),
+          }
+        : undefined,
+    );
   });
   handle(CHANNELS.setConductorModel, (_e, arg) => engine.setConductorModel(SetConductorModelInput.parse(arg)));
   handle(CHANNELS.reconnect, () => engine.reconnect());
@@ -995,6 +1004,10 @@ function registerIpc(): void {
     const input = SetTaskAgentInput.parse(arg);
     return engine.setTaskAgent(input.taskId, input.agent);
   });
+  handle(CHANNELS.setTaskPolicy, (_e, arg) => {
+    const input = SetTaskPolicyInput.parse(arg);
+    return engine.setTaskPolicy(input.taskId, input.permissionPolicy, input.sandboxOverride);
+  });
   handle(CHANNELS.getTranscript, (_e, arg) => engine.getTranscriptPage(TranscriptPageInput.parse(arg)));
   handle(CHANNELS.getTaskDiff, (_e, arg) => engine.getTaskDiff(taskIdOf(arg)));
   handle(CHANNELS.getTaskFile, (_e, arg) => {
@@ -1024,7 +1037,28 @@ function registerIpc(): void {
   });
   handle(CHANNELS.reviewPlan, (_e, arg) => {
     const input = ReviewPlanInput.parse(arg);
-    return engine.reviewPlan(input.taskId, input.planId, input.decision, input.feedback, input.attachments);
+    const hasOverrides =
+      input.profileId !== undefined ||
+      input.model !== undefined ||
+      input.reasoningEffort !== undefined ||
+      input.agent !== undefined ||
+      input.permissionPolicy !== undefined ||
+      input.sandboxOverride !== undefined ||
+      input.budgetCredits !== undefined ||
+      input.freshSession !== undefined;
+    const overrides = hasOverrides
+      ? {
+          ...(input.profileId !== undefined ? { profileId: input.profileId } : {}),
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+          ...(input.agent !== undefined ? { agent: input.agent } : {}),
+          ...(input.permissionPolicy !== undefined ? { permissionPolicy: input.permissionPolicy } : {}),
+          ...(input.sandboxOverride !== undefined ? { sandboxOverride: input.sandboxOverride } : {}),
+          ...(input.budgetCredits !== undefined ? { budgetCredits: input.budgetCredits } : {}),
+          ...(input.freshSession !== undefined ? { freshSession: input.freshSession } : {}),
+        }
+      : undefined;
+    return engine.reviewPlan(input.taskId, input.planId, input.decision, input.feedback, input.attachments, overrides);
   });
   handle(CHANNELS.reply, (_e, arg) => engine.reply(ReplyInput.parse(arg)));
   handle(CHANNELS.revokeGrant, (_e, arg) => {
@@ -1033,7 +1067,26 @@ function registerIpc(): void {
   });
   handle(CHANNELS.startProposal, (_e, arg) => {
     const input = ProposalInput.parse(arg);
-    return engine.startProposal(input.cardId, input.profileId, input.agent);
+    const hasOverrides =
+      input.model !== undefined ||
+      input.reasoningEffort !== undefined ||
+      input.mode !== undefined ||
+      input.permissionPolicy !== undefined ||
+      input.sandboxOverride !== undefined ||
+      input.budgetCredits !== undefined ||
+      input.planExecution !== undefined;
+    const overrides = hasOverrides
+      ? {
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+          ...(input.mode !== undefined ? { mode: input.mode } : {}),
+          ...(input.permissionPolicy !== undefined ? { permissionPolicy: input.permissionPolicy } : {}),
+          ...(input.sandboxOverride !== undefined ? { sandboxOverride: input.sandboxOverride } : {}),
+          ...(input.budgetCredits !== undefined ? { budgetCredits: input.budgetCredits } : {}),
+          ...(input.planExecution !== undefined ? { planExecution: input.planExecution } : {}),
+        }
+      : undefined;
+    return engine.startProposal(input.cardId, input.profileId, input.agent, overrides);
   });
   handle(CHANNELS.dismissProposal, (_e, arg) => engine.dismissProposal(ProposalInput.parse(arg).cardId));
   handle(CHANNELS.dismissCard, (_e, arg) => engine.dismissCard(CardIdInput.parse(arg).cardId));
