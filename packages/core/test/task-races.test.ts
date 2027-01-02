@@ -409,6 +409,28 @@ describe("task races", () => {
     expect(existsSync(worktree)).toBe(false);
   });
 
+  it("closes a session that opens only after its task was discarded", async () => {
+    const { make, runtime } = setup({ sessionWaitMs: 100, shutdownWaitMs: 100 });
+    const opening = gate();
+    runtime.workerOpenGate = opening.promise;
+    const closed = vi.fn();
+    const open = runtime.openWorker.bind(runtime);
+    vi.spyOn(runtime, "openWorker").mockImplementation(async (config) => {
+      const handle = await open(config);
+      return { ...handle, disconnect: async () => void closed() };
+    });
+    const engine = make();
+    await engine.start();
+    const started = await engine.startTask({ repoId: repoId(engine), brief: "Opens too late" });
+    await until(() => task(engine, started.id)?.worktreePath !== undefined);
+    // Discard gives the opening session its time, then goes on without it.
+    await engine.discardTask(started.id);
+    expect(closed).not.toHaveBeenCalled();
+    opening.open();
+    await until(() => closed.mock.calls.length === 1);
+    expect(engine.getState().tasks).toEqual([]);
+  });
+
   it("keeps the session when Discard can't remove the worktree, so the task can go on where it was", async () => {
     const { make, runtime } = setup();
     runtime.workerScripts.push({ steps: [{ complete: "first" }] });

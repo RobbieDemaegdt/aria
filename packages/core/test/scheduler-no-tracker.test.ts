@@ -3,12 +3,13 @@
  * is "unregistered": the morning brief leaves them out (and its headline doesn't mention them), and the Friday week
  * overview has nothing to check. With a tracker both are as before (the 6B tests pin that; the control here too).
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { CardItem } from "@aria/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_MORNING_BRIEF_ID, BUILTIN_WEEKLY_OVERVIEW_ID, FakeRuntime, AriaEngine, ManualClock, NO_TRACKER, type TaskTracker } from "../src/index.ts";
+import { Store } from "../src/store/store.ts";
 import "./no-network.ts";
 import { acmeTracker } from "./helpers/acme.ts";
 
@@ -35,10 +36,59 @@ async function start(tracker: TaskTracker): Promise<AriaEngine> {
   return engine;
 }
 
+/** An engine opened for the first time that day, at 09:00 local, whose only work is a task finished days before. */
+async function openAfterOldWork(day: Date): Promise<AriaEngine> {
+  const base = mkdtempSync(path.join(os.tmpdir(), "aria-sched-none-"));
+  dirs.push(base);
+  const dataDir = path.join(base, "data");
+  mkdirSync(dataDir);
+  const before = new Date(2026, 9, 20, 9, 0, 0, 0).getTime();
+  const store = new Store(path.join(dataDir, "aria.db"));
+  store.saveTask({
+    id: "old-work",
+    title: "Old work",
+    brief: "Old work",
+    repoId: 1,
+    repoName: "Moonrise",
+    repoPath: path.join(base, "Moonrise"),
+    baseBranch: "main",
+    where: "local",
+    profileId: "default",
+    profileName: "Default",
+    model: "fake-light",
+    mode: "autopilot",
+    state: "done",
+    startedBy: "you",
+    createdAt: before,
+    updatedAt: before,
+    finishedAt: before,
+    costNano: 0,
+    archived: false,
+  });
+  store.close();
+  const engine = new AriaEngine({ dataDir, runtime: new FakeRuntime(), projectRoots: [], attentionClock: new ManualClock(day.getTime()), tracker: NO_TRACKER });
+  engines.push(engine);
+  await engine.start();
+  return engine;
+}
+
 const briefs = (engine: AriaEngine) =>
   engine.getState().timeline.filter((i): i is Extract<CardItem, { cardType: "morning_brief" }> => i.kind === "card" && i.cardType === "morning_brief");
 
 describe("the scheduler with no task tracker", () => {
+  it("briefs on the first open of a weekday when there was work before it", async () => {
+    const engine = await openAfterOldWork(new Date(2026, 9, 23, 9, 0, 0, 0));
+    await vi.waitFor(() => expect(briefs(engine)).toHaveLength(1));
+  });
+
+  it("leaves a weekend's first open alone when there is only older work", async () => {
+    const engine = await openAfterOldWork(new Date(2026, 9, 24, 9, 0, 0, 0));
+    // A run marks its day as it starts, before anything it awaits.
+    const brief = engine.getState().routines!.find((r) => r.id === BUILTIN_MORNING_BRIEF_ID);
+    expect(brief).toBeDefined();
+    expect(brief!.lastRunDate).toBeUndefined();
+  });
+
   it("leaves unregistered workdays out of the morning brief, and says all is clear without mentioning them", async () => {
     const engine = await start(NO_TRACKER);
     const routine = await engine.runRoutine(BUILTIN_MORNING_BRIEF_ID);
